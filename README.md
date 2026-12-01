@@ -112,11 +112,10 @@ notes = "generate"
 
 1. Create a fine-grained personal access token. Set *Resource owner* to prabhask5 and *Repository access* to **All repositories**, with read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues. Store it as this repository's secret **`STANDARDS_TOKEN`**. It expires, so the reconciler failing hourly is the reminder to renew it.
 2. Add **`NTFY_URL`** (a topic URL, e.g. `https://ntfy.sh/<a long random topic>`) and, for a protected topic, **`NTFY_TOKEN`**. The reconciler copies both into every repository.
-3. Push a tag `v1.0.0` on a green `main`; `release.yml` moves `v1`, which every repository uses.
 
 ## Changing it
 
-`python3 -m unittest discover -s tests` runs the tests; `python3 ci/plan.py --check` in any repository checks its `tests/ci.toml` and the sync check. Run `python3 reconcile/reconcile.py` (no `--apply`) to see what a standard change would do to every repository before merging it. Changes reach repositories when `v1.N.M` is tagged. Anything that would break an existing `tests/ci.toml` or the stub is `v2`.
+`python3 -m unittest discover -s tests` runs the tests; `python3 ci/plan.py --check` in any repository checks its `tests/ci.toml` and the sync check. Run `python3 reconcile/reconcile.py` (no `--apply`) to see what a standard change would do to every repository before merging it. Every repository uses the pipeline at `@main`, so a merged change reaches all of them on their next run. That is why `main` here only changes through green pull requests, and why anything that would break an existing `tests/ci.toml` or the stub must stay backward compatible (add keys, never rename them).
 
 ## License
 

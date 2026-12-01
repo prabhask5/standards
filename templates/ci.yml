@@ -37,7 +37,7 @@ permissions:
 
 jobs:
   ci:
-    uses: prabhask5/standards/.github/workflows/pipeline.yml@v1
+    uses: prabhask5/standards/.github/workflows/pipeline.yml@main
     secrets: inherit
     with:
       mode: ${{ inputs.mode || 'auto' }}

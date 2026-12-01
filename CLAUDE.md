@@ -14,7 +14,6 @@ The shared pipeline and repository standard for every repository of prabhask5. `
 | `reconcile/reconcile.py`, `standard.toml` | Repository settings, ruleset, secrets, stub files, audit issue |
 | `templates/` | Files kept identical in every repository (`ci.yml` by the reconciler; `pre-push` by the skill) |
 | `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test |
-| `.github/workflows/release.yml` | Tag `v1.N.M` → moves `v1` |
 | `tests/` | Unit tests (stdlib `unittest`, no dependencies except PyNaCl for sealing secrets) |
 
 ## Rules
@@ -23,7 +22,7 @@ The shared pipeline and repository standard for every repository of prabhask5. `
 - **Every third-party action is pinned by commit**, with its version in a comment.
 - **Results are files.** Each stage writes `.ci-results/<id>.json` first as `failed` (so a killed job still reports), then the real result. The gate trusts only those files and the plan; job conclusions are a backstop.
 - **The notification never fails a build**, and secrets never reach a stage that did not list them.
-- **The stub and `tests/ci.toml` are interfaces** used by every repository. Adding keys is fine; renaming or changing meaning is a v2.
+- **The stub and `tests/ci.toml` are interfaces** used by every repository. Every repository runs `@main`: adding keys is fine; renaming or changing a meaning would break them all at once.
 - **The reconciler only converges.** Every step compares first and changes only what differs. It never pushes to a default branch (files go by pull request), and it deletes only what `standard.toml` names as replaced.
 - GitHub limits: a reusable workflow can't loop steps, so uploads and downloads have three fixed slots each and there are five fixed levels. Matrix values reach steps as `fromJSON(inputs.stage)`.
 

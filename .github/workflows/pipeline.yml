@@ -18,7 +18,7 @@ on:
       standards-ref:
         description: Ref of prabhask5/standards whose scripts to use (keep equal to the @ref the caller uses)
         type: string
-        default: v1
+        default: main
       notify:
         description: "When to notify ntfy: all, problems (failed or flaky), failures, none"
         type: string
@@ -116,7 +116,7 @@ jobs:
         with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
       - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/standards/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@main
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
@@ -139,7 +139,7 @@ jobs:
         with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
       - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/standards/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@main
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
@@ -162,7 +162,7 @@ jobs:
         with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
       - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/standards/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@main
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
@@ -185,7 +185,7 @@ jobs:
         with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
       - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/standards/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@main
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
@@ -208,7 +208,7 @@ jobs:
         with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
       - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/standards/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@main
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
@@ -369,7 +369,7 @@ jobs:
         with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
       - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/standards/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@main
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}

@@ -1,7 +1,7 @@
 name: CI
 
-# This repository tests the pipeline with the pipeline, from the commit under test rather than
-# from the v1 tag every other repository uses. (The stage action is still taken from v1.)
+# This repository tests the pipeline with the pipeline, from the commit under test. (The stage action
+# is taken from main, since a reusable workflow cannot use an action from its own ref.)
 on:
   pull_request:
   push:
