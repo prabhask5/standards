@@ -45,6 +45,7 @@ jobs:
           REPO: ${{ inputs.repo }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          set -o pipefail
           if [ -z "$GITHUB_TOKEN" ]; then
             echo "::error title=No STANDARDS_TOKEN::Add the owner's fine-grained token as the STANDARDS_TOKEN secret (README.md, Setup)."
             exit 1

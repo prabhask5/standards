@@ -261,7 +261,10 @@ def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
     tree = gh.get(f"/repos/{name}/git/trees/{repo['default_branch']}?recursive=1", ok404=True) or {"tree": []}
     paths = [t["path"] for t in tree.get("tree", [])]
     missing = []
+    exempt = set(std.get("repos", {}).get(repo["name"], {}).get("audit_exempt", []))
     for entry in aud["required"]:
+        if entry in exempt:
+            continue
         options = [o.strip() for o in entry.split("|")]
         if not any(any(fnmatch.fnmatchcase(p, o) for p in paths) for o in options):
             missing.append(entry.replace(" | ", " or "))

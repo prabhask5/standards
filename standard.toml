@@ -62,9 +62,12 @@ license_kind = "MIT License"
 # Private on the free plan: GitHub allows no rulesets or protection there.
 skip = ["ruleset", "secret_scanning"]
 [repos.standards]
-# This repository runs the pipeline from its own working tree, so its ci.yml is its own.
+# This repository runs the pipeline from its own working tree, so its ci.yml is its own;
+# it deploys nothing (repositories use it through GitHub).
 skip = ["files"]
+audit_exempt = ["Dockerfile | install.sh | deploy | */Dockerfile | wrangler.jsonc | wrangler.toml"]
 [repos.".github"]
-# GitHub shows these default community files in every repository that has none of its own.
+# If prabhask5/.github exists, GitHub shows these default community files in every repository
+# that has none of its own.
 files = { "templates/ci.yml" = ".github/workflows/ci.yml", "SECURITY.md" = "SECURITY.md", "CONTRIBUTING.md" = "CONTRIBUTING.md", ".github/pull_request_template.md" = ".github/pull_request_template.md" }
 skip = ["audit"]
