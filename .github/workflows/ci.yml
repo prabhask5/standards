@@ -1,0 +1,24 @@
+name: CI
+
+# This repository tests the pipeline with the pipeline, from the commit under test rather than
+# from the v1 tag every other repository uses. (The stage action is still taken from v1.)
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/pipeline.yml
+    secrets: inherit
+    with:
+      standards-ref: ${{ github.event.pull_request.head.sha || github.sha }}

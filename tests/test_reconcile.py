@@ -1,0 +1,129 @@
+"""reconcile.py against a fake GitHub: what it changes, and that a compliant repository is left alone."""
+
+import base64
+import sys
+import tomllib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "reconcile"))
+import reconcile  # noqa: E402
+
+STD = tomllib.loads((ROOT / "standard.toml").read_text())
+
+
+class FakeGitHub(reconcile.GitHub):
+    def __init__(self, data: dict):
+        super().__init__("token", apply=True)
+        self.data, self.sent = data, []
+
+    def call(self, method, path, body=None, ok404=False):
+        if method != "GET":
+            self.sent.append((method, path, body))
+            return {}
+        key = path.split("?")[0]
+        if key in self.data:
+            v = self.data[key]
+            if isinstance(v, Exception):
+                raise v
+            return v
+        if ok404:
+            return None
+        raise reconcile.GitHubError(404, "Not Found")
+
+
+def repo(**kw) -> dict:
+    r = {"full_name": "prabhask5/x", "name": "x", "private": False, "default_branch": "main",
+         "owner": {"login": "prabhask5"}, **{k: v for k, v in STD["settings"].items()}}
+    r.update(kw)
+    return r
+
+
+class Settings(unittest.TestCase):
+    def test_only_differences_are_sent(self):
+        gh = FakeGitHub({})
+        reconcile.step_settings(gh, repo(allow_merge_commit=True), STD)
+        self.assertEqual(gh.sent, [("PATCH", "/repos/prabhask5/x", {"allow_merge_commit": False})])
+
+    def test_compliant_repository_is_untouched(self):
+        gh = FakeGitHub({})
+        reconcile.step_settings(gh, repo(), STD)
+        self.assertEqual(gh.sent, [])
+
+
+class Ruleset(unittest.TestCase):
+    def test_creates_and_replaces_old_protection(self):
+        gh = FakeGitHub({"/repos/prabhask5/x/rulesets": [{"id": 7, "name": "main"}],
+                         "/repos/prabhask5/x/branches/main/protection": {"url": "…"}})
+        reconcile.step_ruleset(gh, repo(), STD)
+        self.assertEqual([(m, p) for m, p, _ in gh.sent], [
+            ("POST", "/repos/prabhask5/x/rulesets"),
+            ("DELETE", "/repos/prabhask5/x/rulesets/7"),
+            ("DELETE", "/repos/prabhask5/x/branches/main/protection")])
+        body = gh.sent[0][2]
+        checks = next(r for r in body["rules"] if r["type"] == "required_status_checks")
+        self.assertEqual(checks["parameters"]["required_status_checks"], [{"context": "ci / required", "integration_id": 15368}])
+        self.assertEqual(body["bypass_actors"], [])
+
+    def test_existing_matching_ruleset_is_kept(self):
+        want = reconcile.desired_ruleset(STD)
+        gh = FakeGitHub({"/repos/prabhask5/x/rulesets": [{"id": 3, "name": want["name"]}],
+                         "/repos/prabhask5/x/rulesets/3": {**want, "id": 3}})
+        reconcile.step_ruleset(gh, repo(), STD)
+        self.assertEqual(gh.sent, [])
+
+    def test_private_on_free_plan_is_reported_not_failed(self):
+        gh = FakeGitHub({"/repos/prabhask5/x/rulesets": reconcile.GitHubError(403, "Upgrade to GitHub Pro")})
+        reconcile.step_ruleset(gh, repo(private=True), STD)
+        self.assertEqual(gh.sent, [])
+
+
+class Files(unittest.TestCase):
+    def test_opens_a_pull_request_with_the_stub(self):
+        gh = FakeGitHub({"/repos/prabhask5/x/pulls": [],
+                         "/repos/prabhask5/x/git/ref/heads/main": {"object": {"sha": "abc"}}})
+        reconcile.step_files(gh, repo(), STD)
+        methods = [(m, p) for m, p, _ in gh.sent]
+        self.assertEqual(methods, [("POST", "/repos/prabhask5/x/git/refs"),
+                                   ("PUT", "/repos/prabhask5/x/contents/.github/workflows/ci.yml"),
+                                   ("POST", "/repos/prabhask5/x/pulls")])
+        put = gh.sent[1][2]
+        self.assertEqual(put["branch"], "standard/files")
+        self.assertEqual(base64.b64decode(put["content"]).decode(), (ROOT / "templates/ci.yml").read_text())
+
+    def test_up_to_date_stub_does_nothing(self):
+        stub = base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode()
+        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": {"content": stub, "sha": "s"}})
+        reconcile.step_files(gh, repo(), STD)
+        self.assertEqual(gh.sent, [])
+
+
+class Audit(unittest.TestCase):
+    def tree(self, *paths):
+        return {"tree": [{"path": p} for p in paths]}
+
+    def test_lists_what_is_missing_and_a_wrong_license(self):
+        lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Walter Mac\n").decode()
+        gh = FakeGitHub({"/repos/prabhask5/x/git/trees/main": self.tree("README.md", "LICENSE", "Dockerfile"),
+                         "/repos/prabhask5/x/contents/LICENSE": {"content": lic, "sha": "l"},
+                         "/repos/prabhask5/x/issues": []})
+        reconcile.step_audit(gh, repo(), STD)
+        (method, _, body), = gh.sent
+        self.assertEqual(method, "POST")
+        self.assertIn("- [ ] CLAUDE.md", body["body"])
+        self.assertIn("copyright Prabhas Kurapati", body["body"])
+        self.assertNotIn("Dockerfile", body["body"])
+
+    def test_closes_the_issue_when_complete(self):
+        lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Prabhas Kurapati\n").decode()
+        paths = ["README.md", "LICENSE", "CLAUDE.md", "tests/ci.toml", "docs/development.md", ".githooks/pre-push", "install.sh"]
+        gh = FakeGitHub({"/repos/prabhask5/x/git/trees/main": self.tree(*paths),
+                         "/repos/prabhask5/x/contents/LICENSE": {"content": lic, "sha": "l"},
+                         "/repos/prabhask5/x/issues": [{"number": 5, "title": "Repository standards", "body": "…"}]})
+        reconcile.step_audit(gh, repo(), STD)
+        self.assertEqual(gh.sent[0][:2], ("PATCH", "/repos/prabhask5/x/issues/5"))
+
+
+if __name__ == "__main__":
+    unittest.main()

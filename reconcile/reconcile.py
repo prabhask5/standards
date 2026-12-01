@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""Hold every repository of the owner to standard.toml: settings, ruleset, secrets, files, audit.
+
+    reconcile.py [--apply] [--repo NAME ...] [--only settings,security,ruleset,secrets,files,audit]
+
+Without --apply it only prints what it would change. Every step is idempotent: a repository that
+already meets the standard is not touched. Needs GITHUB_TOKEN with administration, contents,
+pull requests, workflows, secrets, variables and issues (read and write) on all repositories.
+Secret values to copy come from the environment (the names in [secrets] copy).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import fnmatch
+import hashlib
+import json
+import os
+import sys
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+STEPS = ("settings", "security", "ruleset", "secrets", "files", "audit")
+ISSUE_TITLE = "Repository standards"
+BRANCH = "standard/files"
+
+
+class GitHubError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(f"HTTP {status}: {message}")
+        self.status = status
+
+
+class GitHub:
+    def __init__(self, token: str, apply: bool):
+        self.token, self.apply, self.changes = token, apply, 0
+
+    def call(self, method: str, path: str, body=None, ok404: bool = False):
+        url = path if path.startswith("http") else API + path
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method, headers={
+            "Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "prabhask5-standards"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                raw = resp.read()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            if ok404 and e.code == 404:
+                return None
+            try:
+                msg = json.loads(e.read()).get("message", "")
+            except ValueError:
+                msg = e.reason
+            raise GitHubError(e.code, msg) from None
+
+    def get(self, path, **kw):
+        return self.call("GET", path, **kw)
+
+    def pages(self, path):
+        sep = "&" if "?" in path else "?"
+        out, page = [], 1
+        while True:
+            batch = self.get(f"{path}{sep}per_page=100&page={page}")
+            out += batch
+            if len(batch) < 100:
+                return out
+            page += 1
+
+    def write(self, method: str, path: str, body=None, what: str = ""):
+        """A change: printed always, sent only with --apply."""
+        self.changes += 1
+        print(f"    {'→' if self.apply else '(dry run)'} {what or method + ' ' + path}")
+        if self.apply:
+            return self.call(method, path, body)
+        return {}
+
+
+# ---------------------------------------------------------------------------------------------
+
+def step_settings(gh: GitHub, repo: dict, std: dict) -> None:
+    want = dict(std["settings"])
+    if repo["private"]:
+        want.pop("pull_request_creation_policy", None)  # already collaborators-only by nature
+    diff = {k: v for k, v in want.items() if repo.get(k) != v}
+    if diff:
+        gh.write("PATCH", f"/repos/{repo['full_name']}", diff,
+                 "settings: " + ", ".join(f"{k}={v}" for k, v in diff.items()))
+
+
+def step_security(gh: GitHub, repo: dict, std: dict, skip: set[str]) -> None:
+    sec, name = std["security"], repo["full_name"]
+    if sec.get("vulnerability_alerts") and gh.get(f"/repos/{name}/vulnerability-alerts", ok404=True) is None:
+        gh.write("PUT", f"/repos/{name}/vulnerability-alerts", what="security: enable Dependabot alerts")
+    if repo["private"] or "secret_scanning" in skip:
+        return
+    if sec.get("private_vulnerability_reporting"):
+        cur = gh.get(f"/repos/{name}/private-vulnerability-reporting", ok404=True) or {}
+        if not cur.get("enabled"):
+            gh.write("PUT", f"/repos/{name}/private-vulnerability-reporting", what="security: private vulnerability reporting")
+    sa = repo.get("security_and_analysis") or {}
+    change = {}
+    for key in ("secret_scanning", "secret_scanning_push_protection"):
+        if sec.get(key) and (sa.get(key) or {}).get("status") != "enabled":
+            change[key] = {"status": "enabled"}
+    if change:
+        gh.write("PATCH", f"/repos/{name}", {"security_and_analysis": change}, "security: " + ", ".join(change))
+
+
+def desired_ruleset(std: dict) -> dict:
+    rs = std["ruleset"]
+    return {
+        "name": rs["name"], "target": "branch", "enforcement": "active", "bypass_actors": [],
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "rules": [
+            {"type": "deletion"},
+            {"type": "non_fast_forward"},
+            {"type": "required_linear_history"},
+            {"type": "pull_request", "parameters": {
+                "required_approving_review_count": 0, "dismiss_stale_reviews_on_push": False,
+                "require_code_owner_review": False, "require_last_push_approval": False,
+                "required_review_thread_resolution": False, "allowed_merge_methods": ["squash"]}},
+            {"type": "required_status_checks", "parameters": {
+                "strict_required_status_checks_policy": False, "do_not_enforce_on_create": False,
+                "required_status_checks": [{"context": rs["required_check"],
+                                            "integration_id": rs["github_actions_app_id"]}]}},
+        ],
+    }
+
+
+def normalize_rules(rules: list[dict]) -> str:
+    out = []
+    for r in rules:
+        p = dict(r.get("parameters") or {})
+        if r["type"] == "pull_request":
+            p = {k: p.get(k) for k in ("required_approving_review_count", "allowed_merge_methods")}
+        if r["type"] == "required_status_checks":
+            p = {"checks": sorted((c["context"], c.get("integration_id")) for c in p.get("required_status_checks", []))}
+        out.append((r["type"], json.dumps(p, sort_keys=True)))
+    return json.dumps(sorted(out))
+
+
+def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
+    name, rs = repo["full_name"], std["ruleset"]
+    try:
+        existing = gh.get(f"/repos/{name}/rulesets?includes_parents=false")
+    except GitHubError as e:
+        if e.status == 403:
+            print(f"    ! ruleset: not available ({e}); make the repository public or upgrade the plan")
+            return
+        raise
+    want = desired_ruleset(std)
+    mine = next((r for r in existing if r["name"] == rs["name"]), None)
+    if mine is None:
+        gh.write("POST", f"/repos/{name}/rulesets", want, f"ruleset: create '{rs['name']}'")
+    else:
+        full = gh.get(f"/repos/{name}/rulesets/{mine['id']}")
+        same = (full.get("enforcement") == "active" and not full.get("bypass_actors")
+                and normalize_rules(full.get("rules", [])) == normalize_rules(want["rules"])
+                and full.get("conditions", {}).get("ref_name", {}).get("include") == ["~DEFAULT_BRANCH"])
+        if not same:
+            gh.write("PUT", f"/repos/{name}/rulesets/{mine['id']}", want, f"ruleset: update '{rs['name']}'")
+    for old in existing:
+        if old["name"] in rs.get("replaces", []):
+            gh.write("DELETE", f"/repos/{name}/rulesets/{old['id']}", what=f"ruleset: remove '{old['name']}' (replaced)")
+    if rs.get("remove_branch_protection"):
+        branch = repo["default_branch"]
+        if gh.get(f"/repos/{name}/branches/{branch}/protection", ok404=True) is not None:
+            gh.write("DELETE", f"/repos/{name}/branches/{branch}/protection",
+                     what=f"ruleset: remove classic protection of {branch} (replaced)")
+
+
+def seal(public_key_b64: str, value: str) -> str:
+    from nacl import encoding, public  # PyNaCl: GitHub requires a libsodium sealed box
+    box = public.SealedBox(public.PublicKey(public_key_b64.encode(), encoding.Base64Encoder()))
+    return base64.b64encode(box.encrypt(value.encode())).decode()
+
+
+def step_secrets(gh: GitHub, repo: dict, std: dict) -> None:
+    name = repo["full_name"]
+    values = {k: os.environ[k] for k in std["secrets"]["copy"] if os.environ.get(k)}
+    if not values:
+        print("    ! secrets: none of " + ", ".join(std["secrets"]["copy"]) + " is set here; nothing to copy")
+        return
+    digest = hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:16]
+    var = gh.get(f"/repos/{name}/actions/variables/STANDARD_SECRETS", ok404=True)
+    if var and var.get("value") == digest:
+        return
+    key = gh.get(f"/repos/{name}/actions/secrets/public-key")
+    for k, v in values.items():
+        gh.write("PUT", f"/repos/{name}/actions/secrets/{k}",
+                 {"encrypted_value": seal(key["key"], v) if gh.apply else "", "key_id": key["key_id"]},
+                 f"secrets: set {k}")
+    body = {"name": "STANDARD_SECRETS", "value": digest}
+    if var:
+        gh.write("PATCH", f"/repos/{name}/actions/variables/STANDARD_SECRETS", body, "secrets: record version")
+    else:
+        gh.write("POST", f"/repos/{name}/actions/variables", body, "secrets: record version")
+
+
+def content_of(gh: GitHub, name: str, path: str, ref: str) -> tuple[str | None, str | None]:
+    got = gh.get(f"/repos/{name}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref)}", ok404=True)
+    if not got or isinstance(got, list):
+        return None, None
+    return base64.b64decode(got["content"]).decode(errors="replace"), got["sha"]
+
+
+def step_files(gh: GitHub, repo: dict, std: dict) -> None:
+    name, base = repo["full_name"], repo["default_branch"]
+    stale = []
+    for src, dest in std["files"].items():
+        want = (ROOT / src).read_text()
+        have, _ = content_of(gh, name, dest, base)
+        if have != want:
+            stale.append((dest, want))
+    if not stale:
+        return
+    prs = gh.get(f"/repos/{name}/pulls?state=open&head={repo['owner']['login']}:{BRANCH}")
+    branch_exists = gh.get(f"/repos/{name}/git/ref/heads/{urllib.parse.quote(BRANCH)}", ok404=True) is not None
+    if not branch_exists:
+        head = gh.get(f"/repos/{name}/git/ref/heads/{urllib.parse.quote(base)}")["object"]["sha"]
+        gh.write("POST", f"/repos/{name}/git/refs", {"ref": f"refs/heads/{BRANCH}", "sha": head},
+                 f"files: branch {BRANCH}")
+    for dest, want in stale:
+        have, sha = content_of(gh, name, dest, BRANCH) if branch_exists else (None, None)
+        if have == want:
+            continue
+        body = {"message": f"Keep {dest} as the standard has it", "branch": BRANCH,
+                "content": base64.b64encode(want.encode()).decode()}
+        if sha:
+            body["sha"] = sha
+        elif not branch_exists:
+            _, base_sha = content_of(gh, name, dest, base)
+            if base_sha:
+                body["sha"] = base_sha
+        gh.write("PUT", f"/repos/{name}/contents/{dest}", body, f"files: {dest}")
+    if not prs:
+        gh.write("POST", f"/repos/{name}/pulls", {
+            "title": "Use the shared pipeline", "head": BRANCH, "base": base,
+            "body": ("Brings the files the repository standard keeps identical everywhere up to date: "
+                     + ", ".join(f"`{d}`" for d, _ in stale) + ".\n\nThe pipeline itself lives in "
+                     "[prabhask5/.github](https://github.com/prabhask5/.github); this repository's stages "
+                     "are in `tests/ci.toml` (worked out from its manifests until that file exists).\n\n"
+                     "Opened by the standards reconciler.")}, "files: open pull request")
+
+
+def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
+    name, aud = repo["full_name"], std["audit"]
+    tree = gh.get(f"/repos/{name}/git/trees/{repo['default_branch']}?recursive=1", ok404=True) or {"tree": []}
+    paths = [t["path"] for t in tree.get("tree", [])]
+    missing = []
+    for entry in aud["required"]:
+        options = [o.strip() for o in entry.split("|")]
+        if not any(any(fnmatch.fnmatchcase(p, o) for p in paths) for o in options):
+            missing.append(entry.replace(" | ", " or "))
+    if "LICENSE" in paths:
+        text, _ = content_of(gh, name, "LICENSE", repo["default_branch"])
+        if text and (aud["license_kind"] not in text or aud["license_holder"] not in text):
+            missing.append(f"LICENSE as {aud['license_kind']}, copyright {aud['license_holder']}")
+    issues = gh.get(f"/repos/{name}/issues?state=open&creator={repo['owner']['login']}&per_page=100")
+    issue = next((i for i in issues if i["title"] == ISSUE_TITLE and "pull_request" not in i), None)
+    if not missing:
+        if issue:
+            gh.write("PATCH", f"/repos/{name}/issues/{issue['number']}", {"state": "closed", "state_reason": "completed"},
+                     "audit: close the standards issue (all there)")
+        return
+    body = ("This repository is missing what the repository standard asks of every repository "
+            "([standard.toml](https://github.com/prabhask5/.github/blob/main/standard.toml)):\n\n"
+            + "".join(f"- [ ] {m}\n" for m in missing)
+            + "\nThe `repo-standards` skill adds them. This issue closes itself once nothing is missing.")
+    if issue is None:
+        gh.write("POST", f"/repos/{name}/issues", {"title": ISSUE_TITLE, "body": body},
+                 f"audit: open issue ({len(missing)} missing: {', '.join(missing)})")
+    elif issue["body"] != body:
+        gh.write("PATCH", f"/repos/{name}/issues/{issue['number']}", {"body": body},
+                 f"audit: update issue ({len(missing)} missing)")
+
+
+# ---------------------------------------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--repo", action="append", help="only these repositories (by name)")
+    ap.add_argument("--only", help="comma-separated steps: " + ",".join(STEPS))
+    ap.add_argument("--standard", default=str(ROOT / "standard.toml"))
+    args = ap.parse_args(argv)
+    std = tomllib.loads(Path(args.standard).read_text())
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    gh = GitHub(token, args.apply)
+    steps = args.only.split(",") if args.only else list(STEPS)
+
+    owner = std["owner"]
+    if args.repo:
+        repos = [gh.get(f"/repos/{owner}/{r}") for r in args.repo]
+    else:
+        repos = gh.pages("/user/repos?affiliation=owner&sort=full_name")
+    repos = [r for r in repos if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived")]
+
+    failures = 0
+    for repo in repos:
+        skip = set(std.get("repos", {}).get(repo["name"], {}).get("skip", []))
+        print(f"{repo['full_name']} ({'private' if repo['private'] else 'public'})")
+        for step in steps:
+            if step in skip:
+                continue
+            try:
+                {"settings": lambda: step_settings(gh, repo, std),
+                 "security": lambda: step_security(gh, repo, std, skip),
+                 "ruleset": lambda: step_ruleset(gh, repo, std),
+                 "secrets": lambda: step_secrets(gh, repo, std),
+                 "files": lambda: step_files(gh, repo, std),
+                 "audit": lambda: step_audit(gh, repo, std)}[step]()
+            except GitHubError as e:
+                failures += 1
+                print(f"::error title={repo['name']}: {step}::{e}")
+    print(f"\n{gh.changes} change(s) {'made' if args.apply else 'to make'}, {failures} failure(s), {len(repos)} repositories.")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

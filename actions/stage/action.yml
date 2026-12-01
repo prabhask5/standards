@@ -1,0 +1,136 @@
+name: Run a pipeline stage
+description: >-
+  Sets up the toolchains a stage of tests/ci.toml asks for, brings in the artifacts it needs,
+  runs it with one retry (run_stage.py) and keeps its result and outputs. Used by
+  .github/workflows/pipeline.yml; not meant to be used directly.
+inputs:
+  stage:
+    description: One job of the plan (JSON), from plan.py
+    required: true
+  secrets:
+    description: toJSON(secrets); only the names the stage lists reach its commands
+    default: "{}"
+  standards:
+    description: Where the standards repository is checked out
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Results of earlier stages
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      continue-on-error: true
+      with:
+        pattern: ci-result-*
+        path: .ci-results
+        merge-multiple: true
+
+    # Toolchains. Versions come from the files the repository pins them in.
+    - if: contains(fromJSON(inputs.stage).setup, 'go')
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ fromJSON(inputs.stage).go-version-file }}
+    - if: contains(fromJSON(inputs.stage).setup, 'rust')
+      shell: bash
+      run: |
+        if [ -f rust-toolchain.toml ] || [ -f rust-toolchain ]; then rustup show active-toolchain || rustup toolchain install
+        else rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable; fi
+    - if: contains(fromJSON(inputs.stage).setup, 'rust')
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ fromJSON(inputs.stage).name }}
+    - if: contains(fromJSON(inputs.stage).setup, 'pnpm')
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: ${{ fromJSON(inputs.stage).package-json }}
+    - if: contains(fromJSON(inputs.stage).setup, 'node') && contains(fromJSON(inputs.stage).setup, 'pnpm')
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: ${{ fromJSON(inputs.stage).node-version-file }}
+        cache: pnpm
+        cache-dependency-path: ${{ fromJSON(inputs.stage).pnpm-lock }}
+    - if: contains(fromJSON(inputs.stage).setup, 'node') && !contains(fromJSON(inputs.stage).setup, 'pnpm')
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: ${{ fromJSON(inputs.stage).node-version-file }}
+    - if: contains(fromJSON(inputs.stage).setup, 'zig')
+      uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+    - if: contains(fromJSON(inputs.stage).setup, 'buildx')
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - if: contains(fromJSON(inputs.stage).setup, 'python')
+      shell: bash
+      run: python3 --version && python3 -m pip --version
+    - if: fromJSON(inputs.stage).tools[0]
+      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      with:
+        tool: ${{ join(fromJSON(inputs.stage).tools, ',') }}
+    - if: fromJSON(inputs.stage).apt[0]
+      shell: bash
+      env:
+        PACKAGES: ${{ join(fromJSON(inputs.stage).apt, ' ') }}
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq $PACKAGES
+
+    # Artifacts other stages made (up to three by name).
+    - if: fromJSON(inputs.stage).download[0]
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ fromJSON(inputs.stage).download[0] }}
+    - if: fromJSON(inputs.stage).download[1]
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ fromJSON(inputs.stage).download[1] }}
+    - if: fromJSON(inputs.stage).download[2]
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ fromJSON(inputs.stage).download[2] }}
+
+    - name: ${{ fromJSON(inputs.stage).label }}
+      id: run
+      shell: bash
+      env:
+        STAGE_JSON: ${{ inputs.stage }}
+        SECRETS_JSON: ${{ inputs.secrets }}
+      run: python3 "${{ inputs.standards }}/ci/run_stage.py"
+
+    # Outputs the stage declared, each kept on success, failure or always.
+    - if: >-
+        fromJSON(inputs.stage).upload[0] && !cancelled() && (
+        fromJSON(inputs.stage).upload[0].when == 'always' ||
+        (fromJSON(inputs.stage).upload[0].when == 'failure' && steps.run.outcome == 'failure') ||
+        (fromJSON(inputs.stage).upload[0].when == 'success' && steps.run.outcome == 'success'))
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ fromJSON(inputs.stage).upload[0].name }}
+        path: ${{ fromJSON(inputs.stage).upload[0].path_text }}
+        retention-days: ${{ fromJSON(inputs.stage).upload[0].retention }}
+        if-no-files-found: ${{ fromJSON(inputs.stage).upload[0].when == 'success' && 'error' || 'ignore' }}
+    - if: >-
+        fromJSON(inputs.stage).upload[1] && !cancelled() && (
+        fromJSON(inputs.stage).upload[1].when == 'always' ||
+        (fromJSON(inputs.stage).upload[1].when == 'failure' && steps.run.outcome == 'failure') ||
+        (fromJSON(inputs.stage).upload[1].when == 'success' && steps.run.outcome == 'success'))
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ fromJSON(inputs.stage).upload[1].name }}
+        path: ${{ fromJSON(inputs.stage).upload[1].path_text }}
+        retention-days: ${{ fromJSON(inputs.stage).upload[1].retention }}
+        if-no-files-found: ${{ fromJSON(inputs.stage).upload[1].when == 'success' && 'error' || 'ignore' }}
+    - if: >-
+        fromJSON(inputs.stage).upload[2] && !cancelled() && (
+        fromJSON(inputs.stage).upload[2].when == 'always' ||
+        (fromJSON(inputs.stage).upload[2].when == 'failure' && steps.run.outcome == 'failure') ||
+        (fromJSON(inputs.stage).upload[2].when == 'success' && steps.run.outcome == 'success'))
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ fromJSON(inputs.stage).upload[2].name }}
+        path: ${{ fromJSON(inputs.stage).upload[2].path_text }}
+        retention-days: ${{ fromJSON(inputs.stage).upload[2].retention }}
+        if-no-files-found: ${{ fromJSON(inputs.stage).upload[2].when == 'success' && 'error' || 'ignore' }}
+
+    - name: Keep the result
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ci-result-${{ fromJSON(inputs.stage).id }}
+        path: .ci-results/${{ fromJSON(inputs.stage).id }}.json
+        retention-days: 7
+        if-no-files-found: ignore

@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""The `required` gate: merge every stage's result, write the run summary, notify, set the verdict.
+
+Reads $PLAN_JSON (from plan.py), .ci-results/*.json (from run_stage.py) and $JOBS_JSON (the
+results GitHub gives the level jobs, to catch jobs that never ran a stage). Exits 1 unless
+every planned stage passed (flaky counts as passed) and the sync check was clean.
+
+Notifications go to ntfy when the NTFY_URL secret is set (a topic URL such as
+https://ntfy.sh/my-topic; NTFY_TOKEN for a protected topic).
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import urllib.request
+from pathlib import Path
+
+ICON = {"passed": "✅", "flaky": "⚠️", "failed": "❌", "skipped": "⏭️", "missing": "❌"}
+
+
+def load_results(plan: dict) -> list[dict]:
+    found = {}
+    for f in Path(".ci-results").glob("*.json"):
+        try:
+            r = json.loads(f.read_text())
+            found[r["id"]] = r
+        except (ValueError, KeyError):
+            continue
+    out = []
+    scope = plan.get("level_stages") if os.environ.get("SCOPE") == "levels" else plan.get("stages")
+    for sid in scope or []:
+        out.append(found.get(sid) or {"id": sid, "label": sid, "stage": sid, "status": "missing",
+                                      "errors": ["The job did not start or did not report (see its log)."]})
+    return out
+
+
+def context() -> dict:
+    env = os.environ
+    repo = env.get("GITHUB_REPOSITORY", "")
+    event = env.get("GITHUB_EVENT_NAME", "")
+    ref = env.get("GITHUB_REF_NAME", "")
+    pr = env.get("PR_NUMBER", "")
+    url = f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
+    where = f"#{pr}" if pr else ref
+    return {"repo": repo, "name": repo.split("/")[-1], "event": event, "where": where, "url": url,
+            "title": env.get("PR_TITLE") or env.get("HEAD_COMMIT_MESSAGE", "").split("\n")[0]}
+
+
+def verdict(plan: dict, results: list[dict], extra: dict) -> tuple[str, list[dict], list[dict]]:
+    failed = [r for r in results if r["status"] in ("failed", "missing", "skipped")]
+    flaky = [r for r in results if r["status"] == "flaky"]
+    for name, status in extra.items():
+        if status not in ("success", "skipped", ""):
+            failed.append({"label": name, "stage": name, "status": "failed",
+                           "errors": [f"The {name} job ended with '{status}' (see its log)."]})
+    if plan.get("sync"):
+        failed.insert(0, {"label": "ci-sync", "stage": "ci-sync", "status": "failed",
+                          "errors": [f"{s['file']}: {s['message']}" for s in plan["sync"]]})
+    return ("failed" if failed else "flaky" if flaky else "passed"), failed, flaky
+
+
+def write_summary(plan: dict, results: list[dict], state: str, failed: list[dict], flaky: list[dict]) -> None:
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    lines = [f"## {ICON[state]} {plan.get('mode', 'ci')}: {state}\n", "| | Stage | Attempts | Time |", "|---|---|---|---|"]
+    for r in results:
+        lines.append(f"| {ICON.get(r['status'], '?')} | {r['label']} | {r.get('attempts', 0)} | {r.get('duration', 0)}s |")
+    if plan.get("sync"):
+        lines.append("| ❌ | ci-sync (tests/ vs tests/ci.toml) | | |")
+    for r in failed:
+        lines += [f"\n### ❌ {r['label']}", "```"]
+        if r.get("failed_command"):
+            lines.append(f"$ {r['failed_command']}")
+        lines += r.get("errors", [])[:12] + ["```"]
+    for r in flaky:
+        how = "retried by the test runner" if r.get("attempts") == 1 else f"passed on attempt {r.get('attempts')}"
+        lines += [f"\n### ⚠️ {r['label']} (flaky: {how})", "```"]
+        lines += ([f"$ {r['failed_command']}"] if r.get("failed_command") else []) + r.get("first_errors", [])[:8] + ["```"]
+    with open(path, "a") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def message(plan: dict, ctx: dict, state: str, failed: list[dict], flaky: list[dict], results: list[dict]) -> tuple[str, str, str, str]:
+    mode = plan.get("mode", "ci")
+    what = {"ci": "CI", "nightly": "Nightly", "release": f"Release {(plan.get('release') or {}).get('tag', '')}",
+            "deploy": "Deploy"}[mode]
+    head = {"passed": "passed", "flaky": "passed with flaky tests", "failed": "failed"}[state]
+    title = f"{ICON[state]} {ctx['name']} {ctx['where']}: {what} {head}"
+    body = []
+    if ctx["title"]:
+        body.append(f"**{ctx['title']}**")
+    for r in failed[:4]:
+        first = (r.get("errors") or [""])[0]
+        c = r.get("failed_command", "")
+        cmd = f" (`{c if len(c) <= 60 else c[:57] + '…'}`)" if c else ""
+        body.append(f"❌ **{r['label']}**{cmd}: {first}")
+    if len(failed) > 4:
+        body.append(f"… and {len(failed) - 4} more failed")
+    for r in flaky[:3]:
+        first = (r.get("first_errors") or [""])[0]
+        body.append(f"⚠️ **{r['label']}** flaky (passed on retry): {first}")
+    if state == "passed":
+        body.append(f"{len(results)} stage{'s' if len(results) != 1 else ''} passed")
+    tags = {"passed": "white_check_mark", "flaky": "warning", "failed": "x"}[state]
+    priority = {"passed": "2", "flaky": "3", "failed": "4"}[state]
+    return title, "\n".join(body), tags, priority
+
+
+def notify(title: str, body: str, tags: str, priority: str, click: str) -> None:
+    url = os.environ.get("NTFY_URL", "").strip()
+    if not url:
+        print("No NTFY_URL secret: no notification sent.")
+        return
+    # HTTP headers are Latin-1; ntfy decodes RFC 2047 encoded words for anything else (the emoji).
+    if not title.isascii():
+        title = "=?UTF-8?B?" + base64.b64encode(title.encode()).decode() + "?="
+    headers = {"Title": title, "Tags": tags, "Priority": priority, "Click": click, "Markdown": "yes",
+               "Actions": f"view, Open run, {click}"}
+    if os.environ.get("NTFY_TOKEN"):
+        headers["Authorization"] = f"Bearer {os.environ['NTFY_TOKEN']}"
+    req = urllib.request.Request(url, data=body.encode("utf-8"), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            print(f"Notified ntfy ({resp.status}).")
+    except Exception as e:  # a notification must never fail the build
+        print(f"::warning title=Notification not sent::{e}")
+
+
+def main() -> int:
+    plan = json.loads(os.environ.get("PLAN_JSON") or "{}")
+    extra = json.loads(os.environ.get("EXTRA_JSON") or "{}")
+    if plan.get("skip") and not plan.get("stages"):
+        print(f"Nothing ran: {plan['skip']}.")
+        return 0
+    results = load_results(plan)
+    state, failed, flaky = verdict(plan, results, extra)
+    write_summary(plan, results, state, failed, flaky)
+    ctx = context()
+    title, body, tags, priority = message(plan, ctx, state, failed, flaky, results)
+    print(title)
+    print(body)
+    policy = os.environ.get("NOTIFY", "all")
+    if policy == "all" or (policy == "problems" and state != "passed") or (policy == "failures" and state == "failed"):
+        notify(title, body, tags, priority, ctx["url"])
+    return 1 if state == "failed" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

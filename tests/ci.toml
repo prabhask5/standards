@@ -1,0 +1,23 @@
+# This repository's own stages. The pipeline it defines runs them too, but from its own
+# working tree (.github/workflows/self.yml), so a change is tested before it is tagged.
+version = 1
+
+[quick]
+run = ["python3 -m py_compile ci/*.py reconcile/*.py", "actionlint -shellcheck= .github/workflows/*.yml templates/*.yml"]
+
+[[stage]]
+name = "static"
+retry = 0
+setup = ["python"]
+tools = ["actionlint"]
+run = [
+  "python3 -m py_compile ci/*.py reconcile/*.py",
+  "actionlint .github/workflows/*.yml templates/*.yml",
+  "bash -n templates/pre-push",
+]
+
+[[stage]]
+name = "unit"
+setup = ["python"]
+run = "python3 -m unittest discover -s tests -p 'test_*.py' -v"
+covers = ["tests/test_*.py"]

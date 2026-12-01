@@ -1,0 +1,66 @@
+# The standard every repository of prabhask5 is held to. reconcile/reconcile.py applies it to
+# every repository the owner has (not forks, not archived), new ones included, every hour.
+# A change here is a change to all of them.
+
+owner = "prabhask5"
+
+[settings]
+# Pull requests are the only way in, squash-merged, branch deleted afterwards.
+allow_squash_merge = true
+allow_merge_commit = false
+allow_rebase_merge = false
+allow_auto_merge = true
+allow_update_branch = true
+delete_branch_on_merge = true
+squash_merge_commit_title = "PR_TITLE"
+squash_merge_commit_message = "PR_BODY"
+# Only collaborators (people with write access) can open pull requests.
+pull_request_creation_policy = "collaborators_only"
+
+[security]
+private_vulnerability_reporting = true   # public repositories only
+vulnerability_alerts = true
+secret_scanning = true                   # public repositories (free); private needs GitHub Advanced Security
+secret_scanning_push_protection = true
+
+[ruleset]
+# The default branch: no direct pushes, no force pushes, no deletion; a pull request whose
+# `ci / required` check passed, squash only. Nobody bypasses it, the owner included.
+name = "standard: default branch"
+required_check = "ci / required"
+github_actions_app_id = 15368            # the check must come from GitHub Actions
+# Rulesets these replace (made by hand before the standard existed); removed when found.
+replaces = ["main", "main: CI must pass"]
+# Classic branch protection on the default branch is removed too (the ruleset replaces it).
+remove_branch_protection = true
+
+[secrets]
+# Copied from this repository's secrets into every repository, so the pipeline can notify.
+copy = ["NTFY_URL", "NTFY_TOKEN"]
+
+[files]
+# Kept identical in every repository, by pull request (never pushed to the default branch).
+"templates/ci.yml" = ".github/workflows/ci.yml"
+
+[audit]
+# Reported in one issue per repository ("Repository standards"), closed when all are there.
+# Each entry: a path, or several separated by " | " where any one is enough.
+required = [
+  "README.md",
+  "LICENSE",
+  "CLAUDE.md",
+  "tests/ci.toml",
+  "docs/development.md",
+  ".githooks/pre-push",
+  "Dockerfile | install.sh | deploy | */Dockerfile",
+]
+license_holder = "Prabhas Kurapati"
+license_kind = "MIT License"
+
+# Exceptions, by repository name.
+[repos.dotfiles]
+# Private on the free plan: GitHub allows no rulesets or protection there.
+skip = ["ruleset", "secret_scanning"]
+[repos.".github"]
+# This repository runs the pipeline's own tests through the pipeline, from its working tree.
+skip = ["files"]
