@@ -18,6 +18,9 @@ class FakeGitHub(reconcile.GitHub):
         super().__init__("token", apply=True)
         self.data, self.sent = data, []
 
+    def pages(self, path):
+        return self.get(path)
+
     def call(self, method, path, body=None, ok404=False):
         if method != "GET":
             self.sent.append((method, path, body))
@@ -153,3 +156,17 @@ class Audit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Listing(unittest.TestCase):
+    def test_a_compliant_repository_from_the_list_changes_nothing(self):
+        # /user/repos gives abbreviated objects (no merge settings); the full object is compliant.
+        abbreviated = {k: v for k, v in repo().items() if not k.startswith(("allow_", "squash_", "delete_", "pull_request_"))}
+        fake = FakeGitHub({"/user/repos": [abbreviated], "/repos/prabhask5/x": repo()})
+        original = reconcile.GitHub
+        reconcile.GitHub = lambda token, apply: fake
+        try:
+            reconcile.main(["--apply", "--only", "settings"])
+        finally:
+            reconcile.GitHub = original
+        self.assertEqual(fake.sent, [])
