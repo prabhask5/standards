@@ -20,7 +20,7 @@ The shared pipeline and repository standard for every repository of prabhask5. `
 
 - **Standard library only** in `ci/`: the scripts run on every runner before any setup. Python ≥ 3.11 (`tomllib`).
 - **Every third-party action is pinned by commit**, with its version in a comment.
-- **Results are files.** Each stage writes `.ci-results/<id>.json` first as `failed` (so a killed job still reports), then the real result. The gate trusts only those files and the plan; job conclusions are a backstop.
+- **Results are files.** Each stage writes `$RUNNER_TEMP/ci-results/<id>.json` (outside the checkout, so no stage's formatter sees it) first as `failed` (so a killed job still reports), then the real result. The gate trusts only those files and the plan; job conclusions are a backstop.
 - **The notification never fails a build**, and secrets never reach a stage that did not list them.
 - **The stub and `tests/ci.toml` are interfaces** used by every repository. Every repository runs `@main`: adding keys is fine; renaming or changing a meaning would break them all at once.
 - **The reconciler only converges.** Every step compares first and changes only what differs. It never pushes to a default branch (files go by pull request), and it deletes only what `standard.toml` names as replaced.

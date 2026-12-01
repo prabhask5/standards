@@ -2,7 +2,7 @@
 """Run one stage of a pipeline: its commands, a retry when they fail, and a result to report.
 
 Reads the stage (one entry of the plan, see plan.py) from $STAGE_JSON and writes
-.ci-results/<id>.json, which the `required` job turns into the summary and the notification.
+$RUNNER_TEMP/ci-results/<id>.json (outside the checkout), which the `required` job turns into the summary and the notification.
 
 A stage that fails and then passes on its retry is *flaky*: it does not fail the build, but it
 is reported as flaky everywhere (annotation, job summary, notification), with the first
@@ -19,7 +19,8 @@ import sys
 import time
 from pathlib import Path
 
-RESULTS = Path(".ci-results")
+# Outside the checkout, so a formatter or linter run by a stage never sees these files.
+RESULTS = Path(os.environ.get("CI_RESULTS_DIR") or Path(os.environ.get("RUNNER_TEMP", ".")) / "ci-results")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+")
 # Lines that usually say what went wrong, across the toolchains these repositories use.

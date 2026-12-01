@@ -236,7 +236,7 @@ jobs:
         continue-on-error: true
         with:
           pattern: ci-result-*
-          path: .ci-results
+          path: ${{ runner.temp }}/ci-results
           merge-multiple: true
       - name: Verdict
         env:
@@ -391,7 +391,7 @@ jobs:
         continue-on-error: true
         with:
           pattern: ci-result-*
-          path: .ci-results
+          path: ${{ runner.temp }}/ci-results
           merge-multiple: true
       - name: Report
         env:

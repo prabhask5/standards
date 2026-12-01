@@ -28,10 +28,11 @@ class Runner(unittest.TestCase):
 
     def run_stage(self, s: dict, secrets: dict | None = None) -> tuple[int, dict]:
         env = {**os.environ, "STAGE_JSON": json.dumps(s), "SECRETS_JSON": json.dumps(secrets or {}),
+               "CI_RESULTS_DIR": os.path.join(self.dir, "results"),
                "GITHUB_STEP_SUMMARY": os.path.join(self.dir, "summary.md")}
         code = subprocess.run([sys.executable, str(CI / "run_stage.py")], cwd=self.dir, env=env,
                               capture_output=True, text=True).returncode
-        return code, json.loads((Path(self.dir) / ".ci-results" / f"{s['id']}.json").read_text())
+        return code, json.loads((Path(self.dir) / "results" / f"{s['id']}.json").read_text())
 
     def test_pass(self):
         code, r = self.run_stage(stage("a", "true"))
@@ -67,6 +68,10 @@ class Runner(unittest.TestCase):
         code, r = self.run_stage(stage("a", out))
         self.assertEqual((code, r["status"]), (0, "flaky"))
         self.assertEqual(r["first_errors"], ["[webkit] › a.spec.ts:3:1 › opens"])
+
+    def test_results_stay_out_of_the_checkout(self):
+        self.run_stage(stage("a", "true"))
+        self.assertFalse((Path(self.dir) / ".ci-results").exists())
 
     def test_before_failure_is_not_retried(self):
         code, r = self.run_stage(stage("a", "true", before=["echo 'npm ERR! missing'; exit 1"]))

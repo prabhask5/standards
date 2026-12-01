@@ -21,7 +21,7 @@ runs:
       continue-on-error: true
       with:
         pattern: ci-result-*
-        path: .ci-results
+        path: ${{ runner.temp }}/ci-results
         merge-multiple: true
 
     # Toolchains. Versions come from the files the repository pins them in.
@@ -131,6 +131,6 @@ runs:
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ci-result-${{ fromJSON(inputs.stage).id }}
-        path: .ci-results/${{ fromJSON(inputs.stage).id }}.json
+        path: ${{ runner.temp }}/ci-results/${{ fromJSON(inputs.stage).id }}.json
         retention-days: 7
         if-no-files-found: ignore

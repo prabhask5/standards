@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The `required` gate: merge every stage's result, write the run summary, notify, set the verdict.
 
-Reads $PLAN_JSON (from plan.py), .ci-results/*.json (from run_stage.py) and $JOBS_JSON (the
+Reads $PLAN_JSON (from plan.py), $RUNNER_TEMP/ci-results/*.json (from run_stage.py) and $JOBS_JSON (the
 results GitHub gives the level jobs, to catch jobs that never ran a stage). Exits 1 unless
 every planned stage passed (flaky counts as passed) and the sync check was clean.
 
@@ -23,7 +23,8 @@ ICON = {"passed": "✅", "flaky": "⚠️", "failed": "❌", "skipped": "⏭️"
 
 def load_results(plan: dict) -> list[dict]:
     found = {}
-    for f in Path(".ci-results").glob("*.json"):
+    results_dir = Path(os.environ.get("CI_RESULTS_DIR") or Path(os.environ.get("RUNNER_TEMP", ".")) / "ci-results")
+    for f in results_dir.glob("*.json"):
         try:
             r = json.loads(f.read_text())
             found[r["id"]] = r
