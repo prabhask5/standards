@@ -474,16 +474,24 @@ def plan(root: Path, mode: str, ref: str = "", changed: list[str] | None = None,
     }
     if channel:
         prerelease = "-" in re.sub(r"^[a-z-]*v", "", channel["tag-name"])
+        version = re.sub(r"^[a-z-]*v", "", channel["tag-name"])
+        images = []
+        for img in channel.get("images", []):
+            args = {k: str(v).replace("{tag}", channel["tag-name"]).replace("{version}", version)
+                    for k, v in img.get("build-args", {}).items()}
+            images.append({**img, "build-args": args})
         result["release"] = {
             "tag": channel["tag-name"],
+            "version": version,
             "title": channel.get("title", "{repo} {tag}"),
+            "github-release": bool(channel.get("github-release", True)),
             "assets": as_list(channel.get("assets"), "release.assets"),
             "artifacts": as_list(channel.get("artifacts"), "release.artifacts"),
             "notes": channel.get("notes", "generate"),
             "prerelease": prerelease,
             "latest": bool(channel.get("latest", True)) and not prerelease,
             "attest": bool(channel.get("attest", True)),
-            "images": channel.get("images", []),
+            "images": images,
             "draft": bool(channel.get("draft", False)),
         }
         result["skip"] = ""

@@ -131,8 +131,12 @@ images = [{ name = "my-app", dockerfile = "Dockerfile", context = ".", platforms
 after = ["crates-io"]           # stages after the release is published
 latest = true                   # a tag with a suffix (v1.0.0-rc.1) is always a pre-release, never latest
 attest = true                   # build provenance attestations for the files
-notes = "generate"
+notes = "generate"              # or the text of the notes
+title = "{repo} {tag}"          # {repo}, {tag} and {version} (the tag without its prefix) are replaced
+github-release = true           # false: run the stages and `after`, publish no GitHub release (a crates-only tag)
 ```
+
+An image can take `build-args = { VERSION = "{version}" }`; `{tag}` and `{version}` are replaced there too.
 
 **Deployments:** a stage with `on = ["deploy"]` and an `environment` runs after CI passes on a push to `main`. It's a GitHub environment, so it shows in Deployments, and environment protection rules (required reviewers, wait timers) apply.
 
