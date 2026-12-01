@@ -331,6 +331,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         repos = gh.pages("/user/repos?affiliation=owner&sort=full_name")
     repos = [r for r in repos if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived")]
+    # The list endpoint returns abbreviated repositories: no merge settings, no
+    # security_and_analysis. Compare against the full object, or every run "changes" everything.
+    if not args.repo:
+        repos = [gh.get(f"/repos/{r['full_name']}") for r in repos]
 
     failures = 0
     for repo in repos:

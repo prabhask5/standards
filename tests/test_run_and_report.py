@@ -97,14 +97,26 @@ class Report(unittest.TestCase):
         self.assertEqual(report.verdict({**p, "sync": [{"file": "f", "message": "m"}]}, ok, {})[0], "failed")
         self.assertEqual(report.verdict(p, ok, {"publish": "failure"})[0], "failed")
 
-    def test_message(self):
-        p = {"mode": "ci", "stages": ["unit"]}
+    def test_message_is_plain_text(self):
+        p = {"mode": "ci", "stages": ["unit", "static"]}
         failed = [{"label": "unit", "failed_command": "cargo test", "errors": ["test x ... FAILED"]}]
-        title, body, tags, prio = report.message(p, {"name": "moi", "where": "#4", "title": "Fix"}, "failed", failed, [], failed)
-        self.assertEqual(title, "❌ moi #4: CI failed")
-        self.assertIn("**unit** (`cargo test`): test x ... FAILED", body)
+        results = failed + [{"label": "static", "status": "passed"}]
+        ctx = {"name": "moi", "where": "#4", "title": "Fix the parser"}
+        title, body, tags, prio = report.message(p, ctx, "failed", failed, [], results)
+        self.assertEqual(title, "moi · #4 · CI failed: unit")  # the ❌ comes from the tag
+        self.assertEqual(body, "Fix the parser\n✗ unit  ›  cargo test\n   test x ... FAILED\n✓ static")
+        self.assertNotIn("**", body)
         self.assertEqual((tags, prio), ("x", "4"))
 
+    def test_flaky_and_release_headlines(self):
+        flaky = [{"label": "e2e", "first_errors": ["Error: reset"]}]
+        title, body, tags, _ = report.message({"mode": "ci"}, {"name": "a", "where": "main", "title": ""},
+                                              "flaky", [], flaky, [{"label": "unit", "status": "passed"}])
+        self.assertEqual(title, "a · main · CI passed, 1 flaky")
+        self.assertEqual(body, "⚠ e2e passed on retry\n   Error: reset\n✓ unit")
+        title, _, _, _ = report.message({"mode": "release", "release": {"tag": "v1.2.0"}},
+                                        {"name": "a", "where": "v1.2.0", "title": ""}, "passed", [], [], [])
+        self.assertEqual(title, "a · v1.2.0 · Release v1.2.0 published")
 
 if __name__ == "__main__":
     unittest.main()

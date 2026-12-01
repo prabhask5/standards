@@ -47,6 +47,7 @@ def context() -> dict:
     url = f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
     where = f"#{pr}" if pr else ref
     return {"repo": repo, "name": repo.split("/")[-1], "event": event, "where": where, "url": url,
+            "pr_url": env.get("PR_URL", ""),
             "title": env.get("PR_TITLE") or env.get("HEAD_COMMIT_MESSAGE", "").split("\n")[0]}
 
 
@@ -85,42 +86,60 @@ def write_summary(plan: dict, results: list[dict], state: str, failed: list[dict
         fh.write("\n".join(lines) + "\n")
 
 
+def short(text: str, limit: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def message(plan: dict, ctx: dict, state: str, failed: list[dict], flaky: list[dict], results: list[dict]) -> tuple[str, str, str, str]:
+    """A notification that reads well as plain text on a phone: ntfy draws the tag's emoji before
+    the title, so the title carries no icon of its own, and nothing relies on Markdown."""
     mode = plan.get("mode", "ci")
-    what = {"ci": "CI", "nightly": "Nightly", "release": f"Release {(plan.get('release') or {}).get('tag', '')}",
-            "deploy": "Deploy"}[mode]
-    head = {"passed": "passed", "flaky": "passed with flaky tests", "failed": "failed"}[state]
-    title = f"{ICON[state]} {ctx['name']} {ctx['where']}: {what} {head}"
-    body = []
-    if ctx["title"]:
-        body.append(f"**{ctx['title']}**")
-    for r in failed[:4]:
-        first = (r.get("errors") or [""])[0]
-        c = r.get("failed_command", "")
-        cmd = f" (`{c if len(c) <= 60 else c[:57] + '…'}`)" if c else ""
-        body.append(f"❌ **{r['label']}**{cmd}: {first}")
-    if len(failed) > 4:
-        body.append(f"… and {len(failed) - 4} more failed")
+    what = {"ci": "CI", "nightly": "Nightly", "deploy": "Deploy",
+            "release": f"Release {(plan.get('release') or {}).get('tag', '')}".strip()}[mode]
+    if state == "failed":
+        names = [r["label"] for r in failed]
+        head = f"{what} failed: {names[0]}" + (f" +{len(names) - 1}" if len(names) > 1 else "")
+    elif state == "flaky":
+        head = f"{what} passed, {len(flaky)} flaky"
+    else:
+        head = f"{what} published" if mode == "release" else f"{what} passed"
+    title = f"{ctx['name']} · {ctx['where']} · {head}"
+
+    lines = [short(ctx["title"], 90)] if ctx["title"] else []
+    for r in failed[:3]:
+        cmd = r.get("failed_command", "")
+        lines.append(f"✗ {r['label']}" + (f"  ›  {short(cmd, 60)}" if cmd else ""))
+        for err in (r.get("errors") or [])[:2]:
+            lines.append(f"   {short(err, 110)}")
+    if len(failed) > 3:
+        lines.append(f"✗ and {len(failed) - 3} more")
     for r in flaky[:3]:
+        lines.append(f"⚠ {r['label']} passed on retry")
         first = (r.get("first_errors") or [""])[0]
-        body.append(f"⚠️ **{r['label']}** flaky (passed on retry): {first}")
-    if state == "passed":
-        body.append(f"{len(results)} stage{'s' if len(results) != 1 else ''} passed")
+        if first:
+            lines.append(f"   {short(first, 110)}")
+    ok = [r["label"] for r in results if r.get("status") == "passed"]
+    if ok:
+        shown = " · ".join(ok[:6]) + (f" · +{len(ok) - 6}" if len(ok) > 6 else "")
+        lines.append(f"✓ {shown}")
     tags = {"passed": "white_check_mark", "flaky": "warning", "failed": "x"}[state]
     priority = {"passed": "2", "flaky": "3", "failed": "4"}[state]
-    return title, "\n".join(body), tags, priority
+    return title, "\n".join(lines), tags, priority
 
 
-def notify(title: str, body: str, tags: str, priority: str, click: str) -> None:
+def notify(title: str, body: str, tags: str, priority: str, click: str, pr_url: str = "") -> None:
     url = os.environ.get("NTFY_URL", "").strip()
     if not url:
         print("No NTFY_URL secret: no notification sent.")
         return
-    # HTTP headers are Latin-1; ntfy decodes RFC 2047 encoded words for anything else (the emoji).
+    # HTTP headers are Latin-1; ntfy decodes RFC 2047 encoded words for anything else.
     if not title.isascii():
         title = "=?UTF-8?B?" + base64.b64encode(title.encode()).decode() + "?="
-    headers = {"Title": title, "Tags": tags, "Priority": priority, "Click": click, "Markdown": "yes",
-               "Actions": f"view, Open run, {click}"}
+    actions = f"view, View run, {click}, clear=true"
+    if pr_url:
+        actions += f"; view, Open PR, {pr_url}, clear=true"
+    headers = {"Title": title, "Tags": tags, "Priority": priority, "Click": click, "Actions": actions}
     if os.environ.get("NTFY_TOKEN"):
         headers["Authorization"] = f"Bearer {os.environ['NTFY_TOKEN']}"
     req = urllib.request.Request(url, data=body.encode("utf-8"), headers=headers, method="POST")
@@ -146,7 +165,7 @@ def main() -> int:
     print(body)
     policy = os.environ.get("NOTIFY", "all")
     if policy == "all" or (policy == "problems" and state != "passed") or (policy == "failures" and state == "failed"):
-        notify(title, body, tags, priority, ctx["url"])
+        notify(title, body, tags, priority, ctx["url"], ctx["pr_url"])
     return 1 if state == "failed" else 0
 
 

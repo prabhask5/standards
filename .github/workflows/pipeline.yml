@@ -248,6 +248,7 @@ jobs:
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: python3 .standards/ci/report.py
 
