@@ -211,7 +211,7 @@ Add the sync check to CI                Add the sync check to CI
 
 ## Releases and deployments
 
-**publish** runs on a tag whose channel's stages passed the gate:
+**publish** runs on a tag whose channel's stages passed the gate. Its condition starts with `!cancelled()`: without a status function, GitHub skips a job when any job in its chain was skipped, and a release always leaves some levels empty. A release whose gate passed but whose publish was skipped is reported as failed, never as published.
 
 1. Download every artifact, and copy the channel's `artifacts` into one directory.
 2. Expand the `assets` globs. Write `SHA256SUMS` by file name (installers verify by name after downloading).
