@@ -96,6 +96,11 @@ class Report(unittest.TestCase):
         self.assertEqual(report.verdict(p, bad, {})[0], "failed")
         self.assertEqual(report.verdict({**p, "sync": [{"file": "f", "message": "m"}]}, ok, {})[0], "failed")
         self.assertEqual(report.verdict(p, ok, {"publish": "failure"})[0], "failed")
+        # A passed gate with a skipped publish released nothing: that is not a success.
+        rel = {**p, "release": {"tag": "v1.0.0"}}
+        self.assertEqual(report.verdict(rel, ok, {"required": "success", "publish": "skipped"})[0], "failed")
+        self.assertEqual(report.verdict(rel, ok, {"required": "success", "publish": "success"})[0], "flaky")
+        self.assertEqual(report.verdict(p, ok, {"required": "success", "publish": "skipped"})[0], "flaky")  # no release planned
 
     def test_message_is_plain_text(self):
         p = {"mode": "ci", "stages": ["unit", "static"]}
