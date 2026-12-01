@@ -18,6 +18,7 @@ pip install pynacl actionlint-py
 
 ```bash
 python3 -m unittest discover -s tests -v                 # plan, run_stage, report, reconcile
+node --test tests/webhook.test.mjs                       # the webhook Worker (Node 20+)
 actionlint .github/workflows/*.yml templates/ci.yml
 python3 ci/plan.py --check --root ../some-repository     # a real repository's tests/ci.toml and sync check
 ```

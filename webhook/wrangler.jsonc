@@ -1,0 +1,13 @@
+// The standards webhook (worker.js). `node webhook/setup.mjs` deploys it and stores its secrets.
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "standards-webhook",
+  "main": "worker.js",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": true,
+  "vars": {
+    "STANDARDS_REPO": "standards",
+    "WORKFLOW": "reconcile.yml",
+    "REF": "main"
+  }
+}

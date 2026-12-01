@@ -21,6 +21,7 @@ The constraints that shaped both:
 - [The gate and notifications (`ci/report.py`)](#the-gate-and-notifications-cireportpy)
 - [Releases and deployments](#releases-and-deployments)
 - [The reconciler](#the-reconciler)
+- [The webhook](#the-webhook)
 - [The stub and the pre-push hook](#the-stub-and-the-pre-push-hook)
 - [Security model](#security-model)
 - [Testing and CI](#testing-and-ci)
@@ -253,6 +254,26 @@ Comparing a live ruleset with the desired one is done on a normalized form (rule
 
 **Failure handling.** API errors are per step and per repository: one repository's 403 doesn't stop the others. Each is an `::error` annotation, and the run fails with `pipefail` so a scheduled failure notifies through ntfy. Without a `STANDARDS_TOKEN` (a fresh fork) the run skips with a notice instead of failing hourly.
 
+## The webhook
+
+The reconciler polls hourly, and a personal account has no webhook of its own that fires when a repository is created: only organizations have one, and GitHub Apps. `webhook/worker.js` is the receiver for such an App. It is a Cloudflare Worker, because a receiver must be reachable at all times, and Workers are free at this volume and need no server.
+
+**A delivery.**
+1. The Worker checks `X-Hub-Signature-256`: an HMAC-SHA256 of the raw body with the webhook secret, compared in constant time. A delivery that fails the check gets `401`, and nothing is called.
+2. `target()` decides what to reconcile. A repository that is `created`, `transferred` in or `unarchived` gets that repository. `installation_repositories.added` gets the one added repository, or every repository when several were added. `installation.created` gets every repository. Everything else is ignored with a `200`, so GitHub doesn't retry it. The standards repository itself is skipped.
+3. The Worker signs a JWT for the App: RS256 through Web Crypto, issued a minute in the past for clock drift, nine minutes left. It exchanges the JWT for an installation token that GitHub limits to **Actions: write on the standards repository only**, although the App is installed everywhere.
+4. With that token it dispatches `reconcile.yml` on `main` with `repo=<name>`. That is the same run as *Run workflow* by hand, using the reconciler's own token and its convergence. The Worker answers `202`, or `502` with GitHub's answer when the dispatch is refused, which GitHub shows under the App's *Recent Deliveries*.
+
+**Registration.** `webhook/setup.mjs` uses GitHub's App manifest flow, so nobody fills in the App form by hand:
+1. The Worker's `/setup` page posts a manifest to `github.com/settings/apps/new`, or the organization's equivalent. The manifest holds the Worker's URL as the webhook, `/setup/done` as the redirect, private visibility, the `repository` event and the permissions `actions: write`, `metadata: read`.
+2. GitHub creates the App and redirects to `/setup/done?code=…`. The page shows only the code.
+3. `setup.mjs` exchanges the code at `POST /app-manifests/{code}/conversions`. That endpoint is unauthenticated, and its code is single-use and expires within an hour. The answer holds the id, a PKCS#1 private key and the webhook secret.
+4. `setup.mjs` converts the key to PKCS#8 (Web Crypto imports only that) and stores all three with `wrangler secret put` through standard input.
+
+Once the secrets exist, `/setup` and `/setup/done` answer `404`.
+
+**Trust.** The App's private key could mint tokens that run, cancel or re-run workflows in every repository it is installed on. It lives only in the Worker's encrypted secrets. The Worker asks GitHub for less than the App may have, and has no route that uses a token for anything but the one dispatch. The reconciler's own token, the one with administration rights, never leaves this repository's secrets.
+
 ## The stub and the pre-push hook
 
 **The stub** (`templates/ci.yml`) is identical in every repository, which is what lets the reconciler manage it. It subscribes to every event the pipeline understands:
@@ -272,6 +293,7 @@ It calls the pipeline with `secrets: inherit`. `concurrency` cancels superseded 
 - **Pinned dependencies:** every third-party action is pinned by commit SHA, and the Python scripts use only the standard library.
 - **Supply chain of releases:** checksums plus build provenance attestations for files, provenance and SBOMs for images.
 - **The reconciler's token** is the most powerful credential involved: administration of every repository. It lives only as a secret of this repository, is used only by `reconcile.yml`, and should be a fine-grained token with an expiry. A failed scheduled run notifies, so an expired token is noticed.
+- **The webhook's App** can only run workflows, and the Worker narrows each token to this repository ([The webhook](#the-webhook)).
 - **No bypass on `main`** for anyone means a compromised account session still has to go through a pull request and CI to change a default branch.
 
 ## Testing and CI
@@ -283,15 +305,16 @@ It calls the pipeline with `secrets: inherit`. `concurrency` cancels superseded 
 | `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
 | `tests/test_examples.py` | every file in `examples/` plans in every mode with a clean sync check, in a synthesized repository |
 | `tests/test_adopt.py` | `scripts/adopt.sh` repoints a copy to another account and keeps the license |
+| `tests/webhook.test.mjs` | the Worker in Node with GitHub stubbed: which events reconcile what, a signed delivery dispatching the reconciler with a narrowed token, bad signatures, ping, ignored events, the standards repository itself, missing secrets, a refused dispatch; the JWT's header, claims and signature; the manifest and the setup pages |
 
-This repository's own `.github/workflows/ci.yml` runs the pipeline **from the commit under test** (`uses: ./.github/workflows/pipeline.yml`, `standards-ref` = the PR head), so a change to the engine is exercised by the engine before it merges. The stages: `static` (byte-compiling, actionlint, `bash -n` on the hook) and `unit`.
+This repository's own `.github/workflows/ci.yml` runs the pipeline **from the commit under test** (`uses: ./.github/workflows/pipeline.yml`, `standards-ref` = the PR head), so a change to the engine is exercised by the engine before it merges. The stages: `static` (byte-compiling, actionlint, `bash -n` on the hook), `unit` and `webhook`.
 
 ## Limits and future work
 
 - Five levels and three uploads/downloads per stage are fixed by the YAML. Raising them is mechanical.
 - The stage action always comes from `main` (see [The stage action](#the-stage-action)).
 - `paths` relies on the pull request files API, which lists at most 3,000 files.
-- The reconciler polls hourly. A GitHub App listening to `repository.created` would make new repositories compliant within seconds, at the cost of hosting a webhook receiver.
+- Without the webhook the reconciler only polls hourly. With it, a delivery that fails (the Worker down, GitHub's dispatch refused) is not retried by GitHub; the hourly run catches it.
 - Windows runners aren't supported by the setup steps.
 
 ## Glossary
