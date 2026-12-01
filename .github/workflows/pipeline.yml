@@ -1,6 +1,6 @@
 name: Pipeline
 
-# The one CI, release, nightly and deploy pipeline for every repository of prabhask5.
+# One CI, release, nightly and deploy pipeline for every repository that calls it.
 # A repository calls it from .github/workflows/ci.yml (templates/ci.yml) and describes its
 # stages in tests/ci.toml; without that file the stages are worked out from its manifests.
 #

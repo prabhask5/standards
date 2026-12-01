@@ -1,0 +1,46 @@
+# A Go service: vet, race-tested unit tests, an integration stage against Postgres started by the
+# stage itself, nightly end-to-end runs (also on pull requests that touch them), and a deploy after
+# CI passes on main that shows in GitHub's Deployments. Copy to tests/ci.toml.
+version = 1
+
+[defaults]
+setup = ["go"]
+
+[quick]
+run = ['test -z "$(gofmt -l .)"', "go vet ./..."]
+
+[[stage]]
+name = "static"
+retry = 0
+run = ['test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }', "go vet ./..."]
+
+[[stage]]
+name = "unit"
+run = "go test -race ./..."
+covers = ["tests/unit/**/*_test.go"]
+
+[[stage]]
+name = "integration"
+before = ["docker compose -f dev/compose.yml up -d --wait"]
+run = "go test -tags integration ./tests/integration/..."
+on-failure = "docker compose -f dev/compose.yml logs --tail 100"
+covers = ["tests/integration/**/*_test.go"]
+
+[[stage]]
+name = "e2e"
+on = ["nightly"]
+paths = ["tests/e2e/**"]
+timeout = 45
+run = "tests/e2e/run.sh"
+covers = ["tests/e2e/*.sh"]
+
+[[stage]]
+name = "deploy"
+on = ["deploy"]
+environment = "production"
+url = "https://service.example.com"
+secrets = ["DEPLOY_TOKEN"]
+run = "scripts/deploy.sh"
+
+[sync]
+test-files = ["**/*_test.go", "tests/e2e/*.sh"]

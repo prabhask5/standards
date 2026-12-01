@@ -1,7 +1,7 @@
 # Security
 
-Please report a vulnerability privately, through the repository's **Security** tab → **Report a vulnerability**. Don't open a public issue.
+Please report a vulnerability privately, through this repository's **Security** tab → **Report a vulnerability**. Don't open a public issue.
 
-Reports are read by the maintainer, Prabhas Kurapati, who will reply within a week. Fixes are released as soon as they are ready and credited to the reporter unless you'd rather not be named.
+Things that count: a way for pull request code to reach secrets or a write token through the pipeline; a stage seeing secrets it didn't list; the reconciler changing something `standard.toml` doesn't ask for; a release artifact that could be swapped without the checksums or attestations noticing.
 
-Only the latest release of each project is supported.
+Reports are read by the maintainer, Prabhas Kurapati, who will reply within a week. Fixes go to `main` as soon as they're ready, which every repository using `@main` picks up on its next run. Reporters are credited unless they'd rather not be.

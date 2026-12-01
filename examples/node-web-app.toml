@@ -1,0 +1,43 @@
+# A pnpm web app with unit tests, Playwright end-to-end tests per browser (read from the
+# Playwright config), and a container image on GHCR for each release. Copy to tests/ci.toml.
+version = 1
+
+[defaults]
+setup = ["node", "pnpm"]
+before = ["pnpm install --frozen-lockfile"]
+
+[quick]
+run = ["pnpm format:check", "pnpm lint", "pnpm typecheck"]
+
+[[stage]]
+name = "static"
+retry = 0
+run = ["pnpm format:check", "pnpm lint", "pnpm typecheck"]
+
+[[stage]]
+name = "unit"
+run = "pnpm test"
+covers = ["tests/unit/**/*.test.ts"]
+
+[[stage]]
+name = "build"
+retry = 0
+run = ["pnpm build", "tar -czf build.tgz .next/standalone .next/static public"]
+upload = { name = "build", path = "build.tgz", retention = 3 }
+
+[[stage]]
+name = "e2e"
+needs = ["build"]
+download = ["build"]
+timeout = 40
+matrix-from = { file = "tests/playwright.config.ts", after = "projects:", key = "project" }
+before = ["pnpm install --frozen-lockfile", "tar -xzf build.tgz", "pnpm exec playwright install --with-deps"]
+run = "pnpm test:e2e --project={matrix.project}"
+upload = { name = "e2e-report-{matrix.project}", path = ["tests/playwright-report", "tests/test-results"], when = "always" }
+covers = ["tests/e2e/**/*.spec.ts"]
+
+[[release]]
+tag = "v*"
+version-from = "package.json"
+stages = ["static", "unit"]
+images = [{ name = "my-web-app", dockerfile = "Dockerfile", context = "." }]
