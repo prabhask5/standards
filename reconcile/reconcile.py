@@ -150,18 +150,34 @@ def normalize_rules(rules: list[dict]) -> str:
     return json.dumps(sorted(out))
 
 
+def uses_pipeline(workflow: str | None) -> bool:
+    return bool(workflow) and re.search(
+        r"uses:\s*(\./|" + re.escape(STANDARDS_REPO) + r"/)\.github/workflows/pipeline\.yml", workflow) is not None
+
+
 def pipeline_ready(gh: GitHub, repo: dict) -> tuple[bool, str]:
     """Whether requiring `ci / required` can be met. It can once the default branch calls the
     shared pipeline, or when it has no workflows at all (the stub's own pull request then
     produces the check). A repository with other CI keeps its old protection until then, or
-    requiring a check its CI does not produce would lock every pull request."""
+    requiring a check its CI does not produce would lock every pull request.
+
+    It can also be met while a migration is under way: an open pull request from a branch of the
+    repository itself (not a fork, and not this reconciler's own `standard/files` branch) whose
+    `ci.yml` calls the pipeline. That pull request produces `ci / required` but not the old CI's
+    checks, so the old protection would keep it from ever merging."""
     name, branch = repo["full_name"], repo["default_branch"]
     stub, _ = content_of(gh, name, ".github/workflows/ci.yml", branch)
-    if stub and re.search(r"uses:\s*(\./|" + re.escape(STANDARDS_REPO) + r"/)\.github/workflows/pipeline\.yml", stub):
+    if uses_pipeline(stub):
         return True, ""
     listing = gh.get(f"/repos/{name}/contents/.github/workflows?ref={urllib.parse.quote(branch)}", ok404=True)
     if not listing:
         return True, ""
+    for pr in gh.get(f"/repos/{name}/pulls?state=open&per_page=100", ok404=True) or []:
+        head = pr.get("head") or {}
+        if (head.get("repo") or {}).get("full_name") != name or head.get("ref") == BRANCH:
+            continue
+        if uses_pipeline(content_of(gh, name, ".github/workflows/ci.yml", head["sha"])[0]):
+            return True, f"#{pr['number']} brings the shared pipeline"
     return False, "its CI is not the shared pipeline yet (merge the stub or the standards pull request first)"
 
 
@@ -171,6 +187,8 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
     if not ready:
         print(f"    ! ruleset: waiting: {why}")
         return
+    if why:
+        print(f"    ruleset: {why}")
     try:
         existing = gh.get(f"/repos/{name}/rulesets?includes_parents=false")
     except GitHubError as e:
