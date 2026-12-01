@@ -1,4 +1,4 @@
-# prabhask5/.github
+# prabhask5/standards
 
 The shared pipeline and repository standard for every repository of prabhask5. `README.md` is the user-facing reference (the `tests/ci.toml` format, setup). This file is for whoever changes the code.
 

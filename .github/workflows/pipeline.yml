@@ -16,7 +16,7 @@ on:
         type: string
         default: auto
       standards-ref:
-        description: Ref of prabhask5/.github whose scripts to use (keep equal to the @ref the caller uses)
+        description: Ref of prabhask5/standards whose scripts to use (keep equal to the @ref the caller uses)
         type: string
         default: v1
       notify:
@@ -33,7 +33,6 @@ permissions:
 
 env:
   CI_ARGS: ${{ inputs.args }}
-  STANDARDS: ${{ github.workspace }}/../standards
 
 jobs:
   plan:
@@ -65,10 +64,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: prabhask5/.github
+          repository: prabhask5/standards
           ref: ${{ inputs.standards-ref }}
           path: .standards
-      - run: mv .standards "$STANDARDS"
+      - run: mv .standards "$RUNNER_TEMP/standards"
       - name: Mode
         id: mode
         env:
@@ -98,7 +97,7 @@ jobs:
         run: |
           changed=()
           [ -f "$RUNNER_TEMP/changed.txt" ] && changed=(--changed "$RUNNER_TEMP/changed.txt")
-          python3 "$STANDARDS/ci/plan.py" --mode "$MODE" --sync-ok "${changed[@]}"
+          python3 "$RUNNER_TEMP/standards/ci/plan.py" --mode "$MODE" --sync-ok "${changed[@]}"
 
   l0:
     name: ${{ matrix.label }}
@@ -114,14 +113,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: prabhask5/.github, ref: "${{ inputs.standards-ref }}", path: .standards }
-      - run: mv .standards "$STANDARDS"
+        with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
+      - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/.github/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@v1
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
-          standards: ${{ env.STANDARDS }}
+          standards: ${{ runner.temp }}/standards
 
   l1:
     name: ${{ matrix.label }}
@@ -137,14 +136,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: prabhask5/.github, ref: "${{ inputs.standards-ref }}", path: .standards }
-      - run: mv .standards "$STANDARDS"
+        with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
+      - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/.github/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@v1
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
-          standards: ${{ env.STANDARDS }}
+          standards: ${{ runner.temp }}/standards
 
   l2:
     name: ${{ matrix.label }}
@@ -160,14 +159,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: prabhask5/.github, ref: "${{ inputs.standards-ref }}", path: .standards }
-      - run: mv .standards "$STANDARDS"
+        with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
+      - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/.github/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@v1
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
-          standards: ${{ env.STANDARDS }}
+          standards: ${{ runner.temp }}/standards
 
   l3:
     name: ${{ matrix.label }}
@@ -183,14 +182,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: prabhask5/.github, ref: "${{ inputs.standards-ref }}", path: .standards }
-      - run: mv .standards "$STANDARDS"
+        with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
+      - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/.github/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@v1
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
-          standards: ${{ env.STANDARDS }}
+          standards: ${{ runner.temp }}/standards
 
   l4:
     name: ${{ matrix.label }}
@@ -206,14 +205,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: prabhask5/.github, ref: "${{ inputs.standards-ref }}", path: .standards }
-      - run: mv .standards "$STANDARDS"
+        with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
+      - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/.github/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@v1
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
-          standards: ${{ env.STANDARDS }}
+          standards: ${{ runner.temp }}/standards
 
   # The verdict for the pull request. The ruleset requires this check; it also catches a plan
   # that failed, stages that never reported, and tests/ that disagree with tests/ci.toml.
@@ -232,7 +231,7 @@ jobs:
           echo "::error title=Plan failed::tests/ci.toml could not be read; see the plan job's annotations."
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: prabhask5/.github, ref: "${{ inputs.standards-ref }}", path: .standards }
+        with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
@@ -367,14 +366,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: prabhask5/.github, ref: "${{ inputs.standards-ref }}", path: .standards }
-      - run: mv .standards "$STANDARDS"
+        with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
+      - run: mv .standards "$RUNNER_TEMP/standards"
         shell: bash
-      - uses: prabhask5/.github/actions/stage@v1
+      - uses: prabhask5/standards/actions/stage@v1
         with:
           stage: ${{ toJSON(matrix) }}
           secrets: ${{ toJSON(secrets) }}
-          standards: ${{ env.STANDARDS }}
+          standards: ${{ runner.temp }}/standards
 
   # One notification for a release or a deployment, once everything has finished.
   finish:
@@ -387,7 +386,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: prabhask5/.github, ref: "${{ inputs.standards-ref }}", path: .standards }
+        with: { repository: prabhask5/standards, ref: "${{ inputs.standards-ref }}", path: .standards }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:

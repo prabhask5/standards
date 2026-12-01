@@ -61,6 +61,10 @@ license_kind = "MIT License"
 [repos.dotfiles]
 # Private on the free plan: GitHub allows no rulesets or protection there.
 skip = ["ruleset", "secret_scanning"]
-[repos.".github"]
-# This repository runs the pipeline's own tests through the pipeline, from its working tree.
+[repos.standards]
+# This repository runs the pipeline from its own working tree, so its ci.yml is its own.
 skip = ["files"]
+[repos.".github"]
+# GitHub shows these default community files in every repository that has none of its own.
+files = { "templates/ci.yml" = ".github/workflows/ci.yml", "SECURITY.md" = "SECURITY.md", "CONTRIBUTING.md" = "CONTRIBUTING.md", ".github/pull_request_template.md" = ".github/pull_request_template.md" }
+skip = ["audit"]

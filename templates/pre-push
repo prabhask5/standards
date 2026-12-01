@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Managed by prabhask5/.github (templates/pre-push): the quick checks of tests/ci.toml ([quick] run)
+# Managed by prabhask5/standards (templates/pre-push): the quick checks of tests/ci.toml ([quick] run)
 # before every push, so a formatting or lint slip shows up here, in seconds, not in CI.
 #   enable once per clone:   git config core.hooksPath .githooks   (devbox's gitconfig does it for every repo)
 #   skip once:               git push --no-verify

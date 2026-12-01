@@ -214,7 +214,8 @@ def content_of(gh: GitHub, name: str, path: str, ref: str) -> tuple[str | None, 
 def step_files(gh: GitHub, repo: dict, std: dict) -> None:
     name, base = repo["full_name"], repo["default_branch"]
     stale = []
-    for src, dest in std["files"].items():
+    files = std.get("repos", {}).get(repo["name"], {}).get("files") or std["files"]
+    for src, dest in files.items():
         want = (ROOT / src).read_text()
         have, _ = content_of(gh, name, dest, base)
         if have != want:
@@ -250,7 +251,7 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
             "title": "Use the shared pipeline", "head": BRANCH, "base": base,
             "body": ("Brings the files the repository standard keeps identical everywhere up to date: "
                      + ", ".join(f"`{d}`" for d, _ in stale) + ".\n\nThe pipeline itself lives in "
-                     "[prabhask5/.github](https://github.com/prabhask5/.github); this repository's stages "
+                     "[prabhask5/standards](https://github.com/prabhask5/standards); this repository's stages "
                      "are in `tests/ci.toml` (worked out from its manifests until that file exists).\n\n"
                      "Opened by the standards reconciler.")}, "files: open pull request")
 
@@ -276,7 +277,7 @@ def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
                      "audit: close the standards issue (all there)")
         return
     body = ("This repository is missing what the repository standard asks of every repository "
-            "([standard.toml](https://github.com/prabhask5/.github/blob/main/standard.toml)):\n\n"
+            "([standard.toml](https://github.com/prabhask5/standards/blob/main/standard.toml)):\n\n"
             + "".join(f"- [ ] {m}\n" for m in missing)
             + "\nThe `repo-standards` skill adds them. This issue closes itself once nothing is missing.")
     if issue is None:

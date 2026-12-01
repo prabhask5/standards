@@ -1,4 +1,4 @@
-# prabhask5/.github
+# prabhask5/standards
 
 How every repository of [prabhask5](https://github.com/prabhask5) is built, tested, released and protected, in one place:
 

@@ -1,4 +1,4 @@
-# Managed by prabhask5/.github (reconcile). The pipeline lives there; this repository's stages
+# Managed by prabhask5/standards (reconcile). The pipeline lives there; this repository's stages
 # are in tests/ci.toml. Edit that file, not this one.
 name: CI
 run-name: ${{ startsWith(github.ref, 'refs/tags/') && format('Release {0}', github.ref_name) || '' }}
@@ -37,7 +37,7 @@ permissions:
 
 jobs:
   ci:
-    uses: prabhask5/.github/.github/workflows/pipeline.yml@v1
+    uses: prabhask5/standards/.github/workflows/pipeline.yml@v1
     secrets: inherit
     with:
       mode: ${{ inputs.mode || 'auto' }}
