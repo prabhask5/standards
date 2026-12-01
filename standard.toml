@@ -60,8 +60,9 @@ license_kind = "MIT License"
 
 # Exceptions, by repository name.
 [repos.dotfiles]
-# Private on the free plan: GitHub allows no rulesets or protection there.
+# Private on the free plan: GitHub allows no rulesets, protection or auto-merge there.
 skip = ["ruleset", "secret_scanning"]
+leave = ["allow_auto_merge"]
 [repos.standards]
 # This repository runs the pipeline from its own working tree, so its ci.yml is its own;
 # it deploys nothing (repositories use it through GitHub).
