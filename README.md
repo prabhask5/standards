@@ -23,6 +23,7 @@ This is the setup [prabhask5](https://github.com/prabhask5)'s repositories run o
 - [Releases, deployments, nightly runs](#releases-deployments-nightly-runs)
 - [The pre-push hook](#the-pre-push-hook)
 - [Run your own: fork and the reconciler](#run-your-own-fork-and-the-reconciler)
+- [Set up new repositories at once (optional)](#set-up-new-repositories-at-once-optional)
 - [How it works](#how-it-works)
 - [Limits](#limits)
 
@@ -169,6 +170,23 @@ What the reconciler does to each repository you own (not forks, not archived), e
 
 Every step compares first and changes only what differs, so a run over compliant repositories changes nothing. GitHub's Free plan allows no rulesets on private repositories; the reconciler reports those and goes on.
 
+## Set up new repositories at once (optional)
+
+On its own the reconciler runs hourly, so a new repository waits up to an hour for its settings. GitHub only tells an *App* when a repository is created, so [`webhook/`](webhook/) is a small Cloudflare Worker that receives a GitHub App's events and starts *Reconcile* for the new repository within seconds. It runs on Cloudflare's free plan and has no dependencies.
+
+```bash
+node webhook/setup.mjs --owner <your GitHub login>    # or --org <organization>
+```
+
+The script takes four steps:
+
+1. It deploys the Worker with `wrangler`, which asks you to log in to Cloudflare the first time.
+2. It sends you to the Worker's `/setup` page. One click there registers a private GitHub App from a manifest: it gets the *Repository* events, and permission to run workflows and nothing else.
+3. It exchanges the code GitHub returns for the App's id, private key and webhook secret, and stores them as the Worker's secrets. They are never printed or written to disk.
+4. It prints the link to install the App. Choose **All repositories**, so it hears about repositories you create later.
+
+Then create a repository and watch *Actions → Reconcile*. The hourly schedule stays as the safety net. If your copy of this repository isn't called `standards`, set `STANDARDS_REPO` in [`webhook/wrangler.jsonc`](webhook/wrangler.jsonc) before running the script.
+
 ## How it works
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains every part in depth: the planner, the five-level job layout, how results travel between jobs, flaky detection, the gate, release publishing, the reconciler's convergence logic and the GitHub limits the design works around. Developing this repository is covered in [docs/development.md](docs/development.md).
@@ -179,6 +197,7 @@ Every step compares first and changes only what differs, so a run over compliant
 - Linux and macOS runners (any `runs-on` label works; the setup steps assume a Unix shell).
 - `paths`-triggered stages need the pull request's file list, read through the API (up to 3,000 files).
 - Container images go to GHCR only.
+- Without the webhook, a new repository gets its settings at the next hourly run.
 
 ## License
 

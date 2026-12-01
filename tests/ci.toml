@@ -3,7 +3,7 @@
 version = 1
 
 [quick]
-run = ["python3 -m py_compile ci/*.py reconcile/*.py", "actionlint -shellcheck= .github/workflows/*.yml"]
+run = ["python3 -m py_compile ci/*.py reconcile/*.py", "actionlint -shellcheck= .github/workflows/*.yml", "node --test tests/webhook.test.mjs"]
 
 [[stage]]
 name = "static"
@@ -21,3 +21,9 @@ name = "unit"
 setup = ["python"]
 run = "python3 -m unittest discover -s tests -p 'test_*.py' -v"
 covers = ["tests/test_*.py"]
+
+# The webhook Worker (webhook/), in Node with GitHub's API stubbed.
+[[stage]]
+name = "webhook"
+run = ["node --check webhook/setup.mjs", "node --test tests/webhook.test.mjs"]
+covers = ["tests/webhook.test.mjs"]

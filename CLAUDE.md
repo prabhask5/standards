@@ -17,12 +17,14 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 | `templates/` | Files kept identical in every repository (`ci.yml` by the reconciler; `pre-push` by the repo-standards skill or by hand) |
 | `examples/` | Example `tests/ci.toml` files, each tested (`tests/test_examples.py`) |
 | `scripts/adopt.sh` | Repoints a fork at its new owner (`tests/test_adopt.py`) |
+| `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` events → a reconcile dispatch for the new repository; `setup.mjs` registers the App (`tests/webhook.test.mjs`) |
 | `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test |
 | `tests/` | Unit tests (stdlib `unittest`, no dependencies except PyNaCl for sealing secrets) |
 
 ## Rules
 
 - **Standard library only** in `ci/`: the scripts run on every runner before any setup. Python ≥ 3.11 (`tomllib`).
+- **The webhook has no dependencies** either: the platform's `fetch` and Web Crypto. It holds only the App's key, and asks GitHub for a token limited to running workflows in this repository.
 - **Every third-party action is pinned by commit**, with its version in a comment.
 - **Results are files.** Each stage writes `$RUNNER_TEMP/ci-results/<id>.json` (outside the checkout, so no stage's formatter sees it) first as `failed` (so a killed job still reports), then the real result. The gate trusts only those files and the plan; job conclusions are a backstop.
 - **The notification never fails a build**, and secrets never reach a stage that did not list them.
