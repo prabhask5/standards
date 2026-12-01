@@ -52,7 +52,7 @@ required = [
   "tests/ci.toml",
   "docs/development.md",
   ".githooks/pre-push",
-  "Dockerfile | install.sh | deploy | */Dockerfile",
+  "Dockerfile | install.sh | deploy | */Dockerfile | wrangler.jsonc | wrangler.toml",
 ]
 license_holder = "Prabhas Kurapati"
 license_kind = "MIT License"
