@@ -1,0 +1,292 @@
+# standards: architecture
+
+This repository is two programs that share one idea: **a repository should describe itself in one file, and everything else should be derived and enforced centrally.**
+
+- **The pipeline**: a reusable GitHub Actions workflow plus three Python scripts. It turns `tests/ci.toml` into parallel jobs, runs them with retries and flaky detection, gates the result, and publishes releases and deployments.
+- **The reconciler**: a scheduled Python program that converges every repository of an account to `standard.toml`.
+
+The constraints that shaped both:
+
+- **GitHub Actions' static workflow model.** Job graphs, step lists and action references are fixed when a workflow is parsed, while a repository's stages are data.
+- **Trust.** Each stage gets only the secrets it names. Pull request code runs with a read-only token.
+- **Nothing may be silently lost.** A test no stage runs, a job that dies without reporting and a flaky pass must all be visible.
+
+## Contents
+
+- [The system at a glance](#the-system-at-a-glance)
+- [The planner (`ci/plan.py`)](#the-planner-ciplanpy)
+- [The job layout (`pipeline.yml`)](#the-job-layout-pipelineyml)
+- [The stage action](#the-stage-action)
+- [The stage runner (`ci/run_stage.py`)](#the-stage-runner-cirun_stagepy)
+- [The gate and notifications (`ci/report.py`)](#the-gate-and-notifications-cireportpy)
+- [Releases and deployments](#releases-and-deployments)
+- [The reconciler](#the-reconciler)
+- [The stub and the pre-push hook](#the-stub-and-the-pre-push-hook)
+- [Security model](#security-model)
+- [Testing and CI](#testing-and-ci)
+- [Limits and future work](#limits-and-future-work)
+- [Glossary](#glossary)
+
+## The system at a glance
+
+```
+ a repository                                     this repository
+┌──────────────────────────────┐        ┌─────────────────────────────────────────────────────────┐
+│ .github/workflows/ci.yml ────┼─uses──▶│ .github/workflows/pipeline.yml (workflow_call)           │
+│   (the stub, identical       │        │                                                         │
+│    everywhere)               │        │  plan ──▶ l0 ──▶ l1 ──▶ l2 ──▶ l3 ──▶ l4                │
+│ tests/ci.toml ───────────────┼─read──▶│   │      └─ each a matrix of stage jobs (actions/stage) │
+│ .githooks/pre-push           │        │   │                      │ results as artifacts          │
+└──────────────────────────────┘        │   ▼                      ▼                               │
+                                        │ required (gate, ntfy) ──▶ publish ──▶ post ──▶ finish    │
+                                        │                         (tags)     (after/deploy)        │
+                                        │                                                         │
+                                        │ .github/workflows/reconcile.yml (hourly)                │
+                                        │   reconcile.py + standard.toml ──REST──▶ every repository│
+                                        └─────────────────────────────────────────────────────────┘
+```
+
+**Tech stack:** GitHub Actions (reusable workflows, composite actions, matrices, environments, artifacts, attestations), Python 3.11+ with the standard library only (`tomllib`, `urllib`, `subprocess`) for everything that runs in CI, PyNaCl for sealing secrets in the reconciler, bash for glue, ntfy for notifications.
+
+## The planner (`ci/plan.py`)
+
+The planner turns a repository into a plan: JSON describing exactly which jobs run, on which runners, in which order, with what. It's the only place where the configuration is interpreted. Everything downstream executes the plan without making decisions of its own.
+
+### Input: configuration or autodetection
+
+`load()` reads `tests/ci.toml` with `tomllib`. Without the file, `detect()` builds an equivalent configuration from the repository's manifests:
+
+| Manifest | Stages produced |
+|---|---|
+| `Cargo.toml` | `static` (`cargo fmt --check`, `clippy -D warnings`), `rust` (`cargo test --workspace --locked`) |
+| `go.mod` | `static` (gofmt, `go vet`), `go` (`go test ./...`) |
+| `package.json` | `static` (install by lockfile, then whichever of `format:check`, `lint`, `typecheck`, `check` exist), `test` if a `test` script exists; pnpm, yarn or npm chosen from the lockfile |
+| `pyproject.toml` / `requirements.txt` | `python` (editable install, pytest) |
+| `Dockerfile` | `docker` (`docker buildx build`) |
+
+The `static` commands of every detected toolchain are merged into one stage. Autodetected repositories skip the sync check, which needs `covers` declared by a human.
+
+### Validation
+
+`normalize_stage()` merges `[defaults]` under each stage and turns every list-or-string field into a list. It rejects, with a message that names the stage and the key:
+- unknown keys
+- unknown toolchains or triggers
+- `retry` outside 0–2
+- malformed uploads
+- more than 3 uploads or downloads
+- a deploy stage without an environment
+
+Errors are `PlanError`s, printed as `::error file=tests/ci.toml` annotations, so a broken configuration fails at the plan step with a precise message rather than somewhere obscure later.
+
+`resolve_toolchain_files()` works out where each toolchain's version is pinned (`.node-version`, then `.nvmrc`, `.tool-versions`, then `package.json`; the `package.json` whose `packageManager` names pnpm, falling back to `web/package.json` for monorepos; the matching `pnpm-lock.yaml` for caching), so the setup steps in YAML are plain lookups with no logic.
+
+### Matrices
+
+`expand_matrix()` turns one stage into one job per entry:
+
+- `matrix = { a = [..], b = [..] }` is a cartesian product, built by folding the keys.
+- `matrix = { include = [...] }` is an explicit list.
+- `matrix-from` reads values out of a file with a regex, optionally starting after an anchor string (`after = "projects:"`). This is how Playwright projects become jobs without running Node in the plan job.
+
+Each job gets `{matrix.key}` substituted recursively through every string (commands, runner labels, artifact names), `MATRIX_<KEY>` environment variables, a human label (`e2e (webkit)`) and a stable id (`e2e-webkit`) used for result files and artifact names.
+
+### Levels
+
+GitHub Actions can't create jobs at run time, and a job's `needs` must name jobs that exist in the YAML. So the plan places stages into a **fixed number of levels**. `levels_of()` computes each stage's depth: 0 without needs, else 1 + the deepest of its needs. It detects cycles with the path that forms them, and refuses more than 5 levels. Each level becomes one matrix job in the workflow, and all stages of a level run in parallel.
+
+The cost: a level waits for the *whole* previous level, not only for its own needs. That's acceptable because the plan is wide rather than deep (typically `static`/`unit`/`build` at level 0, everything needing `build` at level 1).
+
+A need on a stage that this mode doesn't run (a nightly stage needing a CI-only build) is dropped rather than refused. The same configuration serves every mode.
+
+### Selection by mode
+
+| Mode (from the event) | Stages |
+|---|---|
+| `ci`, pull request | `on` contains `pr`, plus stages whose `paths` match a changed file |
+| `ci`, push to `main` | `on` contains `main`; then deploy stages as post jobs |
+| `nightly` (schedule or manual) | `on` contains `nightly` |
+| `release` (tag) | the matching `[[release]]` channel's `stages`, then `after` as post jobs |
+
+For releases, `release_channel()` matches the tag with `fnmatch` across channels, so a repository can have `v*` for its app and `ssh-v*` for a client released separately. `version_of()` reads the version from `Cargo.toml` (package or workspace), `package.json` or a command, and the plan refuses a tag that doesn't match it. A suffix (`v1.2.0-rc.1`) makes a pre-release that is never marked latest.
+
+### The sync check
+
+`sync_problems()` holds `tests/` and the configuration together, which is how tests "stay in sync with CI":
+
+1. Every tracked file matching the test-file globs (default `*.test.*`, `*.spec.*`, `*_test.go`, `test_*.py`, `*_test.py`, `*.bats`, `tests/*.rs`; fixtures, `testdata`, `node_modules` and snapshots excluded) must be **inside `tests/`**, unless `[sync] allow-outside` lists it.
+2. Every test file in `tests/` must be **matched by some stage's `covers`**.
+3. Every `covers` glob must **match at least one file**, so a renamed or deleted suite doesn't leave a stage that tests nothing.
+
+Globs are compiled by a small `glob_to_regex()` (`**/` crosses directories, `*` does not, `{a,b}` alternates) rather than `fnmatch`, whose `*` crosses `/`. The file list is `git ls-files`, so ignored and untracked files don't count.
+
+The plan job writes sync problems as annotations on the offending files but doesn't fail (`--sync-ok`). The stages still run and report, and the **gate** fails. That way a missing `covers` costs one line of configuration, not a rerun of everything.
+
+### Output
+
+`plan.py` writes GitHub step outputs: the whole plan, then `l0`–`l4` as `{"include": [...]}` matrices with `has_l0`–`has_l4` flags, `post` and `release`. It also writes a job summary listing levels and sync problems. `--check` validates locally and prints the stages, which is what the README's one-line check uses.
+
+## The job layout (`pipeline.yml`)
+
+```
+plan ─▶ l0 ─▶ l1 ─▶ l2 ─▶ l3 ─▶ l4 ─▶ required ─▶ publish ─▶ post ─▶ finish
+```
+
+- **plan** decides the mode from the event (`schedule` → nightly, tag push → release, else ci, unless the caller passed `mode`). For a pull request it reads the changed files through the API (`gh api …/pulls/N/files --paginate`). Then it runs the planner.
+- **l0–l4** are identical except for their `needs` and matrix. Each is `if: !cancelled() && has_lN`, so a level with nothing to do is skipped and a failure in one level doesn't stop independent stages in the next. Every job runs `strategy.fail-fast: false`, takes its `runs-on` and `timeout-minutes` from its matrix entry, and is named by its label, so the pull request shows `ci / e2e (webkit)`.
+- **required** always runs. It fails at once if the plan failed (a broken `tests/ci.toml`). Otherwise it downloads every result and runs `report.py`. This is the one check a ruleset requires. Jobs can be added or removed in `tests/ci.toml` without touching repository settings.
+- **publish** (tags, after a green gate), **post** (release `after` stages, and deploy stages on `main`) and **finish** (one notification for the whole release or deployment): see [Releases and deployments](#releases-and-deployments).
+
+Each job asks only for the permissions it needs. Levels and the gate get `contents: read`. `publish` gets `contents: write`, `packages: write`, `id-token: write` and `attestations: write`. `post` additionally gets `deployments: write`. The caller (the stub) grants the maximum, because GitHub refuses to start a nested job that asks for more than its caller granted.
+
+## The stage action
+
+`actions/stage/action.yml` is a composite action, the step list every stage job runs:
+
+1. **Download earlier results** (`ci-result-*`, merged) into `$RUNNER_TEMP/ci-results`, so the runner can see whether its needs passed.
+2. **Toolchains**, each step conditional on `contains(fromJSON(inputs.stage).setup, '<name>')`:
+   - Go via `setup-go` with the module's version file
+   - Rust via `rustup` and the repository's `rust-toolchain.toml` (or stable), cached by `rust-cache` keyed by stage
+   - pnpm via `pnpm/action-setup` with the right `package.json`
+   - Node via `setup-node`, with the pnpm store cache keyed by the lockfile the planner found
+   - Zig, Buildx, `taiki-e/install-action` for `tools`, `apt-get` for `apt`
+3. **Downloads** the stage asked for (three fixed slots).
+4. **The stage**: `run_stage.py`, named by the stage's label.
+5. **Uploads** (three fixed slots), each conditional on its `when` and on the run step's outcome. `if-no-files-found` is `error` for success uploads, since a missing build output is a bug, and `ignore` for failure and always uploads, since a crash may have produced nothing.
+6. **Keep the result** as artifact `ci-result-<id>`, always.
+
+Why composite, and why taken from `main`: a reusable workflow can't contain a loop or a "step template", so the step list would otherwise be pasted into six jobs. A composite action keeps it in one place. But `uses:` can't take an expression, and a reusable workflow's local paths (`./…`) resolve against the *caller's* repository. So the action is referenced as `prabhask5/standards/actions/stage@main`, while the Python scripts follow `standards-ref` (they're checked out at that ref). The action only sequences steps; behaviour lives in the scripts.
+
+Why `fromJSON(inputs.stage)`: matrix values reach a composite action only as inputs, and inputs are strings. The whole job is passed as JSON and parsed per expression.
+
+## The stage runner (`ci/run_stage.py`)
+
+The runner executes one stage and **always leaves a truthful result**:
+
+1. **Write a pessimistic result first**: `failed`, "the job stopped before the stage finished (timeout or cancelled)". If the job is killed by its timeout, the result upload (`if: always()`) still finds this file, and the gate reports a timeout instead of "no result".
+2. **Check needs.** If any stage this one needs has a `failed` or `skipped` result, write `skipped: Not run: build failed.` and exit 1, so the gate names the root cause rather than ten cascading failures.
+3. **Secrets:** `SECRETS_JSON` (the whole `secrets` context, passed by the workflow) is removed from the environment, and only the names the stage lists are put back.
+4. **`before`** commands run once, without retry. A setup failure isn't a flaky test.
+5. **Attempts.** `run` commands go in order through `bash -eo pipefail -c`. Output is streamed to the job log line by line and kept (bounded to the last ~20,000 lines) for analysis. On failure, the `on-failure` diagnostics run, and the attempt repeats up to `retry` times, inside a collapsed log group.
+6. **Verdict:**
+   - **passed**: first attempt green, and the test runner reported no flaky tests of its own.
+   - **flaky**: a later attempt passed, *or* a passing attempt's output shows the runner retried tests itself. `reported_flaky()` recognizes Playwright's `N flaky` summary with the test lines under it, and `FLAKY` lines from nextest-style runners. The result carries the first failure's command and error lines.
+   - **failed**: every attempt failed. The result carries the failing command and the last attempt's error lines.
+
+**Error lines.** `error_lines()` strips ANSI colours and timestamps. It keeps up to 12 distinct lines matching patterns that mean failure across the supported toolchains: `error:`, `error[E0308]`, `FAIL`, `--- FAIL:`, `panicked at`, `AssertionError`, `Traceback`, `npm ERR!`, `Expected:`/`Received:`, `N failed`, `exit code N`, `✗`/`×`. It skips known false positives (`0 failed`, `warning:`). If nothing matches, it uses the last 15 lines. These lines are what makes a failure readable without opening the log.
+
+Each verdict is also written where people look: a `::warning`/`::error` annotation (newlines encoded as `%0A`) and a job summary section.
+
+Results live in `$RUNNER_TEMP/ci-results/`, outside the checkout. Earlier they lived in the workspace, and a repository's `prettier --check .` found them and failed the build.
+
+## The gate and notifications (`ci/report.py`)
+
+**Inputs:** the plan, the result files, and (in `finish`) the conclusions of `required` and `publish`.
+
+**Verdict:**
+- For every planned stage (only the level stages in the gate; post stages are judged in `finish`) it takes the result file, or `missing` ("did not start or did not report") when there's none, for example when a toolchain setup step failed before the runner started.
+- Sync problems become a failing `ci-sync` entry.
+- Overall: **failed** if anything failed, was skipped, is missing, or a sync problem exists. **flaky** if anything was flaky. Otherwise **passed**. Only `failed` makes the gate fail.
+
+**Summary:** a table of every stage (icon, attempts, duration), then a section per failure (command and error lines) and per flaky stage (the first attempt's errors, or the tests the runner retried).
+
+**Notification:** one POST to `NTFY_URL`:
+- Title `✅ moi #57: CI passed` (or `passed with flaky tests` / `failed`), RFC 2047-encoded because HTTP headers are Latin-1.
+- Markdown body: the pull request title, one line per failure (`❌ **unit** (`cargo test`): test x … FAILED`), one per flaky stage.
+- Priority 2/3/4, ntfy emoji tags, and a click action that opens the run.
+
+`NOTIFY` selects `all`, `problems`, `failures` or `none`. Releases and deployments set the gate's to `none` and notify once from `finish`. A failed notification is a warning and never fails the build.
+
+## Releases and deployments
+
+**publish** runs on a tag whose channel's stages passed the gate:
+
+1. Download every artifact, and copy the channel's `artifacts` into one directory.
+2. Expand the `assets` globs. Write `SHA256SUMS` by file name (installers verify by name after downloading).
+3. **Attest** every file with `actions/attest-build-provenance`. The signed provenance (Sigstore, through GitHub's OIDC token) is verifiable with `gh attestation verify`.
+4. `gh release create <tag> --verify-tag` with generated notes, `--prerelease` for suffixed tags, and `--latest` or `--latest=false` per channel. A secondary channel (a client released on `ssh-v*` tags) never takes "latest" away from the main release.
+5. **Images:** for each `images` entry, `docker buildx build --push` for the listed platforms (default amd64 and arm64), tagged with the version and, for latest releases, `latest`. Builds carry `--provenance=mode=max` and an SBOM, plus OCI labels, including `org.opencontainers.image.source`, which links the GHCR package to the repository so it appears under the repository's Packages.
+
+**post** runs release `after` stages (such as `cargo publish` with `CARGO_REGISTRY_TOKEN` in the `crates-io` environment) and, on pushes to `main`, deploy stages. Each job sets `environment: { name, url }` from its stage, so GitHub records a Deployment, shows it in the repository's Deployments with its URL, and enforces the environment's protection rules and environment-scoped secrets.
+
+## The reconciler
+
+`reconcile/reconcile.py` holds every repository of `owner` (from `GET /user/repos?affiliation=owner`; forks and archived repositories excluded) to `standard.toml`. It runs from `reconcile.yml`:
+- hourly (minute 41)
+- on any merge touching the standard, the reconciler or the templates
+- on demand, for one repository or as a dry run
+
+**Convergence, not scripts.** Each step reads the current state, computes the difference, and writes only that. A compliant repository costs only reads. A run without `--apply` prints the same writes it would make (`(dry run) ruleset: create …`), which is how a change to the standard is reviewed before it touches anything.
+
+| Step | Reads | Writes when different |
+|---|---|---|
+| `settings` | the repository | `PATCH /repos` with only the differing keys (merge methods, squash message source, delete-branch, auto-merge, `pull_request_creation_policy: collaborators_only`) |
+| `security` | vulnerability alerts, private reporting, `security_and_analysis` | enable each that is off (secret scanning only where free: public repositories) |
+| `ruleset` | `GET /rulesets`, then the full ruleset | create or replace `standard: default branch` (below); delete rulesets the standard names as `replaces`; delete classic branch protection |
+| `secrets` | the variable `STANDARD_SECRETS` | seal each value with the repository's public key (libsodium sealed box, PyNaCl) and `PUT` it; then record a 16-hex SHA-256 of the values in the variable. Secrets can't be read back, so the digest is how "unchanged" is known without rewriting them every hour |
+| `files` | each managed file on the default branch | branch `standard/files` from the default branch, `PUT` the files there, open "Use the shared pipeline"; once the default branch matches (through that PR or another), close the PR and delete the branch |
+| `audit` | the default branch's tree, `LICENSE` | open, update or close one "Repository standards" issue with a checklist of missing items (`a | b` means either; LICENSE must name the right kind and holder) |
+
+**The ruleset:**
+- targets `~DEFAULT_BRANCH`, `enforcement: active`, **no bypass actors** (the owner included)
+- rules: deletion, non-fast-forward, required linear history; a pull request with 0 required approvals (solo maintainers can merge their own PRs) and `allowed_merge_methods: ["squash"]`
+- required status check `ci / required`, bound to the GitHub Actions app (`integration_id` 15368), so no other app or a commit status can spoof it
+
+Comparing a live ruleset with the desired one is done on a normalized form (rule types with only the parameters the standard sets), because GitHub adds defaults that would otherwise look like drift.
+
+**The readiness gate.** Requiring `ci / required` on a repository whose CI doesn't produce it would make every PR unmergeable. `pipeline_ready()` allows the ruleset only when the default branch's `ci.yml` calls the pipeline, or when the repository has no workflows at all (the stub PR then produces the check). Until then the repository keeps its old protection, and the run says so (`waiting: its CI is not the shared pipeline yet`).
+
+**Per-repository exceptions** (`[repos.<name>]`): `skip` steps, a different `files` map (the community-files repository), `audit_exempt` entries.
+
+**Failure handling.** API errors are per step and per repository: one repository's 403 doesn't stop the others. Each is an `::error` annotation, and the run fails with `pipefail` so a scheduled failure notifies through ntfy. Without a `STANDARDS_TOKEN` (a fresh fork) the run skips with a notice instead of failing hourly.
+
+## The stub and the pre-push hook
+
+**The stub** (`templates/ci.yml`) is identical in every repository, which is what lets the reconciler manage it. It subscribes to every event the pipeline understands:
+- pull requests and pushes to `main`
+- all tags
+- a nightly cron
+- `workflow_dispatch` with a mode and free-form args
+
+It calls the pipeline with `secrets: inherit`. `concurrency` cancels superseded runs on pull requests only, so pushes to `main` and tags always finish, and nightly runs get their own group. `run-name` labels tag runs as `Release <tag>` in the Actions list.
+
+**The hook** (`templates/pre-push`) is bash with an inline Python 3.11 snippet that reads `[quick] run` from `tests/ci.toml`. It skips pushes that only delete refs, runs each command, and stops at the first failure with the way to bypass it. A broken `tests/ci.toml` doesn't block the push; CI reports it.
+
+## Security model
+
+- **Pull request code runs with `contents: read`**, and pull requests can only be opened by collaborators (the reconciler's setting), so untrusted code never runs with write tokens or secrets.
+- **Least secrets:** the full `secrets` context reaches the runner only to be filtered. A stage's commands see only the secrets it names. Values are masked in logs by Actions because they come from the `secrets` context.
+- **Pinned dependencies:** every third-party action is pinned by commit SHA, and the Python scripts use only the standard library.
+- **Supply chain of releases:** checksums plus build provenance attestations for files, provenance and SBOMs for images.
+- **The reconciler's token** is the most powerful credential involved: administration of every repository. It lives only as a secret of this repository, is used only by `reconcile.yml`, and should be a fine-grained token with an expiry. A failed scheduled run notifies, so an expired token is noticed.
+- **No bypass on `main`** for anyone means a compromised account session still has to go through a pull request and CI to change a default branch.
+
+## Testing and CI
+
+| Test file | Covers |
+|---|---|
+| `tests/test_plan.py` | globs; autodetection for Rust, pnpm and empty repositories; a full configuration (matrix expansion and substitution, levels, `paths` on PRs, nightly, releases with version checks, pre-releases, unmatched tags); the sync check (uncovered, stray, dead globs, `allow-outside`); validation errors (unknown key, unknown need, cycles, deploy without environment, bad setup); `matrix-from` |
+| `tests/test_run_and_report.py` | the runner as a subprocess: pass, flaky on retry with the first errors, failure after retry, no retry, blocked by a failed need, only listed secrets visible, runner-reported flaky tests, `before` not retried, results kept out of the checkout; error-line extraction; the gate's verdicts and the notification text |
+| `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
+| `tests/test_examples.py` | every file in `examples/` plans in every mode with a clean sync check, in a synthesized repository |
+| `tests/test_adopt.py` | `scripts/adopt.sh` repoints a copy to another account and keeps the license |
+
+This repository's own `.github/workflows/ci.yml` runs the pipeline **from the commit under test** (`uses: ./.github/workflows/pipeline.yml`, `standards-ref` = the PR head), so a change to the engine is exercised by the engine before it merges. The stages: `static` (byte-compiling, actionlint, `bash -n` on the hook) and `unit`.
+
+## Limits and future work
+
+- Five levels and three uploads/downloads per stage are fixed by the YAML. Raising them is mechanical.
+- The stage action always comes from `main` (see [The stage action](#the-stage-action)).
+- `paths` relies on the pull request files API, which lists at most 3,000 files.
+- The reconciler polls hourly. A GitHub App listening to `repository.created` would make new repositories compliant within seconds, at the cost of hosting a webhook receiver.
+- Windows runners aren't supported by the setup steps.
+
+## Glossary
+
+- **Stage**: one named unit of CI work in `tests/ci.toml`, run as one job (or one per matrix entry).
+- **Level**: the set of stages at the same dependency depth; one matrix job in the workflow.
+- **Gate**: the `required` job; its check, `ci / required`, is what rulesets require.
+- **Flaky**: failed, then passed on a retry (ours or the test runner's).
+- **Sync check**: the rule that `tests/` and `tests/ci.toml` agree.
+- **Stub**: the identical `.github/workflows/ci.yml` every repository has.
+- **Reconciler**: the scheduled program that converges repositories to `standard.toml`.
+- **Sealed box**: libsodium's anonymous public-key encryption, which GitHub requires for secret values written through the API.

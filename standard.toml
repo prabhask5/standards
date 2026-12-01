@@ -49,6 +49,7 @@ required = [
   "README.md",
   "LICENSE",
   "CLAUDE.md",
+  "ARCHITECTURE.md",
   "tests/ci.toml",
   "docs/development.md",
   ".githooks/pre-push",

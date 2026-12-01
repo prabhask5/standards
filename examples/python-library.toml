@@ -1,0 +1,34 @@
+# A Python library: ruff, pytest across Python versions, and a wheel attached to each release.
+# Copy to tests/ci.toml.
+version = 1
+
+[defaults]
+setup = ["python"]
+before = ["python3 -m pip install -q -e '.[dev]'"]
+
+[quick]
+run = ["ruff check .", "ruff format --check ."]
+
+[[stage]]
+name = "static"
+retry = 0
+run = ["ruff check .", "ruff format --check .", "mypy src"]
+
+[[stage]]
+name = "test"
+matrix = { image = ["python:3.11", "python:3.12", "python:3.13"] }
+before = []
+run = "docker run --rm -v \"$PWD:/src\" -w /src {matrix.image} sh -c \"pip install -q -e '.[dev]' && pytest tests\""
+covers = ["tests/**/test_*.py"]
+
+[[stage]]
+name = "wheel"
+on = ["release"]
+run = ["python3 -m pip install -q build", "python3 -m build"]
+upload = { name = "wheel", path = "dist/*" }
+
+[[release]]
+tag = "v*"
+stages = ["static", "test", "wheel"]
+artifacts = ["wheel"]
+assets = ["*.whl", "*.tar.gz"]

@@ -1,24 +1,53 @@
-# prabhask5/standards
+# standards
 
-How every repository of [prabhask5](https://github.com/prabhask5) is built, tested, released and protected, in one place:
+**One GitHub Actions pipeline for all your repositories, configured by a single file in each, plus the tooling that keeps every repository's settings the same.**
 
-- **One pipeline** ([`pipeline.yml`](.github/workflows/pipeline.yml)) for CI on pull requests, nightly runs, releases and deployments. A repository calls it from a 40-line stub and describes its stages in `tests/ci.toml`; without that file the stages come from its manifests.
-- **One standard** ([`standard.toml`](standard.toml)) for repository settings: pull requests only, squash-merged, only by collaborators, never merged unless `ci / required` passed. [`reconcile`](.github/workflows/reconcile.yml) applies it hourly to every repository, new ones included.
-- **Default community files** (`SECURITY.md`, `CONTRIBUTING.md`, the pull request template), which GitHub shows in any repository that has none of its own.
+You describe a repository's CI in `tests/ci.toml` (what to run, on which toolchains, in what order) and call the shared pipeline from a 40-line stub. Each repository then gets:
 
-The `repo-standards` skill (in the owner's dotfiles) writes the files a repository needs to meet the standard. The checklist issue the reconciler opens says which ones are missing.
+- **Every stage as its own pull request check**, run in parallel where possible, behind one gate (`ci / required`) that a branch ruleset can require.
+- **Flaky tests handled honestly.** A failed stage is retried once. If it passes on the retry it doesn't block the merge, but it's reported as ⚠️ flaky (annotation, job summary, notification) together with the first attempt's errors. A test runner's own retries (Playwright's `N flaky`, nextest's `FLAKY`) are reported the same way.
+- **Failures you can read without opening a log.** The stage, the exact command that failed and its first error lines, as an annotation on the PR, in the summary table, and in the notification.
+- **Tests that can't go missing.** A sync check fails the build when a test file isn't run by any stage, when a test sits outside `tests/`, or when a stage's `covers` glob matches nothing.
+- **Releases, packages and deployments.** A tag builds, attests and publishes a GitHub release, pushes container images to GHCR (linked to the repository, so they show under Packages), then runs post-release stages such as `cargo publish`. Deploy stages run after CI passes on `main` and appear in GitHub's Deployments.
+- **Push notifications** for every run through [ntfy](https://ntfy.sh): ✅ passed, ⚠️ passed with flaky tests, ❌ failed, with what failed. Tapping opens the run.
+- **A pre-push hook** that runs the fast checks (format, lint, typecheck) from the same file, so you find out in seconds rather than after CI.
 
-## What a repository gets
+There's also a **reconciler**: a scheduled workflow that holds *every* repository of an account to [`standard.toml`](standard.toml), including repositories created later. It sets squash-only merges, pull-request-only `main` with `ci / required` passing, collaborators-only pull requests, security features and notification secrets, opens a pull request with the stub where it's missing, and keeps one checklist issue listing what a repository still lacks.
 
-| | Where it shows on GitHub |
-|---|---|
-| Every stage as its own check on the pull request, plus `ci / required`, the one the ruleset requires | the pull request's checks |
-| A failed stage is retried once. Passing on the retry makes it **flaky**: it does not fail the build, but it is reported, with the first attempt's errors | annotations, job summary, notification |
-| A test runner's own retries (Playwright's `N flaky`, nextest's `FLAKY`) are reported the same way | same |
-| `tests/` and `tests/ci.toml` are kept in step: a test no stage runs, a test outside `tests/`, or a `covers` glob that matches nothing fails `ci / required` | annotations on the files |
-| A tag matching a `[[release]]` builds, attests and publishes the GitHub release, and pushes container images to GHCR | Releases, Packages |
-| Stages with an `environment` deploy after CI passes on `main` | Deployments |
-| A push notification for every run: ✅ passed, ⚠️ passed with flaky tests, ❌ failed with the stage, command and first error line; tapping opens the run | ntfy on the phone |
+This is the setup [prabhask5](https://github.com/prabhask5)'s repositories run on. It's written so that you can use it too: call the pipeline from your repositories as it is, or fork it to run your own standard.
+
+## Contents
+
+- [Quick start: use the pipeline](#quick-start-use-the-pipeline)
+- [`tests/ci.toml`](#testsci-toml)
+- [Releases, deployments, nightly runs](#releases-deployments-nightly-runs)
+- [The pre-push hook](#the-pre-push-hook)
+- [Run your own: fork and the reconciler](#run-your-own-fork-and-the-reconciler)
+- [How it works](#how-it-works)
+- [Limits](#limits)
+
+## Quick start: use the pipeline
+
+1. **Add the stub.** Copy [`templates/ci.yml`](templates/ci.yml) to `.github/workflows/ci.yml` in your repository. It runs on pull requests, pushes to `main`, tags, a nightly schedule and on demand, and calls `prabhask5/standards/.github/workflows/pipeline.yml`.
+2. **Describe your stages** in `tests/ci.toml`. Start from an example: [Rust CLI](examples/rust-cli.toml), [Node web app with Playwright](examples/node-web-app.toml), [Go service with deploys](examples/go-service.toml), [Python library](examples/python-library.toml). Without the file, the pipeline works stages out from your manifests (`Cargo.toml`, `go.mod`, `package.json`, `pyproject.toml`, `Dockerfile`).
+3. **Optional: notifications.** Add the repository secret `NTFY_URL` (a topic URL such as `https://ntfy.sh/<a long random name>`), plus `NTFY_TOKEN` if the topic is protected, and subscribe to the topic in the ntfy app.
+4. **Optional: require it.** Add a branch ruleset on your default branch requiring the status check **`ci / required`** (source: GitHub Actions).
+
+Check a configuration locally before pushing:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/prabhask5/standards/main/ci/plan.py | python3 - --check
+```
+
+**Pinning.** The stub follows `main`, which only changes through reviewed, CI-gated pull requests and only in backward-compatible ways. To freeze a version instead, replace `@main` in the stub with a commit SHA and pass the same SHA as `standards-ref`:
+
+```yaml
+    uses: prabhask5/standards/.github/workflows/pipeline.yml@<sha>
+    with:
+      standards-ref: <sha>
+```
+
+(One composite action inside the pipeline is always taken from `main`; that is a GitHub limitation, see [ARCHITECTURE.md](ARCHITECTURE.md#the-stage-action).)
 
 ## `tests/ci.toml`
 
@@ -29,7 +58,7 @@ version = 1
 setup = ["node", "pnpm"]
 before = ["pnpm install --frozen-lockfile"]
 
-[quick]                    # the pre-push hook (.githooks/pre-push): seconds, not minutes
+[quick]                    # the pre-push hook: seconds, not minutes
 run = ["pnpm format:check", "pnpm lint", "pnpm typecheck"]
 
 [[stage]]
@@ -70,7 +99,7 @@ covers = ["tests/e2e/**/*.spec.ts"]
 | `on` | when it runs: `pr`, `main` (default both), `nightly`, `release`, `deploy` |
 | `paths` | for a stage not on `pr`: also run it on a pull request that changes these paths |
 | `setup` | toolchains: `go` (`go.mod`), `rust` (`rust-toolchain.toml` or stable), `node` (`.node-version`, `.nvmrc`, or `package.json`), `pnpm` (`packageManager`), `python`, `zig`, `buildx`, `docker` |
-| `tools` | binaries through `taiki-e/install-action`, e.g. `["cargo-deny@0.22.1"]` |
+| `tools` | binaries through [`taiki-e/install-action`](https://github.com/taiki-e/install-action), e.g. `["cargo-deny@0.18.3"]` |
 | `apt` | Ubuntu packages |
 | `env` | environment variables |
 | `secrets` | names of repository secrets the commands may see; no others reach them |
@@ -82,11 +111,13 @@ covers = ["tests/e2e/**/*.spec.ts"]
 | `environment`, `url` | for `deploy` stages and release `after` stages: the GitHub environment (and its URL) |
 | `working-directory` | where commands run |
 
-Stages are grouped into levels by `needs` (at most 5 deep); stages of one level run in parallel. Every stage's commands should also run locally the same way, so many repositories keep a `scripts/ci.sh <stage>` and call that.
+Stages are grouped into levels by `needs` (at most 5 deep). Stages in a level run in parallel. Keep each stage's commands runnable locally (many repositories put them in `scripts/ci.sh <stage>`), so CI and your machine agree.
 
 **`[sync]`**: `test-files` (globs of what counts as a test; default `*.test.*`, `*.spec.*`, `*_test.go`, `test_*.py`, `*.bats`, `tests/*.rs`), `ignore`, and `allow-outside` (tests allowed outside `tests/`, such as Go tests next to their package).
 
-**`[[release]]`**: one per kind of tag.
+## Releases, deployments, nightly runs
+
+**`[[release]]`**: one per kind of tag. A pushed tag matching `tag` runs `stages`, then publishes.
 
 ```toml
 [[release]]
@@ -98,25 +129,52 @@ assets = ["*.tar.gz", "*.deb"]  # files attached to the release (SHA256SUMS is a
 images = [{ name = "my-app", dockerfile = "Dockerfile", context = ".", platforms = "linux/amd64,linux/arm64" }]
 after = ["crates-io"]           # stages after the release is published
 latest = true                   # a tag with a suffix (v1.0.0-rc.1) is always a pre-release, never latest
-attest = true
+attest = true                   # build provenance attestations for the files
 notes = "generate"
 ```
 
-## Using it in a repository
+**Deployments:** a stage with `on = ["deploy"]` and an `environment` runs after CI passes on a push to `main`. It's a GitHub environment, so it shows in Deployments, and environment protection rules (required reviewers, wait timers) apply.
 
-1. `.github/workflows/ci.yml` is [`templates/ci.yml`](templates/ci.yml). The reconciler opens a pull request with it when it is missing or out of date.
-2. `tests/ci.toml` as above (optional at first).
-3. `.githooks/pre-push` is [`templates/pre-push`](templates/pre-push). It runs `[quick]` before every push. Enable it per clone with `git config core.hooksPath .githooks`, or once for every repository in your global git config.
+**Nightly:** stages with `on = ["nightly"]` run on the stub's schedule (07:23 UTC), and by hand with *Run workflow → nightly*. `paths` also runs them on pull requests that touch what they test.
 
-## Setup (once)
+## The pre-push hook
 
-1. Create a fine-grained personal access token. Set *Resource owner* to prabhask5 and *Repository access* to **All repositories**, with read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues. Store it as this repository's secret **`STANDARDS_TOKEN`**. It expires, so the reconciler failing hourly is the reminder to renew it.
-2. Add **`NTFY_URL`** (a topic URL, e.g. `https://ntfy.sh/<a long random topic>`) and, for a protected topic, **`NTFY_TOKEN`**. The reconciler copies both into every repository.
+Copy [`templates/pre-push`](templates/pre-push) to `.githooks/pre-push` and enable it once per clone with `git config core.hooksPath .githooks`, or for every repository on your machine with `git config --global core.hooksPath .githooks` (repositories without the folder then simply have no hooks). It runs the `[quick]` commands of `tests/ci.toml` and stops the push at the first failure. `git push --no-verify` skips it.
 
-## Changing it
+## Run your own: fork and the reconciler
 
-`python3 -m unittest discover -s tests` runs the tests; `python3 ci/plan.py --check` in any repository checks its `tests/ci.toml` and the sync check. Run `python3 reconcile/reconcile.py` (no `--apply`) to see what a standard change would do to every repository before merging it. Every repository uses the pipeline at `@main`, so a merged change reaches all of them on their next run. That is why `main` here only changes through green pull requests, and why anything that would break an existing `tests/ci.toml` or the stub must stay backward compatible (add keys, never rename them).
+To hold all *your* repositories to your own standard:
+
+1. **Fork or copy** this repository into your account (public, so your private repositories can call it too).
+2. **Adopt it:** `scripts/adopt.sh <you>/<repository> "Your Name"` points the pipeline, the stub and `standard.toml` at your copy. Review the diff, then commit.
+3. **Edit [`standard.toml`](standard.toml):** the settings, ruleset, required files and per-repository exceptions you want.
+4. **Create a fine-grained personal access token** with *Resource owner*: you and *Repository access*: **All repositories** (so new repositories are covered). It needs read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues. Store it as the secret **`STANDARDS_TOKEN`** in your copy, with `NTFY_URL` (and `NTFY_TOKEN`) if you want notifications.
+5. **Dry run first:** *Actions → Reconcile → Run workflow* with *dry run* ticked prints every change it would make. Then let the hourly schedule apply it.
+
+What the reconciler does to each repository you own (not forks, not archived), every hour and whenever the standard changes:
+
+| Step | Effect |
+|---|---|
+| settings | squash merges only (title and body of the pull request), branches deleted after merge, auto-merge and update-branch allowed, **pull requests only from collaborators** |
+| security | Dependabot alerts, secret scanning with push protection, private vulnerability reporting (public repositories) |
+| ruleset | on the default branch: no direct pushes, no force pushes or deletion, linear history, a pull request whose `ci / required` passed, squash only, **no bypass**. Applied only once the repository runs the pipeline (or has no CI at all), so a repository with older CI is never locked out mid-migration; it replaces rulesets and classic branch protection that `standard.toml` names as superseded |
+| secrets | copies `NTFY_URL`/`NTFY_TOKEN` into each repository, re-sealed only when the values change |
+| files | opens a pull request when the stub is missing or out of date (it never pushes to a default branch), and closes it once the default branch is up to date |
+| audit | one "Repository standards" issue listing missing files (README, LICENSE with the right holder, CLAUDE.md, ARCHITECTURE.md, `tests/ci.toml`, development docs, the hook, a Dockerfile or installer), closed automatically once complete |
+
+Every step compares first and changes only what differs, so a run over compliant repositories changes nothing. GitHub's Free plan allows no rulesets on private repositories; the reconciler reports those and goes on.
+
+## How it works
+
+[ARCHITECTURE.md](ARCHITECTURE.md) explains every part in depth: the planner, the five-level job layout, how results travel between jobs, flaky detection, the gate, release publishing, the reconciler's convergence logic and the GitHub limits the design works around. Developing this repository is covered in [docs/development.md](docs/development.md).
+
+## Limits
+
+- At most 5 levels of `needs`, and 3 uploads and 3 downloads per stage (a reusable workflow can't loop over steps).
+- Linux and macOS runners (any `runs-on` label works; the setup steps assume a Unix shell).
+- `paths`-triggered stages need the pull request's file list, read through the API (up to 3,000 files).
+- Container images go to GHCR only.
 
 ## License
 
-MIT, © Prabhas Kurapati.
+[MIT](LICENSE)

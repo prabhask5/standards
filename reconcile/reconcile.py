@@ -26,6 +26,9 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# This repository (owner/name): where the pipeline and the standard live. In Actions it is the
+# repository running the reconciler, so a fork needs no edit here.
+STANDARDS_REPO = os.environ.get("STANDARDS_REPO") or os.environ.get("GITHUB_REPOSITORY") or "prabhask5/standards"
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 STEPS = ("settings", "security", "ruleset", "secrets", "files", "audit")
 ISSUE_TITLE = "Repository standards"
@@ -47,7 +50,7 @@ class GitHub:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "prabhask5-standards"})
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "repository-standards"})
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 raw = resp.read()
@@ -154,7 +157,7 @@ def pipeline_ready(gh: GitHub, repo: dict) -> tuple[bool, str]:
     requiring a check its CI does not produce would lock every pull request."""
     name, branch = repo["full_name"], repo["default_branch"]
     stub, _ = content_of(gh, name, ".github/workflows/ci.yml", branch)
-    if stub and re.search(r"uses:\s*(\./|prabhask5/standards/)\.github/workflows/pipeline\.yml", stub):
+    if stub and re.search(r"uses:\s*(\./|" + re.escape(STANDARDS_REPO) + r"/)\.github/workflows/pipeline\.yml", stub):
         return True, ""
     listing = gh.get(f"/repos/{name}/contents/.github/workflows?ref={urllib.parse.quote(branch)}", ok404=True)
     if not listing:
@@ -271,7 +274,7 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
             "title": "Use the shared pipeline", "head": BRANCH, "base": base,
             "body": ("Brings the files the repository standard keeps identical everywhere up to date: "
                      + ", ".join(f"`{d}`" for d, _ in stale) + ".\n\nThe pipeline itself lives in "
-                     "[prabhask5/standards](https://github.com/prabhask5/standards); this repository's stages "
+                     f"[{STANDARDS_REPO}](https://github.com/{STANDARDS_REPO}); this repository's stages "
                      "are in `tests/ci.toml` (worked out from its manifests until that file exists).\n\n"
                      "Opened by the standards reconciler.")}, "files: open pull request")
 
@@ -300,7 +303,7 @@ def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
                      "audit: close the standards issue (all there)")
         return
     body = ("This repository is missing what the repository standard asks of every repository "
-            "([standard.toml](https://github.com/prabhask5/standards/blob/main/standard.toml)):\n\n"
+            f"([standard.toml](https://github.com/{STANDARDS_REPO}/blob/main/standard.toml)):\n\n"
             + "".join(f"- [ ] {m}\n" for m in missing)
             + "\nThe `repo-standards` skill adds them. This issue closes itself once nothing is missing.")
     if issue is None:

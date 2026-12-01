@@ -1,6 +1,8 @@
-# prabhask5/standards
+# standards
 
-The shared pipeline and repository standard for every repository of prabhask5. `README.md` is the user-facing reference (the `tests/ci.toml` format, setup). This file is for whoever changes the code.
+The shared pipeline and the repository standard. `README.md` is for people using them (the `tests/ci.toml` format, setup, running your own); [`ARCHITECTURE.md`](ARCHITECTURE.md) explains how every part works and why; `docs/development.md` has the commands. This file holds the rules for changing it.
+
+Other people's repositories call this pipeline at `@main`, so a merged change reaches all of them on their next run.
 
 ## Layout
 
@@ -12,7 +14,9 @@ The shared pipeline and repository standard for every repository of prabhask5. `
 | `ci/run_stage.py` | One stage: needs check, commands, retry, error lines, flaky detection, result JSON |
 | `ci/report.py` | The verdict, the run summary and the ntfy notification |
 | `reconcile/reconcile.py`, `standard.toml` | Repository settings, ruleset, secrets, stub files, audit issue |
-| `templates/` | Files kept identical in every repository (`ci.yml` by the reconciler; `pre-push` by the skill) |
+| `templates/` | Files kept identical in every repository (`ci.yml` by the reconciler; `pre-push` by the repo-standards skill or by hand) |
+| `examples/` | Example `tests/ci.toml` files, each tested (`tests/test_examples.py`) |
+| `scripts/adopt.sh` | Repoints a fork at its new owner (`tests/test_adopt.py`) |
 | `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test |
 | `tests/` | Unit tests (stdlib `unittest`, no dependencies except PyNaCl for sealing secrets) |
 
@@ -22,7 +26,9 @@ The shared pipeline and repository standard for every repository of prabhask5. `
 - **Every third-party action is pinned by commit**, with its version in a comment.
 - **Results are files.** Each stage writes `$RUNNER_TEMP/ci-results/<id>.json` (outside the checkout, so no stage's formatter sees it) first as `failed` (so a killed job still reports), then the real result. The gate trusts only those files and the plan; job conclusions are a backstop.
 - **The notification never fails a build**, and secrets never reach a stage that did not list them.
-- **The stub and `tests/ci.toml` are interfaces** used by every repository. Every repository runs `@main`: adding keys is fine; renaming or changing a meaning would break them all at once.
+- **The stub and `tests/ci.toml` are interfaces** used by repositories that aren't ours. Adding keys is fine; renaming or changing a meaning breaks them all at once. Document every new key in README.md's tables, and if it suits an example, show it there.
+- **The owner's name appears only where `scripts/adopt.sh` rewrites it** (the pipeline's checkout and action references, the templates, `standard.toml`). The reconciler reads its own repository from `GITHUB_REPOSITORY`. `tests/test_adopt.py` fails when a new reference is missed.
+- Update ARCHITECTURE.md in the same pull request as a change to how something works.
 - **The reconciler only converges.** Every step compares first and changes only what differs. It never pushes to a default branch (files go by pull request), and it deletes only what `standard.toml` names as replaced.
 - GitHub limits: a reusable workflow can't loop steps, so uploads and downloads have three fixed slots each and there are five fixed levels. Matrix values reach steps as `fromJSON(inputs.stage)`.
 

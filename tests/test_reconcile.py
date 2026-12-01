@@ -146,7 +146,7 @@ class Audit(unittest.TestCase):
 
     def test_closes_the_issue_when_complete(self):
         lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Prabhas Kurapati\n").decode()
-        paths = ["README.md", "LICENSE", "CLAUDE.md", "tests/ci.toml", "docs/development.md", ".githooks/pre-push", "install.sh"]
+        paths = ["README.md", "LICENSE", "CLAUDE.md", "ARCHITECTURE.md", "tests/ci.toml", "docs/development.md", ".githooks/pre-push", "install.sh"]
         gh = FakeGitHub({"/repos/prabhask5/x/git/trees/main": self.tree(*paths),
                          "/repos/prabhask5/x/contents/LICENSE": {"content": lic, "sha": "l"},
                          "/repos/prabhask5/x/issues": [{"number": 5, "title": "Repository standards", "body": "…"}]})
