@@ -1,6 +1,8 @@
 """reconcile.py against a fake GitHub: what it changes, and that a compliant repository is left alone."""
 
 import base64
+import contextlib
+import io
 import sys
 import tomllib
 import unittest
@@ -48,6 +50,29 @@ class Settings(unittest.TestCase):
         gh = FakeGitHub({})
         reconcile.step_settings(gh, repo(allow_merge_commit=True), STD)
         self.assertEqual(gh.sent, [("PATCH", "/repos/prabhask5/x", {"allow_merge_commit": False})])
+
+    def test_left_settings_are_not_sent(self):
+        std = {**STD, "repos": {"x": {"leave": ["allow_auto_merge"]}}}
+        gh = FakeGitHub({})
+        reconcile.step_settings(gh, repo(allow_auto_merge=False), std)
+        self.assertEqual(gh.sent, [])
+
+    def test_a_setting_github_keeps_is_named(self):
+        class Keeps(FakeGitHub):
+            def call(self, method, path, body=None, ok404=False):
+                super().call(method, path, body, ok404)
+                return {"allow_auto_merge": False}
+        gh = Keeps({})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            reconcile.step_settings(gh, repo(allow_auto_merge=False), STD)
+        self.assertIn("GitHub kept allow_auto_merge=False", out.getvalue())
+        self.assertIn("leave = [...] under [repos.x]", out.getvalue())
+
+    def test_dotfiles_leaves_auto_merge(self):
+        gh = FakeGitHub({})
+        reconcile.step_settings(gh, repo(name="dotfiles", private=True, allow_auto_merge=False), STD)
+        self.assertEqual(gh.sent, [])
 
     def test_compliant_repository_is_untouched(self):
         gh = FakeGitHub({})

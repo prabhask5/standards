@@ -92,10 +92,18 @@ def step_settings(gh: GitHub, repo: dict, std: dict) -> None:
     want = dict(std["settings"])
     if repo["private"]:
         want.pop("pull_request_creation_policy", None)  # already collaborators-only by nature
+    for key in std.get("repos", {}).get(repo["name"], {}).get("leave", []):
+        want.pop(key, None)  # a setting GitHub doesn't offer this repository (see standard.toml)
     diff = {k: v for k, v in want.items() if repo.get(k) != v}
-    if diff:
-        gh.write("PATCH", f"/repos/{repo['full_name']}", diff,
-                 "settings: " + ", ".join(f"{k}={v}" for k, v in diff.items()))
+    if not diff:
+        return
+    got = gh.write("PATCH", f"/repos/{repo['full_name']}", diff,
+                   "settings: " + ", ".join(f"{k}={v}" for k, v in diff.items()))
+    # GitHub answers 200 and quietly keeps a setting the plan doesn't offer (auto-merge on a private
+    # repository on the free plan). Say so, or the run would re-send it every hour without end.
+    for k in [k for k in diff if got and k in got and got[k] != diff[k]]:
+        print(f"    ! settings: GitHub kept {k}={got[k]} (not offered here); "
+              f'add it to leave = [...] under [repos.{repo["name"]}] in standard.toml')
 
 
 def step_security(gh: GitHub, repo: dict, std: dict, skip: set[str]) -> None:
