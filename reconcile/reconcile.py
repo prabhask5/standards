@@ -17,6 +17,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import sys
 import tomllib
 import urllib.error
@@ -146,8 +147,27 @@ def normalize_rules(rules: list[dict]) -> str:
     return json.dumps(sorted(out))
 
 
+def pipeline_ready(gh: GitHub, repo: dict) -> tuple[bool, str]:
+    """Whether requiring `ci / required` can be met. It can once the default branch calls the
+    shared pipeline, or when it has no workflows at all (the stub's own pull request then
+    produces the check). A repository with other CI keeps its old protection until then, or
+    requiring a check its CI does not produce would lock every pull request."""
+    name, branch = repo["full_name"], repo["default_branch"]
+    stub, _ = content_of(gh, name, ".github/workflows/ci.yml", branch)
+    if stub and re.search(r"uses:\s*(\./|prabhask5/standards/)\.github/workflows/pipeline\.yml", stub):
+        return True, ""
+    listing = gh.get(f"/repos/{name}/contents/.github/workflows?ref={urllib.parse.quote(branch)}", ok404=True)
+    if not listing:
+        return True, ""
+    return False, "its CI is not the shared pipeline yet (merge the stub or the standards pull request first)"
+
+
 def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
     name, rs = repo["full_name"], std["ruleset"]
+    ready, why = pipeline_ready(gh, repo)
+    if not ready:
+        print(f"    ! ruleset: waiting: {why}")
+        return
     try:
         existing = gh.get(f"/repos/{name}/rulesets?includes_parents=false")
     except GitHubError as e:

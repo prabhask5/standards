@@ -52,9 +52,24 @@ class Settings(unittest.TestCase):
         self.assertEqual(gh.sent, [])
 
 
+STUB = {"content": base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode(), "sha": "s"}
+
+
 class Ruleset(unittest.TestCase):
+    def test_waits_while_other_ci_runs_the_repository(self):
+        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows": [{"name": "old-ci.yml"}],
+                         "/repos/prabhask5/x/rulesets": []})
+        reconcile.step_ruleset(gh, repo(), STD)
+        self.assertEqual(gh.sent, [])
+
+    def test_applies_at_once_to_a_repository_without_ci(self):
+        gh = FakeGitHub({"/repos/prabhask5/x/rulesets": []})
+        reconcile.step_ruleset(gh, repo(), STD)
+        self.assertEqual([(m, p) for m, p, _ in gh.sent], [("POST", "/repos/prabhask5/x/rulesets")])
+
     def test_creates_and_replaces_old_protection(self):
-        gh = FakeGitHub({"/repos/prabhask5/x/rulesets": [{"id": 7, "name": "main"}],
+        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": STUB,
+                         "/repos/prabhask5/x/rulesets": [{"id": 7, "name": "main"}],
                          "/repos/prabhask5/x/branches/main/protection": {"url": "…"}})
         reconcile.step_ruleset(gh, repo(), STD)
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [
@@ -68,13 +83,15 @@ class Ruleset(unittest.TestCase):
 
     def test_existing_matching_ruleset_is_kept(self):
         want = reconcile.desired_ruleset(STD)
-        gh = FakeGitHub({"/repos/prabhask5/x/rulesets": [{"id": 3, "name": want["name"]}],
+        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": STUB,
+                         "/repos/prabhask5/x/rulesets": [{"id": 3, "name": want["name"]}],
                          "/repos/prabhask5/x/rulesets/3": {**want, "id": 3}})
         reconcile.step_ruleset(gh, repo(), STD)
         self.assertEqual(gh.sent, [])
 
     def test_private_on_free_plan_is_reported_not_failed(self):
-        gh = FakeGitHub({"/repos/prabhask5/x/rulesets": reconcile.GitHubError(403, "Upgrade to GitHub Pro")})
+        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": STUB,
+                         "/repos/prabhask5/x/rulesets": reconcile.GitHubError(403, "Upgrade to GitHub Pro")})
         reconcile.step_ruleset(gh, repo(private=True), STD)
         self.assertEqual(gh.sent, [])
 
