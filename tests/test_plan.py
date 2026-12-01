@@ -147,6 +147,34 @@ class Configured(unittest.TestCase):
         with self.assertRaisesRegex(plan.PlanError, "does not match version 1.2.0"):
             plan.plan(repo(FILES), "release", ref="refs/tags/v1.3.0")
 
+    def test_release_options(self):
+        files = dict(FILES)
+        files["tests/ci.toml"] = CONFIG + """
+[[release]]
+tag = "ssh-v*"
+stages = ["static"]
+title = "client {version}"
+notes = "The client on its own."
+latest = false
+images = [{ name = "gateway", build-args = { VERSION = "{version}", TAG = "{tag}" } }]
+[[release]]
+tag = "crates-v*"
+stages = ["static"]
+after = ["publish"]
+github-release = false
+"""
+        p = plan.plan(repo(files), "release", ref="refs/tags/ssh-v0.2.0")
+        r = p["release"]
+        self.assertEqual((r["version"], r["title"], r["notes"], r["latest"]), ("0.2.0", "client {version}", "The client on its own.", False))
+        self.assertTrue(r["github-release"])
+        self.assertEqual(r["images"][0]["build-args"], {"VERSION": "0.2.0", "TAG": "ssh-v0.2.0"})
+        p = plan.plan(repo(files), "release", ref="refs/tags/crates-v1.2.0")
+        self.assertFalse(p["release"]["github-release"])
+        self.assertEqual([j["name"] for j in p["post"]["include"]], ["publish"])
+        # The main channel keeps its defaults.
+        r = plan.plan(repo(files), "release", ref="refs/tags/v1.2.0")["release"]
+        self.assertEqual((r["version"], r["github-release"], r["images"]), ("1.2.0", True, []))
+
     def test_unmatched_tag_is_skipped(self):
         p = plan.plan(repo(FILES), "release", ref="refs/tags/docs-1")
         self.assertIn("no [[release]]", p["skip"])
