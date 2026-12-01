@@ -12,9 +12,15 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# What the pipeline's jobs may ask for (a nested job cannot get more than its caller grants).
 permissions:
-  contents: read
+  contents: write
+  packages: write
+  id-token: write
+  attestations: write
+  deployments: write
   pull-requests: read
+  actions: read
 
 jobs:
   ci:
