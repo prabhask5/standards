@@ -94,9 +94,18 @@ class Files(unittest.TestCase):
 
     def test_up_to_date_stub_does_nothing(self):
         stub = base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode()
-        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": {"content": stub, "sha": "s"}})
+        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": {"content": stub, "sha": "s"},
+                         "/repos/prabhask5/x/pulls": []})
         reconcile.step_files(gh, repo(), STD)
         self.assertEqual(gh.sent, [])
+
+    def test_moot_pull_request_is_closed(self):
+        stub = base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode()
+        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": {"content": stub, "sha": "s"},
+                         "/repos/prabhask5/x/pulls": [{"number": 9}]})
+        reconcile.step_files(gh, repo(), STD)
+        self.assertEqual([(m, p) for m, p, _ in gh.sent], [
+            ("PATCH", "/repos/prabhask5/x/pulls/9"), ("DELETE", "/repos/prabhask5/x/git/refs/heads/standard/files")])
 
 
 class Audit(unittest.TestCase):

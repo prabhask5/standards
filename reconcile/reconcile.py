@@ -219,9 +219,14 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
         have, _ = content_of(gh, name, dest, base)
         if have != want:
             stale.append((dest, want))
+    prs = gh.get(f"/repos/{name}/pulls?state=open&head={repo['owner']['login']}:{BRANCH}") or []
     if not stale:
+        # The files reached the default branch another way: the reconciler's pull request is moot.
+        for pr in prs:
+            gh.write("PATCH", f"/repos/{name}/pulls/{pr['number']}", {"state": "closed"},
+                     f"files: close #{pr['number']} (already up to date)")
+            gh.write("DELETE", f"/repos/{name}/git/refs/heads/{BRANCH}", what=f"files: delete branch {BRANCH}")
         return
-    prs = gh.get(f"/repos/{name}/pulls?state=open&head={repo['owner']['login']}:{BRANCH}")
     branch_exists = gh.get(f"/repos/{name}/git/ref/heads/{urllib.parse.quote(BRANCH)}", ok404=True) is not None
     if not branch_exists:
         head = gh.get(f"/repos/{name}/git/ref/heads/{urllib.parse.quote(base)}")["object"]["sha"]
