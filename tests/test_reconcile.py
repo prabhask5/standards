@@ -69,9 +69,25 @@ class Settings(unittest.TestCase):
         self.assertIn("GitHub kept allow_auto_merge=False", out.getvalue())
         self.assertIn("leave = [...] under [repos.x]", out.getvalue())
 
+    def test_description_is_set_when_it_differs(self):
+        std = {**STD, "repos": {"x": {"description": "What x does."}}}
+        gh = FakeGitHub({})
+        reconcile.step_settings(gh, repo(description="Old words"), std)
+        self.assertEqual(gh.sent, [("PATCH", "/repos/prabhask5/x", {"description": "What x does."})])
+        gh = FakeGitHub({})
+        reconcile.step_settings(gh, repo(description="What x does."), std)
+        self.assertEqual(gh.sent, [])
+
+    def test_descriptions_fit_a_preview(self):
+        # GitHub cuts a description on pinned-repository cards and in link previews.
+        for name, own in STD.get("repos", {}).items():
+            if "description" in own:
+                self.assertLessEqual(len(own["description"]), 100, name)
+
     def test_dotfiles_leaves_auto_merge(self):
         gh = FakeGitHub({})
-        reconcile.step_settings(gh, repo(name="dotfiles", private=True, allow_auto_merge=False), STD)
+        desc = STD["repos"]["dotfiles"]["description"]
+        reconcile.step_settings(gh, repo(name="dotfiles", private=True, allow_auto_merge=False, description=desc), STD)
         self.assertEqual(gh.sent, [])
 
     def test_compliant_repository_is_untouched(self):
