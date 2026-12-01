@@ -189,10 +189,20 @@ Results live in `$RUNNER_TEMP/ci-results/`, outside the checkout. Earlier they l
 
 **Summary:** a table of every stage (icon, attempts, duration), then a section per failure (command and error lines) and per flaky stage (the first attempt's errors, or the tests the runner retried).
 
-**Notification:** one POST to `NTFY_URL`:
-- Title `✅ moi #57: CI passed` (or `passed with flaky tests` / `failed`), RFC 2047-encoded because HTTP headers are Latin-1.
-- Markdown body: the pull request title, one line per failure (`❌ **unit** (`cargo test`): test x … FAILED`), one per flaky stage.
-- Priority 2/3/4, ntfy emoji tags, and a click action that opens the run.
+**Notification:** one POST to `NTFY_URL`, designed to read well as **plain text** on a phone (ntfy's apps show Markdown as raw asterisks):
+
+```
+✅ moi · #57 · CI passed                ❌ moi · #57 · CI failed: unit
+Add the sync check to CI                Add the sync check to CI
+✓ static · unit · build · image         ✗ unit  ›  cargo test --locked
+                                           test parity::resources::hot_cpu ... FAILED
+                                        ✓ static · build
+```
+
+- The emoji is not in the title: ntfy draws the `Tags` header's emoji (`white_check_mark`, `warning`, `x`) in front of it, so the title stays `repo · where · headline`. The headline names the first failing stage, or counts the flaky ones.
+- The title is RFC 2047-encoded, because HTTP headers are Latin-1.
+- The body holds, in order: the pull request title or commit subject; each failure with its command and first two error lines; each flaky stage with its first error; then the stages that passed.
+- Priority is 2, 3 or 4. Two action buttons: **View run** (also the tap target) and, on pull requests, **Open PR**.
 
 `NOTIFY` selects `all`, `problems`, `failures` or `none`. Releases and deployments set the gate's to `none` and notify once from `finish`. A failed notification is a warning and never fails the build.
 
@@ -215,7 +225,7 @@ Results live in `$RUNNER_TEMP/ci-results/`, outside the checkout. Earlier they l
 - on any merge touching the standard, the reconciler or the templates
 - on demand, for one repository or as a dry run
 
-**Convergence, not scripts.** Each step reads the current state, computes the difference, and writes only that. A compliant repository costs only reads. A run without `--apply` prints the same writes it would make (`(dry run) ruleset: create …`), which is how a change to the standard is reviewed before it touches anything.
+**Convergence, not scripts.** Repositories are listed with `GET /user/repos`, then each is read in full with `GET /repos/{owner}/{repo}`, because the list returns abbreviated objects without merge settings or `security_and_analysis`, and comparing against those made every run rewrite everything. Each step reads the current state, computes the difference, and writes only that. A compliant repository costs only reads. A run without `--apply` prints the same writes it would make (`(dry run) ruleset: create …`), which is how a change to the standard is reviewed before it touches anything.
 
 | Step | Reads | Writes when different |
 |---|---|---|
