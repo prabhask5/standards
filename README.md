@@ -98,7 +98,7 @@ covers = ["tests/e2e/**/*.spec.ts"]
 | `needs` | stages that must pass first; a stage whose need failed is reported as not run, naming the cause |
 | `on` | when it runs: `pr`, `main` (default both), `nightly`, `release`, `deploy` |
 | `paths` | for a stage not on `pr`: also run it on a pull request that changes these paths |
-| `setup` | toolchains: `go` (`go.mod`), `rust` (`rust-toolchain.toml` or stable), `node` (`.node-version`, `.nvmrc`, or `package.json`), `pnpm` (`packageManager`), `python`, `zig`, `qemu` (emulation, for images of other architectures), `buildx`, `docker` |
+| `setup` | toolchains: `go` (`go.mod`), `rust` (`rust-toolchain.toml` or stable), `node` (`.node-version`, `.nvmrc`, or `package.json`), `pnpm` (`packageManager`), `python`, `zig`, `qemu` (emulation, for images of other architectures), `buildx`, `docker`, `ghcr` (logs in to the GitHub Container Registry with the job's token, to pull a private image) |
 | `tools` | binaries through [`taiki-e/install-action`](https://github.com/taiki-e/install-action), e.g. `["cargo-deny@0.18.3"]` |
 | `apt` | Ubuntu packages |
 | `env` | environment variables |
@@ -110,6 +110,7 @@ covers = ["tests/e2e/**/*.spec.ts"]
 | `download` | up to 3 artifact names made by earlier stages |
 | `environment`, `url` | for `deploy` stages and release `after` stages: the GitHub environment (and its URL) |
 | `working-directory` | where commands run |
+| `fetch-depth` | commits to check out: `1` (default), or `0` for the whole history (for a stage that compares with `origin/main`) |
 
 Stages are grouped into levels by `needs` (at most 5 deep). Stages in a level run in parallel. Keep each stage's commands runnable locally (many repositories put them in `scripts/ci.sh <stage>`), so CI and your machine agree.
 

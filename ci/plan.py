@@ -27,7 +27,7 @@ CONFIG = Path("tests/ci.toml")
 MAX_LEVELS = 5
 MODES = ("ci", "nightly", "release", "deploy")
 TRIGGERS = ("pr", "main", "nightly", "release", "deploy")
-SETUPS = ("go", "rust", "node", "pnpm", "python", "zig", "qemu", "buildx", "docker")
+SETUPS = ("go", "rust", "node", "pnpm", "python", "zig", "qemu", "buildx", "docker", "ghcr")
 DEFAULT_RUNNER = "ubuntu-24.04"
 
 # What counts as a test file when tests/ci.toml does not say ([sync] test-files).
@@ -183,6 +183,7 @@ STAGE_KEYS = {
     "name", "run", "setup", "tools", "apt", "env", "secrets", "runs-on", "timeout", "retry", "needs",
     "covers", "on", "paths", "matrix", "matrix-from", "upload", "download", "on-failure", "before",
     "environment", "url", "working-directory", "node-version-file", "package-json", "go-version-file",
+    "fetch-depth",
 }
 
 
@@ -206,6 +207,8 @@ def normalize_stage(raw: dict, defaults: dict, idx: int) -> dict:
         "secrets": as_list(merged.get("secrets"), f"stage {name}.secrets"),
         "runs-on": merged.get("runs-on", DEFAULT_RUNNER),
         "timeout": int(merged.get("timeout", 20)),
+        # Commits to check out: 1 (the default) is the commit under test, 0 is the whole history.
+        "fetch-depth": int(merged.get("fetch-depth", 1)),
         "retry": int(merged.get("retry", 1)),
         "needs": as_list(raw.get("needs"), f"stage {name}.needs"),
         "covers": as_list(raw.get("covers"), f"stage {name}.covers"),

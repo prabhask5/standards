@@ -140,7 +140,7 @@ Each job asks only for the permissions it needs. Levels and the gate get `conten
 
 ## The stage action
 
-`actions/stage/action.yml` is a composite action, the step list every stage job runs:
+`actions/stage/action.yml` is a composite action, the step list every stage job runs. Before it, the job checks the repository out at the stage's `fetch-depth` (1 by default; 0, the whole history, for a stage that compares with `origin/main`).
 
 1. **Download earlier results** (`ci-result-*`, merged) into `$RUNNER_TEMP/ci-results`, so the runner can see whether its needs passed.
 2. **Toolchains**, each step conditional on `contains(fromJSON(inputs.stage).setup, '<name>')`:
@@ -149,6 +149,8 @@ Each job asks only for the permissions it needs. Levels and the gate get `conten
    - pnpm via `pnpm/action-setup` with the right `package.json`
    - Node via `setup-node`, with the pnpm store cache keyed by the lockfile the planner found
    - Zig, Buildx, `taiki-e/install-action` for `tools`, `apt-get` for `apt`
+   - QEMU before Buildx, so a builder can target emulated platforms (images for arm64 on an amd64 runner)
+   - `ghcr`: a login to the GitHub Container Registry with the job's own token, for stages that run inside an image the repository publishes (a toolchain image, say). Every stage job has `packages: read` for this; the stub grants it.
 3. **Downloads** the stage asked for (three fixed slots).
 4. **The stage**: `run_stage.py`, named by the stage's label.
 5. **Uploads** (three fixed slots), each conditional on its `when` and on the run step's outcome. `if-no-files-found` is `error` for success uploads, since a missing build output is a bug, and `ignore` for failure and always uploads, since a crash may have produced nothing.

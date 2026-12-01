@@ -191,6 +191,15 @@ class Errors(unittest.TestCase):
     def test_bad_setup(self):
         self.bad('[[stage]]\nname = "a"\nrun = "x"\nsetup = ["java"]\n', "unknown setup")
 
+    def test_fetch_depth(self):
+        cfg = ('version = 1\n[[stage]]\nname = "a"\nrun = "x"\n'
+               '[[stage]]\nname = "b"\nrun = "x"\nfetch-depth = 0\nsetup = ["ghcr"]\n')
+        p = plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
+        stages = {s["name"]: s for level in p["levels"] for s in level["include"]}
+        self.assertEqual(stages["a"]["fetch-depth"], 1)
+        self.assertEqual(stages["b"]["fetch-depth"], 0)
+        self.assertEqual(stages["b"]["setup"], ["ghcr"])
+
     def test_qemu_for_other_architectures(self):
         cfg = 'version = 1\n[[stage]]\nname = "images"\nrun = "x"\nsetup = ["qemu", "buildx"]\n'
         plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
