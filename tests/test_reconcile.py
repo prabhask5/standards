@@ -25,7 +25,7 @@ class FakeGitHub(reconcile.GitHub):
         if method != "GET":
             self.sent.append((method, path, body))
             return {}
-        key = path.split("?")[0]
+        key = path if path in self.data else path.split("?")[0]
         if key in self.data:
             v = self.data[key]
             if isinstance(v, Exception):
@@ -64,6 +64,34 @@ class Ruleset(unittest.TestCase):
                          "/repos/prabhask5/x/rulesets": []})
         reconcile.step_ruleset(gh, repo(), STD)
         self.assertEqual(gh.sent, [])
+
+    OLD_CI = {"/repos/prabhask5/x/contents/.github/workflows": [{"name": "old-ci.yml"}],
+              "/repos/prabhask5/x/contents/.github/workflows/ci.yml?ref=main": {
+                  "content": base64.b64encode(b"jobs: {required: {}}").decode(), "sha": "o"},
+              "/repos/prabhask5/x/contents/.github/workflows/ci.yml?ref=abc": STUB,
+              "/repos/prabhask5/x/rulesets": [{"id": 7, "name": "main"}]}
+
+    @staticmethod
+    def pr(number, ref, repo_name="prabhask5/x", sha="abc"):
+        return {"number": number, "head": {"ref": ref, "sha": sha, "repo": {"full_name": repo_name}}}
+
+    def test_a_migration_pull_request_makes_it_ready(self):
+        gh = FakeGitHub({**self.OLD_CI, "/repos/prabhask5/x/pulls": [self.pr(9, "standards")]})
+        self.assertEqual(reconcile.pipeline_ready(gh, repo()), (True, "#9 brings the shared pipeline"))
+        reconcile.step_ruleset(gh, repo(), STD)
+        self.assertEqual([(m, p) for m, p, _ in gh.sent], [
+            ("POST", "/repos/prabhask5/x/rulesets"), ("DELETE", "/repos/prabhask5/x/rulesets/7")])
+
+    def test_the_reconcilers_own_stub_and_forks_do_not_count(self):
+        prs = [self.pr(2, reconcile.BRANCH), self.pr(5, "standards", repo_name="someone/x")]
+        gh = FakeGitHub({**self.OLD_CI, "/repos/prabhask5/x/pulls": prs})
+        self.assertFalse(reconcile.pipeline_ready(gh, repo())[0])
+        reconcile.step_ruleset(gh, repo(), STD)
+        self.assertEqual(gh.sent, [])
+
+    def test_a_pull_request_without_the_stub_does_not_count(self):
+        gh = FakeGitHub({**self.OLD_CI, "/repos/prabhask5/x/pulls": [self.pr(4, "feature", sha="def")]})
+        self.assertFalse(reconcile.pipeline_ready(gh, repo())[0])
 
     def test_applies_at_once_to_a_repository_without_ci(self):
         gh = FakeGitHub({"/repos/prabhask5/x/rulesets": []})
