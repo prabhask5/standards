@@ -54,6 +54,9 @@ runs:
         node-version-file: ${{ fromJSON(inputs.stage).node-version-file }}
     - if: contains(fromJSON(inputs.stage).setup, 'zig')
       uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+    # Before buildx, so the builder it creates can build for the emulated platforms.
+    - if: contains(fromJSON(inputs.stage).setup, 'qemu')
+      uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
     - if: contains(fromJSON(inputs.stage).setup, 'buildx')
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - if: contains(fromJSON(inputs.stage).setup, 'python')

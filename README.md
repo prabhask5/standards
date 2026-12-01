@@ -98,7 +98,7 @@ covers = ["tests/e2e/**/*.spec.ts"]
 | `needs` | stages that must pass first; a stage whose need failed is reported as not run, naming the cause |
 | `on` | when it runs: `pr`, `main` (default both), `nightly`, `release`, `deploy` |
 | `paths` | for a stage not on `pr`: also run it on a pull request that changes these paths |
-| `setup` | toolchains: `go` (`go.mod`), `rust` (`rust-toolchain.toml` or stable), `node` (`.node-version`, `.nvmrc`, or `package.json`), `pnpm` (`packageManager`), `python`, `zig`, `buildx`, `docker` |
+| `setup` | toolchains: `go` (`go.mod`), `rust` (`rust-toolchain.toml` or stable), `node` (`.node-version`, `.nvmrc`, or `package.json`), `pnpm` (`packageManager`), `python`, `zig`, `qemu` (emulation, for images of other architectures), `buildx`, `docker` |
 | `tools` | binaries through [`taiki-e/install-action`](https://github.com/taiki-e/install-action), e.g. `["cargo-deny@0.18.3"]` |
 | `apt` | Ubuntu packages |
 | `env` | environment variables |
