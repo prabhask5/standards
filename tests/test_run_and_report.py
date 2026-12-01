@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 CI = Path(__file__).resolve().parent.parent / "ci"
 sys.path.insert(0, str(CI))
@@ -98,6 +99,11 @@ class Report(unittest.TestCase):
         self.assertEqual(report.verdict(p, ok, {"publish": "failure"})[0], "failed")
         # A passed gate with a skipped publish released nothing: that is not a success.
         rel = {**p, "release": {"tag": "v1.0.0"}}
+        # The run summary of a release (this once raised NameError in the gate).
+        with tempfile.NamedTemporaryFile("r", suffix=".md") as fh, mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": fh.name}):
+            done = [{**r, "label": r["id"]} for r in ok]
+            report.write_summary({**p, "release": {"tag": "v1.0.0"}, "mode": "release"}, done, "passed", [], [])
+            self.assertIn("release: passed", fh.read())
         self.assertEqual(report.verdict(rel, ok, {"required": "success", "publish": "skipped"})[0], "failed")
         self.assertEqual(report.verdict(rel, ok, {"required": "success", "publish": "success"})[0], "flaky")
         self.assertEqual(report.verdict(p, ok, {"required": "success", "publish": "skipped"})[0], "flaky")  # no release planned
