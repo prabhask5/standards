@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Sets up the standards webhook (README "Set up new repositories at once"):
-//   1. deploys worker.js to Cloudflare with wrangler (you log in to Cloudflare if you aren't),
+//   1. logs you in to Cloudflare if you aren't, and deploys worker.js with wrangler,
 //   2. has you register the GitHub App from the Worker's /setup page (one click on GitHub),
 //   3. exchanges the code GitHub gives back for the App's id, key and webhook secret, and stores
 //      them as the Worker's secrets (they are never shown or written to disk),
@@ -34,12 +34,29 @@ or install wrangler once, which this script then uses:
 
 let url = args.url;
 if (!url) {
-  console.log("Deploying the Worker (wrangler asks you to log in to Cloudflare the first time)…");
+  // Log in first, in this terminal: the deploy below captures wrangler's output (to find the
+  // Worker's URL), and wrangler refuses to open a login from a command whose output is captured.
+  const who = spawnSync(cmd, wrangler("whoami"), { cwd: here, encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
+  if (who.status !== 0) {
+    console.error(`\nwrangler did not run (the error is above).\n${NPM_HINT}`);
+    process.exit(1);
+  }
+  if (/not authenticated/i.test(who.stdout)) {
+    console.log("Log in to Cloudflare in the browser window that opens…");
+    if (spawnSync(cmd, wrangler("login"), { cwd: here, stdio: "inherit" }).status !== 0) {
+      console.error("Logging in to Cloudflare failed. Run `npx wrangler login` yourself, then this script again.");
+      process.exit(1);
+    }
+  }
+  console.log("Deploying the Worker…");
   let out;
   try {
     out = execFileSync(cmd, wrangler("deploy"), { cwd: here, encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
   } catch {
-    console.error(`\nDeploying the Worker failed (the error is above).\n${NPM_HINT}\nThen run this script again.`);
+    console.error(`\nDeploying the Worker failed (the error is above).
+If wrangler asks which account to use, set CLOUDFLARE_ACCOUNT_ID (\`npx wrangler whoami\` lists them).
+${NPM_HINT}
+Then run this script again.`);
     process.exit(1);
   }
   process.stdout.write(out);
