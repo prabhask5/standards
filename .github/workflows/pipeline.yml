@@ -253,7 +253,7 @@ jobs:
 
   # Tags: the GitHub release with its files, attestations, and container images on GHCR.
   publish:
-    name: publish ${{ fromJSON(needs.plan.outputs.release).tag }}
+    name: publish
     needs: [plan, required]
     if: needs.plan.outputs.has_release == 'true' && needs.required.result == 'success'
     runs-on: ubuntu-24.04

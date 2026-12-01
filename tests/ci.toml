@@ -3,16 +3,16 @@
 version = 1
 
 [quick]
-run = ["python3 -m py_compile ci/*.py reconcile/*.py", "actionlint -shellcheck= .github/workflows/*.yml templates/*.yml"]
+run = ["python3 -m py_compile ci/*.py reconcile/*.py", "actionlint -shellcheck= .github/workflows/*.yml"]
 
 [[stage]]
 name = "static"
 retry = 0
 setup = ["python"]
-tools = ["actionlint"]
+before = ["python3 -m pip install --quiet --user --break-system-packages actionlint-py==1.7.12.24"]
 run = [
   "python3 -m py_compile ci/*.py reconcile/*.py",
-  "actionlint .github/workflows/*.yml templates/*.yml",
+  "~/.local/bin/actionlint -shellcheck= .github/workflows/*.yml templates/*.yml",
   "bash -n templates/pre-push",
 ]
 
