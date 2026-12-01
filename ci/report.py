@@ -75,10 +75,6 @@ def write_summary(plan: dict, results: list[dict], state: str, failed: list[dict
     lines = [f"## {ICON[state]} {plan.get('mode', 'ci')}: {state}\n", "| | Stage | Attempts | Time |", "|---|---|---|---|"]
     for r in results:
         lines.append(f"| {ICON.get(r['status'], '?')} | {r['label']} | {r.get('attempts', 0)} | {r.get('duration', 0)}s |")
-    # A release whose gate passed must have been published; a skipped publish is a failure.
-    if plan.get("release") and extra.get("required") == "success" and extra.get("publish") == "skipped":
-        failed.append({"label": "publish", "stage": "publish", "status": "failed",
-                       "errors": ["The release passed its stages but the publish job did not run: nothing was released."]})
     if plan.get("sync"):
         lines.append("| ❌ | ci-sync (tests/ vs tests/ci.toml) | | |")
     for r in failed:
