@@ -191,6 +191,13 @@ class Errors(unittest.TestCase):
     def test_bad_setup(self):
         self.bad('[[stage]]\nname = "a"\nrun = "x"\nsetup = ["java"]\n', "unknown setup")
 
+    def test_qemu_for_other_architectures(self):
+        cfg = 'version = 1\n[[stage]]\nname = "images"\nrun = "x"\nsetup = ["qemu", "buildx"]\n'
+        plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
+        # The action sets QEMU up before buildx, or the builder can't target other platforms.
+        action = (Path(__file__).resolve().parent.parent / "actions/stage/action.yml").read_text()
+        self.assertLess(action.index("setup, 'qemu'"), action.index("setup, 'buildx'"))
+
 
 class MatrixFrom(unittest.TestCase):
     def test_reads_projects_from_a_config_file(self):

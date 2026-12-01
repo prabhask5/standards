@@ -27,7 +27,7 @@ CONFIG = Path("tests/ci.toml")
 MAX_LEVELS = 5
 MODES = ("ci", "nightly", "release", "deploy")
 TRIGGERS = ("pr", "main", "nightly", "release", "deploy")
-SETUPS = ("go", "rust", "node", "pnpm", "python", "zig", "buildx", "docker")
+SETUPS = ("go", "rust", "node", "pnpm", "python", "zig", "qemu", "buildx", "docker")
 DEFAULT_RUNNER = "ubuntu-24.04"
 
 # What counts as a test file when tests/ci.toml does not say ([sync] test-files).
