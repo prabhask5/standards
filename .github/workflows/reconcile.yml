@@ -6,7 +6,7 @@ name: Reconcile
 
 on:
   schedule:
-    - cron: "41 * * * *"
+    - cron: "17 * * * *"
   push:
     branches: [main]
     paths: [standard.toml, reconcile/**, templates/**]
