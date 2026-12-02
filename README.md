@@ -152,10 +152,11 @@ The reconciler keeps [`templates/pre-push`](templates/pre-push) at `.githooks/pr
 To hold all *your* repositories to your own standard:
 
 1. **Fork or copy** this repository into your account (public, so your private repositories can call it too).
-2. **Adopt it:** `scripts/adopt.sh <you>/<repository> "Your Name"` points the pipeline, the stub and `standard.toml` at your copy. Review the diff, then commit.
+2. **Adopt it:** `scripts/adopt.sh <you>/<repository> "Your Name"` points the pipeline, the stub, the hook and `standard.toml` at your copy, and empties the per-repository entries (they name the original owner's repositories). Review the diff, then commit.
 3. **Edit [`standard.toml`](standard.toml):** the settings, ruleset, required files, each repository's description, and per-repository exceptions you want.
 4. **Create a fine-grained personal access token** with *Resource owner*: you and *Repository access*: **All repositories** (so new repositories are covered). It needs read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues. Store it as the secret **`STANDARDS_TOKEN`** in your copy, with `NTFY_URL` (and `NTFY_TOKEN`) if you want notifications.
 5. **Dry run first:** *Actions → Reconcile → Run workflow* with *dry run* ticked prints every change it would make. Then let the hourly schedule apply it.
+6. **Optional, new repositories at once:** `node webhook/setup.mjs` in your clone ([below](#set-up-new-repositories-at-once-optional)).
 
 What the reconciler does to each repository you own (not forks, not archived), every hour and whenever the standard changes:
 
