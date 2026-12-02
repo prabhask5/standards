@@ -22,8 +22,10 @@ on:
         type: boolean
         default: false
 
+# One queue per repository (and one for whole runs): GitHub keeps one pending run per group and
+# drops the older, so with a single group a burst of pushes in several repositories would lose some.
 concurrency:
-  group: reconcile
+  group: reconcile-${{ inputs.repo || 'all' }}
   cancel-in-progress: false
 
 permissions:

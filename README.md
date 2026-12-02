@@ -145,7 +145,7 @@ An image can take `build-args = { VERSION = "{version}" }`; `{tag}` and `{versio
 
 ## The pre-push hook
 
-Copy [`templates/pre-push`](templates/pre-push) to `.githooks/pre-push` and enable it once per clone with `git config core.hooksPath .githooks`, or for every repository on your machine with `git config --global core.hooksPath .githooks` (repositories without the folder then simply have no hooks). It runs the `[quick]` commands of `tests/ci.toml` and stops the push at the first failure. `git push --no-verify` skips it.
+The reconciler keeps [`templates/pre-push`](templates/pre-push) at `.githooks/pre-push` in every repository, executable, the same way it keeps the stub (or copy it there yourself). The file is the same everywhere: what it checks comes from each repository's `[quick]` list. Enable it once per clone with `git config core.hooksPath .githooks`, or for every repository on your machine with `git config --global core.hooksPath .githooks` (repositories without the folder then simply have no hooks). It runs the `[quick]` commands of `tests/ci.toml` and stops the push at the first failure. `git push --no-verify` skips it.
 
 ## Run your own: fork and the reconciler
 
@@ -165,7 +165,7 @@ What the reconciler does to each repository you own (not forks, not archived), e
 | security | Dependabot alerts, secret scanning with push protection, private vulnerability reporting (public repositories) |
 | ruleset | on the default branch: no direct pushes, no force pushes or deletion, linear history, a pull request whose `ci / required` passed, squash only, **no bypass**. Applied only once the repository runs the pipeline (or has no CI at all), so a repository with older CI is never locked out mid-migration; it replaces rulesets and classic branch protection that `standard.toml` names as superseded |
 | secrets | copies `NTFY_URL`/`NTFY_TOKEN` into each repository, re-sealed only when the values change |
-| files | opens a pull request when the stub is missing or out of date (it never pushes to a default branch), and closes it once the default branch is up to date |
+| files | opens a pull request when the stub or the pre-push hook is missing or out of date (it never pushes to a default branch), and closes it once the default branch is up to date |
 | audit | one "Repository standards" issue listing missing files (README, LICENSE with the right holder, CLAUDE.md, ARCHITECTURE.md, `tests/ci.toml`, development docs, the hook, a Dockerfile or installer), closed automatically once complete |
 
 Every step compares first and changes only what differs, so a run over compliant repositories changes nothing. GitHub's Free plan allows no rulesets on private repositories; the reconciler reports those and goes on.
@@ -181,11 +181,13 @@ node webhook/setup.mjs --owner <your GitHub login>    # or --org <organization>
 The script takes four steps:
 
 1. It deploys the Worker with `wrangler`, which asks you to log in to Cloudflare the first time.
-2. It sends you to the Worker's `/setup` page. One click there registers a private GitHub App from a manifest: it gets the *Repository* events, and permission to run workflows and nothing else.
+2. It sends you to the Worker's `/setup` page. One click there registers a private GitHub App from a manifest: it gets the *Repository* and *Push* events, and permission to run workflows and nothing else (GitHub requires read access to contents for push events; the Worker never uses it).
 3. It exchanges the code GitHub returns for the App's id, private key and webhook secret, and stores them as the Worker's secrets. They are never printed or written to disk.
 4. It prints the link to install the App. Choose **All repositories**, so it hears about repositories you create later.
 
-Then create a repository and watch *Actions → Reconcile*. The hourly schedule stays as the safety net. If your copy of this repository isn't called `standards`, set `STANDARDS_REPO` in [`webhook/wrangler.jsonc`](webhook/wrangler.jsonc) before running the script.
+Then create a repository and watch *Actions → Reconcile*. A push to a repository's default branch runs it for that repository too, so its standards issue and the reconciler's pull request close as soon as the files land. The hourly schedule stays as the safety net.
+
+An App registered before it listened for pushes needs two clicks: in the App's settings (*Settings → Developer settings → GitHub Apps → the App → Permissions & events*), set *Contents* to *Read-only* and tick the *Push* event, save, then accept the new permissions on the installation (*Settings → Applications → Installed GitHub Apps → Configure*). If your copy of this repository isn't called `standards`, set `STANDARDS_REPO` in [`webhook/wrangler.jsonc`](webhook/wrangler.jsonc) before running the script.
 
 ## How it works
 

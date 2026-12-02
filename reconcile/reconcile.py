@@ -263,15 +263,27 @@ def content_of(gh: GitHub, name: str, path: str, ref: str) -> tuple[str | None, 
     return base64.b64decode(got["content"]).decode(errors="replace"), got["sha"]
 
 
+def file_modes(gh: GitHub, name: str, ref: str) -> dict[str, str]:
+    """Path → git mode (100644, or 100755 for an executable) of every file on a branch."""
+    tree = gh.get(f"/repos/{name}/git/trees/{urllib.parse.quote(ref)}?recursive=1", ok404=True) or {}
+    return {t["path"]: t["mode"] for t in tree.get("tree", []) if t.get("type", "blob") == "blob"}
+
+
+def mode_of(src: str) -> str:
+    """A managed file is executable where it lands when its template is (the pre-push hook)."""
+    return "100755" if os.access(ROOT / src, os.X_OK) else "100644"
+
+
 def step_files(gh: GitHub, repo: dict, std: dict) -> None:
     name, base = repo["full_name"], repo["default_branch"]
-    stale = []
     files = std.get("repos", {}).get(repo["name"], {}).get("files") or std["files"]
+    base_modes = file_modes(gh, name, base)
+    stale = []  # (dest, content, mode): what the default branch doesn't have as the standard does
     for src, dest in files.items():
-        want = (ROOT / src).read_text()
+        want, mode = (ROOT / src).read_text(), mode_of(src)
         have, _ = content_of(gh, name, dest, base)
-        if have != want:
-            stale.append((dest, want))
+        if have != want or base_modes.get(dest, mode) != mode:
+            stale.append((dest, want, mode))
     prs = gh.get(f"/repos/{name}/pulls?state=open&head={repo['owner']['login']}:{BRANCH}") or []
     if not stale:
         # The files reached the default branch another way: the reconciler's pull request is moot.
@@ -280,31 +292,43 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
                      f"files: close #{pr['number']} (already up to date)")
             gh.write("DELETE", f"/repos/{name}/git/refs/heads/{BRANCH}", what=f"files: delete branch {BRANCH}")
         return
-    branch_exists = gh.get(f"/repos/{name}/git/ref/heads/{urllib.parse.quote(BRANCH)}", ok404=True) is not None
-    if not branch_exists:
+    ref = gh.get(f"/repos/{name}/git/ref/heads/{urllib.parse.quote(BRANCH)}", ok404=True)
+    branch_exists = ref is not None
+    if branch_exists:
+        head = ref["object"]["sha"]
+        branch_modes = file_modes(gh, name, BRANCH)
+        todo = [(d, w, m) for d, w, m in stale
+                if content_of(gh, name, d, BRANCH)[0] != w or branch_modes.get(d, m) != m]
+    else:
         head = gh.get(f"/repos/{name}/git/ref/heads/{urllib.parse.quote(base)}")["object"]["sha"]
-        gh.write("POST", f"/repos/{name}/git/refs", {"ref": f"refs/heads/{BRANCH}", "sha": head},
-                 f"files: branch {BRANCH}")
-    for dest, want in stale:
-        have, sha = content_of(gh, name, dest, BRANCH) if branch_exists else (None, None)
-        if have == want:
-            continue
-        body = {"message": f"Keep {dest} as the standard has it", "branch": BRANCH,
-                "content": base64.b64encode(want.encode()).decode()}
-        if sha:
-            body["sha"] = sha
-        elif not branch_exists:
-            _, base_sha = content_of(gh, name, dest, base)
-            if base_sha:
-                body["sha"] = base_sha
-        gh.write("PUT", f"/repos/{name}/contents/{dest}", body, f"files: {dest}")
+        todo = stale
+    if todo:
+        # One commit through git's data API: unlike the contents API it keeps a file's mode, and the
+        # hook must be executable for git to run it.
+        base_tree = gh.get(f"/repos/{name}/git/commits/{head}")["tree"]["sha"]
+        tree = gh.write("POST", f"/repos/{name}/git/trees", {
+            "base_tree": base_tree,
+            "tree": [{"path": d, "mode": m, "type": "blob", "content": w} for d, w, m in todo]},
+            "files: " + ", ".join(d for d, _, _ in todo))
+        commit = gh.write("POST", f"/repos/{name}/git/commits", {
+            "message": "Keep " + ", ".join(d for d, _, _ in todo) + " as the standard has them",
+            "tree": (tree or {}).get("sha"), "parents": [head]}, "files: commit")
+        sha = (commit or {}).get("sha")
+        if branch_exists:
+            gh.write("PATCH", f"/repos/{name}/git/refs/heads/{BRANCH}", {"sha": sha}, f"files: update {BRANCH}")
+        else:
+            gh.write("POST", f"/repos/{name}/git/refs", {"ref": f"refs/heads/{BRANCH}", "sha": sha},
+                     f"files: branch {BRANCH}")
     if not prs:
+        dests = [d for d, _, _ in stale]
         gh.write("POST", f"/repos/{name}/pulls", {
-            "title": "Use the shared pipeline", "head": BRANCH, "base": base,
+            "title": "Use the shared pipeline" if ".github/workflows/ci.yml" in dests else "Keep the standard's files up to date",
+            "head": BRANCH, "base": base,
             "body": ("Brings the files the repository standard keeps identical everywhere up to date: "
-                     + ", ".join(f"`{d}`" for d, _ in stale) + ".\n\nThe pipeline itself lives in "
+                     + ", ".join(f"`{d}`" for d in dests) + ".\n\nThe pipeline itself lives in "
                      f"[{STANDARDS_REPO}](https://github.com/{STANDARDS_REPO}); this repository's stages "
-                     "are in `tests/ci.toml` (worked out from its manifests until that file exists).\n\n"
+                     "are in `tests/ci.toml` (worked out from its manifests until that file exists), and "
+                     "`.githooks/pre-push` runs its `[quick]` checks before a push.\n\n"
                      "Opened by the standards reconciler.")}, "files: open pull request")
 
 

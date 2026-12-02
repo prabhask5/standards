@@ -51,6 +51,13 @@ describe("which events reconcile what", () => {
     assert.equal(target("installation_repositories", { action: "added", repositories_added: [{ name: "a" }, { name: "b" }] }), "");
     assert.equal(target("installation_repositories", { action: "removed", repositories_removed: [{ name: "a" }] }), null);
   });
+  it("a push to the default branch: that repository; any other push: nothing", () => {
+    const push = (ref, extra = {}) => ({ ref, repository: { name: "app", default_branch: "main" }, ...extra });
+    assert.equal(target("push", push("refs/heads/main")), "app");
+    assert.equal(target("push", push("refs/heads/feature")), null);
+    assert.equal(target("push", push("refs/tags/v1.0.0")), null);
+    assert.equal(target("push", push("refs/heads/main", { deleted: true })), null);
+  });
   it("a new installation: every repository", () => {
     assert.equal(target("installation", { action: "created" }), "");
     assert.equal(target("installation", { action: "deleted" }), null);
@@ -70,6 +77,16 @@ describe("deliveries", () => {
     assert.equal(dispatch.url, "https://api.github.com/repos/someone/standards/actions/workflows/reconcile.yml/dispatches");
     assert.equal(dispatch.init.headers.authorization, "token FAKE-installation-token");
     assert.deepEqual(dispatch.body, { ref: "main", inputs: { repo: "fresh", dry_run: false } });
+  });
+
+  it("a push to main runs the reconciler for that repository", async () => {
+    const res = await deliver("push", {
+      ref: "refs/heads/main",
+      repository: { name: "app", default_branch: "main", owner: { login: "someone" } },
+      installation: { id: 42 },
+    });
+    assert.equal(res.status, 202);
+    assert.deepEqual(calls[1].body, { ref: "main", inputs: { repo: "app", dry_run: false } });
   });
 
   it("refuses a delivery whose signature does not match, and calls nothing", async () => {
@@ -128,11 +145,11 @@ describe("crypto", () => {
 describe("setup", () => {
   const get = (path, env = {}) => worker.fetch(new Request(`https://hook.example.com${path}`), env);
 
-  it("the manifest asks for the Repository events and only the permission to run a workflow", () => {
+  it("the manifest asks for the Repository and Push events, and only the permission to run a workflow", () => {
     const m = manifest("https://hook.example.com", "someone");
     assert.equal(m.name, "someone-standards");
-    assert.deepEqual(m.default_permissions, { actions: "write", metadata: "read" });
-    assert.deepEqual(m.default_events, ["repository"]);
+    assert.deepEqual(m.default_permissions, { actions: "write", contents: "read", metadata: "read" });
+    assert.deepEqual(m.default_events, ["repository", "push"]);
     assert.equal(m.hook_attributes.url, "https://hook.example.com/");
     assert.equal(m.redirect_url, "https://hook.example.com/setup/done");
     assert.equal(m.public, false);
