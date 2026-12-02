@@ -92,8 +92,11 @@ def step_settings(gh: GitHub, repo: dict, std: dict) -> None:
     want = dict(std["settings"])
     if repo["private"]:
         want.pop("pull_request_creation_policy", None)  # already collaborators-only by nature
-    for key in std.get("repos", {}).get(repo["name"], {}).get("leave", []):
+    own = std.get("repos", {}).get(repo["name"], {})
+    for key in own.get("leave", []):
         want.pop(key, None)  # a setting GitHub doesn't offer this repository (see standard.toml)
+    if own.get("description"):
+        want["description"] = own["description"]  # the line under its name on GitHub
     diff = {k: v for k, v in want.items() if repo.get(k) != v}
     if not diff:
         return
