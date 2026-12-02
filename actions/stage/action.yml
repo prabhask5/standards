@@ -16,6 +16,14 @@ inputs:
 runs:
   using: composite
   steps:
+    # Every apt in the job (the stage's own packages, and tools like `playwright install
+    # --with-deps`) gives up on a stalled mirror connection after 30 s and retries, instead of
+    # hanging until the stage's time limit (seen: 18 minutes on one Ubuntu mirror).
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
+          | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
     - name: Results of earlier stages
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       continue-on-error: true

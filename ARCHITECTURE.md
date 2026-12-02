@@ -143,6 +143,7 @@ Each job asks only for the permissions it needs. Levels and the gate get `conten
 
 `actions/stage/action.yml` is a composite action, the step list every stage job runs. Before it, the job checks the repository out at the stage's `fetch-depth` (1 by default; 0, the whole history, for a stage that compares with `origin/main`).
 
+0. **apt timeouts** (Linux): `/etc/apt/apt.conf.d/99-ci-timeouts` makes every `apt` in the job, including the ones tools run for themselves (`playwright install --with-deps`), give up on a stalled mirror connection after 30 s and retry, up to 5 times. One stalled Ubuntu mirror once held a stage for 18 minutes until its time limit.
 1. **Download earlier results** (`ci-result-*`, merged) into `$RUNNER_TEMP/ci-results`, so the runner can see whether its needs passed.
 2. **Toolchains**, each step conditional on `contains(fromJSON(inputs.stage).setup, '<name>')`:
    - Go via `setup-go` with the module's version file
