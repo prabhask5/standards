@@ -5,7 +5,10 @@
   "main": "worker.js",
   "compatibility_date": "2025-11-01",
   "workers_dev": true,
+  // The hourly reconcile and the nightly CI runs (worker.js HOURLY, NIGHTLY), in UTC.
+  "triggers": { "crons": ["17 * * * *", "23 7 * * *"] },
   "vars": {
+    "OWNER": "",
     "STANDARDS_REPO": "standards",
     "WORKFLOW": "reconcile.yml",
     "REF": "main"

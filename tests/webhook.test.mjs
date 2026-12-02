@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, verify as rsaVerify } from "node:crypto";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import worker, { appJwt, target, verify } from "../webhook/worker.js";
+import worker, { HOURLY, NIGHTLY, appJwt, hasNightly, lacking, schedule, status, target, verify } from "../webhook/worker.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PEM = privateKey.export({ type: "pkcs8", format: "pem" });
@@ -27,11 +27,14 @@ const created = (name) => ({
   installation: { id: 42, account: { login: "someone" } },
 });
 
-let calls;
+let calls, routes;
 beforeEach(() => {
   calls = [];
+  routes = {}; // path (without the API's origin or query) → [status, JSON body]
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), init, body: init?.body ? JSON.parse(init.body) : undefined });
+    const path = new URL(String(url)).pathname;
+    if (routes[path]) return new Response(JSON.stringify(routes[path][1]), { status: routes[path][0] });
     if (String(url).endsWith("/access_tokens")) return new Response(JSON.stringify({ token: "FAKE-installation-token" }), { status: 201 });
     if (String(url).endsWith("/dispatches")) return new Response(null, { status: 204 });
     return new Response("unexpected", { status: 500 });
@@ -144,10 +147,96 @@ describe("crypto", () => {
 
 describe("status", () => {
   const get = (path, env = {}) => worker.fetch(new Request(`https://hook.example.com${path}`), env);
+  const FULL = { slug: "someone-standards", events: ["push", "repository"], permissions: { actions: "write", contents: "read", metadata: "read" } };
 
-  it("says whether it is set up, and has no other pages", async () => {
+  it("says it is not set up, and has no other pages", async () => {
     assert.equal(await (await get("/")).text(), "standards webhook: not set up yet, run node webhook/setup.mjs\n");
-    assert.equal(await (await get("/", ENV)).text(), "standards webhook: ready\n");
     assert.equal((await get("/setup")).status, 404);
+  });
+
+  it("asks GitHub whether its App has every event and permission, with the App's JWT", async () => {
+    routes["/app"] = [200, FULL];
+    assert.equal(await status(ENV, 1e12), "standards webhook: ready (App someone-standards)\n");
+    assert.match(calls[0].init.headers.authorization, /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+  });
+
+  it("names what an older App lacks, and keeps an answer for five minutes", async () => {
+    routes["/app"] = [200, { slug: "old-standards", events: ["repository"], permissions: { actions: "write", metadata: "read" } }];
+    const line = await status(ENV, 2e12);
+    assert.equal(line, "standards webhook: the App old-standards lacks the push event, contents: read\n");
+    assert.equal(await status(ENV, 2e12 + 60_000), line);
+    assert.equal(calls.length, 1);
+  });
+
+  it("counts write as covering read, and nothing else", () => {
+    assert.deepEqual(lacking({ events: ["repository", "push"], permissions: { actions: "write", contents: "write" } }), []);
+    assert.deepEqual(lacking({ events: [], permissions: { actions: "read" } }),
+      ["the repository event", "the push event", "actions: write", "contents: read"]);
+  });
+});
+
+describe("schedules", () => {
+  const INSTALLS = [
+    { id: 7, account: { login: "someone-else" } },
+    { id: 42, account: { login: "Someone" } },
+  ];
+  const repoNode = (name, toml, extra = {}) => ({ name, isArchived: false, defaultBranchRef: { name: "main" }, ci: toml === null ? null : { text: toml }, ...extra });
+
+  it("knows a tests/ci.toml with nightly stages", () => {
+    assert.equal(hasNightly('[[stage]]\nname = "fuzz"\non = ["nightly"]\n'), true);
+    assert.equal(hasNightly("[[stage]]\non = ['pr', 'nightly']\n"), true);
+    assert.equal(hasNightly('[[stage]]\nname = "unit"\n# on = ["nightly"]\n'), false);
+    assert.equal(hasNightly('[[stage]]\non = ["deploy"]\n'), false);
+    assert.equal(hasNightly(undefined), false);
+  });
+
+  it("hourly: the reconciler for every repository, in the owner's installation", async () => {
+    routes["/app/installations"] = [200, INSTALLS];
+    const line = await schedule(HOURLY, { ...ENV, OWNER: "someone" });
+    assert.equal(line, "hourly: reconcile started");
+    const token = calls.find((c) => c.url.endsWith("/access_tokens"));
+    assert.equal(token.url, "https://api.github.com/app/installations/42/access_tokens");
+    assert.deepEqual(token.body, { repositories: ["standards"], permissions: { actions: "write" } });
+    const d = calls.find((c) => c.url.endsWith("/dispatches"));
+    assert.equal(d.url, "https://api.github.com/repos/Someone/standards/actions/workflows/reconcile.yml/dispatches");
+    assert.deepEqual(d.body, { ref: "main", inputs: { repo: "", dry_run: false } });
+  });
+
+  it("nightly: CI in nightly mode in each repository with nightly stages, read in one request", async () => {
+    routes["/app/installations"] = [200, INSTALLS];
+    routes["/graphql"] = [200, { data: { repositoryOwner: { repositories: {
+      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: [
+        repoNode("devbox", '[[stage]]\nname = "real-vm"\non = ["nightly"]\n'),
+        repoNode("feed", '[[stage]]\nname = "unit"\n'),
+        repoNode("old", '[[stage]]\non = ["nightly"]\n', { isArchived: true }),
+        repoNode("empty", null, { defaultBranchRef: null }),
+        repoNode("moi", "[[stage]]\non = ['nightly']\n", { defaultBranchRef: { name: "trunk" } }),
+      ] } } } }];
+    const line = await schedule(NIGHTLY, { ...ENV, OWNER: "someone" });
+    assert.equal(line, "nightly: devbox started, moi started");
+    const token = calls.find((c) => c.url.endsWith("/access_tokens"));
+    assert.deepEqual(token.body, { permissions: { actions: "write", contents: "read" } });
+    assert.equal(calls.filter((c) => c.url.endsWith("/graphql")).length, 1);
+    assert.equal(calls.find((c) => c.url.endsWith("/graphql")).body.variables.owner, "Someone");
+    const d = calls.filter((c) => c.url.endsWith("/dispatches"));
+    assert.deepEqual(d.map((c) => [c.url.split("/repos/")[1], c.body]), [
+      ["Someone/devbox/actions/workflows/ci.yml/dispatches", { ref: "main", inputs: { mode: "nightly" } }],
+      ["Someone/moi/actions/workflows/ci.yml/dispatches", { ref: "trunk", inputs: { mode: "nightly" } }],
+    ]);
+  });
+
+  it("says when there is nothing to do or nothing set up", async () => {
+    assert.equal(await schedule(HOURLY, {}), "schedule: not set up");
+    routes["/app/installations"] = [200, []];
+    assert.equal(await schedule(HOURLY, ENV), "schedule: the App is not installed");
+  });
+
+  it("the Worker's scheduled handler runs the schedule in the background", async () => {
+    routes["/app/installations"] = [200, INSTALLS];
+    let waited;
+    await worker.scheduled({ cron: HOURLY }, { ...ENV, OWNER: "someone" }, { waitUntil: (p) => (waited = p) });
+    await waited;
+    assert.ok(calls.some((c) => c.url.endsWith("/reconcile.yml/dispatches")));
   });
 });

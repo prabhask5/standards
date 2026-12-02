@@ -51,15 +51,19 @@ describe("helpers", () => {
 describe("one run, end to end", () => {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const PKCS1 = privateKey.export({ type: "pkcs1", format: "pem" });
-  let api, base, dir, log, installationPolls, jwtOk;
+  let api, base, dir, log, installationPolls, jwtOk, conversions;
+  let workerStatus = "";
 
   before(async () => {
     installationPolls = 0;
+    conversions = 0;
     jwtOk = true;
     api = createServer((req, res) => {
       const send = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
       if (req.url === "/users/someone") return send(200, { login: "someone", type: "User" });
+      if (req.url === "/worker-status") { res.writeHead(200); return res.end(workerStatus); }
       if (req.method === "POST" && req.url === "/app-manifests/FAKE-code/conversions") {
+        conversions++;
         return send(201, { id: 7, slug: "someone-standards", pem: PKCS1, webhook_secret: "FAKE-whsec" });
       }
       if (req.url === "/app/installations") {
@@ -131,7 +135,7 @@ const fs = require("fs");
     });
   }
 
-  it("deploys, creates and installs the App, and stores the deploy token, with nothing typed but the token", async () => {
+  const environment = () => {
     const env = {
       ...process.env,
       PATH: `${join(dir, "bin")}:${process.env.PATH}`,
@@ -140,12 +144,21 @@ const fs = require("fs");
       STANDARDS_GITHUB_API: base,
       STANDARDS_GITHUB_WEB: "https://github.example.com",
       STANDARDS_CLOUDFLARE_API: base,
+      STANDARDS_STATUS_URL: `${base}/worker-status`,
       STANDARDS_POLL_MS: "50",
       STANDARDS_INSTALL_WAIT_SECONDS: "20",
     };
     delete env.CLOUDFLARE_ACCOUNT_ID;
-    const { code, out } = await run("node", [join(dir, "webhook", "setup.mjs"), "--new-app"], { env, input: "FAKE-cf-token\n", stdio: ["pipe", "pipe", "pipe"] });
+    return env;
+  };
+
+  it("replaces an App that lacks something: deploys, creates and installs the new one, stores the deploy token, with nothing typed but the token", async () => {
+    workerStatus = "standards webhook: the App old-standards lacks the push event, contents: read\n";
+    const env = environment();
+    const { code, out } = await run("node", [join(dir, "webhook", "setup.mjs")], { env, input: "FAKE-cf-token\n", stdio: ["pipe", "pipe", "pipe"] });
     assert.equal(code, 0, out);
+    assert.match(out, /old-standards lacks the push event, contents: read/);
+    assert.match(out, /delete the old one:\n  https:\/\/github\.example\.com\/settings\/apps\/old-standards\/advanced/);
     assert.match(out, /Setting up the webhook for someone\/my-standards/);
     assert.match(out, /installed\./);
     assert.match(out, /Done\./);
@@ -153,7 +166,7 @@ const fs = require("fs");
     const calls = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     const wrangler = calls.filter((c) => c.prog === "wrangler");
     const deploy = wrangler.find((c) => c.args[0] === "deploy");
-    assert.deepEqual(deploy.args, ["deploy", "--var", "STANDARDS_REPO:my-standards"]);
+    assert.deepEqual(deploy.args, ["deploy", "--var", "OWNER:someone", "--var", "STANDARDS_REPO:my-standards"]);
     assert.equal(deploy.account, ACCOUNT);
 
     const secrets = Object.fromEntries(wrangler.filter((c) => c.args[0] === "secret").map((c) => [c.args[2], c.input]));
@@ -176,6 +189,19 @@ const fs = require("fs");
     const gh = Object.fromEntries(calls.filter((c) => c.prog === "gh").map((c) => [c.args[2], { repo: c.args[4], value: c.input }]));
     assert.deepEqual(gh.CLOUDFLARE_API_TOKEN, { repo: "someone/my-standards", value: "FAKE-cf-token" });
     assert.deepEqual(gh.CLOUDFLARE_ACCOUNT_ID, { repo: "someone/my-standards", value: ACCOUNT });
+  });
+
+  it("keeps an App that has everything: deploys again and adds nothing", async () => {
+    workerStatus = "standards webhook: ready (App someone-standards)\n";
+    const before = conversions;
+    writeFileSync(log, "");
+    const { code, out } = await run("node", [join(dir, "webhook", "setup.mjs"), "--no-auto-deploy"], { env: environment(), stdio: ["pipe", "pipe", "pipe"] });
+    assert.equal(code, 0, out);
+    assert.match(out, /has everything it needs/);
+    assert.equal(conversions, before, "no new App");
+    const calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    assert.ok(calls.some((c) => c.prog === "wrangler" && c.args[0] === "deploy"));
+    assert.ok(!calls.some((c) => c.prog === "browser" || c.prog === "gh"));
   });
 
   it("the JWT it asks with is the App's", () => {

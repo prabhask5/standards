@@ -153,7 +153,7 @@ To hold all *your* repositories to your own standard:
 
 1. **Fork or copy** this repository into your account (public, so your private repositories can call it too).
 2. **Adopt it:** `scripts/adopt.sh <you>/<repository> "Your Name"` points the pipeline, the stub, the hook and `standard.toml` at your copy, and empties the per-repository entries (they name the original owner's repositories). Review the diff, then commit.
-3. **Edit [`standard.toml`](standard.toml):** the settings, ruleset, required files, each repository's description, and per-repository exceptions you want.
+3. **Edit [`standard.toml`](standard.toml):** the settings, ruleset, required files and per-repository exceptions you want.
 4. **Create a fine-grained personal access token** with *Resource owner*: you and *Repository access*: **All repositories** (so new repositories are covered). It needs read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues. Store it as the secret **`STANDARDS_TOKEN`** in your copy, with `NTFY_URL` (and `NTFY_TOKEN`) if you want notifications.
 5. **Dry run first:** *Actions → Reconcile → Run workflow* with *dry run* ticked prints every change it would make. Then let the hourly schedule apply it.
 6. **Optional, new repositories at once:** `node webhook/setup.mjs` in your clone ([below](#set-up-new-repositories-at-once-optional)).
@@ -173,7 +173,7 @@ Every step compares first and changes only what differs, so a run over compliant
 
 ## Set up new repositories at once (optional)
 
-On its own the reconciler runs hourly, so a new repository waits up to an hour for its settings. GitHub only tells an *App* when a repository is created, so [`webhook/`](webhook/) is a small Cloudflare Worker that receives a GitHub App's events and starts *Reconcile* for the repository within seconds. It runs on Cloudflare's free plan and has no dependencies.
+On its own the reconciler runs on GitHub's hourly cron, and the nightly stages on its daily one, but GitHub starts scheduled workflows late or not at all ([GitHub's docs](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#schedule) warn that queued runs may be dropped under load). GitHub also only tells an *App* when a repository is created. So [`webhook/`](webhook/) is a small Cloudflare Worker for a GitHub App: it starts *Reconcile* for a repository within seconds of its creation or of a push to its default branch, and on Cloudflare's cron it runs *Reconcile* hourly and each repository's nightly stages. It runs on Cloudflare's free plan and has no dependencies.
 
 From a clone of your standards repository:
 
@@ -184,7 +184,7 @@ node webhook/setup.mjs
 That one command:
 
 1. **Deploys the Worker** with `wrangler`, logging you in to Cloudflare first if you aren't. Your account and repository come from the clone's `origin`.
-2. **Creates the GitHub App.** Your browser opens on GitHub with the App filled in: private, the *Repository* and *Push* events, and permission to run workflows. GitHub requires read access to contents for push events; the Worker never uses it. You confirm, and GitHub sends the browser back to the script, which stores the App's id, key and webhook secret as the Worker's secrets. They are never printed or written to disk, and nothing is copied by hand.
+2. **Creates the GitHub App.** Your browser opens on GitHub with the App filled in: private, the *Repository* and *Push* events, permission to run workflows, and read access to files (push events require it, and the nightly schedule reads each `tests/ci.toml` with it). You confirm, and GitHub sends the browser back to the script, which stores the App's id, key and webhook secret as the Worker's secrets. They are never printed or written to disk, and nothing is copied by hand.
 3. **Installs it.** The browser moves on to the App's install page. Choose **All repositories**, so it hears about repositories you create later. The script waits until the App is installed and warns you if it sees only some repositories. Installing it reconciles every repository once.
 4. **Keeps the Worker deployed.** Cloudflare's token page opens with the permission to deploy Workers filled in. You create the token and paste it into the script, which checks it with Cloudflare and stores it, with your account id, as the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets of your standards repository, through `gh`. Without `gh`, it tells you what to add by hand.
 
@@ -192,12 +192,12 @@ From then on:
 - **A merge to `main`** of your standards repository deploys the Worker (the `webhook-deploy` stage, under *Deployments → webhook*).
 - **A new repository** starts *Reconcile* for it within seconds.
 - **A push to a repository's default branch** starts it too, so the repository's standards issue and the reconciler's pull request close as soon as the files land.
+- **Every hour** (minute 17) the Worker runs *Reconcile* for every repository.
+- **Every night** (07:23 UTC) it starts CI in nightly mode in every repository whose `tests/ci.toml` has nightly stages.
 
-The hourly schedule stays as the safety net.
+GitHub's own cron lines stay as a fallback. A failed run that nobody started by hand sends an ntfy notification.
 
-Running the script again redeploys the Worker and keeps its App; `--new-app` registers a new one, and `--no-auto-deploy` skips step 4. An App made before it listened for pushes needs those added once:
-1. In the App's settings (*Settings → Developer settings → GitHub Apps → the App → Permissions & events*), set *Contents* to *Read-only*, tick *Push*, and save.
-2. Accept the new permissions on the installation (*Settings → Applications → Installed GitHub Apps → Configure*).
+Running the script again redeploys the Worker. It keeps the Worker's App when the App has every event and permission above. An App that lacks some (made by an older version of the script) is replaced: GitHub lets no script add permissions to an existing App. The script makes a new App with everything and links you to the old one's page to delete it. `--new-app` always registers a new one, and `--no-auto-deploy` skips step 4.
 
 ## How it works
 
@@ -209,7 +209,7 @@ Running the script again redeploys the Worker and keeps its App; `--new-app` reg
 - Linux and macOS runners (any `runs-on` label works; the setup steps assume a Unix shell).
 - `paths`-triggered stages need the pull request's file list, read through the API (up to 3,000 files).
 - Container images go to GHCR only.
-- Without the webhook, a new repository gets its settings at the next hourly run.
+- Without the webhook, everything scheduled waits on GitHub's cron, which runs late or not at all, and a new repository gets its settings only when *Reconcile* next runs.
 
 ## License
 
