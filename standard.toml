@@ -55,7 +55,7 @@ required = [
   ".githooks/pre-push",
   "Dockerfile | install.sh | deploy | */Dockerfile | wrangler.jsonc | wrangler.toml",
 ]
-license_holder = "Prabhas Kurapati"
+license_holder = "Claude Code"
 license_kind = "MIT License"
 
 # Per repository: its description (the line under its name on GitHub; at most 100 characters,
