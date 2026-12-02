@@ -20,7 +20,7 @@ owner="${repo%%/*}"
 from_repo="prabhask5/standards"
 from_owner="prabhask5"
 
-files=(.github/workflows/pipeline.yml templates/ci.yml templates/pre-push standard.toml
+files=(.github/workflows/pipeline.yml templates/ci.yml templates/pre-push .githooks/pre-push standard.toml
        README.md CONTRIBUTING.md SECURITY.md docs/development.md)
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue
@@ -28,16 +28,26 @@ for f in "${files[@]}"; do
   sed -i.bak -e "s#${from_repo}#${repo}#g" "$f"
   rm -f "$f.bak"
 done
-python3 - "$owner" "$name" <<'PY'
+python3 - "$owner" "$name" "${repo#*/}" <<'PY'
 import re, sys
-owner, name = sys.argv[1], sys.argv[2]
+owner, name, repo = sys.argv[1], sys.argv[2], sys.argv[3]
 p = "standard.toml"
 s = open(p).read()
 s = re.sub(r'^owner = ".*"$', f'owner = "{owner}"', s, count=1, flags=re.M)
 s = re.sub(r'^license_holder = ".*"$', f'license_holder = "{name}"', s, count=1, flags=re.M)
 s = s.replace("every repository of prabhask5", f"every repository of {owner}")
-# Exceptions name the original owner's repositories; yours start empty (keep this repository's own).
-s = re.sub(r'\n\[repos\.dotfiles\]\n(?:[^\[].*\n)*', "\n", s)
+# Per-repository entries (descriptions, exceptions) name the original owner's repositories: yours
+# start empty. This repository's own entry is kept, under your copy's name, and so is the entry
+# for a community-files repository (".github"), which every account may have.
+head, *blocks = re.split(r'(?m)^(?=\[repos\.)', s)
+kept = []
+for block in blocks:
+    name = re.match(r'\[repos\.("?)([^"\]]+)\1\]', block).group(2)
+    if name == "standards":
+        kept.append(block.replace("[repos.standards]", f'[repos."{repo}"]', 1))
+    elif name == ".github":
+        kept.append(block)
+s = head + "".join(kept)
 s = s.replace("If prabhask5/.github exists", f"If {owner}/.github exists")
 open(p, "w").write(s)
 PY
