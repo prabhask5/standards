@@ -5,16 +5,20 @@
 //   node webhook/setup.mjs
 //
 //   1. Logs you in to Cloudflare if you aren't, and deploys the Worker (worker.js).
+//      The Worker also runs the hourly reconcile and the nightly CI runs on Cloudflare's cron,
+//      which keeps time where GitHub's scheduled workflows don't.
 //   2. Opens your browser to create the GitHub App with everything it needs: the Repository and
-//      Push events, and permission to run workflows. GitHub sends the browser back to this
-//      script, which stores the App's id, key and webhook secret as the Worker's secrets (never
-//      shown, never written to disk), then sends you on to install the App. It waits until you
-//      have, and checks that the App sees all repositories.
+//      Push events, and permission to run workflows and read files. GitHub sends the browser back
+//      to this script, which stores the App's id, key and webhook secret as the Worker's secrets
+//      (never shown, never written to disk), then sends you on to install the App. It waits until
+//      you have, and checks that the App sees all repositories. A Worker whose App has everything
+//      keeps it; one whose App lacks something (made by an older version of this script) gets a
+//      new App, and you are told which old one to delete.
 //   3. Keeps the Worker deployed: opens Cloudflare's token page with the permission filled in,
 //      checks the token you paste, and stores it with your account id as secrets of this
 //      repository (with gh). From then on CI deploys the Worker on every merge (webhook-deploy).
 //
-// Options: --new-app registers a new App even if the Worker has one; --no-auto-deploy skips
+// Options: --new-app registers a new App even if the Worker's has everything; --no-auto-deploy skips
 // step 3. Needs Node 20+, git and a Cloudflare account (the free plan is enough); gh for step 3
 // (without it, the script says what to set by hand).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -25,7 +29,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-// Overridable for the tests, which stand in for GitHub and Cloudflare.
+// Overridable for the tests, which stand in for GitHub, Cloudflare and the Worker (STANDARDS_STATUS_URL).
 const GITHUB_API = process.env.STANDARDS_GITHUB_API || "https://api.github.com";
 const GITHUB_WEB = process.env.STANDARDS_GITHUB_WEB || "https://github.com";
 const CLOUDFLARE_API = process.env.STANDARDS_CLOUDFLARE_API || "https://api.cloudflare.com/client/v4";
@@ -42,9 +46,9 @@ export function accountIds(text) {
 }
 
 // The manifest GitHub creates the App from: the Repository events (a repository is created) and
-// Push events (its default branch changed), and the one permission the Worker uses (running a
-// workflow). GitHub requires read access to contents for push events; the Worker never asks for
-// a token with it. Installed on all repositories, the App hears about new ones.
+// Push events (its default branch changed), permission to run workflows, and to read files (push
+// events require it, and the nightly schedule reads each tests/ci.toml with it). worker.js NEEDS
+// is the same list. Installed on all repositories, the App hears about new ones.
 export function manifest({ owner, workerUrl, redirectUrl }) {
   return {
     name: `${owner}-standards`.slice(0, 34),
@@ -160,18 +164,23 @@ async function main() {
   env.CLOUDFLARE_ACCOUNT_ID = accountId;
 
   console.log("Deploying the Worker…");
-  const deploy = wrangler(["deploy", "--var", `STANDARDS_REPO:${repo}`], { stdio: ["ignore", "pipe", "inherit"] });
+  const deploy = wrangler(["deploy", "--var", `OWNER:${owner}`, "--var", `STANDARDS_REPO:${repo}`], { stdio: ["ignore", "pipe", "inherit"] });
   if (deploy.status !== 0) fail(`Deploying the Worker failed (the error is above).\n${NPM_HINT}`);
   const workerUrl = deploy.stdout.match(/https:\/\/[^\s]+\.workers\.dev/)?.[0]?.replace(/\/+$/, "");
   if (!workerUrl) fail(`Could not find the Worker's URL in wrangler's output:\n${deploy.stdout}`);
   console.log(`The Worker is at ${workerUrl}`);
 
-  // 2. The GitHub App, unless the Worker has one already.
-  const ready = !flags.has("--new-app") &&
-    (await fetch(`${workerUrl}/`).then((r) => r.text()).then((t) => t.includes("ready"), () => false));
-  if (ready) {
-    console.log("The Worker already has its GitHub App (--new-app registers another).");
+  // 2. The GitHub App, unless the Worker's has everything it needs (the Worker checks with GitHub).
+  const status = await fetch(process.env.STANDARDS_STATUS_URL || `${workerUrl}/`).then((r) => r.text(), () => "");
+  const old = /the App (\S+) lacks (.+)/.exec(status);
+  if (/: ready/.test(status) && !flags.has("--new-app")) {
+    console.log(`The Worker's GitHub App has everything it needs (--new-app registers another). ${status.trim()}`);
   } else {
+    if (old) {
+      console.log(`The Worker's App ${old[1]} lacks ${old[2].trim()}, and GitHub lets no script add those to an existing App,
+so this makes a new one with everything. Afterwards delete the old one:
+  ${GITHUB_WEB}/${isOrg ? `organizations/${owner}/` : ""}settings/apps/${old[1]}/advanced`);
+    }
     const app = await registerApp({ owner, isOrg, workerUrl, wrangler });
     await waitForInstallation(app);
   }
@@ -180,7 +189,8 @@ async function main() {
   if (!flags.has("--no-auto-deploy")) await autoDeploy({ owner, repo, accountId });
 
   console.log(`\nDone. Creating a repository, or pushing to the main branch of one, now runs Reconcile for it
-within seconds (Actions → Reconcile in ${owner}/${repo}).`);
+within seconds (Actions → Reconcile in ${owner}/${repo}). The Worker also runs Reconcile hourly (:17)
+and the nightly CI runs (07:23 UTC) of every repository that has nightly stages.`);
 }
 
 // Serves the page that posts the manifest to GitHub, and receives GitHub's redirect with the code,

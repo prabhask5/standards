@@ -36,5 +36,5 @@ on = ["deploy"]
 environment = "webhook"
 working-directory = "webhook"
 secrets = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]
-run = 'if [[ -z ${CLOUDFLARE_API_TOKEN:-} ]]; then echo "No CLOUDFLARE_API_TOKEN: the webhook is not set up here, nothing to deploy."; exit 0; fi; npx --yes wrangler@4 deploy --var "STANDARDS_REPO:${GITHUB_REPOSITORY#*/}"'
+run = 'if [[ -z ${CLOUDFLARE_API_TOKEN:-} ]]; then echo "No CLOUDFLARE_API_TOKEN: the webhook is not set up here, nothing to deploy."; exit 0; fi; npx --yes wrangler@4 deploy --var "OWNER:${GITHUB_REPOSITORY_OWNER}" --var "STANDARDS_REPO:${GITHUB_REPOSITORY#*/}"'
 
