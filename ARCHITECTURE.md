@@ -268,13 +268,20 @@ The reconciler polls hourly, and a personal account has no webhook of its own th
 3. The Worker signs a JWT for the App: RS256 through Web Crypto, issued a minute in the past for clock drift, nine minutes left. It exchanges the JWT for an installation token that GitHub limits to **Actions: write on the standards repository only**, although the App is installed everywhere.
 4. With that token it dispatches `reconcile.yml` on `main` with `repo=<name>`. That is the same run as *Run workflow* by hand, using the reconciler's own token and its convergence. The Worker answers `202`, or `502` with GitHub's answer when the dispatch is refused, which GitHub shows under the App's *Recent Deliveries*.
 
-**Registration.** `webhook/setup.mjs` uses GitHub's App manifest flow, so nobody fills in the App form by hand:
-1. The Worker's `/setup` page posts a manifest to `github.com/settings/apps/new`, or the organization's equivalent. The manifest holds the Worker's URL as the webhook, `/setup/done` as the redirect, private visibility, the `repository` and `push` events and the permissions `actions: write`, `contents: read` (required for push events, never used), `metadata: read`.
-2. GitHub creates the App and redirects to `/setup/done?code=…`. The page shows only the code.
-3. `setup.mjs` exchanges the code at `POST /app-manifests/{code}/conversions`. That endpoint is unauthenticated, and its code is single-use and expires within an hour. The answer holds the id, a PKCS#1 private key and the webhook secret.
-4. `setup.mjs` converts the key to PKCS#8 (Web Crypto imports only that) and stores all three with `wrangler secret put` through standard input.
+**Setup.** `webhook/setup.mjs` does everything in one run, from a clone of the standards repository. Owner and repository come from `git remote get-url origin`, and `GET /users/{owner}` says whether the owner is an organization.
+1. **Cloudflare.** `wrangler whoami` runs first, then `wrangler login` in the terminal if needed: the deploy captures wrangler's output, and wrangler refuses to log in from a command whose output is captured. The account id comes from `whoami`; with several accounts the script asks which. `wrangler deploy --var STANDARDS_REPO:<repository>` deploys with that id in `CLOUDFLARE_ACCOUNT_ID`, and the Worker's URL is read from the output.
+2. **The App, by GitHub's manifest flow.** The script listens on `127.0.0.1` at a random port and opens the browser there. Its page posts the manifest to `github.com/settings/apps/new?state=<random>`, or the organization's equivalent.
+   - The manifest holds the Worker's URL as the webhook, the script's own `/done` as the redirect, private visibility, the `repository` and `push` events, and the permissions `actions: write`, `contents: read` (required for push events, never used) and `metadata: read`.
+   - GitHub creates the App and redirects the browser to `/done?code=…&state=…`. A different state is refused.
+   - The script exchanges the code at `POST /app-manifests/{code}/conversions`. That endpoint is unauthenticated, and its code is single-use and expires within an hour. The answer holds the id, a PKCS#1 private key and the webhook secret.
+   - The script converts the key to PKCS#8 (Web Crypto imports only that) and stores all three with `wrangler secret put` through standard input.
+   - The answer to the browser is a redirect to the App's install page.
+3. **Installation.** The script polls `GET /app/installations` with the App's own JWT until an installation exists. It says so if `repository_selection` isn't `all`, because the App would miss new repositories. A Worker that already answers `ready` keeps its App, unless `--new-app`.
+4. **Deploys.** The script opens Cloudflare's token template URL, with `workers_scripts: edit` and `account_settings: read` filled in. It reads the pasted token without echoing it and checks it at `GET /user/tokens/verify`, then stores it and the account id as repository secrets with `gh secret set`.
 
-Once the secrets exist, `/setup` and `/setup/done` answer `404`.
+**Deploying.** The standards repository's own `tests/ci.toml` has a `webhook-deploy` stage: `on = ["deploy"]`, environment `webhook`, the two secrets. After CI passes on a push to `main` it runs `wrangler deploy` with the same `--var`. Secrets set with `wrangler secret put` survive a deploy, so the App keeps working. Each deploy is a GitHub Deployment. In a copy where the webhook isn't set up, the token is missing and the stage says so and succeeds.
+
+`tests/webhook-setup.test.mjs` runs the script for real against stand-ins: an HTTP server playing GitHub's and Cloudflare's APIs, and `wrangler`, `gh` and a browser on `PATH` that record what they were given. The browser follows the manifest page, tries a forged state, then takes GitHub's redirect.
 
 **Trust.** The App's private key could mint tokens that run, cancel or re-run workflows in every repository it is installed on. It lives only in the Worker's encrypted secrets. The Worker asks GitHub for less than the App may have, and has no route that uses a token for anything but the one dispatch. The reconciler's own token, the one with administration rights, never leaves this repository's secrets.
 
@@ -309,9 +316,10 @@ It calls the pipeline with `secrets: inherit`. `concurrency` cancels superseded 
 | `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
 | `tests/test_examples.py` | every file in `examples/` plans in every mode with a clean sync check, in a synthesized repository |
 | `tests/test_adopt.py` | `scripts/adopt.sh` repoints a copy to another account and keeps the license |
-| `tests/webhook.test.mjs` | the Worker in Node with GitHub stubbed: which events reconcile what, a signed delivery dispatching the reconciler with a narrowed token, bad signatures, ping, ignored events, the standards repository itself, missing secrets, a refused dispatch; the JWT's header, claims and signature; the manifest and the setup pages |
+| `tests/webhook.test.mjs` | the Worker in Node with GitHub stubbed: which events reconcile what (pushes included), a signed delivery dispatching the reconciler with a narrowed token, bad signatures, ping, ignored events, the standards repository itself, missing secrets, a refused dispatch; the JWT's header, claims and signature; the status page |
+| `tests/webhook-setup.test.mjs` | `setup.mjs` end to end against stand-ins (GitHub's and Cloudflare's APIs, `wrangler`, `gh`, a browser): deploy with the account and `--var`, the manifest and its forged-state refusal, the App's secrets (key as PKCS#8), waiting for the installation with the App's JWT, the checked Cloudflare token stored with `gh`; remote parsing, account ids, the token page |
 
-This repository's own `.github/workflows/ci.yml` runs the pipeline **from the commit under test** (`uses: ./.github/workflows/pipeline.yml`, `standards-ref` = the PR head), so a change to the engine is exercised by the engine before it merges. The stages: `static` (byte-compiling, actionlint, `bash -n` on the hook), `unit` and `webhook`.
+This repository's own `.github/workflows/ci.yml` runs the pipeline **from the commit under test** (`uses: ./.github/workflows/pipeline.yml`, `standards-ref` = the PR head), so a change to the engine is exercised by the engine before it merges. The stages: `static` (byte-compiling, actionlint, `bash -n` on the hook), `unit` and `webhook`; after CI on `main`, `webhook-deploy`.
 
 ## Limits and future work
 

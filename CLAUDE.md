@@ -17,7 +17,7 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 | `templates/` | Files kept identical in every repository by the reconciler (`ci.yml`, and `pre-push`, which stays executable) |
 | `examples/` | Example `tests/ci.toml` files, each tested (`tests/test_examples.py`) |
 | `scripts/adopt.sh` | Repoints a fork at its new owner (`tests/test_adopt.py`) |
-| `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` and `push` events → a reconcile dispatch for that repository; `setup.mjs` registers the App (`tests/webhook.test.mjs`) |
+| `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` and `push` events → a reconcile dispatch for that repository; `setup.mjs` deploys it, creates and installs the App and stores the deploy token in one run; CI's `webhook-deploy` stage deploys it on every merge (`tests/webhook.test.mjs`, `tests/webhook-setup.test.mjs`) |
 | `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test |
 | `tests/` | Unit tests (stdlib `unittest`, no dependencies except PyNaCl for sealing secrets) |
 

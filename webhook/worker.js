@@ -4,10 +4,9 @@
 // how it works. No dependencies: Web Crypto signs the App's token and checks GitHub's signature.
 //
 // Routes:
-//   POST /                GitHub's webhook deliveries (signed with WEBHOOK_SECRET)
-//   GET  /setup           until the App exists: a button that registers it from a manifest
-//   GET  /setup/done      where GitHub sends you back: shows the code that `setup.mjs` exchanges
-//   GET  /                a line saying what this is, and whether it is set up
+//   POST /   GitHub's webhook deliveries (signed with WEBHOOK_SECRET)
+//   GET  /   a line saying what this is, and whether it is set up
+// The App is created by setup.mjs, which also deploys this Worker and stores its secrets.
 //
 // Secrets (set by setup.mjs): APP_ID, APP_PRIVATE_KEY (PKCS#8 PEM), WEBHOOK_SECRET.
 // Variables (wrangler.jsonc): STANDARDS_REPO (default "standards"), WORKFLOW ("reconcile.yml"),
@@ -19,10 +18,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname === "/") return delivery(request, env);
-    if (request.method === "GET" && url.pathname === "/setup") return setupPage(url, env);
-    if (request.method === "GET" && url.pathname === "/setup/done") return setupDone(url, env);
     if (request.method === "GET" && url.pathname === "/") {
-      return text(configured(env) ? "standards webhook: ready\n" : "standards webhook: not set up yet, open /setup\n");
+      return text(configured(env) ? "standards webhook: ready\n" : "standards webhook: not set up yet, run node webhook/setup.mjs\n");
     }
     return text("not found\n", 404);
   },
@@ -132,55 +129,6 @@ export async function appJwt(appId, pem, now = Math.floor(Date.now() / 1000)) {
   const unsigned = `${b64url(enc(JSON.stringify({ alg: "RS256", typ: "JWT" })))}.${b64url(enc(JSON.stringify(claims)))}`;
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, enc(unsigned));
   return `${unsigned}.${b64url(new Uint8Array(signature))}`;
-}
-
-// The manifest GitHub registers the App from: the Repository and Push events, and the one permission
-// the webhook uses (running a workflow). Installed on all repositories, it hears about new ones.
-export function manifest(origin, owner) {
-  return {
-    name: `${owner ? `${owner}-` : ""}standards`.slice(0, 34),
-    url: `https://github.com/${owner || ""}`,
-    hook_attributes: { url: `${origin}/`, active: true },
-    redirect_url: `${origin}/setup/done`,
-    public: false,
-    // Contents: read is what GitHub asks of an App that receives push events; the Worker never
-    // asks for a token with it.
-    default_permissions: { actions: "write", contents: "read", metadata: "read" },
-    default_events: ["repository", "push"],
-  };
-}
-
-function setupPage(url, env) {
-  if (configured(env)) return text("already set up\n", 404);
-  // ?owner=<you> names the App; ?org=<organization> registers it on an organization instead.
-  const org = url.searchParams.get("org");
-  const owner = org ?? url.searchParams.get("owner") ?? "";
-  const action = org
-    ? `https://github.com/organizations/${encodeURIComponent(org)}/settings/apps/new`
-    : "https://github.com/settings/apps/new";
-  const json = JSON.stringify(manifest(url.origin, owner)).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-  return new Response(
-    `<!doctype html><meta charset="utf-8"><title>standards webhook setup</title>
-<body style="font:16px/1.5 system-ui;max-width:40em;margin:3em auto;padding:0 1em">
-<h1>Register the GitHub App</h1>
-<p>GitHub creates a private App on your account that sends this Worker an event when you create a
-repository, and may run one workflow: the reconciler. Nothing else.</p>
-<form action="${action}" method="post"><input type="hidden" name="manifest" value="${json}">
-<button style="font:inherit;padding:.5em 1em">Create the App on GitHub</button></form>
-</body>`,
-    { headers: { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff" } },
-  );
-}
-
-function setupDone(url, env) {
-  if (configured(env)) return text("already set up\n", 404);
-  const code = url.searchParams.get("code");
-  if (!code || !/^[A-Za-z0-9_-]+$/.test(code)) return text("no code from GitHub\n", 400);
-  return text(
-    `GitHub created the App. Paste this code into setup.mjs (it expires within an hour):\n\n${code}\n\n` +
-      "setup.mjs exchanges it for the App's key and webhook secret and stores them in the Worker;\n" +
-      "they never pass through this page.\n",
-  );
 }
 
 const enc = (s) => new TextEncoder().encode(s);

@@ -3,7 +3,7 @@
 version = 1
 
 [quick]
-run = ["python3 -m py_compile ci/*.py reconcile/*.py", "actionlint -shellcheck= .github/workflows/*.yml", "node --test tests/webhook.test.mjs"]
+run = ["python3 -m py_compile ci/*.py reconcile/*.py", "actionlint -shellcheck= .github/workflows/*.yml", "node --test tests/webhook.test.mjs tests/webhook-setup.test.mjs"]
 
 [[stage]]
 name = "static"
@@ -25,5 +25,16 @@ covers = ["tests/test_*.py"]
 # The webhook Worker (webhook/), in Node with GitHub's API stubbed.
 [[stage]]
 name = "webhook"
-run = ["node --check webhook/setup.mjs", "node --test tests/webhook.test.mjs"]
-covers = ["tests/webhook.test.mjs"]
+run = ["node --check webhook/setup.mjs", "node --test tests/webhook.test.mjs tests/webhook-setup.test.mjs"]
+covers = ["tests/webhook.test.mjs", "tests/webhook-setup.test.mjs"]
+
+# After CI passes on main: the webhook Worker, with the Cloudflare token `node webhook/setup.mjs`
+# stored. Without one (the webhook isn't set up in this copy) there is nothing to deploy.
+[[stage]]
+name = "webhook-deploy"
+on = ["deploy"]
+environment = "webhook"
+working-directory = "webhook"
+secrets = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]
+run = 'if [[ -z ${CLOUDFLARE_API_TOKEN:-} ]]; then echo "No CLOUDFLARE_API_TOKEN: the webhook is not set up here, nothing to deploy."; exit 0; fi; npx --yes wrangler@4 deploy --var "STANDARDS_REPO:${GITHUB_REPOSITORY#*/}"'
+
