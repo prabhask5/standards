@@ -202,7 +202,8 @@ class Audit(unittest.TestCase):
         return {"tree": [{"path": p} for p in paths]}
 
     def test_lists_what_is_missing_and_a_wrong_license(self):
-        lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Walter Mac\n").decode()
+        # A holder other than standard.toml's is wrong, even the previous one.
+        lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Prabhas Kurapati\n").decode()
         gh = FakeGitHub({"/repos/prabhask5/x/git/trees/main": self.tree("README.md", "LICENSE", "Dockerfile"),
                          "/repos/prabhask5/x/contents/LICENSE": {"content": lic, "sha": "l"},
                          "/repos/prabhask5/x/issues": []})
@@ -210,11 +211,11 @@ class Audit(unittest.TestCase):
         (method, _, body), = gh.sent
         self.assertEqual(method, "POST")
         self.assertIn("- [ ] CLAUDE.md", body["body"])
-        self.assertIn("copyright Prabhas Kurapati", body["body"])
+        self.assertIn("copyright Claude Code", body["body"])
         self.assertNotIn("Dockerfile", body["body"])
 
     def test_closes_the_issue_when_complete(self):
-        lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Prabhas Kurapati\n").decode()
+        lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Claude Code\n").decode()
         paths = ["README.md", "LICENSE", "CLAUDE.md", "ARCHITECTURE.md", "tests/ci.toml", "docs/development.md", ".githooks/pre-push", "install.sh"]
         gh = FakeGitHub({"/repos/prabhask5/x/git/trees/main": self.tree(*paths),
                          "/repos/prabhask5/x/contents/LICENSE": {"content": lic, "sha": "l"},

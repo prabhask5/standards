@@ -35,7 +35,7 @@ class Adopt(unittest.TestCase):
 
     def test_keeps_the_license(self):
         self.adopt("octocat/ci", "Mona Octocat")
-        self.assertIn("Prabhas Kurapati", (self.dir / "LICENSE").read_text())
+        self.assertIn("Copyright (c) 2026 Claude Code", (self.dir / "LICENSE").read_text())
 
     def test_refuses_bad_arguments(self):
         self.assertEqual(self.adopt("not a repo", "x").returncode, 2)
