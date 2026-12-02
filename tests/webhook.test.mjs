@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, verify as rsaVerify } from "node:crypto";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import worker, { appJwt, manifest, target, verify } from "../webhook/worker.js";
+import worker, { appJwt, target, verify } from "../webhook/worker.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PEM = privateKey.export({ type: "pkcs8", format: "pem" });
@@ -142,36 +142,12 @@ describe("crypto", () => {
   });
 });
 
-describe("setup", () => {
+describe("status", () => {
   const get = (path, env = {}) => worker.fetch(new Request(`https://hook.example.com${path}`), env);
 
-  it("the manifest asks for the Repository and Push events, and only the permission to run a workflow", () => {
-    const m = manifest("https://hook.example.com", "someone");
-    assert.equal(m.name, "someone-standards");
-    assert.deepEqual(m.default_permissions, { actions: "write", contents: "read", metadata: "read" });
-    assert.deepEqual(m.default_events, ["repository", "push"]);
-    assert.equal(m.hook_attributes.url, "https://hook.example.com/");
-    assert.equal(m.redirect_url, "https://hook.example.com/setup/done");
-    assert.equal(m.public, false);
-  });
-
-  it("the setup page posts the manifest to GitHub, for an account or an organization", async () => {
-    const page = await (await get("/setup?owner=someone")).text();
-    assert.match(page, /action="https:\/\/github.com\/settings\/apps\/new"/);
-    assert.match(page, /&quot;name&quot;:&quot;someone-standards&quot;/);
-    const org = await (await get("/setup?org=acme")).text();
-    assert.match(org, /action="https:\/\/github.com\/organizations\/acme\/settings\/apps\/new"/);
-  });
-
-  it("shows the code GitHub sends back, and nothing once set up", async () => {
-    assert.match(await (await get("/setup/done?code=abc123")).text(), /\nabc123\n/);
-    assert.equal((await get("/setup/done?code=<script>")).status, 400);
-    assert.equal((await get("/setup", ENV)).status, 404);
-    assert.equal((await get("/setup/done?code=abc", ENV)).status, 404);
-  });
-
-  it("says whether it is set up", async () => {
-    assert.equal(await (await get("/")).text(), "standards webhook: not set up yet, open /setup\n");
+  it("says whether it is set up, and has no other pages", async () => {
+    assert.equal(await (await get("/")).text(), "standards webhook: not set up yet, run node webhook/setup.mjs\n");
     assert.equal(await (await get("/", ENV)).text(), "standards webhook: ready\n");
+    assert.equal((await get("/setup")).status, 404);
   });
 });

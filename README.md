@@ -172,22 +172,31 @@ Every step compares first and changes only what differs, so a run over compliant
 
 ## Set up new repositories at once (optional)
 
-On its own the reconciler runs hourly, so a new repository waits up to an hour for its settings. GitHub only tells an *App* when a repository is created, so [`webhook/`](webhook/) is a small Cloudflare Worker that receives a GitHub App's events and starts *Reconcile* for the new repository within seconds. It runs on Cloudflare's free plan and has no dependencies.
+On its own the reconciler runs hourly, so a new repository waits up to an hour for its settings. GitHub only tells an *App* when a repository is created, so [`webhook/`](webhook/) is a small Cloudflare Worker that receives a GitHub App's events and starts *Reconcile* for the repository within seconds. It runs on Cloudflare's free plan and has no dependencies.
+
+From a clone of your standards repository:
 
 ```bash
-node webhook/setup.mjs --owner <your GitHub login>    # or --org <organization>
+node webhook/setup.mjs
 ```
 
-The script takes four steps:
+That one command:
 
-1. It deploys the Worker with `wrangler`, which asks you to log in to Cloudflare the first time.
-2. It sends you to the Worker's `/setup` page. One click there registers a private GitHub App from a manifest: it gets the *Repository* and *Push* events, and permission to run workflows and nothing else (GitHub requires read access to contents for push events; the Worker never uses it).
-3. It exchanges the code GitHub returns for the App's id, private key and webhook secret, and stores them as the Worker's secrets. They are never printed or written to disk.
-4. It prints the link to install the App. Choose **All repositories**, so it hears about repositories you create later.
+1. **Deploys the Worker** with `wrangler`, logging you in to Cloudflare first if you aren't. Your account and repository come from the clone's `origin`.
+2. **Creates the GitHub App.** Your browser opens on GitHub with the App filled in: private, the *Repository* and *Push* events, and permission to run workflows. GitHub requires read access to contents for push events; the Worker never uses it. You confirm, and GitHub sends the browser back to the script, which stores the App's id, key and webhook secret as the Worker's secrets. They are never printed or written to disk, and nothing is copied by hand.
+3. **Installs it.** The browser moves on to the App's install page. Choose **All repositories**, so it hears about repositories you create later. The script waits until the App is installed and warns you if it sees only some repositories. Installing it reconciles every repository once.
+4. **Keeps the Worker deployed.** Cloudflare's token page opens with the permission to deploy Workers filled in. You create the token and paste it into the script, which checks it with Cloudflare and stores it, with your account id, as the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets of your standards repository, through `gh`. Without `gh`, it tells you what to add by hand.
 
-Then create a repository and watch *Actions → Reconcile*. A push to a repository's default branch runs it for that repository too, so its standards issue and the reconciler's pull request close as soon as the files land. The hourly schedule stays as the safety net.
+From then on:
+- **A merge to `main`** of your standards repository deploys the Worker (the `webhook-deploy` stage, under *Deployments → webhook*).
+- **A new repository** starts *Reconcile* for it within seconds.
+- **A push to a repository's default branch** starts it too, so the repository's standards issue and the reconciler's pull request close as soon as the files land.
 
-An App registered before it listened for pushes needs two clicks: in the App's settings (*Settings → Developer settings → GitHub Apps → the App → Permissions & events*), set *Contents* to *Read-only* and tick the *Push* event, save, then accept the new permissions on the installation (*Settings → Applications → Installed GitHub Apps → Configure*). If your copy of this repository isn't called `standards`, set `STANDARDS_REPO` in [`webhook/wrangler.jsonc`](webhook/wrangler.jsonc) before running the script.
+The hourly schedule stays as the safety net.
+
+Running the script again redeploys the Worker and keeps its App; `--new-app` registers a new one, and `--no-auto-deploy` skips step 4. An App made before it listened for pushes needs those added once:
+1. In the App's settings (*Settings → Developer settings → GitHub Apps → the App → Permissions & events*), set *Contents* to *Read-only*, tick *Push*, and save.
+2. Accept the new permissions on the installation (*Settings → Applications → Installed GitHub Apps → Configure*).
 
 ## How it works
 
