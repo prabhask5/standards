@@ -120,6 +120,7 @@ runs:
         name: ${{ fromJSON(inputs.stage).upload[0].name }}
         path: ${{ fromJSON(inputs.stage).upload[0].path_text }}
         retention-days: ${{ fromJSON(inputs.stage).upload[0].retention }}
+        overwrite: true
         if-no-files-found: ${{ fromJSON(inputs.stage).upload[0].when == 'success' && 'error' || 'ignore' }}
     - if: >-
         fromJSON(inputs.stage).upload[1] && !cancelled() && (
@@ -131,6 +132,7 @@ runs:
         name: ${{ fromJSON(inputs.stage).upload[1].name }}
         path: ${{ fromJSON(inputs.stage).upload[1].path_text }}
         retention-days: ${{ fromJSON(inputs.stage).upload[1].retention }}
+        overwrite: true
         if-no-files-found: ${{ fromJSON(inputs.stage).upload[1].when == 'success' && 'error' || 'ignore' }}
     - if: >-
         fromJSON(inputs.stage).upload[2] && !cancelled() && (
@@ -142,6 +144,7 @@ runs:
         name: ${{ fromJSON(inputs.stage).upload[2].name }}
         path: ${{ fromJSON(inputs.stage).upload[2].path_text }}
         retention-days: ${{ fromJSON(inputs.stage).upload[2].retention }}
+        overwrite: true
         if-no-files-found: ${{ fromJSON(inputs.stage).upload[2].when == 'success' && 'error' || 'ignore' }}
 
     - name: Keep the result
@@ -152,3 +155,6 @@ runs:
         path: ${{ runner.temp }}/ci-results/${{ fromJSON(inputs.stage).id }}.json
         retention-days: 7
         if-no-files-found: ignore
+        # A re-run of failed jobs must replace the earlier attempt's result: both would keep the
+        # name, and the gate would read the old one (seen: a re-run e2e that passed, gated as failed).
+        overwrite: true

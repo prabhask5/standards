@@ -156,7 +156,7 @@ Each job asks only for the permissions it needs. Levels and the gate get `conten
 3. **Downloads** the stage asked for (three fixed slots).
 4. **The stage**: `run_stage.py`, named by the stage's label.
 5. **Uploads** (three fixed slots), each conditional on its `when` and on the run step's outcome. `if-no-files-found` is `error` for success uploads, since a missing build output is a bug, and `ignore` for failure and always uploads, since a crash may have produced nothing.
-6. **Keep the result** as artifact `ci-result-<id>`, always.
+6. **Keep the result** as artifact `ci-result-<id>`, always. This upload and the stage's own `upload` slots use `overwrite: true`: on *Re-run failed jobs* both attempts would otherwise keep an artifact of the same name, and the gate could read the first attempt's result (it once gated a re-run e2e that passed as failed).
 
 Why composite, and why taken from `main`: a reusable workflow can't contain a loop or a "step template", so the step list would otherwise be pasted into six jobs. A composite action keeps it in one place. But `uses:` can't take an expression, and a reusable workflow's local paths (`./…`) resolve against the *caller's* repository. So the action is referenced as `prabhask5/standards/actions/stage@main`, while the Python scripts follow `standards-ref` (they're checked out at that ref). The action only sequences steps; behaviour lives in the scripts.
 
