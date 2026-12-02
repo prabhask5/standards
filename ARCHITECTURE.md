@@ -227,9 +227,12 @@ A channel with `github-release = false` (a tag that only publishes crates, say) 
 ## The reconciler
 
 `reconcile/reconcile.py` holds every repository of `owner` (from `GET /user/repos?affiliation=owner`; forks and archived repositories excluded) to `standard.toml`. It runs from `reconcile.yml`:
-- hourly (minute 41)
+- hourly (minute 17)
 - on any merge touching the standard, the reconciler or the templates
 - on demand, for one repository or as a dry run
+- from the webhook, for one repository: when it is created, and on each push to its default branch
+
+Runs queue per repository (`concurrency: reconcile-<repo>`, and `reconcile-all` for whole runs). GitHub keeps only one pending run per group and drops the older one, so with a single group a burst of pushes in several repositories would lose some of their runs.
 
 **Convergence, not scripts.** Repositories are listed with `GET /user/repos`, then each is read in full with `GET /repos/{owner}/{repo}`, because the list returns abbreviated objects without merge settings or `security_and_analysis`, and comparing against those made every run rewrite everything. Each step reads the current state, computes the difference, and writes only that. A compliant repository costs only reads. A run without `--apply` prints the same writes it would make (`(dry run) ruleset: create …`), which is how a change to the standard is reviewed before it touches anything.
 
@@ -239,7 +242,7 @@ A channel with `github-release = false` (a tag that only publishes crates, say) 
 | `security` | vulnerability alerts, private reporting, `security_and_analysis` | enable each that is off (secret scanning only where free: public repositories) |
 | `ruleset` | `GET /rulesets`, then the full ruleset | create or replace `standard: default branch` (below); delete rulesets the standard names as `replaces`; delete classic branch protection |
 | `secrets` | the variable `STANDARD_SECRETS` | seal each value with the repository's public key (libsodium sealed box, PyNaCl) and `PUT` it; then record a 16-hex SHA-256 of the values in the variable. Secrets can't be read back, so the digest is how "unchanged" is known without rewriting them every hour |
-| `files` | each managed file on the default branch | branch `standard/files` from the default branch, `PUT` the files there, open "Use the shared pipeline"; once the default branch matches (through that PR or another), close the PR and delete the branch |
+| `files` | each managed file on the default branch, content and mode | one commit on branch `standard/files` through git's data API (a tree with each file's content and mode, a commit, the ref), then a pull request: "Use the shared pipeline" when the stub is among the files, else "Keep the standard's files up to date"; once the default branch matches (through that PR or another), close the PR and delete the branch |
 | `audit` | the default branch's tree, `LICENSE` | open, update or close one "Repository standards" issue with a checklist of missing items (`a | b` means either; LICENSE must name the right kind and holder) |
 
 **The ruleset:**
@@ -257,16 +260,16 @@ Comparing a live ruleset with the desired one is done on a normalized form (rule
 
 ## The webhook
 
-The reconciler polls hourly, and a personal account has no webhook of its own that fires when a repository is created: only organizations have one, and GitHub Apps. `webhook/worker.js` is the receiver for such an App. It is a Cloudflare Worker, because a receiver must be reachable at all times, and Workers are free at this volume and need no server.
+The reconciler polls hourly, and a personal account has no webhook of its own that fires when a repository is created: only organizations have one, and GitHub Apps. `webhook/worker.js` is the receiver for such an App. It also hears pushes, so a repository is checked again as soon as its default branch changes, without waiting for the hourly run. It is a Cloudflare Worker, because a receiver must be reachable at all times, and Workers are free at this volume and need no server.
 
 **A delivery.**
 1. The Worker checks `X-Hub-Signature-256`: an HMAC-SHA256 of the raw body with the webhook secret, compared in constant time. A delivery that fails the check gets `401`, and nothing is called.
-2. `target()` decides what to reconcile. A repository that is `created`, `transferred` in or `unarchived` gets that repository. `installation_repositories.added` gets the one added repository, or every repository when several were added. `installation.created` gets every repository. Everything else is ignored with a `200`, so GitHub doesn't retry it. The standards repository itself is skipped.
+2. `target()` decides what to reconcile. A repository that is `created`, `transferred` in or `unarchived` gets that repository. `installation_repositories.added` gets the one added repository, or every repository when several were added. `installation.created` gets every repository. A `push` to the repository's default branch gets that repository, so the issue and the reconciler's pull request close as soon as the files land; pushes to other branches, tags and branch deletions are ignored. Everything else is ignored with a `200`, so GitHub doesn't retry it. The standards repository itself is skipped.
 3. The Worker signs a JWT for the App: RS256 through Web Crypto, issued a minute in the past for clock drift, nine minutes left. It exchanges the JWT for an installation token that GitHub limits to **Actions: write on the standards repository only**, although the App is installed everywhere.
 4. With that token it dispatches `reconcile.yml` on `main` with `repo=<name>`. That is the same run as *Run workflow* by hand, using the reconciler's own token and its convergence. The Worker answers `202`, or `502` with GitHub's answer when the dispatch is refused, which GitHub shows under the App's *Recent Deliveries*.
 
 **Registration.** `webhook/setup.mjs` uses GitHub's App manifest flow, so nobody fills in the App form by hand:
-1. The Worker's `/setup` page posts a manifest to `github.com/settings/apps/new`, or the organization's equivalent. The manifest holds the Worker's URL as the webhook, `/setup/done` as the redirect, private visibility, the `repository` event and the permissions `actions: write`, `metadata: read`.
+1. The Worker's `/setup` page posts a manifest to `github.com/settings/apps/new`, or the organization's equivalent. The manifest holds the Worker's URL as the webhook, `/setup/done` as the redirect, private visibility, the `repository` and `push` events and the permissions `actions: write`, `contents: read` (required for push events, never used), `metadata: read`.
 2. GitHub creates the App and redirects to `/setup/done?code=…`. The page shows only the code.
 3. `setup.mjs` exchanges the code at `POST /app-manifests/{code}/conversions`. That endpoint is unauthenticated, and its code is single-use and expires within an hour. The answer holds the id, a PKCS#1 private key and the webhook secret.
 4. `setup.mjs` converts the key to PKCS#8 (Web Crypto imports only that) and stores all three with `wrangler secret put` through standard input.
@@ -285,7 +288,7 @@ Once the secrets exist, `/setup` and `/setup/done` answer `404`.
 
 It calls the pipeline with `secrets: inherit`. `concurrency` cancels superseded runs on pull requests only, so pushes to `main` and tags always finish, and nightly runs get their own group. `run-name` labels tag runs as `Release <tag>` in the Actions list.
 
-**The hook** (`templates/pre-push`) is bash with an inline Python 3.11 snippet that reads `[quick] run` from `tests/ci.toml`. It skips pushes that only delete refs, runs each command, and stops at the first failure with the way to bypass it. A broken `tests/ci.toml` doesn't block the push; CI reports it.
+**The hook** (`templates/pre-push`) is the same file in every repository, so the reconciler keeps it like the stub. Its template is executable in git, and the reconciler gives each managed file its template's mode (`mode_of()`): a hook git won't run is out of date too. The contents API can't set a mode, which is why `step_files` commits through git's data API. It is bash with an inline Python 3.11 snippet that reads `[quick] run` from `tests/ci.toml`. It skips pushes that only delete refs, runs each command, and stops at the first failure with the way to bypass it. A broken `tests/ci.toml` doesn't block the push; CI reports it.
 
 ## Security model
 

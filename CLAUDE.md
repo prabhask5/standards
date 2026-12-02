@@ -14,10 +14,10 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 | `ci/run_stage.py` | One stage: needs check, commands, retry, error lines, flaky detection, result JSON |
 | `ci/report.py` | The verdict, the run summary and the ntfy notification |
 | `reconcile/reconcile.py`, `standard.toml` | Repository settings, ruleset, secrets, stub files, audit issue |
-| `templates/` | Files kept identical in every repository (`ci.yml` by the reconciler; `pre-push` by the repo-standards skill or by hand) |
+| `templates/` | Files kept identical in every repository by the reconciler (`ci.yml`, and `pre-push`, which stays executable) |
 | `examples/` | Example `tests/ci.toml` files, each tested (`tests/test_examples.py`) |
 | `scripts/adopt.sh` | Repoints a fork at its new owner (`tests/test_adopt.py`) |
-| `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` events → a reconcile dispatch for the new repository; `setup.mjs` registers the App (`tests/webhook.test.mjs`) |
+| `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` and `push` events → a reconcile dispatch for that repository; `setup.mjs` registers the App (`tests/webhook.test.mjs`) |
 | `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test |
 | `tests/` | Unit tests (stdlib `unittest`, no dependencies except PyNaCl for sealing secrets) |
 

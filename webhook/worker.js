@@ -47,6 +47,12 @@ export function target(event, payload) {
     return added.length === 1 ? added[0].name : added.length ? "" : null;
   }
   if (event === "installation" && payload.action === "created") return "";
+  // A push to the default branch: the files may now be there, so the standards issue and the
+  // reconciler's pull request can close at once rather than at the next scheduled run.
+  if (event === "push" && !payload.deleted && payload.repository?.default_branch &&
+      payload.ref === `refs/heads/${payload.repository.default_branch}`) {
+    return payload.repository.name ?? null;
+  }
   return null;
 }
 
@@ -128,7 +134,7 @@ export async function appJwt(appId, pem, now = Math.floor(Date.now() / 1000)) {
   return `${unsigned}.${b64url(new Uint8Array(signature))}`;
 }
 
-// The manifest GitHub registers the App from: only the Repository events, and the one permission
+// The manifest GitHub registers the App from: the Repository and Push events, and the one permission
 // the webhook uses (running a workflow). Installed on all repositories, it hears about new ones.
 export function manifest(origin, owner) {
   return {
@@ -137,8 +143,10 @@ export function manifest(origin, owner) {
     hook_attributes: { url: `${origin}/`, active: true },
     redirect_url: `${origin}/setup/done`,
     public: false,
-    default_permissions: { actions: "write", metadata: "read" },
-    default_events: ["repository"],
+    // Contents: read is what GitHub asks of an App that receives push events; the Worker never
+    // asks for a token with it.
+    default_permissions: { actions: "write", contents: "read", metadata: "read" },
+    default_events: ["repository", "push"],
   };
 }
 

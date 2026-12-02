@@ -41,6 +41,7 @@ copy = ["NTFY_URL", "NTFY_TOKEN"]
 [files]
 # Kept identical in every repository, by pull request (never pushed to the default branch).
 "templates/ci.yml" = ".github/workflows/ci.yml"
+"templates/pre-push" = ".githooks/pre-push"
 
 [audit]
 # Reported in one issue per repository ("Repository standards"), closed when all are there.

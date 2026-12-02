@@ -1,6 +1,7 @@
 """reconcile.py against a fake GitHub: what it changes, and that a compliant repository is left alone."""
 
 import base64
+import os
 import contextlib
 import io
 import sys
@@ -169,29 +170,73 @@ class Ruleset(unittest.TestCase):
 
 
 class Files(unittest.TestCase):
-    def test_opens_a_pull_request_with_the_stub(self):
-        gh = FakeGitHub({"/repos/prabhask5/x/pulls": [],
-                         "/repos/prabhask5/x/git/ref/heads/main": {"object": {"sha": "abc"}}})
-        reconcile.step_files(gh, repo(), STD)
-        methods = [(m, p) for m, p, _ in gh.sent]
-        self.assertEqual(methods, [("POST", "/repos/prabhask5/x/git/refs"),
-                                   ("PUT", "/repos/prabhask5/x/contents/.github/workflows/ci.yml"),
-                                   ("POST", "/repos/prabhask5/x/pulls")])
-        put = gh.sent[1][2]
-        self.assertEqual(put["branch"], "standard/files")
-        self.assertEqual(base64.b64decode(put["content"]).decode(), (ROOT / "templates/ci.yml").read_text())
+    STUB = base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode()
+    HOOK = base64.b64encode((ROOT / "templates/pre-push").read_bytes()).decode()
 
-    def test_up_to_date_stub_does_nothing(self):
-        stub = base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode()
-        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": {"content": stub, "sha": "s"},
-                         "/repos/prabhask5/x/pulls": []})
+    def main_with(self, hook_mode="100755", prs=()):
+        return {
+            "/repos/prabhask5/x/contents/.github/workflows/ci.yml": {"content": self.STUB, "sha": "s"},
+            "/repos/prabhask5/x/contents/.githooks/pre-push": {"content": self.HOOK, "sha": "h"},
+            "/repos/prabhask5/x/git/trees/main": {"tree": [
+                {"path": ".github/workflows/ci.yml", "mode": "100644", "type": "blob"},
+                {"path": ".githooks/pre-push", "mode": hook_mode, "type": "blob"}]},
+            "/repos/prabhask5/x/pulls": list(prs),
+        }
+
+    def test_the_hook_template_is_executable(self):
+        self.assertTrue(os.access(ROOT / "templates/pre-push", os.X_OK))
+        self.assertEqual(reconcile.mode_of("templates/pre-push"), "100755")
+        self.assertEqual(reconcile.mode_of("templates/ci.yml"), "100644")
+
+    def test_opens_a_pull_request_with_the_stub_and_the_hook(self):
+        gh = FakeGitHub({"/repos/prabhask5/x/pulls": [],
+                         "/repos/prabhask5/x/git/ref/heads/main": {"object": {"sha": "abc"}},
+                         "/repos/prabhask5/x/git/commits/abc": {"tree": {"sha": "t0"}}})
+        reconcile.step_files(gh, repo(), STD)
+        self.assertEqual([(m, p) for m, p, _ in gh.sent], [
+            ("POST", "/repos/prabhask5/x/git/trees"), ("POST", "/repos/prabhask5/x/git/commits"),
+            ("POST", "/repos/prabhask5/x/git/refs"), ("POST", "/repos/prabhask5/x/pulls")])
+        tree = gh.sent[0][2]
+        self.assertEqual(tree["base_tree"], "t0")
+        entries = {e["path"]: e for e in tree["tree"]}
+        self.assertEqual(entries[".github/workflows/ci.yml"]["mode"], "100644")
+        self.assertEqual(entries[".github/workflows/ci.yml"]["content"], (ROOT / "templates/ci.yml").read_text())
+        self.assertEqual(entries[".githooks/pre-push"]["mode"], "100755")
+        self.assertEqual(entries[".githooks/pre-push"]["content"], (ROOT / "templates/pre-push").read_text())
+        self.assertEqual(gh.sent[1][2]["parents"], ["abc"])
+        self.assertEqual(gh.sent[2][2]["ref"], "refs/heads/standard/files")
+        self.assertEqual(gh.sent[3][2]["title"], "Use the shared pipeline")
+
+    def test_up_to_date_files_do_nothing(self):
+        gh = FakeGitHub(self.main_with())
         reconcile.step_files(gh, repo(), STD)
         self.assertEqual(gh.sent, [])
 
+    def test_a_hook_that_is_not_executable_is_fixed(self):
+        data = self.main_with(hook_mode="100644")
+        data["/repos/prabhask5/x/git/ref/heads/main"] = {"object": {"sha": "abc"}}
+        data["/repos/prabhask5/x/git/commits/abc"] = {"tree": {"sha": "t0"}}
+        gh = FakeGitHub(data)
+        reconcile.step_files(gh, repo(), STD)
+        tree = gh.sent[0][2]["tree"]
+        self.assertEqual([(e["path"], e["mode"]) for e in tree], [(".githooks/pre-push", "100755")])
+        self.assertEqual(gh.sent[-1][2]["title"], "Keep the standard's files up to date")
+
+    def test_an_open_pull_request_is_updated_not_duplicated(self):
+        data = self.main_with()
+        del data["/repos/prabhask5/x/contents/.githooks/pre-push"]  # the hook changed in the template
+        data["/repos/prabhask5/x/pulls"] = [{"number": 9}]
+        data["/repos/prabhask5/x/git/ref/heads/standard/files"] = {"object": {"sha": "b1"}}
+        data["/repos/prabhask5/x/git/trees/standard/files"] = {"tree": []}
+        data["/repos/prabhask5/x/git/commits/b1"] = {"tree": {"sha": "t1"}}
+        gh = FakeGitHub(data)
+        reconcile.step_files(gh, repo(), STD)
+        self.assertEqual([(m, p) for m, p, _ in gh.sent], [
+            ("POST", "/repos/prabhask5/x/git/trees"), ("POST", "/repos/prabhask5/x/git/commits"),
+            ("PATCH", "/repos/prabhask5/x/git/refs/heads/standard/files")])
+
     def test_moot_pull_request_is_closed(self):
-        stub = base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode()
-        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": {"content": stub, "sha": "s"},
-                         "/repos/prabhask5/x/pulls": [{"number": 9}]})
+        gh = FakeGitHub(self.main_with(prs=[{"number": 9}]))
         reconcile.step_files(gh, repo(), STD)
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [
             ("PATCH", "/repos/prabhask5/x/pulls/9"), ("DELETE", "/repos/prabhask5/x/git/refs/heads/standard/files")])
