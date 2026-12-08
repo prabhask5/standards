@@ -36,4 +36,4 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 
 ## Verifying a change
 
-`python3 -m unittest discover -s tests -v`, `actionlint .github/workflows/*.yml templates/ci.yml`, then `python3 ci/plan.py --check --root <some repo>` on a few real repositories, and `reconcile.py` without `--apply`.
+The tests here run on fixtures. What they cannot tell is how a change meets real repositories: `python3 ci/plan.py --check --root <some repo>` on a few of them (it only reads their `tests/ci.toml`), and `reconcile.py` without `--apply`, which shows what it would change.
