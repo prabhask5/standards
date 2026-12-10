@@ -18,6 +18,7 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 | `templates/` | Files kept identical in every repository by the reconciler (`ci.yml`, and `pre-push`, which stays executable) |
 | `examples/` | Example `tests/ci.toml` files, each tested (`tests/test_examples.py`) |
 | `scripts/adopt.sh` | Repoints a fork at its new owner (`tests/test_adopt.py`) |
+| `agent-kit.toml`, `agents/` | The agent kit (format: `docs/agent-kit.md`): the rules for agents (`agents/RULES.md`), the `repo-standards` skill with its templates, and the hook that keeps suites in CI (`tests/test_agent_hook.py`) |
 | `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` and `push` events → a reconcile dispatch for that repository, and the schedules GitHub's cron doesn't keep (hourly reconcile, nightly CI) on Cloudflare's cron; `setup.mjs` deploys it, creates and installs the App and stores the deploy token in one run; CI's `webhook-deploy` stage deploys it on every merge (`tests/webhook.test.mjs`, `tests/webhook-setup.test.mjs`) |
 | `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test |
 | `tests/` | Unit tests (stdlib `unittest`, no dependencies except PyNaCl for sealing secrets) |
@@ -33,6 +34,7 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 - **The stub and `tests/ci.toml` are interfaces** used by repositories that aren't ours. Adding keys is fine; renaming or changing a meaning breaks them all at once. Document every new key in README.md's tables, and if it suits an example, show it there.
 - **The owner's name appears only where `scripts/adopt.sh` rewrites it** (the pipeline's checkout and action references, the templates, `standard.toml`). The reconciler reads its own repository from `GITHUB_REPOSITORY`. `tests/test_adopt.py` fails when a new reference is missed.
 - Update ARCHITECTURE.md in the same pull request as a change to how something works.
+- **The agent kit changes with the standard**, in the same pull request: a change to the pipeline, `tests/ci.toml`, the templates or the reconciler that the rules or the skill describe changes them too. `tests/test_agent_kit.py` fails when a file, heading, key or toolchain they name is gone. The kit names no owner; it reads `owner` from `standard.toml`.
 - **The reconciler only converges.** Every step compares first and changes only what differs. It never pushes to a default branch (files go by pull request), and it deletes only what `standard.toml` names as replaced.
 - GitHub limits: a reusable workflow can't loop steps, so uploads and downloads have three fixed slots each and there are five fixed levels. Matrix values reach steps as `fromJSON(inputs.stage)`.
 

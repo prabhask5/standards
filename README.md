@@ -24,6 +24,7 @@ This is the setup [prabhask5](https://github.com/prabhask5)'s repositories run o
 - [The pre-push hook](#the-pre-push-hook)
 - [Run your own: fork and the reconciler](#run-your-own-fork-and-the-reconciler)
 - [Set up new repositories at once (optional)](#set-up-new-repositories-at-once-optional)
+- [For coding agents](#for-coding-agents)
 - [How it works](#how-it-works)
 - [Limits](#limits)
 
@@ -199,6 +200,23 @@ From then on:
 GitHub's own cron lines stay as a fallback. A failed run that nobody started by hand sends an ntfy notification.
 
 Running the script again redeploys the Worker. It keeps the Worker's App when the App has every event and permission above. An App that lacks some (made by an older version of the script) is replaced: GitHub lets no script add permissions to an existing App. The script makes a new App with everything and links you to the old one's page to delete it. `--new-app` always registers a new one, and `--no-auto-deploy` skips step 4.
+
+## For coding agents
+
+The standard comes with an **agent kit** for coding agents that work in its repositories: [`agent-kit.toml`](agent-kit.toml) and [`agents/`](agents/).
+
+- **The rules** ([`agents/RULES.md`](agents/RULES.md)): a repository's `CLAUDE.md` holds only what is particular to it; work ends in a pull request whose checks pass; tests run in CI, not on the agent's machine, except one test by its name.
+- **The `repo-standards` skill** ([`agents/skills/repo-standards/`](agents/skills/repo-standards/SKILL.md)): audits a repository against the standard and brings it up to it in one pull request, with templates for `ARCHITECTURE.md`, `docs/development.md` and `install.sh`.
+- **A Claude Code hook** ([`agents/hooks/tests-stay-in-ci.py`](agents/hooks/tests-stay-in-ci.py)): refuses a command that runs a whole test suite or a CI stage, including the scripts the repository's own `tests/ci.toml` stages run. `OWNER_ASKED=1` in front lets through a run the person asked for.
+
+With [devbox](https://github.com/prabhask5/devbox), add the kit in its configuration:
+
+```toml
+[kits]
+standards = "github:prabhask5/standards"
+```
+
+Any other loader can follow [the kit format](docs/agent-kit.md). The kit changes with the standard, in the same pull request, and a test holds every file and key it mentions to this repository.
 
 ## How it works
 
