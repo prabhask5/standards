@@ -62,7 +62,9 @@ license_kind = "MIT License"
 # Exceptions, by repository name.
 [repos.dotfiles]
 # Private on the free plan: GitHub allows no rulesets, protection or auto-merge there.
-skip = ["ruleset", "secret_scanning"]
+# It holds only the owner's own files and no code: no pipeline, no stub files, no audit and no
+# notification secrets. devbox checks it instead (`devbox dotfiles check`).
+skip = ["ruleset", "secret_scanning", "files", "audit", "secrets"]
 leave = ["allow_auto_merge"]
 [repos.standards]
 # This repository runs the pipeline from its own working tree, so its ci.yml is its own;
