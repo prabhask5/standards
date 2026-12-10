@@ -73,6 +73,7 @@ The `static` commands of every detected toolchain are merged into one stage. Aut
 - unknown keys
 - unknown toolchains or triggers
 - `retry` outside 0–2
+- `reset` when `retry` is 0 (it runs only before a retry)
 - malformed uploads
 - more than 3 uploads or downloads
 - a deploy stage without an environment
@@ -145,6 +146,7 @@ Each job asks only for the permissions it needs. Levels and the gate get `conten
 
 0. **apt timeouts** (Linux): `/etc/apt/apt.conf.d/99-ci-timeouts` makes every `apt` in the job, including the ones tools run for themselves (`playwright install --with-deps`), give up on a stalled mirror connection after 30 s and retry, up to 5 times. One stalled Ubuntu mirror once held a stage for 18 minutes until its time limit.
 1. **Download earlier results** (`ci-result-*`, merged) into `$RUNNER_TEMP/ci-results`, so the runner can see whether its needs passed.
+1. **Its needs passed** (`ci/needs.py`), before any download or toolchain. When a stage this one needs failed or was not run, it writes this stage's result as `skipped` ("Not run: build failed."), adds a notice, and says `run=false`; every step below is conditional on it, so the job sets nothing up and ends without failing: the gate reads the result and names the stage that failed. Before this step existed, the toolchains were set up and the downloads ran first, so when feed's `build` failed all ten jobs that needed it went red with "Artifact not found for name: build", each after its own setup. A `standards-ref` older than `needs.py` (a pinned repository; the action itself always comes from `main`) gets `run=true` and the old check in `run_stage.py`.
 2. **Toolchains**, each step conditional on `contains(fromJSON(inputs.stage).setup, '<name>')`:
    - Go via `setup-go` with the module's version file
    - Rust via `rustup` and the repository's `rust-toolchain.toml` (or stable), cached by `rust-cache` keyed by stage
@@ -167,16 +169,26 @@ Why `fromJSON(inputs.stage)`: matrix values reach a composite action only as inp
 The runner executes one stage and **always leaves a truthful result**:
 
 1. **Write a pessimistic result first**: `failed`, "the job stopped before the stage finished (timeout or cancelled)". If the job is killed by its timeout, the result upload (`if: always()`) still finds this file, and the gate reports a timeout instead of "no result".
-2. **Check needs.** If any stage this one needs has a `failed` or `skipped` result, write `skipped: Not run: build failed.` and exit 1, so the gate names the root cause rather than ten cascading failures.
+2. **Check needs**, as `needs.py` already did before the job set anything up (the same function, `skip_if_blocked`). If any stage this one needs has a `failed` or `skipped` result, write `skipped: Not run: build failed.` and exit 1, so the gate names the root cause rather than ten cascading failures.
 3. **Secrets:** `SECRETS_JSON` (the whole `secrets` context, passed by the workflow) is removed from the environment, and only the names the stage lists are put back.
-4. **`before`** commands run once, without retry. A setup failure isn't a flaky test.
-5. **Attempts.** `run` commands go in order through `bash -eo pipefail -c`. Output is streamed to the job log line by line and kept (bounded to the last ~20,000 lines) for analysis. On failure, the `on-failure` diagnostics run, and the attempt repeats up to `retry` times, inside a collapsed log group.
-6. **Verdict:**
+4. **A snapshot** (only when `retry` is above 0), before anything of the stage runs: Docker's containers, networks and volumes by id; every path in the checkout except `.git` and the caches (below), with HEAD and the tracked files that already differ from it; and a copy, outside the checkout, of each file git cannot give back (untracked files such as downloaded artifacts, and tracked files changed before the stage), up to 2 GiB.
+5. **Attempts.** Each attempt runs `before`, then `run`, with a `TMPDIR` (and `TMP`, `TEMP`) of its own, a short directory under `/tmp` so that Unix socket paths stay under their 108 bytes, and a `RUNNER_TEMP` of its own under the real one. Commands go in order through `bash -eo pipefail -c`, each in a process group of its own. Output is streamed to the job log line by line and kept (bounded to the last ~20,000 lines) for analysis. A failure in `before` is a setup failure, at any attempt: it isn't a flaky test, so it's reported as setup and not retried. When `run` fails, the `on-failure` diagnostics run (before the reset, so they see the failed state), and the next attempt starts, up to `retry` times, inside a collapsed log group.
+6. **The reset**, before each retry, in a log group of its own (`Reset before attempt 2 of 2`) that lists what it did and how long it took. **A test never has to know it is being retried**: a retry that inherits the first attempt's containers and files can't tell a flaky test from a broken one, as moi's `main` showed (run 48434943121: a test that set up a fresh AdGuard Home found the one attempt 1 had set up). So the runner goes back to the snapshot:
+   1. the stage's `reset` commands, for what the pipeline can't see (a fixed directory outside the checkout, a service on the host);
+   2. every process group a command started is sent `SIGTERM`, then `SIGKILL` (a server left in the background holds ports and files);
+   3. Docker, when it was running at the snapshot: containers that are new are removed with their anonymous volumes (`docker rm -fv`, which also stops them), then new networks and new volumes. Images stay: they are a cache, not state;
+   4. the checkout: HEAD is moved back if a test committed, tracked files that now differ (and didn't at the snapshot) are checked out from HEAD, every path that wasn't there is removed, directories that were are made again, and the files copied aside are put back where they are missing or changed (size or modification time). What a container wrote as root is removed with `sudo -n`;
+   5. the previous attempt's temporary directories are removed, and the next attempt gets new ones.
+
+   **Kept: the caches.** A directory that git ignores and whose name is a cache of one of the stage's `setup` toolchains stays whole, whenever it appeared: `target` for `rust` (cargo's build output; rust-cache restores it), `node_modules` and `.pnpm-store` for `node` and `pnpm`, `.venv` and `__pycache__` for `python`, `.zig-cache` and `zig-cache` for `zig`. They are rebuilt from the same inputs, so they carry no state between attempts, and keeping them is what makes a retry cost seconds rather than a rebuild. Inside a kept `target`, `tmp` (cargo's `CARGO_TARGET_TMPDIR`, where tests write their own files) is state and goes. Caches outside the checkout (`~/.cargo`, the pnpm store, Go's module cache, browsers) are left alone, like the rest of the home directory, `/tmp` and the host's services: that is what `reset` and the per-attempt `TMPDIR` are for.
+
+   **A reset that fails fails the stage**, with the first attempt's errors and the reason (`The reset before attempt 2 failed: …`), and it is never retried on a dirty runner. Not covered, and said so: a process that left its process group (a daemon that calls `setsid`), containers that existed before the stage and were changed by it, and the host outside the checkout and `TMPDIR`. A reset on a stage like moi's `integration` (13 containers, 3 networks, 6 volumes) took 1.6 s, and the snapshot of its 2,713 paths 1.1 s; a stage without Docker takes well under a second.
+7. **Verdict:**
    - **passed**: first attempt green, and the test runner reported no flaky tests of its own.
    - **flaky**: a later attempt passed, *or* a passing attempt's output shows the runner retried tests itself. `reported_flaky()` recognizes Playwright's `N flaky` summary with the test lines under it, and `FLAKY` lines from nextest-style runners. The result carries the first failure's command and error lines.
    - **failed**: every attempt failed. The result carries the failing command and the last attempt's error lines.
 
-**Error lines.** `error_lines()` strips ANSI colours and timestamps. It keeps up to 12 distinct lines matching patterns that mean failure across the supported toolchains: `error:`, `error[E0308]`, `FAIL`, `--- FAIL:`, `panicked at`, `AssertionError`, `Traceback`, `npm ERR!`, `Expected:`/`Received:`, `N failed`, `exit code N`, `✗`/`×`. It skips known false positives (`0 failed`, `warning:`). If nothing matches, it uses the last 15 lines. These lines are what makes a failure readable without opening the log.
+**Error lines.** `error_lines()` strips ANSI colours and timestamps. It keeps up to 12 distinct lines matching patterns that mean failure across the supported toolchains: `error:`, `error[E0308]`, `FAIL`, `--- FAIL:`, `panicked at`, `AssertionError`, `Traceback`, `npm ERR!`, `Expected:`/`Received:`, `N failed`, `exit code N`, `✗`/`×`. It skips known false positives (`0 failed`, `warning:`). If nothing matches, it uses the last 15 lines. If the only lines that match say nothing but that something failed (`exit status 1`, `exit code 2`), the 15 lines before the first of them come with them: devbox's `static` summary once said only `exit status 1`, while golangci-lint's own line above it (`… is unused (nolintlint)`) was the cause. These lines are what makes a failure readable without opening the log.
 
 Each verdict is also written where people look: a `::warning`/`::error` annotation (newlines encoded as `%0A`) and a job summary section.
 
@@ -208,7 +220,7 @@ Add the sync check to CI                Add the sync check to CI
 - The body holds, in order: the pull request title or commit subject; each failure with its command and first two error lines; each flaky stage with its first error; then the stages that passed.
 - Priority is 2, 3 or 4. Two action buttons: **View run** (also the tap target) and, on pull requests, **Open PR**.
 
-`NOTIFY` selects `all`, `problems`, `failures` or `none`. Releases and deployments set the gate's to `none` and notify once from `finish`. A failed notification is a warning and never fails the build.
+`NOTIFY` selects `all`, `problems`, `failures` or `none`. Releases and deployments set the gate's to `none` and notify once from `finish`. A notification is tried up to four times: ntfy.sh answers `429 Too Many Requests` when a topic gets many messages at once (seen in moi, devbox and distributed-stock-exchange), and a runner's network can drop. Between tries it waits what `Retry-After` says (seconds or a date, at most a minute), or 5, 15 and 30 seconds; a refusal (another 4xx: a wrong token, a bad topic) is not tried again. A notification that is not sent is a warning and never fails the build.
 
 ## Releases and deployments
 
@@ -321,7 +333,7 @@ It calls the pipeline with `secrets: inherit`. `concurrency` cancels superseded 
 | Test file | Covers |
 |---|---|
 | `tests/test_plan.py` | globs; autodetection for Rust, pnpm and empty repositories; a full configuration (matrix expansion and substitution, levels, `paths` on PRs, nightly, releases with version checks, pre-releases, unmatched tags, titles, notes, build arguments and channels without a GitHub release); the sync check (uncovered, stray, dead globs, `allow-outside`); validation errors (unknown key, unknown need, cycles, deploy without environment, bad setup); `matrix-from` |
-| `tests/test_run_and_report.py` | the runner as a subprocess: pass, flaky on retry with the first errors, failure after retry, no retry, blocked by a failed need, only listed secrets visible, runner-reported flaky tests, `before` not retried, results kept out of the checkout; error-line extraction; the gate's verdicts and the notification text |
+| `tests/test_run_and_report.py` | the runner as a subprocess: pass, flaky on retry with the first errors, failure after retry, no retry, blocked by a failed need, only listed secrets visible, runner-reported flaky tests, results kept out of the checkout; the needs checked first (`needs.py`: a stage whose need failed is written as not run, says `run=false` and exits 0); the clean slate: files left in the checkout, `TMPDIR` and `RUNNER_TEMP` gone, tracked files restored, untracked files from before the stage put back, `before` run again for each attempt (and a failing `before` not retried), the caches kept and cargo's test directory not, `reset` commands run and a failing one stopping the retry, a background process stopped, and Docker containers and volumes of the first attempt removed while one from before the stage stays (where Docker runs: CI); error-line extraction (a bare `exit status 1` brings the lines before it); the notification tried again on 429 (as long as `Retry-After` says), on no network, and not on a refusal; the gate's verdicts and the notification text |
 | `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
 | `tests/test_examples.py` | every file in `examples/` plans in every mode with a clean sync check, in a synthesized repository |
 | `tests/test_adopt.py` | `scripts/adopt.sh` repoints a copy to another account (pipeline, templates, the hook, `standard.toml`), keeps only its own and the `.github` per-repository entries (renamed to the copy), and keeps the license |
@@ -344,6 +356,7 @@ This repository's own `.github/workflows/ci.yml` runs the pipeline **from the co
 - **Level**: the set of stages at the same dependency depth; one matrix job in the workflow.
 - **Gate**: the `required` job; its check, `ci / required`, is what rulesets require.
 - **Flaky**: failed, then passed on a retry (ours or the test runner's).
+- **Reset**: what the runner does before a retry, to be as it was before the stage began.
 - **Sync check**: the rule that `tests/` and `tests/ci.toml` agree.
 - **Stub**: the identical `.github/workflows/ci.yml` every repository has.
 - **Reconciler**: the scheduled program that converges repositories to `standard.toml`.

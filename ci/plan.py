@@ -183,7 +183,7 @@ STAGE_KEYS = {
     "name", "run", "setup", "tools", "apt", "env", "secrets", "runs-on", "timeout", "retry", "needs",
     "covers", "on", "paths", "matrix", "matrix-from", "upload", "download", "on-failure", "before",
     "environment", "url", "working-directory", "node-version-file", "package-json", "go-version-file",
-    "fetch-depth",
+    "fetch-depth", "reset",
 }
 
 
@@ -200,6 +200,8 @@ def normalize_stage(raw: dict, defaults: dict, idx: int) -> dict:
         "run": as_list(merged.get("run"), f"stage {name}.run"),
         "before": as_list(merged.get("before"), f"stage {name}.before"),
         "on-failure": as_list(merged.get("on-failure"), f"stage {name}.on-failure"),
+        # Run first in the reset before a retry, for state the pipeline cannot see (run_stage.Slate).
+        "reset": as_list(merged.get("reset"), f"stage {name}.reset"),
         "setup": sorted(set(as_list(merged.get("setup"), f"stage {name}.setup"))),
         "tools": as_list(merged.get("tools"), f"stage {name}.tools"),
         "apt": as_list(merged.get("apt"), f"stage {name}.apt"),
@@ -235,6 +237,8 @@ def normalize_stage(raw: dict, defaults: dict, idx: int) -> dict:
             raise PlanError(f"stage {name}: unknown trigger '{t}' in on (one of {', '.join(TRIGGERS)})")
     if not 0 <= stage["retry"] <= 2:
         raise PlanError(f"stage {name}: retry must be 0, 1 or 2")
+    if stage["reset"] and stage["retry"] == 0 and "reset" in raw:
+        raise PlanError(f"stage {name}: reset runs only before a retry, and retry is 0")
     if isinstance(stage["upload"], dict):
         stage["upload"] = [stage["upload"]]
     for u in stage["upload"]:

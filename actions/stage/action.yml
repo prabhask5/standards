@@ -1,7 +1,7 @@
 name: Run a pipeline stage
 description: >-
   Sets up the toolchains a stage of tests/ci.toml asks for, brings in the artifacts it needs,
-  runs it with one retry (run_stage.py) and keeps its result and outputs. Used by
+  runs it with a retry from a clean slate (run_stage.py) and keeps its result and outputs. Used by
   .github/workflows/pipeline.yml; not meant to be used directly.
 inputs:
   stage:
@@ -32,77 +32,90 @@ runs:
         path: ${{ runner.temp }}/ci-results
         merge-multiple: true
 
+    # Before any download or toolchain: a stage whose need failed is not run at all, and says so
+    # (needs.py). Every step below runs only when it said run. A standards-ref older than needs.py
+    # leaves the check to run_stage.py, as before.
+    - name: Its needs passed
+      id: needs
+      shell: bash
+      env:
+        STAGE_JSON: ${{ inputs.stage }}
+      run: |
+        if [ -f "${{ inputs.standards }}/ci/needs.py" ]; then python3 "${{ inputs.standards }}/ci/needs.py"
+        else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+
     # Toolchains. Versions come from the files the repository pins them in.
-    - if: contains(fromJSON(inputs.stage).setup, 'go')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'go')
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: ${{ fromJSON(inputs.stage).go-version-file }}
-    - if: contains(fromJSON(inputs.stage).setup, 'rust')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'rust')
       shell: bash
       run: |
         if [ -f rust-toolchain.toml ] || [ -f rust-toolchain ]; then rustup show active-toolchain || rustup toolchain install
         else rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable; fi
-    - if: contains(fromJSON(inputs.stage).setup, 'rust')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'rust')
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: ${{ fromJSON(inputs.stage).name }}
-    - if: contains(fromJSON(inputs.stage).setup, 'pnpm')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'pnpm')
       uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
         package_json_file: ${{ fromJSON(inputs.stage).package-json }}
-    - if: contains(fromJSON(inputs.stage).setup, 'node') && contains(fromJSON(inputs.stage).setup, 'pnpm')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'node') && contains(fromJSON(inputs.stage).setup, 'pnpm')
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version-file: ${{ fromJSON(inputs.stage).node-version-file }}
         cache: pnpm
         cache-dependency-path: ${{ fromJSON(inputs.stage).pnpm-lock }}
-    - if: contains(fromJSON(inputs.stage).setup, 'node') && !contains(fromJSON(inputs.stage).setup, 'pnpm')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'node') && !contains(fromJSON(inputs.stage).setup, 'pnpm')
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version-file: ${{ fromJSON(inputs.stage).node-version-file }}
-    - if: contains(fromJSON(inputs.stage).setup, 'zig')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'zig')
       uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
     # This repository's GitHub Container Registry, for stages that run in a published image.
-    - if: contains(fromJSON(inputs.stage).setup, 'ghcr')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'ghcr')
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
         registry: ghcr.io
         username: ${{ github.actor }}
         password: ${{ github.token }}
     # Before buildx, so the builder it creates can build for the emulated platforms.
-    - if: contains(fromJSON(inputs.stage).setup, 'qemu')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'qemu')
       uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-    - if: contains(fromJSON(inputs.stage).setup, 'buildx')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'buildx')
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-    - if: contains(fromJSON(inputs.stage).setup, 'python')
+    - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'python')
       shell: bash
       run: python3 --version && python3 -m pip --version
-    - if: fromJSON(inputs.stage).tools[0]
+    - if: steps.needs.outputs.run != 'false' && fromJSON(inputs.stage).tools[0]
       uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
       with:
         tool: ${{ join(fromJSON(inputs.stage).tools, ',') }}
-    - if: fromJSON(inputs.stage).apt[0]
+    - if: steps.needs.outputs.run != 'false' && fromJSON(inputs.stage).apt[0]
       shell: bash
       env:
         PACKAGES: ${{ join(fromJSON(inputs.stage).apt, ' ') }}
       run: sudo apt-get update -qq && sudo apt-get install -y -qq $PACKAGES
 
     # Artifacts other stages made (up to three by name).
-    - if: fromJSON(inputs.stage).download[0]
+    - if: steps.needs.outputs.run != 'false' && fromJSON(inputs.stage).download[0]
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: ${{ fromJSON(inputs.stage).download[0] }}
-    - if: fromJSON(inputs.stage).download[1]
+    - if: steps.needs.outputs.run != 'false' && fromJSON(inputs.stage).download[1]
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: ${{ fromJSON(inputs.stage).download[1] }}
-    - if: fromJSON(inputs.stage).download[2]
+    - if: steps.needs.outputs.run != 'false' && fromJSON(inputs.stage).download[2]
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: ${{ fromJSON(inputs.stage).download[2] }}
 
     - name: ${{ fromJSON(inputs.stage).label }}
       id: run
+      if: steps.needs.outputs.run != 'false'
       shell: bash
       env:
         STAGE_JSON: ${{ inputs.stage }}
@@ -111,7 +124,7 @@ runs:
 
     # Outputs the stage declared, each kept on success, failure or always.
     - if: >-
-        fromJSON(inputs.stage).upload[0] && !cancelled() && (
+        steps.needs.outputs.run != 'false' && fromJSON(inputs.stage).upload[0] && !cancelled() && (
         fromJSON(inputs.stage).upload[0].when == 'always' ||
         (fromJSON(inputs.stage).upload[0].when == 'failure' && steps.run.outcome == 'failure') ||
         (fromJSON(inputs.stage).upload[0].when == 'success' && steps.run.outcome == 'success'))
@@ -123,7 +136,7 @@ runs:
         overwrite: true
         if-no-files-found: ${{ fromJSON(inputs.stage).upload[0].when == 'success' && 'error' || 'ignore' }}
     - if: >-
-        fromJSON(inputs.stage).upload[1] && !cancelled() && (
+        steps.needs.outputs.run != 'false' && fromJSON(inputs.stage).upload[1] && !cancelled() && (
         fromJSON(inputs.stage).upload[1].when == 'always' ||
         (fromJSON(inputs.stage).upload[1].when == 'failure' && steps.run.outcome == 'failure') ||
         (fromJSON(inputs.stage).upload[1].when == 'success' && steps.run.outcome == 'success'))
@@ -135,7 +148,7 @@ runs:
         overwrite: true
         if-no-files-found: ${{ fromJSON(inputs.stage).upload[1].when == 'success' && 'error' || 'ignore' }}
     - if: >-
-        fromJSON(inputs.stage).upload[2] && !cancelled() && (
+        steps.needs.outputs.run != 'false' && fromJSON(inputs.stage).upload[2] && !cancelled() && (
         fromJSON(inputs.stage).upload[2].when == 'always' ||
         (fromJSON(inputs.stage).upload[2].when == 'failure' && steps.run.outcome == 'failure') ||
         (fromJSON(inputs.stage).upload[2].when == 'success' && steps.run.outcome == 'success'))

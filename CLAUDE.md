@@ -11,7 +11,8 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 | `.github/workflows/pipeline.yml` | The reusable pipeline: `plan` → levels `l0`–`l4` → `required` → `publish` → `post` → `finish` |
 | `actions/stage/action.yml` | Composite action every stage job runs: toolchains, artifacts, `run_stage.py`, result upload |
 | `ci/plan.py` | `tests/ci.toml` (or autodetection) → levels, release, post jobs; the sync check |
-| `ci/run_stage.py` | One stage: needs check, commands, retry, error lines, flaky detection, result JSON |
+| `ci/needs.py` | The stage action's first step: a stage whose need failed is written as not run, and nothing is set up for it |
+| `ci/run_stage.py` | One stage: commands, retry from a clean slate, error lines, flaky detection, result JSON |
 | `ci/report.py` | The verdict, the run summary and the ntfy notification |
 | `reconcile/reconcile.py`, `standard.toml` | Repository settings, ruleset, secrets, stub files, audit issue |
 | `templates/` | Files kept identical in every repository by the reconciler (`ci.yml`, and `pre-push`, which stays executable) |
@@ -28,6 +29,7 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 - **Every third-party action is pinned by commit**, with its version in a comment.
 - **Results are files.** Each stage writes `$RUNNER_TEMP/ci-results/<id>.json` (outside the checkout, so no stage's formatter sees it) first as `failed` (so a killed job still reports), then the real result. The gate trusts only those files and the plan; job conclusions are a backstop.
 - **The notification never fails a build**, and secrets never reach a stage that did not list them.
+- **A test never has to know it is being retried.** A retry starts from the state the first attempt started from: putting the runner back (`Slate` in `run_stage.py`) is the pipeline's job, not each test's. A change that lets a retry see what an earlier attempt left (a container, a file, a process, a temporary directory) is a bug, however convenient. When something a stage leaves can't be seen by the pipeline, the answer is the stage's `reset`, not cleanup inside tests.
 - **The stub and `tests/ci.toml` are interfaces** used by repositories that aren't ours. Adding keys is fine; renaming or changing a meaning breaks them all at once. Document every new key in README.md's tables, and if it suits an example, show it there.
 - **The owner's name appears only where `scripts/adopt.sh` rewrites it** (the pipeline's checkout and action references, the templates, `standard.toml`). The reconciler reads its own repository from `GITHUB_REPOSITORY`. `tests/test_adopt.py` fails when a new reference is missed.
 - Update ARCHITECTURE.md in the same pull request as a change to how something works.
