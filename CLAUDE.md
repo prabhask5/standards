@@ -11,7 +11,8 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 | `.github/workflows/pipeline.yml` | The reusable pipeline: `plan` → levels `l0`–`l4` → `required` → `publish` → `post` → `finish` |
 | `actions/stage/action.yml` | Composite action every stage job runs: toolchains, artifacts, `run_stage.py`, result upload |
 | `ci/plan.py` | `tests/ci.toml` (or autodetection) → levels, release, post jobs; the sync check |
-| `ci/run_stage.py` | One stage: needs check, commands, retry, error lines, flaky detection, result JSON |
+| `ci/needs.py` | The stage action's first step: a stage whose need failed is written as not run, and nothing is set up for it |
+| `ci/run_stage.py` | One stage: commands, retry from a clean slate, error lines, flaky detection, result JSON |
 | `ci/report.py` | The verdict, the run summary and the ntfy notification |
 | `reconcile/reconcile.py`, `standard.toml` | Repository settings, ruleset, secrets, stub files, audit issue |
 | `templates/` | Files kept identical in every repository by the reconciler (`ci.yml`, and `pre-push`, which stays executable) |
