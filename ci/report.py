@@ -5,9 +5,9 @@ Reads $PLAN_JSON (from plan.py), $RUNNER_TEMP/ci-results/*.json (from run_stage.
 results GitHub gives the level jobs, to catch jobs that never ran a stage). Exits 1 unless
 every planned stage passed (flaky counts as passed) and the sync check was clean.
 
-When $CANCELLED is true (the workflow's cancelled(): a newer push to the pull request replaced the
-run, or someone cancelled it) the verdict is "cancelled": no notification, since the run that
-replaced it reports, and still exit 1, so nothing merges on a run that did not finish.
+When $CANCELLED is true (the pipeline's `cancelled` job ran: a newer push to the pull request
+replaced the run, or someone cancelled it) the verdict is "cancelled": no notification (after a
+newer push, that run reports), and still exit 1, so nothing merges on a run that did not finish.
 
 Notifications go to ntfy when the NTFY_URL secret is set (a topic URL such as
 https://ntfy.sh/my-topic; NTFY_TOKEN for a protected topic).

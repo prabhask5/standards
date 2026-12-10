@@ -131,12 +131,13 @@ The plan job writes sync problems as annotations on the offending files but does
 ## The job layout (`pipeline.yml`)
 
 ```
-plan ─▶ l0 ─▶ l1 ─▶ l2 ─▶ l3 ─▶ l4 ─▶ required ─▶ publish ─▶ post ─▶ finish
+plan ─▶ l0 ─▶ l1 ─▶ l2 ─▶ l3 ─▶ l4 ─▶ (cancelled) ─▶ required ─▶ publish ─▶ post ─▶ (cancelled-late) ─▶ finish
 ```
 
 - **plan** decides the mode from the event (`schedule` → nightly, tag push → release, else ci, unless the caller passed `mode`). For a pull request it reads the changed files through the API (`gh api …/pulls/N/files --paginate`). Then it runs the planner.
 - **l0–l4** are identical except for their `needs` and matrix. Each is `if: !cancelled() && has_lN`, so a level with nothing to do is skipped and a failure in one level doesn't stop independent stages in the next. Every job runs `strategy.fail-fast: false`, takes its `runs-on` and `timeout-minutes` from its matrix entry, and is named by its label, so the pull request shows `ci / e2e (webkit)`.
 - **required** always runs. It fails at once if the plan failed (a broken `tests/ci.toml`). Otherwise it downloads every result and runs `report.py`. This is the one check a ruleset requires. Jobs can be added or removed in `tests/ci.toml` without touching repository settings.
+- **cancelled** and **cancelled-late** (both shown as `if cancelled`) are `if: cancelled()` and run only in a cancelled run, one before `required`, one before `finish`; their result is how those two learn of the cancel (see [the gate](#the-gate-and-notifications-cireportpy)). `cancelled()` can't go in an `env`, and `required` and `finish` keep running after a cancel (`if: always()`) without being cancelled themselves, so a step of theirs can't rely on it: a job's `if` sees the run's state.
 - **publish** (tags, after a green gate), **post** (release `after` stages, and deploy stages on `main`) and **finish** (one notification for the whole release or deployment): see [Releases and deployments](#releases-and-deployments).
 
 Each job asks only for the permissions it needs. Levels and the gate get `contents: read`. `publish` gets `contents: write`, `packages: write`, `id-token: write` and `attestations: write`. `post` additionally gets `deployments: write`. The caller (the stub) grants the maximum, because GitHub refuses to start a nested job that asks for more than its caller granted.
@@ -199,13 +200,13 @@ Results live in `$RUNNER_TEMP/ci-results/`, outside the checkout. Earlier they l
 
 ## The gate and notifications (`ci/report.py`)
 
-**Inputs:** the plan, the result files, `CANCELLED` (the workflow's `cancelled()`), and (in `finish`) the conclusions of `required` and `publish`.
+**Inputs:** the plan, the result files, `CANCELLED` (whether the `cancelled` job, or `cancelled-late` for `finish`, ran), and (in `finish`) the conclusions of `required` and `publish`.
 
 **Verdict:**
 - For every planned stage (only the level stages in the gate; post stages are judged in `finish`) it takes the result file, or `missing` ("did not start or did not report") when there's none, for example when a toolchain setup step failed before the runner started.
 - Sync problems become a failing `ci-sync` entry.
 - Overall: **failed** if anything failed, was skipped, is missing, or a sync problem exists. **flaky** if anything was flaky. Otherwise **passed**. Only `failed` and `cancelled` make the gate fail.
-- **cancelled** when the run was: on pull requests the stub's `concurrency` cancels a run still in progress when a newer push arrives, and a person can cancel any run. The gate (`if: always()`) still runs, and before this it found the `failed` results the stages write before they start and notified a failure for every push (moi's `step-11-whole-proven`: 15 cancelled runs in 40 minutes, each one a false ❌). Now a stage the cancel stopped (its result still `unfinished`) or that never started (`missing`) is **not run** (⏹️), a stage that finished keeps its result, a real failure included, and the summary says the run was cancelled. **No notification**, whatever `NOTIFY` says, even when something failed before the cancel: after a newer push, that run reports. The gate still exits 1, so `ci / required` never passes on a run that didn't finish. `finish` does the same for a cancelled release or deployment, and ignores the other jobs' conclusions, which are the cancel's. `cancelled()` is the only signal: a job that ran out of time also ends `cancelled`, and that one must still be reported.
+- **cancelled** when the run was: on pull requests the stub's `concurrency` cancels a run still in progress when a newer push arrives, and a person can cancel any run. The gate (`if: always()`) still runs, and before this it found the `failed` results the stages write before they start and notified a failure for every push (moi's `step-11-whole-proven`: 15 cancelled runs in 40 minutes, each one a false ❌). Now a stage the cancel stopped (its result still `unfinished`) or that never started (`missing`) is **not run** (⏹️), a stage that finished keeps its result, a real failure included, and the summary says the run was cancelled. **No notification**, whatever `NOTIFY` says, even when something failed before the cancel: after a newer push, that run reports. The gate still exits 1, so `ci / required` never passes on a run that didn't finish. `finish` does the same for a cancelled release or deployment, and ignores the other jobs' conclusions, which are the cancel's. The signal is the run's `cancelled()`, not the levels' results: a job that ran out of time may end `cancelled` too, and that one must still be reported.
 
 **Summary:** a table of every stage (icon, attempts, duration), then a section per failure (command and error lines) and per flaky stage (the first attempt's errors, or the tests the runner retried).
 
