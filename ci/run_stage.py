@@ -474,7 +474,8 @@ def main() -> int:
     started = time.time()
     base = base_result(stage)
     # Written first, so a job killed by its timeout still leaves a truthful result behind.
-    write({**base, "status": "failed",
+    # `unfinished` tells the gate of a cancelled run that this stage was stopped, not that it failed.
+    write({**base, "status": "failed", "unfinished": True,
            "errors": [f"The job stopped before the stage finished (timeout of {stage['timeout']} min, or cancelled)."]})
 
     # A stage whose prerequisite failed does not run: the report names the real cause. (The stage

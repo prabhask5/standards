@@ -224,11 +224,24 @@ jobs:
           secrets: ${{ toJSON(secrets) }}
           standards: ${{ runner.temp }}/standards
 
+  # Runs only when the run was cancelled (a newer push to the pull request, or by hand), so that
+  # the gate can tell. cancelled() is only allowed in an `if`, and a job that keeps running after
+  # the cancel (if: always()) is not itself cancelled, so its steps can't rely on it; a job's `if` sees the run's.
+  cancelled:
+    name: if cancelled
+    needs: [plan, l0, l1, l2, l3, l4]
+    if: cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo "The run was cancelled."
+
   # The verdict for the pull request. The ruleset requires this check; it also catches a plan
   # that failed, stages that never reported, and tests/ that disagree with tests/ci.toml.
   required:
     name: required
-    needs: [plan, l0, l1, l2, l3, l4]
+    needs: [plan, l0, l1, l2, l3, l4, cancelled]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -261,6 +274,8 @@ jobs:
         env:
           PLAN_JSON: ${{ needs.plan.outputs.plan }}
           SCOPE: levels
+          # A newer push or a person cancelled the run: no notification, verdict "cancelled".
+          CANCELLED: ${{ needs.cancelled.result == 'success' }}
           # Releases and deployments notify once, at the end (finish).
           NOTIFY: ${{ (needs.plan.outputs.has_release == 'true' || needs.plan.outputs.has_post == 'true') && 'none' || inputs.notify }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
@@ -426,10 +441,23 @@ jobs:
           secrets: ${{ toJSON(secrets) }}
           standards: ${{ runner.temp }}/standards
 
+  # Runs only when the run was cancelled (a newer push to the pull request, or by hand), so that
+  # finish can tell. cancelled() is only allowed in an `if`, and a job that keeps running after
+  # the cancel (if: always()) is not itself cancelled, so its steps can't rely on it; a job's `if` sees the run's.
+  cancelled-late:
+    name: if cancelled
+    needs: [plan, required, publish, post]
+    if: cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo "The run was cancelled."
+
   # One notification for a release or a deployment, once everything has finished.
   finish:
     name: finish
-    needs: [plan, required, publish, post]
+    needs: [plan, required, publish, post, cancelled-late]
     if: always() && (needs.plan.outputs.has_release == 'true' || needs.plan.outputs.has_post == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -457,6 +485,8 @@ jobs:
         env:
           PLAN_JSON: ${{ needs.plan.outputs.plan }}
           EXTRA_JSON: '{"required": "${{ needs.required.result }}", "publish": "${{ needs.publish.result }}"}'
+          # A newer push or a person cancelled the run: no notification, verdict "cancelled".
+          CANCELLED: ${{ needs.cancelled-late.result == 'success' }}
           NOTIFY: ${{ inputs.notify }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}

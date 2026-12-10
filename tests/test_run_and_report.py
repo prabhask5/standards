@@ -150,6 +150,12 @@ class Runner(unittest.TestCase):
         self.assertEqual((code, r["status"], r["attempts"]), (1, "failed", 2))
         self.assertEqual(r["failed_command"], 'echo "--- FAIL: TestX (0.01s)"; exit 1')
         self.assertIn("--- FAIL: TestX (0.01s)", r["errors"])
+        self.assertNotIn("unfinished", r)  # a stage that ran to the end failed for real
+
+    def test_a_runner_stopped_mid_stage_leaves_an_unfinished_failure(self):
+        # What a cancelled (or timed-out) job leaves behind: the gate of a cancelled run reads it as not run.
+        code, r = self.run_stage(stage("a", "kill -9 $PPID", retry=0))
+        self.assertEqual((code, r["status"], r.get("unfinished")), (-9, "failed", True))
 
     def test_no_retry(self):
         code, r = self.run_stage(stage("a", "exit 3", retry=0))
@@ -314,6 +320,72 @@ class Notify(unittest.TestCase):
         self.assertEqual(report.retry_after("600", 1), 60.0)
         self.assertEqual(report.retry_after("Wed, 21 Oct 2015 07:28:00 GMT", 2), 0.0)  # in the past
         self.assertEqual(report.retry_after("soon", 2), 15.0)
+
+
+class Cancelled(unittest.TestCase):
+    """A run cancelled by a newer push (moi: 15 in 40 minutes) or by hand: no notification, not run
+    rather than failed, and the gate still does not pass."""
+
+    def gate(self, plan: dict, results: list[dict], **env) -> tuple[int, str, list]:
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        rdir = Path(d, "results")
+        rdir.mkdir()
+        for r in results:
+            (rdir / f"{r['id']}.json").write_text(json.dumps({"label": r["id"], "stage": r["id"], **r}))
+        summary = Path(d, "summary.md")
+        sent = []
+        environ = {"PLAN_JSON": json.dumps(plan), "CI_RESULTS_DIR": str(rdir), "GITHUB_STEP_SUMMARY": str(summary),
+                   "NOTIFY": "all", "NTFY_URL": "http://127.0.0.1:9/never", "CANCELLED": "true", **env}
+        with mock.patch.dict(os.environ, environ), mock.patch.object(report, "notify", lambda *a: sent.append(a)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = report.main()
+        return code, summary.read_text(), sent
+
+    # What run_stage.py writes before it starts a stage: what a job stopped mid-stage leaves.
+    STOPPED = {"status": "failed", "unfinished": True, "errors": ["The job stopped before the stage finished."]}
+
+    def test_cancelled_by_a_newer_push(self):
+        # static passed, unit was stopped mid-run, e2e (the next level) never started.
+        plan = {"mode": "ci", "stages": ["static", "unit", "e2e"], "level_stages": ["static", "unit", "e2e"]}
+        code, summary, sent = self.gate(plan, [{"id": "static", "status": "passed"}, {"id": "unit", **self.STOPPED}],
+                                        SCOPE="levels", PR_NUMBER="4")
+        self.assertEqual(sent, [])
+        self.assertEqual(code, 1)  # ci / required stays not passed: nothing merges on it
+        self.assertIn("ci: cancelled", summary)
+        self.assertIn("a newer push to the pull request replaced it", summary)
+        self.assertIn("| ⏹️ | unit |", summary)
+        self.assertIn("| ⏹️ | e2e |", summary)
+        self.assertIn("| ✅ | static |", summary)
+        self.assertNotIn("❌", summary)
+
+    def test_cancelled_by_hand(self):
+        # A deployment cancelled by hand: finish reports, the other jobs' conclusions are the cancel's.
+        plan = {"mode": "deploy", "stages": ["build", "deploy"]}
+        code, summary, sent = self.gate(plan, [{"id": "build", "status": "passed"}, {"id": "deploy", **self.STOPPED}],
+                                        EXTRA_JSON=json.dumps({"required": "success", "publish": "skipped"}))
+        self.assertEqual((sent, code), ([], 1))
+        self.assertIn("deploy: cancelled", summary)
+        self.assertIn("cancelled it by hand", summary)
+        self.assertIn("| ⏹️ | deploy |", summary)
+        self.assertNotIn("❌", summary)
+
+    def test_a_real_failure_before_the_cancel_is_shown_but_not_notified(self):
+        plan = {"mode": "ci", "stages": ["unit", "e2e"], "level_stages": ["unit", "e2e"]}
+        failed = {"id": "unit", "status": "failed", "attempts": 2, "failed_command": "cargo test",
+                  "errors": ["test x ... FAILED"]}
+        code, summary, sent = self.gate(plan, [failed], SCOPE="levels")
+        self.assertEqual((sent, code), ([], 1))  # the newer run reports
+        self.assertIn("ci: cancelled", summary)
+        self.assertIn("| ❌ | unit |", summary)
+        self.assertIn("$ cargo test", summary)
+        self.assertIn("| ⏹️ | e2e |", summary)
+
+    def test_without_the_cancel_the_same_results_still_fail_and_notify(self):
+        plan = {"mode": "ci", "stages": ["unit"], "level_stages": ["unit"]}
+        code, summary, sent = self.gate(plan, [{"id": "unit", **self.STOPPED}], SCOPE="levels", CANCELLED="false")
+        self.assertEqual((code, len(sent)), (1, 1))
+        self.assertIn("ci: failed", summary)
 
 
 if __name__ == "__main__":
