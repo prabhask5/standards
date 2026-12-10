@@ -21,6 +21,7 @@ python3 -m unittest discover -s tests -v                 # plan, run_stage, repo
 node --test tests/webhook.test.mjs tests/webhook-setup.test.mjs   # the webhook Worker and its setup (Node 20+)
 actionlint .github/workflows/*.yml templates/ci.yml
 python3 ci/plan.py --check --root ../some-repository     # a real repository's tests/ci.toml and sync check
+echo '{"cwd": "../some-repository", "tool_input": {"command": "scripts/ci.sh"}}' | agents/hooks/tests-stay-in-ci.py; echo $?   # the agent hook: 2 refuses
 ```
 
 Every test lives in `tests/`, and `tests/ci.toml` says which CI stage runs it.

@@ -1,0 +1,8 @@
+# The standard's agent kit: its rules, its skill and its hook, for coding agents working in a
+# repository that follows it. The format is docs/agent-kit.md.
+version = 1
+instructions = "agents/RULES.md"
+skills = "agents/skills"
+hooks = [
+  { agent = "claude", event = "PreToolUse", matcher = "Bash", command = "python3 {kit}/agents/hooks/tests-stay-in-ci.py", timeout = 10 },
+]

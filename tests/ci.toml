@@ -3,7 +3,7 @@
 version = 1
 
 [quick]
-run = ["python3 -m py_compile ci/*.py reconcile/*.py", "actionlint -shellcheck= .github/workflows/*.yml", "node --test tests/webhook.test.mjs tests/webhook-setup.test.mjs"]
+run = ["python3 -m py_compile ci/*.py reconcile/*.py agents/hooks/*.py", "actionlint -shellcheck= .github/workflows/*.yml", "node --test tests/webhook.test.mjs tests/webhook-setup.test.mjs"]
 
 [[stage]]
 name = "static"
@@ -11,7 +11,7 @@ retry = 0
 setup = ["python"]
 before = ["python3 -m pip install --quiet --user --break-system-packages actionlint-py==1.7.12.24"]
 run = [
-  "python3 -m py_compile ci/*.py reconcile/*.py",
+  "python3 -m py_compile ci/*.py reconcile/*.py agents/hooks/*.py",
   "~/.local/bin/actionlint -shellcheck= .github/workflows/*.yml templates/*.yml",
   "bash -n templates/pre-push",
 ]
