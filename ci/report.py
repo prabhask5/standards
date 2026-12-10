@@ -5,6 +5,10 @@ Reads $PLAN_JSON (from plan.py), $RUNNER_TEMP/ci-results/*.json (from run_stage.
 results GitHub gives the level jobs, to catch jobs that never ran a stage). Exits 1 unless
 every planned stage passed (flaky counts as passed) and the sync check was clean.
 
+When $CANCELLED is true (the workflow's cancelled(): a newer push to the pull request replaced the
+run, or someone cancelled it) the verdict is "cancelled": no notification, since the run that
+replaced it reports, and still exit 1, so nothing merges on a run that did not finish.
+
 Notifications go to ntfy when the NTFY_URL secret is set (a topic URL such as
 https://ntfy.sh/my-topic; NTFY_TOKEN for a protected topic).
 """
@@ -21,7 +25,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ICON = {"passed": "✅", "flaky": "⚠️", "failed": "❌", "skipped": "⏭️", "missing": "❌"}
+ICON = {"passed": "✅", "flaky": "⚠️", "failed": "❌", "skipped": "⏭️", "missing": "❌", "cancelled": "⏹️",
+        "not run": "⏹️"}
+
+CANCELLED_NOTE = ("This run was cancelled: a newer push to the pull request replaced it, or someone cancelled it "
+                  "by hand. Nothing was notified (after a newer push, that run reports), and `ci / required` "
+                  "does not pass on this run.")
 
 
 def load_results(plan: dict) -> list[dict]:
@@ -38,6 +47,18 @@ def load_results(plan: dict) -> list[dict]:
     for sid in scope or []:
         out.append(found.get(sid) or {"id": sid, "label": sid, "stage": sid, "status": "missing",
                                       "errors": ["The job did not start or did not report (see its log)."]})
+    return out
+
+
+def as_cancelled(results: list[dict]) -> list[dict]:
+    """The results of a cancelled run: a stage the cancel stopped, or that never started, is
+    `not run`, not failed. What finished keeps its result, a real failure included."""
+    out = []
+    for r in results:
+        if r["status"] == "missing" or (r["status"] == "failed" and r.get("unfinished")):
+            why = "Stopped when the run was cancelled." if r.get("unfinished") else "Not run: the run was cancelled."
+            r = {**r, "status": "not run", "errors": [why]}
+        out.append(r)
     return out
 
 
@@ -75,7 +96,10 @@ def write_summary(plan: dict, results: list[dict], state: str, failed: list[dict
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
         return
-    lines = [f"## {ICON[state]} {plan.get('mode', 'ci')}: {state}\n", "| | Stage | Attempts | Time |", "|---|---|---|---|"]
+    lines = [f"## {ICON[state]} {plan.get('mode', 'ci')}: {state}\n"]
+    if state == "cancelled":
+        lines.append(CANCELLED_NOTE + "\n")
+    lines += ["| | Stage | Attempts | Time |", "|---|---|---|---|"]
     for r in results:
         lines.append(f"| {ICON.get(r['status'], '?')} | {r['label']} | {r.get('attempts', 0)} | {r.get('duration', 0)}s |")
     if plan.get("sync"):
@@ -199,6 +223,14 @@ def main() -> int:
         print(f"Nothing ran: {plan['skip']}.")
         return 0
     results = load_results(plan)
+    if os.environ.get("CANCELLED") == "true":
+        results = as_cancelled(results)
+        # The other jobs' conclusions are the cancel's, not failures: only what really failed is shown.
+        _, failed, flaky = verdict(plan, results, {})
+        failed = [r for r in failed if r["status"] == "failed"]
+        write_summary(plan, results, "cancelled", failed, flaky)
+        print(CANCELLED_NOTE.replace("`", ""))
+        return 1
     state, failed, flaky = verdict(plan, results, extra)
     write_summary(plan, results, state, failed, flaky)
     ctx = context()

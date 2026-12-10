@@ -261,6 +261,8 @@ jobs:
         env:
           PLAN_JSON: ${{ needs.plan.outputs.plan }}
           SCOPE: levels
+          # A newer push or a person cancelled the run: no notification, verdict "cancelled".
+          CANCELLED: ${{ cancelled() }}
           # Releases and deployments notify once, at the end (finish).
           NOTIFY: ${{ (needs.plan.outputs.has_release == 'true' || needs.plan.outputs.has_post == 'true') && 'none' || inputs.notify }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
@@ -457,6 +459,8 @@ jobs:
         env:
           PLAN_JSON: ${{ needs.plan.outputs.plan }}
           EXTRA_JSON: '{"required": "${{ needs.required.result }}", "publish": "${{ needs.publish.result }}"}'
+          # A newer push or a person cancelled the run: no notification, verdict "cancelled".
+          CANCELLED: ${{ cancelled() }}
           NOTIFY: ${{ inputs.notify }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}

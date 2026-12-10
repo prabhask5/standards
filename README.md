@@ -9,7 +9,7 @@ You describe a repository's CI in `tests/ci.toml` (what to run, on which toolcha
 - **Failures you can read without opening a log.** The stage, the exact command that failed and its first error lines, as an annotation on the PR, in the summary table, and in the notification.
 - **Tests that can't go missing.** A sync check fails the build when a test file isn't run by any stage, when a test sits outside `tests/`, or when a stage's `covers` glob matches nothing.
 - **Releases, packages and deployments.** A tag builds, attests and publishes a GitHub release, pushes container images to GHCR (linked to the repository, so they show under Packages), then runs post-release stages such as `cargo publish`. Deploy stages run after CI passes on `main` and appear in GitHub's Deployments.
-- **Push notifications** for every run through [ntfy](https://ntfy.sh): ✅ passed, ⚠️ passed with flaky tests, ❌ failed, with what failed. Tapping opens the run.
+- **Push notifications** for every run through [ntfy](https://ntfy.sh): ✅ passed, ⚠️ passed with flaky tests, ❌ failed, with what failed. Tapping opens the run. A run that was cancelled, because a newer push to the pull request replaced it or by hand, sends nothing: the newer run reports.
 - **A pre-push hook** that runs the fast checks (format, lint, typecheck) from the same file, so you find out in seconds rather than after CI.
 
 There's also a **reconciler**: a scheduled workflow that holds *every* repository of an account to [`standard.toml`](standard.toml), including repositories created later. It sets squash-only merges, pull-request-only `main` with `ci / required` passing, collaborators-only pull requests, security features and notification secrets, opens a pull request with the stub where it's missing, and keeps one checklist issue listing what a repository still lacks.
@@ -32,7 +32,7 @@ This is the setup [prabhask5](https://github.com/prabhask5)'s repositories run o
 
 1. **Add the stub.** Copy [`templates/ci.yml`](templates/ci.yml) to `.github/workflows/ci.yml` in your repository. It runs on pull requests, pushes to `main`, tags, a nightly schedule and on demand, and calls `prabhask5/standards/.github/workflows/pipeline.yml`.
 2. **Describe your stages** in `tests/ci.toml`. Start from an example: [Rust CLI](examples/rust-cli.toml), [Node web app with Playwright](examples/node-web-app.toml), [Go service with deploys](examples/go-service.toml), [Python library](examples/python-library.toml). Without the file, the pipeline works stages out from your manifests (`Cargo.toml`, `go.mod`, `package.json`, `pyproject.toml`, `Dockerfile`).
-3. **Optional: notifications.** Add the repository secret `NTFY_URL` (a topic URL such as `https://ntfy.sh/<a long random name>`), plus `NTFY_TOKEN` if the topic is protected, and subscribe to the topic in the ntfy app.
+3. **Optional: notifications.** Add the repository secret `NTFY_URL` (a topic URL such as `https://ntfy.sh/<a long random name>`), plus `NTFY_TOKEN` if the topic is protected, and subscribe to the topic in the ntfy app. A cancelled run (a newer push replaced it, or it was cancelled by hand) sends no notification; its summary says it was cancelled, and `ci / required` doesn't pass on it.
 4. **Optional: require it.** Add a branch ruleset on your default branch requiring the status check **`ci / required`** (source: GitHub Actions).
 
 Check a configuration locally before pushing:
