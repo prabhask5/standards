@@ -61,9 +61,21 @@ def error_lines(log: list[str]) -> list[str]:
                 out.append(line.strip()[:MAX_LINE])
         if len(out) >= MAX_ERRORS:
             break
+    if out and all(BARE_EXIT.search(line) for line in out):
+        # Only "exit status 1" said anything: the cause is in the lines before it (a linter's own
+        # message, seen with golangci-lint's nolintlint in devbox), so show those with it.
+        first = next(i for i, raw in enumerate(log) if BARE_EXIT.search(clean(raw).strip()))
+        before = [clean(l).strip()[:MAX_LINE] for l in log[max(0, first - 15):first] if clean(l).strip()]
+        out = (before + out)[-MAX_ERRORS:]
     if not out:
         out = [clean(l).strip()[:MAX_LINE] for l in log[-15:] if clean(l).strip()]
     return out
+
+
+# A line that says only that something failed, not what: "exit status 1", "exit code 2",
+# "make: *** [x] Error 1" style endings are not here; those name what ran.
+BARE_EXIT = re.compile(r"^(?:\S+: )?(?:exit (?:status|code) \d+|.*\bexited with (?:exit )?(?:code|status) \d+\.?)$",
+                       re.IGNORECASE)
 
 
 FLAKY_COUNT = re.compile(r"^\s*(\d+) flaky\b", re.IGNORECASE)          # Playwright, Vitest
@@ -431,28 +443,43 @@ class Slate:
             sh(["sudo", "-n", "rm", "-rf", "--", str(path)])
 
 
-def main() -> int:
-    stage = json.loads(os.environ["STAGE_JSON"])
-    sid, label = stage["id"], stage["label"]
-    started = time.time()
-    base = {"id": sid, "label": label, "stage": stage["name"], "attempts": 0, "errors": [],
-            "failed_command": "", "first_errors": [], "duration": 0}
-    # Written first, so a job killed by its timeout still leaves a truthful result behind.
-    write({**base, "status": "failed",
-           "errors": [f"The job stopped before the stage finished (timeout of {stage['timeout']} min, or cancelled)."]})
-
-    # A stage whose prerequisite failed does not run: the report names the real cause.
-    done = {}
+def blocked_by(stage: dict) -> list[str]:
+    """The stages this one needs that failed or did not run, from the results of earlier levels."""
+    done: dict[str, list[str]] = {}
     for f in RESULTS.glob("*.json"):
         try:
             r = json.loads(f.read_text())
             done.setdefault(r["stage"], []).append(r["status"])
         except (ValueError, KeyError):
             pass
-    blocked = [n for n in stage["needs"] if n in done and any(s in ("failed", "skipped") for s in done[n])]
+    return [n for n in stage["needs"] if n in done and any(s in ("failed", "skipped") for s in done[n])]
+
+
+def skip_if_blocked(stage: dict, base: dict) -> bool:
+    blocked = blocked_by(stage)
     if blocked:
         write({**base, "status": "skipped", "errors": [f"Not run: {', '.join(blocked)} failed."]})
-        print(f"::notice title={label} skipped::{', '.join(blocked)} failed")
+        print(f"::notice title={stage['label']} not run::{', '.join(blocked)} failed")
+    return bool(blocked)
+
+
+def base_result(stage: dict) -> dict:
+    return {"id": stage["id"], "label": stage["label"], "stage": stage["name"], "attempts": 0, "errors": [],
+            "failed_command": "", "first_errors": [], "duration": 0}
+
+
+def main() -> int:
+    stage = json.loads(os.environ["STAGE_JSON"])
+    sid, label = stage["id"], stage["label"]
+    started = time.time()
+    base = base_result(stage)
+    # Written first, so a job killed by its timeout still leaves a truthful result behind.
+    write({**base, "status": "failed",
+           "errors": [f"The job stopped before the stage finished (timeout of {stage['timeout']} min, or cancelled)."]})
+
+    # A stage whose prerequisite failed does not run: the report names the real cause. (The stage
+    # action asks needs.py first, before any download or toolchain; this is for a job that did not.)
+    if skip_if_blocked(stage, base):
         return 1
 
     env = dict(os.environ)

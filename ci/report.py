@@ -12,9 +12,12 @@ https://ntfy.sh/my-topic; NTFY_TOKEN for a protected topic).
 from __future__ import annotations
 
 import base64
+import email.utils
 import json
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -147,11 +150,46 @@ def notify(title: str, body: str, tags: str, priority: str, click: str, pr_url: 
     if os.environ.get("NTFY_TOKEN"):
         headers["Authorization"] = f"Bearer {os.environ['NTFY_TOKEN']}"
     req = urllib.request.Request(url, data=body.encode("utf-8"), headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            print(f"Notified ntfy ({resp.status}).")
-    except Exception as e:  # a notification must never fail the build
-        print(f"::warning title=Notification not sent::{e}")
+    # ntfy.sh answers 429 when a topic gets many messages at once (seen in moi, devbox and
+    # distributed-stock-exchange), and a runner's network can drop: try again, as ntfy says.
+    last = None
+    for attempt in range(1, NOTIFY_ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                print(f"Notified ntfy ({resp.status}{f', attempt {attempt}' if attempt > 1 else ''}).")
+                return
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code != 429 and e.code < 500:
+                break  # a refusal (a wrong token, a bad topic) does not change by asking again
+            wait = retry_after(e.headers.get("Retry-After"), attempt)
+        except Exception as e:  # the network, a timeout
+            last = e
+            wait = retry_after(None, attempt)
+        if attempt < NOTIFY_ATTEMPTS:
+            print(f"Notification not sent ({last}); trying again in {wait:.0f} s.")
+            SLEEP(wait)
+    # a notification must never fail the build
+    print(f"::warning title=Notification not sent::{last}")
+
+
+NOTIFY_ATTEMPTS = 4
+SLEEP = time.sleep
+
+
+def retry_after(header: str | None, attempt: int) -> float:
+    """Seconds to wait: the server's Retry-After (seconds or an HTTP date) when it gives one, at most a
+    minute, else 5, 15, 30."""
+    if header:
+        try:
+            return min(60.0, max(0.0, float(header)))
+        except ValueError:
+            try:
+                when = email.utils.parsedate_to_datetime(header)
+                return min(60.0, max(0.0, when.timestamp() - time.time()))
+            except (TypeError, ValueError):
+                pass
+    return (5.0, 15.0, 30.0)[min(attempt, 3) - 1]
 
 
 def main() -> int:

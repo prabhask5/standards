@@ -1,5 +1,7 @@
 """run_stage.py and report.py: retries, flaky results, blocked stages, error lines, the summary."""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -159,6 +161,24 @@ class Runner(unittest.TestCase):
         self.assertEqual((code, r["status"]), (1, "skipped"))
         self.assertFalse((Path(self.dir) / "ran").exists())
 
+    def test_needs_are_checked_before_the_job_sets_anything_up(self):
+        # needs.py, the stage action's first step: a stage whose need failed is not run at all
+        self.run_stage(stage("build", "exit 1", retry=0))
+        out = Path(self.dir) / "output"
+        env = {**os.environ, "STAGE_JSON": json.dumps(stage("e2e", "touch ran", needs=["build"])),
+               "CI_RESULTS_DIR": os.path.join(self.dir, "results"), "GITHUB_OUTPUT": str(out)}
+        p = subprocess.run([sys.executable, str(CI / "needs.py")], cwd=self.ws, env=env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0)  # the gate fails, naming build; this job is not another red one
+        self.assertEqual(out.read_text(), "run=false\n")
+        r = json.loads((Path(self.dir) / "results" / "e2e.json").read_text())
+        self.assertEqual((r["status"], r["errors"]), ("skipped", ["Not run: build failed."]))
+        self.assertIn("::notice title=e2e not run::build", p.stdout)
+        # a need that passed: run
+        env["STAGE_JSON"] = json.dumps(stage("lint", "true", needs=["e2e-free"]))
+        out.unlink()
+        subprocess.run([sys.executable, str(CI / "needs.py")], cwd=self.ws, env=env, check=True, capture_output=True)
+        self.assertEqual(out.read_text(), "run=true\n")
+
     def test_only_listed_secrets_reach_the_commands(self):
         code, _ = self.run_stage(stage("a", '[ "$A" = 1 ] && [ -z "${B:-}" ]', secrets=["A"]), {"A": "1", "B": "2"})
         self.assertEqual(code, 0)
@@ -187,6 +207,16 @@ class ErrorLines(unittest.TestCase):
 
     def test_falls_back_to_the_end(self):
         self.assertEqual(run_stage.error_lines(["a\n", "b\n"]), ["a", "b"])
+
+    def test_a_bare_exit_status_brings_the_lines_before_it(self):
+        # devbox's static stage: golangci-lint's own line, then only Go's "exit status 1"
+        log = ["==> golangci-lint\n", "internal/pool/pool.go:41:2: directive `//nolint:unconvert` is unused (nolintlint)\n",
+               "1 issues:\n", "exit status 1\n", "(command exited with status 1)\n"]
+        self.assertEqual(run_stage.error_lines(log), [
+            "==> golangci-lint", "internal/pool/pool.go:41:2: directive `//nolint:unconvert` is unused (nolintlint)",
+            "1 issues:", "exit status 1"])
+        # a real error line is still shown by itself
+        self.assertEqual(run_stage.error_lines(["x\n", "error: bad\n", "exit status 1\n"]), ["error: bad", "exit status 1"])
 
 
 class Report(unittest.TestCase):
@@ -229,6 +259,62 @@ class Report(unittest.TestCase):
         title, _, _, _ = report.message({"mode": "release", "release": {"tag": "v1.2.0"}},
                                         {"name": "a", "where": "v1.2.0", "title": ""}, "passed", [], [], [])
         self.assertEqual(title, "a · v1.2.0 · Release v1.2.0 published")
+
+class Notify(unittest.TestCase):
+    """ntfy answering 429 (seen in three repositories) or refusing: tried again, never fatal."""
+
+    def serve(self, answers: list[tuple[int, dict]]):
+        import http.server
+        import threading
+        got = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                code, headers = answers.pop(0) if answers else (200, {})
+                self.send_response(code)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}/topic", got
+
+    def notify(self, url: str) -> tuple[list[float], str]:
+        waits: list[float] = []
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"NTFY_URL": url}), mock.patch.object(report, "SLEEP", waits.append), \
+                contextlib.redirect_stdout(out):
+            report.notify("t", "body", "x", "4", "https://example.com/run")
+        return waits, out.getvalue()
+
+    def test_too_many_requests_waits_as_told_and_tries_again(self):
+        url, got = self.serve([(429, {"Retry-After": "7"}), (429, {}), (200, {})])
+        waits, out = self.notify(url)
+        self.assertEqual((len(got), waits), (3, [7.0, 15.0]))
+        self.assertIn("Notified ntfy (200, attempt 3)", out)
+
+    def test_a_refusal_is_not_tried_again_and_never_fails(self):
+        url, got = self.serve([(403, {})])
+        waits, out = self.notify(url)
+        self.assertEqual((len(got), waits), (1, []))
+        self.assertIn("::warning title=Notification not sent::", out)
+
+    def test_no_network_gives_up_after_a_few_tries(self):
+        waits, out = self.notify("http://127.0.0.1:9/unreachable")
+        self.assertEqual(waits, [5.0, 15.0, 30.0])
+        self.assertIn("::warning title=Notification not sent::", out)
+
+    def test_retry_after_as_a_date_and_capped(self):
+        self.assertEqual(report.retry_after("600", 1), 60.0)
+        self.assertEqual(report.retry_after("Wed, 21 Oct 2015 07:28:00 GMT", 2), 0.0)  # in the past
+        self.assertEqual(report.retry_after("soon", 2), 15.0)
+
 
 if __name__ == "__main__":
     unittest.main()
