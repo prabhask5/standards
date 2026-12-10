@@ -219,6 +219,13 @@ class Errors(unittest.TestCase):
     def test_bad_setup(self):
         self.bad('[[stage]]\nname = "a"\nrun = "x"\nsetup = ["java"]\n', "unknown setup")
 
+    def test_reset(self):
+        cfg = 'version = 1\n[[stage]]\nname = "a"\nrun = "x"\nmatrix = { m = ["p"] }\nreset = "rm -rf /tmp/{matrix.m}"\n'
+        p = plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
+        self.assertEqual(p["levels"][0]["include"][0]["reset"], ["rm -rf /tmp/p"])
+        self.bad('[[stage]]\nname = "a"\nrun = "x"\nretry = 0\nreset = "y"\n', "reset runs only before a retry")
+        self.bad('[[stage]]\nname = "a"\nrun = "x"\nreset = 3\n', "a.reset: expected a string or a list")
+
     def test_fetch_depth(self):
         cfg = ('version = 1\n[[stage]]\nname = "a"\nrun = "x"\n'
                '[[stage]]\nname = "b"\nrun = "x"\nfetch-depth = 0\nsetup = ["ghcr"]\n')

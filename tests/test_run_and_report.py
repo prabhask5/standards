@@ -23,26 +23,125 @@ def stage(name: str, run, **kw) -> dict:
     return s
 
 
+def docker_works() -> bool:
+    try:
+        return subprocess.run(["docker", "info"], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+# A stage that fails the first time it runs. The count is kept in $STATE, outside the checkout and
+# the temporary directories: the one thing a retry does not put back.
+FAIL_ONCE = 'n=$(cat "$STATE/count" 2>/dev/null || echo 0); echo $((n + 1)) > "$STATE/count"; '
+
+
 class Runner(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.ws = Path(self.dir) / "ws"       # the checkout the stage runs in
+        self.state = Path(self.dir) / "state"
+        self.ws.mkdir()
+        self.state.mkdir()
+        self.output = ""
+
+    def git(self, *args: str) -> None:
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=self.ws,
+                       check=True, capture_output=True)
 
     def run_stage(self, s: dict, secrets: dict | None = None) -> tuple[int, dict]:
+        s = {**s, "env": {"STATE": str(self.state), **s.get("env", {})}}
         env = {**os.environ, "STAGE_JSON": json.dumps(s), "SECRETS_JSON": json.dumps(secrets or {}),
-               "CI_RESULTS_DIR": os.path.join(self.dir, "results"),
+               "CI_RESULTS_DIR": os.path.join(self.dir, "results"), "RUNNER_TEMP": self.dir,
                "GITHUB_STEP_SUMMARY": os.path.join(self.dir, "summary.md")}
-        code = subprocess.run([sys.executable, str(CI / "run_stage.py")], cwd=self.dir, env=env,
-                              capture_output=True, text=True).returncode
-        return code, json.loads((Path(self.dir) / "results" / f"{s['id']}.json").read_text())
+        p = subprocess.run([sys.executable, str(CI / "run_stage.py")], cwd=self.ws, env=env,
+                           capture_output=True, text=True)
+        self.output = p.stdout + p.stderr
+        return p.returncode, json.loads((Path(self.dir) / "results" / f"{s['id']}.json").read_text())
 
     def test_pass(self):
         code, r = self.run_stage(stage("a", "true"))
         self.assertEqual((code, r["status"], r["attempts"]), (0, "passed", 1))
 
     def test_flaky_passes_on_retry_and_says_why(self):
-        code, r = self.run_stage(stage("a", 'if [ -f once ]; then exit 0; fi; touch once; echo "Error: socket hang up"; exit 1'))
+        code, r = self.run_stage(stage("a", FAIL_ONCE + '[ "$n" -gt 0 ] && exit 0; echo "Error: socket hang up"; exit 1'))
         self.assertEqual((code, r["status"], r["attempts"]), (0, "flaky", 2))
         self.assertEqual(r["first_errors"], ["Error: socket hang up"])
+
+    # A retry starts from a clean slate: a test never has to know it is being retried.
+    def test_a_retry_does_not_see_the_files_the_first_attempt_left(self):
+        self.git("init", "-q")
+        (self.ws / "README").write_text("x\n")
+        self.git("add", "README")
+        self.git("commit", "-qm", "init")
+        check = '[ ! -e left ] && [ ! -e "$TMPDIR/left" ] && [ ! -e "$RUNNER_TEMP/left" ] && [ ! -e out/deep/left ]'
+        leave = 'touch left "$TMPDIR/left" "$RUNNER_TEMP/left"; mkdir -p out/deep && touch out/deep/left'
+        code, r = self.run_stage(stage("a", f"{FAIL_ONCE}{check}; {leave}; [ $n -gt 0 ]"))
+        self.assertEqual((code, r["status"], r["attempts"]), (0, "flaky", 2), self.output)
+        self.assertIn("Reset before attempt 2", self.output)
+
+    def test_a_retry_gets_tracked_files_back_as_they_were(self):
+        self.git("init", "-q")
+        (self.ws / "data.txt").write_text("original\n")
+        (self.ws / "gone.txt").write_text("here\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "init")
+        check = 'grep -qx original data.txt && [ -e gone.txt ]'
+        code, r = self.run_stage(stage("a", f"{FAIL_ONCE}{check}; echo changed > data.txt; rm gone.txt; [ $n -gt 0 ]"))
+        self.assertEqual((code, r["status"], r["attempts"]), (0, "flaky", 2), self.output)
+        self.assertIn("restored 2 tracked files", self.output)
+
+    def test_untracked_files_from_before_the_stage_are_put_back(self):
+        # what a download step leaves in the checkout, moved away by the first attempt
+        (self.ws / "dist.tar.gz").write_text("artifact\n")
+        code, r = self.run_stage(stage("a", f'{FAIL_ONCE}grep -q artifact dist.tar.gz; mv dist.tar.gz "$TMPDIR/"; [ $n -gt 0 ]'))
+        self.assertEqual((code, r["status"]), (0, "flaky"), self.output)
+
+    def test_before_runs_again_for_each_attempt(self):
+        code, r = self.run_stage(stage("a", f'{FAIL_ONCE}[ -e marker ] && [ $n -gt 0 ]',
+                                       before=['echo x >> "$STATE/before"; [ ! -e marker ]; touch marker']))
+        self.assertEqual((code, r["status"]), (0, "flaky"), self.output)
+        self.assertEqual((self.state / "before").read_text(), "x\nx\n")
+
+    def test_declared_caches_survive_the_reset(self):
+        self.git("init", "-q")
+        (self.ws / ".gitignore").write_text("target/\nnode_modules/\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "init")
+        build = 'mkdir -p target/debug target/tmp node_modules/x && touch target/debug/built node_modules/x/i target/tmp/t'
+        check = '[ -e target/debug/built ] && [ -e node_modules/x/i ] && [ ! -e target/tmp/t ]'
+        code, r = self.run_stage(stage("a", f'{FAIL_ONCE}if [ $n -gt 0 ]; then {check}; else {build}; exit 1; fi',
+                                       setup=["node", "rust"]))
+        self.assertEqual((code, r["status"]), (0, "flaky"), self.output)
+
+    def test_reset_commands_run_and_a_failing_one_stops_the_retry(self):
+        code, r = self.run_stage(stage("a", f'{FAIL_ONCE}[ -e "$STATE/reset" ] && [ $n -gt 0 ]',
+                                       reset=['touch "$STATE/reset"']))
+        self.assertEqual((code, r["status"]), (0, "flaky"), self.output)
+        (self.state / "count").unlink()
+        code, r = self.run_stage(stage("b", f'{FAIL_ONCE}echo "Error: first"; exit 1', reset=["exit 3"]))
+        self.assertEqual((code, r["status"], r["attempts"]), (1, "failed", 1), self.output)
+        self.assertEqual((self.state / "count").read_text(), "1\n")  # run once: no retry on a dirty runner
+        self.assertIn("reset command failed: exit 3", r["errors"][0])
+        self.assertEqual(r["first_errors"], ["Error: first"])
+
+    def test_a_background_process_of_the_first_attempt_is_stopped(self):
+        # $((…)) so that only the sleep itself has "sleep 4242" in its command line
+        code, r = self.run_stage(stage("a", f'{FAIL_ONCE}! pgrep -f "^sleep 4242$" >/dev/null; '
+                                       '(sleep $((4000 + 242)) >/dev/null 2>&1 &); [ $n -gt 0 ]'))
+        self.assertEqual((code, r["status"]), (0, "flaky"), self.output)
+
+    @unittest.skipUnless(docker_works(), "needs Docker (CI's runners have it)")
+    def test_docker_containers_and_volumes_of_the_first_attempt_are_gone(self):
+        tag = f"ci-slate-{os.getpid()}"
+        subprocess.run(["docker", "run", "-d", "--name", f"{tag}-old", "busybox", "sleep", "600"], check=True, capture_output=True)
+        self.addCleanup(subprocess.run, ["docker", "rm", "-fv", f"{tag}-old", f"{tag}-new"], capture_output=True)
+        self.addCleanup(subprocess.run, ["docker", "volume", "rm", "-f", f"{tag}-vol"], capture_output=True)
+        check = (f'[ -z "$(docker ps -aq --filter name={tag}-new)" ] && ! docker volume inspect {tag}-vol >/dev/null 2>&1 '
+                 f'&& [ -n "$(docker ps -q --filter name={tag}-old)" ]')
+        start = f'docker volume create {tag}-vol >/dev/null && docker run -d --name {tag}-new -v {tag}-vol:/v busybox sleep 600'
+        code, r = self.run_stage(stage("a", f'{FAIL_ONCE}{check}; {start}; [ $n -gt 0 ]'))
+        self.assertEqual((code, r["status"]), (0, "flaky"), self.output)
+        self.assertIn(f"{tag}-new", self.output)
 
     def test_failure_after_retry(self):
         code, r = self.run_stage(stage("a", ['echo ok', 'echo "--- FAIL: TestX (0.01s)"; exit 1']))
@@ -75,8 +174,10 @@ class Runner(unittest.TestCase):
         self.assertFalse((Path(self.dir) / ".ci-results").exists())
 
     def test_before_failure_is_not_retried(self):
-        code, r = self.run_stage(stage("a", "true", before=["echo 'npm ERR! missing'; exit 1"]))
+        # `before` runs again for each attempt, but a failure in it is setup, not a flaky test.
+        code, r = self.run_stage(stage("a", "true", before=["echo x >> \"$STATE/before\"; echo 'npm ERR! missing'; exit 1"]))
         self.assertEqual((code, r["status"], r["attempts"]), (1, "failed", 0))
+        self.assertEqual((self.state / "before").read_text(), "x\n")
 
 
 class ErrorLines(unittest.TestCase):

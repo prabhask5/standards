@@ -5,7 +5,7 @@
 You describe a repository's CI in `tests/ci.toml` (what to run, on which toolchains, in what order) and call the shared pipeline from a 40-line stub. Each repository then gets:
 
 - **Every stage as its own pull request check**, run in parallel where possible, behind one gate (`ci / required`) that a branch ruleset can require.
-- **Flaky tests handled honestly.** A failed stage is retried once. If it passes on the retry it doesn't block the merge, but it's reported as ⚠️ flaky (annotation, job summary, notification) together with the first attempt's errors. A test runner's own retries (Playwright's `N flaky`, nextest's `FLAKY`) are reported the same way.
+- **Flaky tests handled honestly.** A failed stage is retried once, from a clean slate: the runner is put back to how it was before the stage began (the containers, networks and volumes, files and background processes the first attempt left are gone, with a new temporary directory), then `before` and `run` run again, so a test never has to know it is being retried. If it passes on the retry it doesn't block the merge, but it's reported as ⚠️ flaky (annotation, job summary, notification) together with the first attempt's errors. A test runner's own retries (Playwright's `N flaky`, nextest's `FLAKY`) are reported the same way.
 - **Failures you can read without opening a log.** The stage, the exact command that failed and its first error lines, as an annotation on the PR, in the summary table, and in the notification.
 - **Tests that can't go missing.** A sync check fails the build when a test file isn't run by any stage, when a test sits outside `tests/`, or when a stage's `covers` glob matches nothing.
 - **Releases, packages and deployments.** A tag builds, attests and publishes a GitHub release, pushes container images to GHCR (linked to the repository, so they show under Packages), then runs post-release stages such as `cargo publish`. Deploy stages run after CI passes on `main` and appear in GitHub's Deployments.
@@ -92,9 +92,10 @@ covers = ["tests/e2e/**/*.spec.ts"]
 | Key | Meaning |
 |---|---|
 | `run` | a command or a list, run in order with `bash -eo pipefail`; the first failure fails the attempt |
-| `before` | commands run once before `run` (installs, starting services); not retried |
+| `before` | commands run before `run` (installs, starting services), again before each retry; a failure here is a setup failure and is not retried |
 | `on-failure` | diagnostics run after a failed attempt (logs of a stack, …) |
-| `retry` | `1` (default), `0` or `2` extra attempts |
+| `retry` | `1` (default), `0` or `2` extra attempts. A retry starts from a clean slate: before it, the runner is put back to how it was before `before` ran. Docker containers, networks and volumes made since are removed (images stay); in the checkout, tracked files are restored, files that were there are put back, everything added is removed except the caches of the stage's `setup` (`target/` for `rust`, `node_modules/` and `.pnpm-store/` for `node` and `pnpm`, `.venv/` and `__pycache__/` for `python`, `.zig-cache/` for `zig`, when git ignores them); processes the attempt left running are stopped; and each attempt gets its own `TMPDIR` and `RUNNER_TEMP`. Then `before` and `run` run again. `on-failure` runs before the reset, so it sees the failure |
+| `reset` | commands run first in that reset, for state the pipeline cannot see: a fixed directory outside the checkout, a service on the host. Most stages need none |
 | `covers` | globs of the test files this stage runs (`**` crosses directories, `{a,b}` alternates) |
 | `needs` | stages that must pass first; a stage whose need failed is reported as not run, naming the cause |
 | `on` | when it runs: `pr`, `main` (default both), `nightly`, `release`, `deploy` |

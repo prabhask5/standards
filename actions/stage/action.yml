@@ -1,7 +1,7 @@
 name: Run a pipeline stage
 description: >-
   Sets up the toolchains a stage of tests/ci.toml asks for, brings in the artifacts it needs,
-  runs it with one retry (run_stage.py) and keeps its result and outputs. Used by
+  runs it with a retry from a clean slate (run_stage.py) and keeps its result and outputs. Used by
   .github/workflows/pipeline.yml; not meant to be used directly.
 inputs:
   stage:
