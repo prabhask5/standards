@@ -289,6 +289,43 @@ class Runner(unittest.TestCase):
                                        env={"CARGO_PROFILE_DEV_DEBUG": "1"}))
         self.assertEqual((self.state / "env").read_text(), "1\n")
 
+    def test_an_incus_vm_of_the_first_attempt_is_gone_before_the_retry(self):
+        # moi's restore end to end, 2026-12-16: Arch's mirror timed out, the attempt was tried again,
+        # and its `incus init` failed on the VM the first attempt had made.
+        bin_dir = Path(self.dir) / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "sudo").write_text('#!/bin/sh\n[ "$1" = -n ] && shift\nexec "$@"\n')
+        (bin_dir / "incus").write_text(FAKE_INCUS)
+        for f in ("sudo", "incus"):
+            (bin_dir / f).chmod(0o755)
+        (self.state / "incus.json").write_text('[{"project": "default", "name": "kept-from-before"}]')
+        run = FAIL_ONCE + 'incus init images:debian/13 moi-e2e-old && if [ "$n" = 0 ]; then exit 1; fi'
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}", "INCUS_STATE": str(self.state / "incus.json")}):
+            code, r = self.run_stage(stage("e2e", run))
+        self.assertEqual((code, r["status"], r["attempts"]), (0, "flaky", 2), self.output)
+        self.assertIn("removed 1 Incus instance: moi-e2e-old", self.output)
+        # what was there before the stage stays
+        self.assertIn("kept-from-before", (self.state / "incus.json").read_text())
+
+
+FAKE_INCUS = """#!/usr/bin/env python3
+import json, os, sys
+f = os.environ["INCUS_STATE"]
+state = json.load(open(f)) if os.path.exists(f) else []
+a = sys.argv[1:]
+if a[:1] == ["list"]:
+    print(json.dumps(state))
+elif a[:3] == ["storage", "volume", "list"]:
+    print("[]")
+elif a[:1] == ["init"]:
+    if any(i["name"] == a[2] for i in state):
+        sys.exit("Error: Failed creating instance record: Add instance info to the database: This \\"instances\\" entry already exists")
+    state.append({"project": "default", "name": a[2]})
+elif a[:1] == ["delete"]:
+    state = [i for i in state if i["name"] != a[-1]]
+json.dump(state, open(f, "w"))
+"""
+
 
 DOCKER_REFUSED = ("""echo 'docker: Error response from daemon: Head "https://registry-1.docker.io/v2/library/ubuntu/"""
                   """manifests/24.04": unauthorized: incorrect username or password'; exit 125""")

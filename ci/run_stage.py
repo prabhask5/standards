@@ -298,6 +298,7 @@ class Slate:
         self.work = work  # outside the checkout: copies of untracked files, attempts' temp dirs
         self.git = sh(["git", "rev-parse", "--is-inside-work-tree"], cwd=str(self.root))[1].strip() == "true"
         self.docker = False
+        self.incus_before: dict[str, set] = {"instances": set(), "volumes": set()}
         self.notes: list[str] = []
         self.temps: list[Path] = []
 
@@ -313,6 +314,62 @@ class Slate:
                 return None  # not running, or not ours to use
             out[kind] = set(text.split())
         return out
+
+    # -- Incus ---------------------------------------------------------------------------------
+    # The VMs and system containers a stage makes, and their custom volumes, as Docker's containers
+    # above. moi's restore end to end makes VMs with fixed names; when an attempt was tried again
+    # (an outage of Arch's mirror, 2026-12-16) the second `incus init` failed on the first one's VM
+    # ("instances entry already exists"), and moi's own script had to clean up after itself.
+    # A stage may install Incus itself (moi's does): then nothing was there before it, and all of it
+    # is the attempt's. What `incus admin init` makes (the default network, pool and profile) stays:
+    # a retry finds Incus installed and does not make them again. Through `sudo -n` where it works,
+    # since a runner's user is not in Incus's group.
+    def incus(self, *args: str, timeout: float = DOCKER_TIMEOUT) -> tuple[int, str]:
+        if not shutil.which("incus"):
+            return 127, "incus is not installed"
+        code, text = sh(["sudo", "-n", "incus", *args], timeout=timeout)
+        if code != 0 and ("sudo" in text or "password" in text):
+            code, text = sh(["incus", *args], timeout=timeout)
+        return code, text
+
+    def incus_ids(self) -> dict[str, set[tuple[str, ...]]]:
+        """Incus's instances (project, name) and custom volumes (project, pool, name); nothing when
+        Incus is not installed or not set up yet, which is what a stage that installs it starts from."""
+        out: dict[str, set[tuple[str, ...]]] = {"instances": set(), "volumes": set()}
+        code, text = self.incus("list", "--all-projects", "--format", "json")
+        if code == 0:
+            try:
+                out["instances"] = {(i.get("project", "default"), i["name"]) for i in json.loads(text or "[]")}
+            except (ValueError, KeyError, TypeError):
+                pass
+        code, text = self.incus("storage", "volume", "list", "--all-projects", "--format", "json")
+        if code == 0:
+            try:
+                out["volumes"] = {(v.get("project", "default"), v.get("pool", ""), v["name"])
+                                  for v in json.loads(text or "[]") if v.get("type") == "custom" and v.get("pool")}
+            except (ValueError, KeyError, TypeError):
+                pass
+        return out
+
+    def reset_incus(self) -> list[str]:
+        now = self.incus_ids()
+        done = []
+        instances = sorted(now["instances"] - self.incus_before["instances"])
+        for project, name in instances:
+            code, text = self.incus("delete", "--force", "--project", project, name, timeout=300)
+            if code != 0:
+                raise ResetError(f"incus delete {name} failed: {text.strip()}")
+        if instances:
+            done.append(f"removed {len(instances)} Incus instance{'s' * (len(instances) > 1)}: "
+                        f"{', '.join(n for _, n in instances)}")
+        volumes = sorted(now["volumes"] - self.incus_before["volumes"])
+        for project, pool, name in volumes:
+            code, text = self.incus("storage", "volume", "delete", pool, name, "--project", project)
+            if code != 0:
+                raise ResetError(f"incus storage volume delete {pool}/{name} failed: {text.strip()}")
+        if volumes:
+            done.append(f"removed {len(volumes)} Incus volume{'s' * (len(volumes) > 1)}")
+        return done
 
     def docker_names(self, kind: str, ids: list[str]) -> list[str]:
         if kind == "volumes" or not ids:
@@ -384,6 +441,7 @@ class Slate:
         ids = self.docker_ids()
         self.docker = ids is not None
         self.ids = ids or {}
+        self.incus_before = self.incus_ids()
         self.head = sh(["git", "rev-parse", "HEAD"], cwd=str(self.root))[1].strip() if self.git else ""
         self.paths, _ = self.walk()
         tracked = self.tracked()
@@ -491,6 +549,8 @@ class Slate:
                 if code != 0:
                     raise ResetError(f"git checkout failed: {text.strip()}")
                 done.append(f"restored {len(restore)} tracked file{'s' * (len(restore) > 1)}")
+        # before the checkout: a VM may hold files of it open through a mount
+        done += self.reset_incus()
         now, _ = self.walk(known=self.paths)
         added = sorted(rel for rel in now if rel not in self.paths)  # cargo's tests' directory included
         for rel in added:
