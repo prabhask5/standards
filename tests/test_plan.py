@@ -67,6 +67,15 @@ class Detect(unittest.TestCase):
         files["tests/ci.toml"] = cfg.replace('["tests/*.rs"]', '["tests/*.rs", "tests/suite/*.rs"]')
         self.assertEqual(plan.plan(repo(files), "ci", event="push")["sync"], [])
 
+    def test_cache_paths(self):
+        cfg = 'version = 1\n[defaults]\ncache = "build/.ccache"\n[[stage]]\nname = "unit"\nrun = "make test"\n'
+        p = plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
+        job = p["levels"][0]["include"][0]
+        self.assertEqual((job["cache"], job["cache_text"]), (["build/.ccache"], "build/.ccache"))
+        for bad in ("/root/.cache", "../elsewhere"):
+            with self.assertRaises(plan.PlanError):
+                plan.plan(repo({"tests/ci.toml": cfg.replace("build/.ccache", bad)}), "ci", event="push")
+
     def test_nothing_to_run(self):
         p = plan.plan(repo({"README.md": "x"}), "ci", event="push")
         self.assertTrue(p["skip"])

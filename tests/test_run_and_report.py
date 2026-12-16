@@ -289,6 +289,15 @@ class Runner(unittest.TestCase):
                                        env={"CARGO_PROFILE_DEV_DEBUG": "1"}))
         self.assertEqual((self.state / "env").read_text(), "1\n")
 
+    def test_a_cache_path_survives_the_reset_and_the_rest_does_not(self):
+        # attempt 1 fills the cache and leaves other things in build/ and the checkout; attempt 2 looks
+        run = FAIL_ONCE + ('if [ "$n" = 0 ]; then mkdir -p build/.ccache build/dev && echo 0 > build/.ccache/objects && '
+                           'touch build/dev/object leftover && exit 1; fi; cp build/.ccache/objects "$STATE/seen"; '
+                           'for f in leftover build/dev; do test ! -e "$f" || echo "$f survived" >> "$STATE/seen"; done')
+        code, r = self.run_stage(stage("a", run, cache=["build/.ccache"]))
+        self.assertEqual((code, r["attempts"]), (0, 2), self.output)
+        self.assertEqual((self.state / "seen").read_text(), "0\n")  # attempt 1's cache, and nothing else of it
+
     def test_an_incus_vm_of_the_first_attempt_is_gone_before_the_retry(self):
         # moi's restore end to end, 2026-12-16: Arch's mirror timed out, the attempt was tried again,
         # and its `incus init` failed on the VM the first attempt had made.

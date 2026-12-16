@@ -189,7 +189,7 @@ STAGE_KEYS = {
     "name", "run", "setup", "tools", "apt", "env", "secrets", "runs-on", "timeout", "retry", "needs",
     "covers", "on", "paths", "matrix", "matrix-from", "upload", "download", "on-failure", "before",
     "environment", "url", "working-directory", "node-version-file", "package-json", "go-version-file",
-    "fetch-depth", "reset", "keep-going",
+    "fetch-depth", "reset", "keep-going", "cache",
 }
 
 
@@ -220,6 +220,9 @@ def normalize_stage(raw: dict, defaults: dict, idx: int) -> dict:
         "retry": int(merged.get("retry", 1)),
         # Every command of `run` runs, and each that failed is named (run_stage.attempt).
         "keep-going": bool(merged.get("keep-going", False)),
+        # Paths kept between runs (a compiler cache, a downloaded browser): restored before the
+        # stage, saved after it on the default branch, and left alone by the reset before a retry.
+        "cache": as_list(merged.get("cache"), f"stage {name}.cache"),
         "needs": as_list(raw.get("needs"), f"stage {name}.needs"),
         "covers": as_list(raw.get("covers"), f"stage {name}.covers"),
         "on": as_list(merged.get("on", ["pr", "main"]), f"stage {name}.on"),
@@ -260,6 +263,10 @@ def normalize_stage(raw: dict, defaults: dict, idx: int) -> dict:
             raise PlanError(f"stage {name}: upload.when is success, failure or always")
     if len(stage["upload"]) > 3 or len(stage["download"]) > 3:
         raise PlanError(f"stage {name}: at most 3 uploads and 3 downloads")
+    stage["cache_text"] = "\n".join(stage["cache"])
+    for c in stage["cache"]:
+        if c.startswith("/") or ".." in Path(c).parts:
+            raise PlanError(f"stage {name}: cache paths are inside the checkout ({c})")
     if "deploy" in stage["on"] and not stage["environment"]:
         raise PlanError(f"stage {name}: a deploy stage needs an environment")
     return stage

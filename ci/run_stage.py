@@ -414,6 +414,11 @@ class Slate:
                             if (p / inner).exists():
                                 found[os.path.join(rel, inner)] = "d"
                         continue
+                    if any(str(k).startswith(e.path + os.sep) for k in self.keep):
+                        # holds a kept path (a stage's `cache`, build/.ccache): entered, so what is new
+                        # in it goes and the kept path stays, and not listed, so it is not removed whole
+                        visit(e.path)
+                        continue
                     found[rel] = "d"
                     if known is not None and rel not in known:
                         continue
@@ -662,6 +667,7 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix=f"ci-slate-{sid}.", dir=os.environ.get("RUNNER_TEMP") or None))
     keep = [RESULTS, work] + [Path(os.environ[v]) for v in ("GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH")
                               if os.environ.get(v)]
+    keep += [Path(c) for c in stage.get("cache", [])]  # a cache, not state: neither copied aside nor removed
     slate = Slate(Path.cwd(), stage["setup"], keep, work)
     # Always: an outage is tried again even in a stage with `retry = 0`.
     slate.snapshot()
