@@ -54,7 +54,7 @@ class Runner(unittest.TestCase):
         s = {**s, "env": {"STATE": str(self.state), **s.get("env", {})}}
         env = {**os.environ, "STAGE_JSON": json.dumps(s), "SECRETS_JSON": json.dumps(secrets or {}),
                "CI_RESULTS_DIR": os.path.join(self.dir, "results"), "RUNNER_TEMP": self.dir,
-               "GITHUB_STEP_SUMMARY": os.path.join(self.dir, "summary.md")}
+               "GITHUB_STEP_SUMMARY": os.path.join(self.dir, "summary.md"), "CI_OUTAGE_WAITS": "0,0"}
         p = subprocess.run([sys.executable, str(CI / "run_stage.py")], cwd=self.ws, env=env,
                            capture_output=True, text=True)
         self.output = p.stdout + p.stderr
@@ -205,6 +205,69 @@ class Runner(unittest.TestCase):
         self.assertEqual((code, r["status"], r["attempts"]), (1, "failed", 0))
         self.assertEqual((self.state / "before").read_text(), "x\n")
 
+    def test_an_outage_in_before_is_tried_again(self):
+        # moi's integration: its services' images, pulled in `before`, were refused by Docker Hub.
+        code, r = self.run_stage(stage("a", "true", before=[FAIL_ONCE + f'if [ "$n" = 0 ]; then {DOCKER_REFUSED}; fi']))
+        self.assertEqual((code, r["status"], r["attempts"]), (0, "passed", 2))
+        self.assertEqual(r["outages"], ["Docker Hub refused the image download"])
+
+    def test_an_outage_is_tried_again_without_retry_and_is_not_flaky(self):
+        code, r = self.run_stage(stage("a", FAIL_ONCE + f'if [ "$n" = 0 ]; then {DOCKER_REFUSED}; fi', retry=0))
+        self.assertEqual((code, r["status"], r["attempts"]), (0, "passed", 2))
+        self.assertIn("passed on attempt 2, after: Docker Hub refused", (Path(self.dir) / "summary.md").read_text())
+
+    def test_a_lasting_outage_fails_with_its_cause(self):
+        code, r = self.run_stage(stage("a", DOCKER_REFUSED))
+        # one attempt, and one after each wait; the stage's own retry is not spent on an outage
+        self.assertEqual((code, r["status"], r["attempts"]), (1, "failed", 3))
+        self.assertEqual(r["outage"], "Docker Hub refused the image download")
+        self.assertIn("a: Docker Hub refused the image download", self.output)
+
+    def test_an_outage_does_not_use_the_retry_the_code_needs(self):
+        # attempt 1: the registry; attempt 2: the test itself; attempt 3: passes. Flaky, for the test.
+        run = FAIL_ONCE + (f'if [ "$n" = 0 ]; then {DOCKER_REFUSED}; fi; '
+                           'if [ "$n" = 1 ]; then echo "--- FAIL: TestX"; exit 1; fi')
+        code, r = self.run_stage(stage("a", run))
+        self.assertEqual((code, r["status"], r["attempts"]), (0, "flaky", 3))
+        self.assertEqual(r["first_errors"], ["--- FAIL: TestX"])
+        self.assertEqual(r["outages"], ["Docker Hub refused the image download"])
+
+
+DOCKER_REFUSED = ("""echo 'docker: Error response from daemon: Head "https://registry-1.docker.io/v2/library/ubuntu/"""
+                  """manifests/24.04": unauthorized: incorrect username or password'; exit 125""")
+
+
+class Outage(unittest.TestCase):
+    # Lines from moi's run of 2026-12-16, timestamps and all.
+    def test_docker_hub(self):
+        log = ["2026-12-16T21:13:11.4985312Z Unable to find image 'axllent/mailpit:v1.21' locally\n",
+               '2026-12-16T21:13:11.4986840Z docker: Error response from daemon: Head "https://registry-1.docker.io'
+               '/v2/axllent/mailpit/manifests/v1.21": unauthorized: incorrect username or password\n']
+        self.assertEqual(run_stage.outage(log), "Docker Hub refused the image download")
+        self.assertEqual(run_stage.outage(["toomanyrequests: You have reached your pull rate limit.\n"]),
+                         "Docker Hub's pull limit was reached")
+        self.assertEqual(run_stage.outage(['Error response from daemon: Get "https://quay.io/v2/": EOF\n']),
+                         "The image registry quay.io refused the download")
+
+    def test_package_mirrors(self):
+        pacman = "error: failed retrieving file 'core.db' from mirrors.example.org : Connection timeout after 10001 ms\n"
+        apt = ("E: Failed to fetch http://security.example.com/ubuntu/dists/noble-security/main/binary-amd64/Packages.xz  "
+               "File has unexpected size (1312668 != 1313748). Mirror sync in progress? [IP: 192.0.2.1 80]\n")
+        dnf = "Curl error (28): Timeout was reached for https://mirrors.example.org/metalink?repo=fedora [Connection timed out]\n"
+        zypper = "Download (curl) error for 'https://download.example.org/repo/repodata/repomd.xml':\n"
+        self.assertEqual(run_stage.outage([pacman]), "A Linux package mirror failed (mirrors.example.org)")
+        self.assertEqual(run_stage.outage([apt]), "A Linux package mirror failed (security.example.com)")
+        self.assertEqual(run_stage.outage([dnf]), "A Linux package mirror failed (mirrors.example.org)")
+        self.assertEqual(run_stage.outage([zypper]), "A Linux package mirror failed (download.example.org)")
+
+    def test_not_an_outage(self):
+        # a package that does not exist is the code's mistake, not the mirror's
+        self.assertEqual(run_stage.outage(["E: Failed to fetch http://deb.example.com/pool/x.deb  404  Not Found\n"]), "")
+        self.assertEqual(run_stage.outage(["--- FAIL: TestX\n", "exit status 1\n"]), "")
+        # only the end of the output is read: an outage a test printed long before it failed is not the cause
+        early = ['Error response from daemon: Head "https://registry-1.docker.io/v2/x/manifests/1": EOF\n']
+        self.assertEqual(run_stage.outage(early + ["ok\n"] * run_stage.OUTAGE_TAIL + ["--- FAIL: TestX\n"]), "")
+
 
 class ErrorLines(unittest.TestCase):
     def test_picks_errors_and_strips_colour(self):
@@ -255,6 +318,29 @@ class Report(unittest.TestCase):
         self.assertEqual(body, "Fix the parser\n✗ unit  ›  cargo test\n   test x ... FAILED\n✓ static")
         self.assertNotIn("**", body)
         self.assertEqual((tags, prio), ("x", "4"))
+
+    def test_outages_are_one_line_each(self):
+        p = {"mode": "ci", "stages": []}
+        hub = "Docker Hub refused the image download"
+        failed = [{"label": f"systems ({s})", "status": "failed", "outage": hub, "errors": ["docker: unauthorized"]}
+                  for s in ("arch", "fedora")]
+        failed += [{"label": "restore (arch)", "status": "failed", "outage": "A Linux package mirror failed (mirrors.example.org)"},
+                   {"label": "unit", "status": "failed", "failed_command": "cargo test", "errors": ["test x ... FAILED"]}]
+        ctx = {"name": "moi", "where": "#4", "title": ""}
+        title, body, _, _ = report.message(p, ctx, "failed", failed, [], failed)
+        self.assertEqual(title, f"moi · #4 · CI failed: {hub} +2")
+        self.assertEqual(body.splitlines(), [
+            f"✗ {hub} (2 jobs), not the code:", "   systems (arch), systems (fedora)",
+            "✗ A Linux package mirror failed (mirrors.example.org) (1 job), not the code:", "   restore (arch)",
+            "✗ unit  ›  cargo test", "   test x ... FAILED"])
+        with tempfile.NamedTemporaryFile("r", suffix=".md") as fh, mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": fh.name}):
+            passed = [{"label": "e2e", "status": "passed", "outages": [hub]}]
+            report.write_summary(p, failed + passed, "failed", failed, [])
+            text = fh.read()
+        self.assertIn(f"### 🌐 {hub} (2 jobs)", text)
+        self.assertIn("- systems (arch): `docker: unauthorized`", text)
+        self.assertIn(f"- e2e: {hub}", text)
+        self.assertIn("### ❌ unit", text)
 
     def test_flaky_and_release_headlines(self):
         flaky = [{"label": "e2e", "first_errors": ["Error: reset"]}]
