@@ -100,6 +100,58 @@ def reported_flaky(log: list[str]) -> list[str]:
     return list(dict.fromkeys(out))[:MAX_ERRORS]
 
 
+# Outages: a failure caused by a service outside the repository (an image registry, a Linux
+# package mirror), not by its code. Seen on one moi run (2026-12-16): Docker Hub answered every
+# anonymous pull with "unauthorized: incorrect username or password" for two minutes (8 jobs), Arch's
+# mirror timed out, and Ubuntu's security mirror served a package list mid-sync. Such an attempt is
+# tried again after a wait, from the same clean slate, without using the stage's `retry` (a stage
+# with `retry = 0`, and a failure in `before`, get it too), and a stage that still fails says so.
+# Only the end of the attempt's output is read: the cause of a failure is printed last, and an
+# earlier line (a test of how a program handles a mirror that fails) is not the reason it failed.
+OUTAGE_TAIL = 400
+OUTAGE_WAITS = tuple(int(w) for w in (os.environ.get("CI_OUTAGE_WAITS") or "30,90").split(",") if w.strip())
+DOCKER_HUB = ("registry-1.docker.io", "index.docker.io", "auth.docker.io", "docker.io",
+              "production.cloudflare.docker.com")
+REGISTRY = re.compile(
+    r"(?:Error response from daemon|failed to (?:resolve|do request|fetch|copy|authorize)|error pulling image)"
+    r".*?https?://([a-z0-9.-]+\.[a-z]{2,})(?::\d+)?/(?:v2/|token)", re.IGNORECASE)
+PULL_LIMIT = re.compile(r"toomanyrequests|reached your pull rate limit", re.IGNORECASE)
+MIRROR_REASON = (r"unexpected size|Hash Sum mismatch|Mirror sync|timed? ?out|timeout|Could not connect|"
+                 r"Unable to connect|Could not resolve|Temporary failure resolving|Connection (?:failed|reset|refused)|"
+                 r"\b50[0234]\b")
+MIRRORS = (
+    # apt: `E: Failed to fetch http://host/…  File has unexpected size (…). Mirror sync in progress?`
+    re.compile(rf"^(?:E|W|Err:\d+):.*?https?://([^/\s]+)/.*(?:{MIRROR_REASON})", re.IGNORECASE),
+    # pacman: `error: failed retrieving file 'core.db' from mirrors.example.org : Connection timeout …`
+    re.compile(r"failed retrieving file '[^']*' from ([^\s:]+)", re.IGNORECASE),
+    # dnf: `Curl error (28): Timeout was reached for https://host/…`, `Status code: 503 for https://host/…`
+    re.compile(r"(?:Curl error \(\d+\)|Status code: 5\d\d).*?for https?://([^/\s\]]+)", re.IGNORECASE),
+    # zypper: `Download (curl) error for 'https://host/…'`
+    re.compile(r"Download \(curl\) error for '?https?://([^/\s']+)", re.IGNORECASE),
+    # apk: `ERROR: https://host/…: temporary error (try again later)`
+    re.compile(r"^ERROR: https?://([^/\s]+)\S*: (?:network|temporary) error", re.IGNORECASE),
+)
+
+
+def outage(log: list[str]) -> str:
+    """The outside service a failed attempt's output blames, in words for the report, or ""."""
+    for raw in reversed(log[-OUTAGE_TAIL:]):
+        line = clean(raw).strip()
+        if PULL_LIMIT.search(line):
+            return "Docker Hub's pull limit was reached"
+        m = REGISTRY.search(line)
+        if m:
+            host = m.group(1).lower()
+            if host in DOCKER_HUB or host.endswith(".docker.io") or host.endswith(".docker.com"):
+                return "Docker Hub refused the image download"
+            return f"The image registry {host} refused the download"
+        for pattern in MIRRORS:
+            m = pattern.search(line)
+            if m:
+                return f"A Linux package mirror failed ({m.group(1).lower()})"
+    return ""
+
+
 def escape_annotation(text: str) -> str:
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
@@ -493,20 +545,25 @@ def main() -> int:
     env["CI_STAGE"] = stage["name"]
     cwd = stage.get("working-directory") or "."
 
-    tries = 1 + int(stage.get("retry", 1))
+    retries = int(stage.get("retry", 1))
     # Outside the checkout: the copies the reset puts back.
     work = Path(tempfile.mkdtemp(prefix=f"ci-slate-{sid}.", dir=os.environ.get("RUNNER_TEMP") or None))
     keep = [RESULTS, work] + [Path(os.environ[v]) for v in ("GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH")
                               if os.environ.get(v)]
     slate = Slate(Path.cwd(), stage["setup"], keep, work)
-    if tries > 1:
-        slate.snapshot()
+    # Always: an outage is tried again even in a stage with `retry = 0`.
+    slate.snapshot()
 
-    first: tuple[str, list[str]] | None = None
-    for n in range(1, tries + 1):
+    first: tuple[str, list[str]] | None = None  # the first failure of the code's own: what makes it flaky
+    outages: list[str] = []  # each outage an attempt was tried again after
+    waits = list(OUTAGE_WAITS)
+    why_again = ""
+    n = 0
+    while True:
+        n += 1
         if n > 1:
             # Back to how the runner was before `before`, so the retry is the first attempt again.
-            print(f"::group::Reset before attempt {n} of {tries}", flush=True)
+            print(f"::group::Reset before attempt {n}", flush=True)
             reset_started = time.time()
             try:
                 done_lines = slate.reset(stage.get("reset", []), attempt_env, cwd)
@@ -524,22 +581,30 @@ def main() -> int:
                 print(f"  {line}", flush=True)
             print(f"Reset in {time.time() - reset_started:.1f} s", flush=True)
             print("::endgroup::", flush=True)
-            print(f"::group::Retry {n - 1} of {stage['name']} (attempt {n} of {tries})", flush=True)
+            print(f"::group::Attempt {n} of {stage['name']} ({why_again})", flush=True)
         attempt_env = slate.attempt_env(env, n)
         setup_failed = None
         for cmd in stage["before"]:
             log: list[str] = []
             if run(cmd, attempt_env, cwd, log) != 0:
-                setup_failed = (cmd, error_lines(log))
+                setup_failed = (cmd, error_lines(log), outage(log))
                 break
         if setup_failed:
             if n > 1:
                 print("::endgroup::", flush=True)
-            cmd, errs = setup_failed
-            # A setup failure is not a flaky test: not retried, reported as setup.
+            cmd, errs, cause = setup_failed
+            if cause and waits:
+                why_again = again_after(label, cause, waits.pop(0), outages)
+                continue
+            # A setup failure is not a flaky test: not retried, reported as setup (or as the outage).
             write({**base, "status": "failed", "attempts": n - 1, "failed_command": cmd, "errors": errs,
-                   "first_errors": first[1] if first else [], "duration": round(time.time() - started)})
-            print(f"::error title={label}: setup failed::{escape_annotation(cmd + chr(10) + chr(10).join(errs))}")
+                   "first_errors": first[1] if first else [], "duration": round(time.time() - started),
+                   **({"outage": cause} if cause else {}), **({"outages": outages} if outages else {})})
+            title = f"{label}: {cause}" if cause else f"{label}: setup failed"
+            print(f"::error title={title}::{escape_annotation(cmd + chr(10) + chr(10).join(errs))}")
+            if cause:
+                summary(f"### 🌐 {label}: {cause}\n\nNot the code: still failing after {n} attempts.\n\n"
+                        f"```\n$ {cmd}\n" + "\n".join(errs) + "\n```\n")
             return 1
         ok, failed_cmd, log = attempt(stage["run"], attempt_env, cwd)
         if n > 1:
@@ -548,6 +613,10 @@ def main() -> int:
             inner = reported_flaky(log)
             status = "passed" if first is None and not inner else "flaky"
             result = {**base, "status": status, "attempts": n, "duration": round(time.time() - started)}
+            if outages:
+                result["outages"] = outages
+                summary(f"### 🌐 {label} passed on attempt {n}, after: {'; '.join(dict.fromkeys(outages))}\n\n"
+                        "Not the code: an outside service failed, and the attempt was tried again.\n\n")
             if inner and not first:
                 result.update(first_errors=inner, failed_command="(the test runner retried these itself)")
                 print(f"::warning title=Flaky: {label}::{escape_annotation(chr(10).join(inner))}")
@@ -555,28 +624,49 @@ def main() -> int:
                         + "\n".join(inner) + "\n```\n")
             if first:
                 result.update(failed_command=first[0], first_errors=first[1])
-                msg = f"Failed on attempt 1 and passed on attempt {n}.\n$ {first[0]}\n" + "\n".join(first[1][:6])
+                msg = f"Failed on an attempt and passed on attempt {n}.\n$ {first[0]}\n" + "\n".join(first[1][:6])
                 print(f"::warning title=Flaky: {label}::{escape_annotation(msg)}")
-                summary(f"### ⚠️ {label} is flaky\n\nFailed on attempt 1, passed on attempt {n}.\n\n"
+                summary(f"### ⚠️ {label} is flaky\n\nFailed on an attempt, passed on attempt {n}.\n\n"
                         f"```\n$ {first[0]}\n" + "\n".join(first[1]) + "\n```\n")
             write(result)
             return 0
         errs = error_lines(log)
-        if first is None:
-            first = (failed_cmd, errs)
+        cause = outage(log)
         # Before the reset, so they see the failed state.
         for diag in stage["on-failure"]:
             print(f"::group::Diagnostics: {diag}", flush=True)
             run(diag, attempt_env, cwd, [])
             print("::endgroup::", flush=True)
+        if cause and waits:
+            why_again = again_after(label, cause, waits.pop(0), outages)
+            continue
+        if not cause:
+            if first is None:
+                first = (failed_cmd, errs)
+            if retries > 0:
+                retries -= 1
+                why_again = "a retry from a clean slate"
+                continue
+        break
 
-    assert first is not None
-    write({**base, "status": "failed", "attempts": tries, "failed_command": failed_cmd, "errors": errs,
-           "first_errors": first[1], "duration": round(time.time() - started)})
-    print(f"::error title={label} failed::{escape_annotation('$ ' + failed_cmd + chr(10) + chr(10).join(errs))}")
-    summary(f"### ❌ {label} failed ({tries} attempt{'s' if tries > 1 else ''})\n\n```\n$ {failed_cmd}\n"
-            + "\n".join(errs) + "\n```\n")
+    write({**base, "status": "failed", "attempts": n, "failed_command": failed_cmd, "errors": errs,
+           "first_errors": first[1] if first else errs, "duration": round(time.time() - started),
+           **({"outage": cause} if cause else {}), **({"outages": outages} if outages else {})})
+    title = f"{label}: {cause}" if cause else f"{label} failed"
+    print(f"::error title={title}::{escape_annotation('$ ' + failed_cmd + chr(10) + chr(10).join(errs))}")
+    head = (f"### 🌐 {label}: {cause}\n\nNot the code: still failing after {n} attempts.\n\n" if cause
+            else f"### ❌ {label} failed ({n} attempt{'s' if n > 1 else ''})\n\n")
+    summary(head + f"```\n$ {failed_cmd}\n" + "\n".join(errs) + "\n```\n")
     return 1
+
+
+def again_after(label: str, cause: str, wait: int, outages: list[str]) -> str:
+    """Note an outage and wait it out; what the next attempt's log group says it is for."""
+    outages.append(cause)
+    print(f"::notice title={label}: {cause}::Not the code. Trying again in {wait} s, from a clean slate "
+          "(this does not use the stage's retry).", flush=True)
+    time.sleep(wait)
+    return f"after: {cause}"
 
 
 if __name__ == "__main__":

@@ -119,6 +119,29 @@ runs:
       uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
     - if: steps.try6.outcome == 'failure' && steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'zig')
       uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+    # Docker Hub's images through Google's copy of it first (mirror.gcr.io), the daemon falling back
+    # to Docker Hub itself for an image the mirror lacks or when the mirror fails. Seen: Docker Hub
+    # refused every anonymous pull of a moi run for two minutes ("unauthorized: incorrect username
+    # or password", 8 jobs), and it limits anonymous pulls by address. Before buildx and the ghcr
+    # login, because the daemon restarts. Never fails the job: a daemon that does not come back with
+    # the mirror is put back as it was.
+    - if: steps.needs.outputs.run != 'false' && runner.os == 'Linux' && contains(fromJSON(inputs.stage).setup, 'docker')
+      shell: bash
+      run: |
+        mirror=https://mirror.gcr.io f=/etc/docker/daemon.json
+        up() { for _ in $(seq 30); do docker info >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+        old=$(sudo -n cat "$f" 2>/dev/null || true)
+        new=$(jq --arg m "$mirror" '.["registry-mirrors"] = ([$m] + ((.["registry-mirrors"] // []) - [$m]))' <<<"${old:-{\}}") \
+          || { echo "::warning::Docker's $f could not be read as JSON; pulling from Docker Hub directly"; exit 0; }
+        if [ "$(jq -c . <<<"${old:-{\}}")" = "$(jq -c . <<<"$new")" ]; then echo "Docker already pulls through $mirror"; exit 0; fi
+        if printf '%s\n' "$new" | sudo -n tee "$f" >/dev/null && sudo -n systemctl restart docker && up; then
+          echo "Docker pulls Docker Hub's images through $mirror first"
+        else
+          echo "::warning::Docker did not come back with $mirror; put back as it was, pulling from Docker Hub directly"
+          if [ -n "$old" ]; then printf '%s\n' "$old" | sudo -n tee "$f" >/dev/null; else sudo -n rm -f "$f"; fi
+          sudo -n systemctl restart docker || true
+          up || echo "::warning::Docker is not running"
+        fi
     # This repository's GitHub Container Registry, for stages that run in a published image.
     - id: try7
       if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'ghcr')

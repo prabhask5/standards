@@ -92,6 +92,23 @@ def verdict(plan: dict, results: list[dict], extra: dict) -> tuple[str, list[dic
     return ("failed" if failed else "flaky" if flaky else "passed"), failed, flaky
 
 
+def by_outage(failed: list[dict]) -> tuple[dict[str, list[dict]], list[dict]]:
+    """Failures an outside service caused (run_stage.py's `outage`), grouped by it, and the rest:
+    eight jobs that Docker Hub turned away are one line, not eight."""
+    groups: dict[str, list[dict]] = {}
+    rest = []
+    for r in failed:
+        if r.get("outage"):
+            groups.setdefault(r["outage"], []).append(r)
+        else:
+            rest.append(r)
+    return groups, rest
+
+
+def jobs(n: int) -> str:
+    return f"{n} job{'s' * (n != 1)}"
+
+
 def write_summary(plan: dict, results: list[dict], state: str, failed: list[dict], flaky: list[dict]) -> None:
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
@@ -104,11 +121,20 @@ def write_summary(plan: dict, results: list[dict], state: str, failed: list[dict
         lines.append(f"| {ICON.get(r['status'], '?')} | {r['label']} | {r.get('attempts', 0)} | {r.get('duration', 0)}s |")
     if plan.get("sync"):
         lines.append("| ❌ | ci-sync (tests/ vs tests/ci.toml) | | |")
-    for r in failed:
+    groups, rest = by_outage(failed)
+    for cause, rs in groups.items():
+        lines += [f"\n### 🌐 {cause} ({jobs(len(rs))})",
+                  "Not the code: each was tried again after a wait and still failed. Re-run the failed jobs once it is back.\n"]
+        lines += [f"- {r['label']}" + (f": `{r['errors'][0]}`" if r.get("errors") else "") for r in rs]
+    for r in rest:
         lines += [f"\n### ❌ {r['label']}", "```"]
         if r.get("failed_command"):
             lines.append(f"$ {r['failed_command']}")
         lines += r.get("errors", [])[:12] + ["```"]
+    survived = [r for r in results if r.get("outages") and r.get("status") in ("passed", "flaky")]
+    if survived:
+        lines.append("\n### 🌐 Passed after an outage")
+        lines += [f"- {r['label']}: {'; '.join(dict.fromkeys(r['outages']))}" for r in survived]
     for r in flaky:
         how = "retried by the test runner" if r.get("attempts") == 1 else f"passed on attempt {r.get('attempts')}"
         lines += [f"\n### ⚠️ {r['label']} (flaky: {how})", "```"]
@@ -128,8 +154,9 @@ def message(plan: dict, ctx: dict, state: str, failed: list[dict], flaky: list[d
     mode = plan.get("mode", "ci")
     what = {"ci": "CI", "nightly": "Nightly", "deploy": "Deploy",
             "release": f"Release {(plan.get('release') or {}).get('tag', '')}".strip()}[mode]
+    groups, rest = by_outage(failed)
     if state == "failed":
-        names = [r["label"] for r in failed]
+        names = list(groups) + [r["label"] for r in rest]
         head = f"{what} failed: {names[0]}" + (f" +{len(names) - 1}" if len(names) > 1 else "")
     elif state == "flaky":
         head = f"{what} passed, {len(flaky)} flaky"
@@ -138,13 +165,16 @@ def message(plan: dict, ctx: dict, state: str, failed: list[dict], flaky: list[d
     title = f"{ctx['name']} · {ctx['where']} · {head}"
 
     lines = [short(ctx["title"], 90)] if ctx["title"] else []
-    for r in failed[:3]:
+    for cause, rs in groups.items():
+        lines.append(f"✗ {cause} ({jobs(len(rs))}), not the code:")
+        lines.append(f"   {short(', '.join(r['label'] for r in rs), 110)}")
+    for r in rest[:3]:
         cmd = r.get("failed_command", "")
         lines.append(f"✗ {r['label']}" + (f"  ›  {short(cmd, 60)}" if cmd else ""))
         for err in (r.get("errors") or [])[:2]:
             lines.append(f"   {short(err, 110)}")
-    if len(failed) > 3:
-        lines.append(f"✗ and {len(failed) - 3} more")
+    if len(rest) > 3:
+        lines.append(f"✗ and {len(rest) - 3} more")
     for r in flaky[:3]:
         lines.append(f"⚠ {r['label']} passed on retry")
         first = (r.get("first_errors") or [""])[0]
