@@ -1,5 +1,5 @@
 # The standard every repository of prabhask5 is held to. reconcile/reconcile.py applies it to
-# every repository the owner has (not forks, not archived), new ones included, every hour.
+# every repository the owner has (not forks, not archived), new ones included, every six hours.
 # A change here is a change to all of them.
 
 owner = "prabhask5"

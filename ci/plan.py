@@ -109,6 +109,7 @@ def detect(root: Path, files: list[str]) -> dict:
     quick: list[str] = []
     static_run: list[str] = []
     static_setup: set[str] = set()
+    static_before: list[str] = []
 
     if (root / "Cargo.toml").exists():
         static_setup.add("rust")
@@ -131,7 +132,8 @@ def detect(root: Path, files: list[str]) -> dict:
                    "npm": "npm ci"}[runner]
         run = "npm run" if runner == "npm" else runner
         checks = [f"{run} {s}" for s in ("format:check", "lint", "typecheck", "check") if s in scripts]
-        static_run += [install] + checks
+        static_before.append(install)  # setup, not a finding: keep-going does not run past it
+        static_run += checks
         quick += checks
         if "test" in scripts:
             stages.append({"name": "test", "setup": sorted({"node", runner} - {"npm", "yarn"}),
@@ -149,7 +151,8 @@ def detect(root: Path, files: list[str]) -> dict:
         stages.append({"name": "docker", "setup": ["buildx"], "run": "docker buildx build --load -t ci-image .",
                        "retry": 0})
     if static_run:
-        stages.insert(0, {"name": "static", "setup": sorted(static_setup), "run": static_run, "retry": 0})
+        stages.insert(0, {"name": "static", "setup": sorted(static_setup), "before": static_before, "run": static_run,
+                          "retry": 0, "keep-going": True})
     return {"version": 1, "quick": {"run": quick}, "stage": stages, "autodetected": True}
 
 
@@ -183,7 +186,7 @@ STAGE_KEYS = {
     "name", "run", "setup", "tools", "apt", "env", "secrets", "runs-on", "timeout", "retry", "needs",
     "covers", "on", "paths", "matrix", "matrix-from", "upload", "download", "on-failure", "before",
     "environment", "url", "working-directory", "node-version-file", "package-json", "go-version-file",
-    "fetch-depth", "reset",
+    "fetch-depth", "reset", "keep-going",
 }
 
 
@@ -212,6 +215,8 @@ def normalize_stage(raw: dict, defaults: dict, idx: int) -> dict:
         # Commits to check out: 1 (the default) is the commit under test, 0 is the whole history.
         "fetch-depth": int(merged.get("fetch-depth", 1)),
         "retry": int(merged.get("retry", 1)),
+        # Every command of `run` runs, and each that failed is named (run_stage.attempt).
+        "keep-going": bool(merged.get("keep-going", False)),
         "needs": as_list(raw.get("needs"), f"stage {name}.needs"),
         "covers": as_list(raw.get("covers"), f"stage {name}.covers"),
         "on": as_list(merged.get("on", ["pr", "main"]), f"stage {name}.on"),
@@ -260,6 +265,8 @@ def normalize_stage(raw: dict, defaults: dict, idx: int) -> dict:
 def resolve_toolchain_files(stage: dict, root: Path) -> None:
     """Fill in where each toolchain's version is pinned, so setup steps need no logic."""
     wd = root / stage["working-directory"]
+    if "rust" in stage["setup"]:
+        stage["cargo-workspaces"] = cargo_workspaces(root)
     if "node" in stage["setup"] and not stage["node-version-file"]:
         for cand in (".node-version", ".nvmrc", ".tool-versions"):
             for base in (wd, root):
@@ -280,6 +287,16 @@ def resolve_toolchain_files(stage: dict, root: Path) -> None:
     if "pnpm" in stage["setup"]:
         lock = Path(stage["package-json"]).parent / "pnpm-lock.yaml"
         stage["pnpm-lock"] = str(lock) if (root / lock).exists() else "pnpm-lock.yaml"
+
+
+def cargo_workspaces(root: Path) -> str:
+    """rust-cache's `workspaces`: every directory with a Cargo.lock, as `dir -> target`. Its
+    default is the repository's root only, which cached nothing for a repository whose Rust
+    lives in a directory (compiler-ui's typed-python-compiler/ and wasm/: 1 KB caches, every
+    build from cold)."""
+    dirs = sorted({str(Path(f).parent) for f in tracked_files(root) if Path(f).name == "Cargo.lock"
+                   and not any(part in ("vendor", "node_modules", "reference") for part in Path(f).parts)})
+    return "\n".join(f"{d} -> target" for d in dirs) or ". -> target"
 
 
 def expand_matrix(stage: dict, root: Path) -> list[dict]:

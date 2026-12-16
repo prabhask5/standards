@@ -149,7 +149,9 @@ class Runner(unittest.TestCase):
         code, r = self.run_stage(stage("a", ['echo ok', 'echo "--- FAIL: TestX (0.01s)"; exit 1']))
         self.assertEqual((code, r["status"], r["attempts"]), (1, "failed", 2))
         self.assertEqual(r["failed_command"], 'echo "--- FAIL: TestX (0.01s)"; exit 1')
-        self.assertIn("--- FAIL: TestX (0.01s)", r["errors"])
+        # the test runner's own report of the failure: the test, and the command that runs it alone
+        self.assertEqual(r["errors"][:2], ["✗ TestX", "  $ go test -run '^TestX$' ./..."])
+        self.assertEqual([t["name"] for t in r["failed_tests"]], ["TestX"])
         self.assertNotIn("unfinished", r)  # a stage that ran to the end failed for real
 
     def test_a_runner_stopped_mid_stage_leaves_an_unfinished_failure(self):
@@ -232,6 +234,61 @@ class Runner(unittest.TestCase):
         self.assertEqual(r["first_errors"], ["--- FAIL: TestX"])
         self.assertEqual(r["outages"], ["Docker Hub refused the image download"])
 
+    def test_every_failed_test_is_named_with_its_command_not_the_noise_around_it(self):
+        # moi's unit stage, 2026-12-16: the program under test logs errors on purpose, and those
+        # were the lines shown, while the failing test was further down.
+        out = ("echo 'moi: error: ERROR: dump failed for outline-postgres'; "
+               "echo '     Running tests/backup.rs (target/debug/deps/backup-1a2b)'; "
+               "echo 'test a ... ok'; echo 'test b ... FAILED'; echo; echo 'failures:'; echo; "
+               "echo '---- b stdout ----'; echo \"thread 'b' panicked at tests/backup.rs:9:5:\"; "
+               "echo 'assertion failed: kept'; echo; echo 'failures:'; echo '    b'; "
+               "echo '     Running tests/monitors.rs (target/debug/deps/monitors-3c4d)'; "
+               "echo '---- c stdout ----'; echo \"thread 'c' panicked at tests/monitors.rs:1:1:\"; echo; echo 'failures:'; "
+               "exit 101")
+        code, r = self.run_stage(stage("a", out, retry=0))
+        self.assertEqual(code, 1)
+        self.assertEqual([(t["name"], t["repro"]) for t in r["failed_tests"]], [
+            ("b", "cargo test --test backup -- --exact b"), ("c", "cargo test --test monitors -- --exact c")])
+        self.assertNotIn("outline-postgres", "\n".join(r["errors"]))
+        self.assertIn("assertion failed: kept", r["failed_tests"][0]["lines"])
+        # one annotation for each, which `gh run view` lists
+        self.assertIn("::error title=a: b::$ cargo test --test backup -- --exact b", self.output)
+        self.assertIn("::error title=a: c::", self.output)
+        self.assertIn("2 tests failed", (Path(self.dir) / "summary.md").read_text())
+
+    def test_cargo_test_goes_on_past_the_first_binary_that_fails(self):
+        # a stand-in for cargo, which says what it was asked
+        bin_dir = Path(self.dir) / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "cargo").write_text('#!/bin/sh\necho "cargo $*" >> "$STATE/args"\n')
+        (bin_dir / "cargo").chmod(0o755)
+        s = stage("a", ["cargo test --all-features -- --ignored", "cargo nextest run", "cargo test --no-fail-fast"],
+                    env={"PATH": f"{bin_dir}:{os.environ['PATH']}"})
+        code, _ = self.run_stage(s)
+        self.assertEqual(code, 0)
+        self.assertEqual((self.state / "args").read_text().splitlines(), [
+            "cargo test --no-fail-fast --all-features -- --ignored", "cargo nextest run --no-fail-fast",
+            "cargo test --no-fail-fast"])
+
+    def test_keep_going_runs_every_command_and_names_each_that_failed(self):
+        code, r = self.run_stage(stage("lint", ["echo 'error: fmt'; exit 1", "touch \"$STATE/second\"",
+                                                "echo 'error: clippy'; exit 1"], retry=0, **{"keep-going": True}))
+        self.assertEqual((code, r["status"]), (1, "failed"))
+        self.assertTrue((self.state / "second").exists())
+        self.assertEqual(r["failed_commands"], ["echo 'error: fmt'; exit 1", "echo 'error: clippy'; exit 1"])
+        self.assertEqual(r["errors"], ["error: fmt", "error: clippy"])  # both findings, from one run
+        # without it, the first failure ends the attempt
+        code, r = self.run_stage(stage("lint2", ["exit 1", "touch \"$STATE/third\""], retry=0))
+        self.assertFalse((self.state / "third").exists())
+        self.assertNotIn("failed_commands", r)
+
+    def test_rust_builds_without_debug_info_unless_the_stage_says(self):
+        code, _ = self.run_stage(stage("a", 'echo "$CARGO_PROFILE_DEV_DEBUG $CARGO_INCREMENTAL" > "$STATE/env"', setup=["rust"]))
+        self.assertEqual((self.state / "env").read_text(), "0 0\n")
+        code, _ = self.run_stage(stage("b", 'echo "$CARGO_PROFILE_DEV_DEBUG" > "$STATE/env"', setup=["rust"],
+                                       env={"CARGO_PROFILE_DEV_DEBUG": "1"}))
+        self.assertEqual((self.state / "env").read_text(), "1\n")
+
 
 DOCKER_REFUSED = ("""echo 'docker: Error response from daemon: Head "https://registry-1.docker.io/v2/library/ubuntu/"""
                   """manifests/24.04": unauthorized: incorrect username or password'; exit 125""")
@@ -246,6 +303,9 @@ class Outage(unittest.TestCase):
         self.assertEqual(run_stage.outage(log), "Docker Hub refused the image download")
         self.assertEqual(run_stage.outage(["toomanyrequests: You have reached your pull rate limit.\n"]),
                          "Docker Hub's pull limit was reached")
+        blob = ('failed to copy: httpReadSeeker: failed open: failed to do request: Get "https://production.cloudfront'
+                '.docker.com/registry-v2/docker/registry/v2/blobs/sha256/ab/abc/data?X-Amz-Algorithm=x": EOF\n')
+        self.assertEqual(run_stage.outage([blob]), "Docker Hub refused the image download")
         self.assertEqual(run_stage.outage(['Error response from daemon: Get "https://quay.io/v2/": EOF\n']),
                          "The image registry quay.io refused the download")
 
@@ -341,6 +401,29 @@ class Report(unittest.TestCase):
         self.assertIn("- systems (arch): `docker: unauthorized`", text)
         self.assertIn(f"- e2e: {hub}", text)
         self.assertIn("### ❌ unit", text)
+
+    def test_every_failed_test_of_the_run_in_one_place(self):
+        t = lambda n, r: {"name": n, "where": "", "repro": r, "lines": ["boom"]}
+        failed = [{"label": "unit", "status": "failed", "failed_command": "cargo test",
+                   "failed_tests": [t("a", "cargo test --test x -- --exact a"), t("b", "cargo test --test y -- --exact b")],
+                   "errors": ["✗ a"]},
+                  {"label": "go", "status": "failed", "failed_command": "go test ./...",
+                   "failed_tests": [t("TestC", "go test -run '^TestC$' ./p")], "errors": ["✗ TestC"]},
+                  {"label": "static", "status": "failed", "failed_command": "cargo fmt --check", "errors": ["Diff in x.rs"]}]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            report.annotate_failures(failed)
+        text = out.getvalue()
+        self.assertTrue(text.startswith("::error title=CI: 3 tests failed in 3 stages::"), text)
+        for want in ("a (unit)%0A  $ cargo test --test x -- --exact a", "TestC (go)", "static: $ cargo fmt --check"):
+            self.assertIn(want, text)
+        _, body, _, _ = report.message({"mode": "ci"}, {"name": "r", "where": "#1", "title": ""}, "failed", failed, [], failed)
+        self.assertIn("✗ unit: 2 tests failed\n   a, b", body)
+        with tempfile.NamedTemporaryFile("r", suffix=".md") as fh, mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": fh.name}):
+            report.write_summary({"mode": "ci"}, failed, "failed", failed, [])
+            summary = fh.read()
+        self.assertIn("### ❌ 3 failed tests", summary)
+        self.assertIn("| unit | b | `cargo test --test y -- --exact b` |", summary)
 
     def test_flaky_and_release_headlines(self):
         flaky = [{"label": "e2e", "first_errors": ["Error: reset"]}]

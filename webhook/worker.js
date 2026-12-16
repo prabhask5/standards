@@ -1,6 +1,6 @@
 // The standards webhook: a Cloudflare Worker for a GitHub App. It runs the reconciler for a
 // repository the moment it is created or its default branch changes, and it keeps the schedules
-// GitHub's own cron does not keep reliably: the hourly reconcile and the nightly CI runs.
+// GitHub's own cron does not keep reliably: the reconciler's sweep and the nightly CI runs.
 // README "Set up new repositories at once" says how to set it up; ARCHITECTURE.md "The webhook"
 // how it works. No dependencies: Web Crypto signs the App's token and checks GitHub's signature.
 //
@@ -8,7 +8,7 @@
 //   POST /   GitHub's webhook deliveries (signed with WEBHOOK_SECRET)
 //   GET  /   whether it is set up, and whether its App has every event and permission it needs
 // Schedules (wrangler.jsonc "triggers"):
-//   HOURLY   the reconciler, for every repository
+//   SWEEP    the reconciler, for every repository, every six hours (events reach one repository at once)
 //   NIGHTLY  ci.yml in nightly mode, in every repository whose tests/ci.toml has nightly stages
 // The App is created by setup.mjs, which also deploys this Worker and stores its secrets.
 //
@@ -17,7 +17,7 @@
 // repository), STANDARDS_REPO ("standards"), WORKFLOW ("reconcile.yml"), REF ("main").
 
 const API = "https://api.github.com";
-export const HOURLY = "17 * * * *";
+export const SWEEP = "17 */6 * * *";
 export const NIGHTLY = "23 7 * * *";
 
 // What the App must have, as setup.mjs's manifest gives it: the Repository and Push events, and
@@ -179,10 +179,10 @@ export async function schedule(cron, env) {
   const account = inst.account.login;
   const standards = env.STANDARDS_REPO || "standards";
 
-  if (cron === HOURLY) {
+  if (cron === SWEEP) {
     const token = await installationToken(env, inst.id);
     const r = await dispatch(token, account, standards, env.WORKFLOW || "reconcile.yml", env.REF || "main", { repo: "", dry_run: false });
-    return `hourly: reconcile ${r}`;
+    return `sweep: reconcile ${r}`;
   }
   if (cron === NIGHTLY) {
     // One GraphQL request per hundred repositories reads every tests/ci.toml, so the run stays far

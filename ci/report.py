@@ -105,6 +105,29 @@ def by_outage(failed: list[dict]) -> tuple[dict[str, list[dict]], list[dict]]:
     return groups, rest
 
 
+def all_failed_tests(failed: list[dict]) -> list[tuple[str, dict]]:
+    """Every test that failed, in every stage that failed: (stage, test)."""
+    return [(r["label"], t) for r in failed for t in r.get("failed_tests") or []]
+
+
+def annotate_failures(failed: list[dict]) -> None:
+    """One annotation on the gate naming every failure of the run: `gh run view` shows it first,
+    so an agent waiting on CI sees all of them at once, not the first one it opens."""
+    groups, rest = by_outage(failed)
+    tests = all_failed_tests(rest)
+    lines = [f"{t['name']} ({stage})\n  $ {t['repro']}" for stage, t in tests[:40]]
+    if len(tests) > 40:
+        lines.append(f"… and {len(tests) - 40} more (the run summary has them all)")
+    lines += [f"{r['label']}: $ {r.get('failed_command', '')}\n  {(r.get('errors') or [''])[0]}"
+              for r in rest if not r.get("failed_tests")]
+    lines += [f"{cause}: {', '.join(r['label'] for r in rs)}" for cause, rs in groups.items()]
+    if not lines:
+        return
+    what = f"{len(tests)} test{'s' * (len(tests) != 1)} failed" if tests else "stages failed"
+    print(f"::error title=CI: {what} in {len(failed)} stage{'s' * (len(failed) != 1)}::"
+          + "\n".join(lines).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
+
+
 def jobs(n: int) -> str:
     return f"{n} job{'s' * (n != 1)}"
 
@@ -126,11 +149,16 @@ def write_summary(plan: dict, results: list[dict], state: str, failed: list[dict
         lines += [f"\n### 🌐 {cause} ({jobs(len(rs))})",
                   "Not the code: each was tried again after a wait and still failed. Re-run the failed jobs once it is back.\n"]
         lines += [f"- {r['label']}" + (f": `{r['errors'][0]}`" if r.get("errors") else "") for r in rs]
+    tests = all_failed_tests(rest)
+    if tests:
+        lines += [f"\n### ❌ {len(tests)} failed test{'s' * (len(tests) != 1)}",
+                  "Each with the command that runs it alone.\n", "| Stage | Test | Run it alone |", "|---|---|---|"]
+        lines += [f"| {stage} | {t['name']} | `{t['repro']}` |" for stage, t in tests[:100]]
     for r in rest:
         lines += [f"\n### ❌ {r['label']}", "```"]
-        if r.get("failed_command"):
-            lines.append(f"$ {r['failed_command']}")
-        lines += r.get("errors", [])[:12] + ["```"]
+        for cmd in r.get("failed_commands") or ([r["failed_command"]] if r.get("failed_command") else []):
+            lines.append(f"$ {cmd}")
+        lines += r.get("errors", [])[:12 if not r.get("failed_tests") else 48] + ["```"]
     survived = [r for r in results if r.get("outages") and r.get("status") in ("passed", "flaky")]
     if survived:
         lines.append("\n### 🌐 Passed after an outage")
@@ -170,6 +198,12 @@ def message(plan: dict, ctx: dict, state: str, failed: list[dict], flaky: list[d
         lines.append(f"   {short(', '.join(r['label'] for r in rs), 110)}")
     for r in rest[:3]:
         cmd = r.get("failed_command", "")
+        tests = r.get("failed_tests") or []
+        if tests:
+            names = ", ".join(t["name"] for t in tests[:3]) + (f" +{len(tests) - 3}" if len(tests) > 3 else "")
+            lines.append(f"✗ {r['label']}: {len(tests)} test{'s' * (len(tests) != 1)} failed")
+            lines.append(f"   {short(names, 110)}")
+            continue
         lines.append(f"✗ {r['label']}" + (f"  ›  {short(cmd, 60)}" if cmd else ""))
         for err in (r.get("errors") or [])[:2]:
             lines.append(f"   {short(err, 110)}")
@@ -263,6 +297,7 @@ def main() -> int:
         return 1
     state, failed, flaky = verdict(plan, results, extra)
     write_summary(plan, results, state, failed, flaky)
+    annotate_failures([r for r in failed if r.get("status") == "failed"])
     ctx = context()
     title, body, tags, priority = message(plan, ctx, state, failed, flaky, results)
     print(title)

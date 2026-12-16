@@ -6,7 +6,7 @@ You describe a repository's CI in `tests/ci.toml` (what to run, on which toolcha
 
 - **Every stage as its own pull request check**, run in parallel where possible, behind one gate (`ci / required`) that a branch ruleset can require.
 - **Flaky tests handled honestly.** A failed stage is retried once, from a clean slate: the runner is put back to how it was before the stage began (the containers, networks and volumes, files and background processes the first attempt left are gone, with a new temporary directory), then `before` and `run` run again, so a test never has to know it is being retried. If it passes on the retry it doesn't block the merge, but it's reported as ⚠️ flaky (annotation, job summary, notification) together with the first attempt's errors. A test runner's own retries (Playwright's `N flaky`, nextest's `FLAKY`) are reported the same way.
-- **Failures you can read without opening a log.** The stage, the exact command that failed and its first error lines, as an annotation on the PR, in the summary table, and in the notification.
+- **Every failure of a run at once, without opening a log.** Each failed test by name, with the command that runs it alone and its own error lines, read from the test runner's report (cargo test, nextest, go test, Playwright, Vitest, Jest, pytest, unittest, node:test, GoogleTest/CTest), so a fix for all of them can go in one push. `cargo test` goes on past the first binary that fails. One annotation on `ci / required` lists them all (`gh run view` shows it first), each stage annotates its own, and the summary and notification name them. A stage whose output names no test shows its command and first error lines.
 - **Tests that can't go missing.** A sync check fails the build when a test file isn't run by any stage, when a test sits outside `tests/`, or when a stage's `covers` glob matches nothing.
 - **Releases, packages and deployments.** A tag builds, attests and publishes a GitHub release, pushes container images to GHCR (linked to the repository, so they show under Packages), then runs post-release stages such as `cargo publish`. Deploy stages run after CI passes on `main` and appear in GitHub's Deployments.
 - **Push notifications** for every run through [ntfy](https://ntfy.sh): ✅ passed, ⚠️ passed with flaky tests, ❌ failed, with what failed. Tapping opens the run. A run that was cancelled, because a newer push to the pull request replaced it or by hand, sends nothing: the newer run reports.
@@ -92,7 +92,8 @@ covers = ["tests/e2e/**/*.spec.ts"]
 
 | Key | Meaning |
 |---|---|
-| `run` | a command or a list, run in order with `bash -eo pipefail`; the first failure fails the attempt |
+| `run` | a command or a list, run in order with `bash -eo pipefail`; the first failure fails the attempt. `cargo test` and `cargo nextest run` get `--no-fail-fast` |
+| `keep-going` | `true`: every command of `run` runs even after one fails, and each that failed is named (a lint stage reports fmt, clippy and deny together). For commands that don't depend on each other; installs belong in `before` |
 | `before` | commands run before `run` (installs, starting services), again before each retry; a failure here is a setup failure and is not retried, unless an outside service caused it (see `retry`) |
 | `on-failure` | diagnostics run after a failed attempt (logs of a stack, …) |
 | `retry` | `1` (default), `0` or `2` extra attempts. A retry starts from a clean slate: before it, the runner is put back to how it was before `before` ran. Docker containers, networks and volumes made since are removed (images stay); in the checkout, tracked files are restored, files that were there are put back, everything added is removed except the caches of the stage's `setup` (`target/` for `rust`, `node_modules/` and `.pnpm-store/` for `node` and `pnpm`, `.venv/` and `__pycache__/` for `python`, `.zig-cache/` for `zig`, when git ignores them); processes the attempt left running are stopped; and each attempt gets its own `TMPDIR` and `RUNNER_TEMP`. Then `before` and `run` run again. `on-failure` runs before the reset, so it sees the failure. **Outages are separate:** a failure whose output ends with an image registry refusing a pull (Docker Hub's `unauthorized`, `toomanyrequests`) or a Linux package mirror failing (apt, pacman, dnf, zypper, apk) is tried again after 30 s, then after 90 s more, from the same clean slate, in `before` too and even with `retry = 0`, without using up `retry`. It doesn't count as flaky; a stage that still fails is reported under its cause ("Docker Hub refused the image download (8 jobs)") instead of as a test failure |
@@ -101,7 +102,7 @@ covers = ["tests/e2e/**/*.spec.ts"]
 | `needs` | stages that must pass first; a stage whose need failed is reported as not run, naming the cause |
 | `on` | when it runs: `pr`, `main` (default both), `nightly`, `release`, `deploy` |
 | `paths` | for a stage not on `pr`: also run it on a pull request that changes these paths |
-| `setup` | toolchains: `go` (`go.mod`), `rust` (`rust-toolchain.toml` or stable), `node` (`.node-version`, `.nvmrc`, or `package.json`), `pnpm` (`packageManager`), `python`, `zig`, `qemu` (emulation, for images of other architectures), `buildx`, `docker` (pulls Docker Hub's images through `mirror.gcr.io` first, falling back to Docker Hub), `ghcr` (logs in to the GitHub Container Registry with the job's token, to pull a private image) |
+| `setup` | toolchains: `go` (`go.mod`), `rust` (`rust-toolchain.toml` or stable), `node` (`.node-version`, `.nvmrc`, or `package.json`), `pnpm` (`packageManager`), `python`, `zig`, `qemu` (emulation, for images of other architectures), `buildx`, `docker` (pulls Docker Hub's images through `mirror.gcr.io` first, falling back to Docker Hub), `ghcr` (logs in to the GitHub Container Registry with the job's token, to pull a private image). With `rust`, test builds have no debug info and no incremental build (`CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_INCREMENTAL=0`; a stage's `env` wins): a panic still names its file and line, and moi's test binaries went from 11.6 GB to 3.3 GB. The build cache (rust-cache) covers every Cargo workspace in the repository, one cache per job, saved from the default branch only |
 | `tools` | binaries through [`taiki-e/install-action`](https://github.com/taiki-e/install-action), e.g. `["cargo-deny@0.18.3"]` |
 | `apt` | Ubuntu packages |
 | `env` | environment variables |
@@ -157,10 +158,10 @@ To hold all *your* repositories to your own standard:
 2. **Adopt it:** `scripts/adopt.sh <you>/<repository> "Your Name"` points the pipeline, the stub, the hook and `standard.toml` at your copy, and empties the per-repository entries (they name the original owner's repositories). Review the diff, then commit.
 3. **Edit [`standard.toml`](standard.toml):** the settings, ruleset, required files and per-repository exceptions you want.
 4. **Create a fine-grained personal access token** with *Resource owner*: you and *Repository access*: **All repositories** (so new repositories are covered). It needs read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues. Store it as the secret **`STANDARDS_TOKEN`** in your copy, with `NTFY_URL` (and `NTFY_TOKEN`) if you want notifications.
-5. **Dry run first:** *Actions → Reconcile → Run workflow* with *dry run* ticked prints every change it would make. Then let the hourly schedule apply it.
+5. **Dry run first:** *Actions → Reconcile → Run workflow* with *dry run* ticked prints every change it would make. Then let the schedule (every six hours) apply it.
 6. **Optional, new repositories at once:** `node webhook/setup.mjs` in your clone ([below](#set-up-new-repositories-at-once-optional)).
 
-What the reconciler does to each repository you own (not forks, not archived), every hour and whenever the standard changes:
+What the reconciler does to each repository you own (not forks, not archived), every six hours and whenever the standard changes:
 
 | Step | Effect |
 |---|---|
@@ -175,7 +176,7 @@ Every step compares first and changes only what differs, so a run over compliant
 
 ## Set up new repositories at once (optional)
 
-On its own the reconciler runs on GitHub's hourly cron, and the nightly stages on its daily one, but GitHub starts scheduled workflows late or not at all ([GitHub's docs](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#schedule) warn that queued runs may be dropped under load). GitHub also only tells an *App* when a repository is created. So [`webhook/`](webhook/) is a small Cloudflare Worker for a GitHub App: it starts *Reconcile* for a repository within seconds of its creation or of a push to its default branch, and on Cloudflare's cron it runs *Reconcile* hourly and each repository's nightly stages. It runs on Cloudflare's free plan and has no dependencies.
+On its own the reconciler runs on GitHub's cron every six hours, and the nightly stages on its daily one, but GitHub starts scheduled workflows late or not at all ([GitHub's docs](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#schedule) warn that queued runs may be dropped under load). GitHub also only tells an *App* when a repository is created. So [`webhook/`](webhook/) is a small Cloudflare Worker for a GitHub App: it starts *Reconcile* for a repository within seconds of its creation or of a push to its default branch, and on Cloudflare's cron it runs *Reconcile* hourly and each repository's nightly stages. It runs on Cloudflare's free plan and has no dependencies.
 
 From a clone of your standards repository:
 
@@ -194,7 +195,7 @@ From then on:
 - **A merge to `main`** of your standards repository deploys the Worker (the `webhook-deploy` stage, under *Deployments → webhook*).
 - **A new repository** starts *Reconcile* for it within seconds.
 - **A push to a repository's default branch** starts it too, so the repository's standards issue and the reconciler's pull request close as soon as the files land.
-- **Every hour** (minute 17) the Worker runs *Reconcile* for every repository.
+- **Every six hours** (minute 17) the Worker runs *Reconcile* for every repository. Each run makes about 40 API calls per repository on your token, which your own `gh` and agents share (5,000 an hour); the events above reach a repository at once, so the sweep only catches settings changed by hand.
 - **Every night** (07:23 UTC) it starts CI in nightly mode in every repository whose `tests/ci.toml` has nightly stages.
 
 GitHub's own cron lines stay as a fallback. A failed run that nobody started by hand sends an ntfy notification.

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, verify as rsaVerify } from "node:crypto";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import worker, { HOURLY, NIGHTLY, appJwt, hasNightly, lacking, schedule, status, target, verify } from "../webhook/worker.js";
+import worker, { SWEEP, NIGHTLY, appJwt, hasNightly, lacking, schedule, status, target, verify } from "../webhook/worker.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PEM = privateKey.export({ type: "pkcs8", format: "pem" });
@@ -190,10 +190,10 @@ describe("schedules", () => {
     assert.equal(hasNightly(undefined), false);
   });
 
-  it("hourly: the reconciler for every repository, in the owner's installation", async () => {
+  it("sweep: the reconciler for every repository, in the owner's installation", async () => {
     routes["/app/installations"] = [200, INSTALLS];
-    const line = await schedule(HOURLY, { ...ENV, OWNER: "someone" });
-    assert.equal(line, "hourly: reconcile started");
+    const line = await schedule(SWEEP, { ...ENV, OWNER: "someone" });
+    assert.equal(line, "sweep: reconcile started");
     const token = calls.find((c) => c.url.endsWith("/access_tokens"));
     assert.equal(token.url, "https://api.github.com/app/installations/42/access_tokens");
     assert.deepEqual(token.body, { repositories: ["standards"], permissions: { actions: "write" } });
@@ -227,15 +227,15 @@ describe("schedules", () => {
   });
 
   it("says when there is nothing to do or nothing set up", async () => {
-    assert.equal(await schedule(HOURLY, {}), "schedule: not set up");
+    assert.equal(await schedule(SWEEP, {}), "schedule: not set up");
     routes["/app/installations"] = [200, []];
-    assert.equal(await schedule(HOURLY, ENV), "schedule: the App is not installed");
+    assert.equal(await schedule(SWEEP, ENV), "schedule: the App is not installed");
   });
 
   it("the Worker's scheduled handler runs the schedule in the background", async () => {
     routes["/app/installations"] = [200, INSTALLS];
     let waited;
-    await worker.scheduled({ cron: HOURLY }, { ...ENV, OWNER: "someone" }, { waitUntil: (p) => (waited = p) });
+    await worker.scheduled({ cron: SWEEP }, { ...ENV, OWNER: "someone" }, { waitUntil: (p) => (waited = p) });
     await waited;
     assert.ok(calls.some((c) => c.url.endsWith("/reconcile.yml/dispatches")));
   });

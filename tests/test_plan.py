@@ -52,7 +52,10 @@ class Detect(unittest.TestCase):
         p = plan.plan(repo({"package.json": pkg, "pnpm-lock.yaml": "", "Dockerfile": "FROM x"}), "ci", event="push")
         self.assertEqual(labels(p)[0], ["static", "test", "docker"])
         static = p["levels"][0]["include"][0]
-        self.assertEqual(static["run"], ["pnpm install --frozen-lockfile", "pnpm lint", "pnpm typecheck"])
+        # the install is setup; each check runs and reports even when one before it failed
+        self.assertEqual(static["before"], ["pnpm install --frozen-lockfile"])
+        self.assertEqual(static["run"], ["pnpm lint", "pnpm typecheck"])
+        self.assertTrue(static["keep-going"])
         self.assertEqual(static["setup"], ["node", "pnpm"])
         self.assertEqual(p["quick"], ["pnpm lint", "pnpm typecheck"])
 

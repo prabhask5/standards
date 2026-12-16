@@ -2,14 +2,14 @@ name: Reconcile
 
 # Holds every repository of the owner to standard.toml: settings, the default-branch ruleset,
 # the notification secrets, the pipeline stub (by pull request) and the standards issue.
-# Hourly, and at once for a repository that is created or whose default branch changes: the webhook
+# Every six hours, and at once for a repository that is created or whose default branch changes: the webhook
 # (webhook/, README "Set up new repositories at once") dispatches both, because GitHub's own cron
 # below is late or skipped (ARCHITECTURE.md, The webhook) and stays only as a fallback. On demand
 # for one repository.
 
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "17 */6 * * *"
   push:
     branches: [main]
     paths: [standard.toml, reconcile/**, templates/**]

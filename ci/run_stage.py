@@ -27,6 +27,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import failures
+
 # Outside the checkout, so a formatter or linter run by a stage never sees these files.
 RESULTS = Path(os.environ.get("CI_RESULTS_DIR") or Path(os.environ.get("RUNNER_TEMP", ".")) / "ci-results")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
@@ -114,7 +116,10 @@ DOCKER_HUB = ("registry-1.docker.io", "index.docker.io", "auth.docker.io", "dock
               "production.cloudflare.docker.com")
 REGISTRY = re.compile(
     r"(?:Error response from daemon|failed to (?:resolve|do request|fetch|copy|authorize)|error pulling image)"
-    r".*?https?://([a-z0-9.-]+\.[a-z]{2,})(?::\d+)?/(?:v2/|token)", re.IGNORECASE)
+    # `/registry-v2/`: Docker Hub's layers, from its CDN (`failed to copy: httpReadSeeker: failed open:
+    # failed to do request: Get "https://production.cloudfront.docker.com/registry-v2/…"`, 9 times in
+    # moi's month of runs)
+    r".*?https?://([a-z0-9.-]+\.[a-z]{2,})(?::\d+)?/(?:v2/|token|registry-v2/)", re.IGNORECASE)
 PULL_LIMIT = re.compile(r"toomanyrequests|reached your pull rate limit", re.IGNORECASE)
 MIRROR_REASON = (r"unexpected size|Hash Sum mismatch|Mirror sync|timed? ?out|timeout|Could not connect|"
                  r"Unable to connect|Could not resolve|Temporary failure resolving|Connection (?:failed|reset|refused)|"
@@ -179,14 +184,52 @@ def run(cmd: str, env: dict, cwd: str, log: list[str]) -> int:
     return proc.wait()
 
 
-def attempt(commands: list[str], env: dict, cwd: str) -> tuple[bool, str, list[str]]:
+# `cargo test` stops at the first test binary that fails, so the failures in the binaries after it
+# are never seen: a run shows one, the fix is pushed, the next run shows the next (moi's `unit`,
+# 73 binaries). Every failure of an attempt is reported instead.
+CARGO_TESTS = re.compile(r"(\bcargo\s+(?:\+\S+\s+)?(?:test|nextest\s+run))(?=\s|$|;|&|\|)(?![^;&|\n]*--no-fail-fast)")
+
+
+def keep_testing(cmd: str) -> str:
+    """The command with `--no-fail-fast` for every `cargo test` and `cargo nextest run` in it."""
+    return CARGO_TESTS.sub(r"\1 --no-fail-fast", cmd)
+
+
+def attempt(commands: list[str], env: dict, cwd: str, keep_going: bool = False) -> tuple[bool, str, list[str], list[str]]:
+    """Run `commands` in order. The first that fails ends the attempt, unless `keep_going`: then
+    every command runs and each that failed is named (a lint stage shows all its findings at once)."""
     log: list[str] = []
+    failed: list[str] = []
     for cmd in commands:
-        code = run(cmd, env, cwd, log)
+        code = run(keep_testing(cmd), env, cwd, log)
         if code != 0:
             log.append(f"(command exited with status {code})\n")
-            return False, cmd, log
-    return True, "", log
+            failed.append(cmd)
+            if not keep_going:
+                break
+    return not failed, (failed[0] if failed else ""), log, failed
+
+
+def what_failed(log: list[str]) -> tuple[list[str], list[dict]]:
+    """The lines that say what went wrong, and the tests that failed: when a test runner named its
+    failures, those (each with the command that runs it alone) are the lines, not whatever else in
+    the output looked like an error."""
+    tests = failures.failed_tests(log)
+    if tests:
+        return failures.as_text(tests, MAX_ERRORS).splitlines()[:MAX_ERRORS * 4], tests
+    return error_lines(log), []
+
+
+def annotate_tests(label: str, tests: list[dict], level: str = "error") -> None:
+    """One annotation for each failed test (GitHub keeps ten errors a step; the stage's own takes
+    one): `gh run view` lists them, which is where an agent waiting on CI reads them."""
+    for t in tests[:9]:
+        body = f"$ {t['repro']}\n" + "\n".join(t["lines"][:8])
+        print(f"::{level} title={label}: {t['name'][:120]}::{escape_annotation(body)}")
+
+
+def tests_block(tests: list[dict]) -> str:
+    return f"{len(tests)} test{'s' * (len(tests) != 1)} failed:\n\n```\n{failures.as_text(tests)}\n```\n"
 
 
 def write(result: dict) -> None:
@@ -541,6 +584,15 @@ def main() -> int:
     for name in stage["secrets"]:
         if all_secrets.get(name):
             env[name] = all_secrets[name]
+    if "rust" in stage["setup"]:
+        # Test builds without debug info: moi's 73 test binaries were 11.6 GB with line tables and
+        # 3.3 GB without (its target/ 13 GB and 4.6 GB, the build a minute and a quarter shorter),
+        # and a failure still says where it happened (a panic's location is not debug info).
+        # Incremental builds are for an editor, not a runner that starts from a cache. A stage's
+        # own env wins.
+        for key, value in (("CARGO_PROFILE_DEV_DEBUG", "0"), ("CARGO_PROFILE_TEST_DEBUG", "0"),
+                           ("CARGO_INCREMENTAL", "0")):
+            env.setdefault(key, value)
     env.update(stage["env"])
     env["CI_STAGE"] = stage["name"]
     cwd = stage.get("working-directory") or "."
@@ -587,7 +639,7 @@ def main() -> int:
         for cmd in stage["before"]:
             log: list[str] = []
             if run(cmd, attempt_env, cwd, log) != 0:
-                setup_failed = (cmd, error_lines(log), outage(log))
+                setup_failed = (cmd, what_failed(log)[0], outage(log))
                 break
         if setup_failed:
             if n > 1:
@@ -606,7 +658,7 @@ def main() -> int:
                 summary(f"### 🌐 {label}: {cause}\n\nNot the code: still failing after {n} attempts.\n\n"
                         f"```\n$ {cmd}\n" + "\n".join(errs) + "\n```\n")
             return 1
-        ok, failed_cmd, log = attempt(stage["run"], attempt_env, cwd)
+        ok, failed_cmd, log, failed_cmds = attempt(stage["run"], attempt_env, cwd, bool(stage.get("keep-going")))
         if n > 1:
             print("::endgroup::", flush=True)
         if ok:
@@ -624,13 +676,16 @@ def main() -> int:
                         + "\n".join(inner) + "\n```\n")
             if first:
                 result.update(failed_command=first[0], first_errors=first[1])
+                if first[2]:
+                    result["first_failed_tests"] = first[2]
+                    annotate_tests(f"Flaky: {label}", first[2], "warning")
                 msg = f"Failed on an attempt and passed on attempt {n}.\n$ {first[0]}\n" + "\n".join(first[1][:6])
                 print(f"::warning title=Flaky: {label}::{escape_annotation(msg)}")
                 summary(f"### ⚠️ {label} is flaky\n\nFailed on an attempt, passed on attempt {n}.\n\n"
                         f"```\n$ {first[0]}\n" + "\n".join(first[1]) + "\n```\n")
             write(result)
             return 0
-        errs = error_lines(log)
+        errs, tests = what_failed(log)
         cause = outage(log)
         # Before the reset, so they see the failed state.
         for diag in stage["on-failure"]:
@@ -642,7 +697,7 @@ def main() -> int:
             continue
         if not cause:
             if first is None:
-                first = (failed_cmd, errs)
+                first = (failed_cmd, errs, tests)
             if retries > 0:
                 retries -= 1
                 why_again = "a retry from a clean slate"
@@ -651,12 +706,18 @@ def main() -> int:
 
     write({**base, "status": "failed", "attempts": n, "failed_command": failed_cmd, "errors": errs,
            "first_errors": first[1] if first else errs, "duration": round(time.time() - started),
+           **({"failed_tests": tests} if tests else {}),
+           **({"failed_commands": failed_cmds} if len(failed_cmds) > 1 else {}),
            **({"outage": cause} if cause else {}), **({"outages": outages} if outages else {})})
     title = f"{label}: {cause}" if cause else f"{label} failed"
-    print(f"::error title={title}::{escape_annotation('$ ' + failed_cmd + chr(10) + chr(10).join(errs))}")
+    cmds = "\n".join(f"$ {c}" for c in failed_cmds) or f"$ {failed_cmd}"
+    print(f"::error title={title}::{escape_annotation(cmds + chr(10) + chr(10).join(errs))}")
+    if not cause:
+        annotate_tests(label, tests)
     head = (f"### 🌐 {label}: {cause}\n\nNot the code: still failing after {n} attempts.\n\n" if cause
             else f"### ❌ {label} failed ({n} attempt{'s' if n > 1 else ''})\n\n")
-    summary(head + f"```\n$ {failed_cmd}\n" + "\n".join(errs) + "\n```\n")
+    body = tests_block(tests) if tests else "```\n" + "\n".join(errs) + "\n```\n"
+    summary(head + "```\n" + cmds + "\n```\n\n" + body)
     return 1
 
 

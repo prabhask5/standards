@@ -23,11 +23,16 @@ runs:
     # Every apt in the job (the stage's own packages, and tools like `playwright install
     # --with-deps`) gives up on a stalled mirror connection after 30 s and retries, instead of
     # hanging until the stage's time limit (seen: 18 minutes on one Ubuntu mirror).
+    # The runner's own apt sources besides Ubuntu's (Microsoft's, for .NET and PowerShell, which no
+    # stage asks for) go: packages.microsoft.com answered 403 to an `apt-get update` in moi's
+    # nightly, which failed the whole update and the stage with it (2026-12-16).
     - if: runner.os == 'Linux'
       shell: bash
       run: |
         printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
           | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
+        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources \
+          /etc/apt/sources.list.d/azure-cli.list /etc/apt/sources.list.d/azure-cli.sources
     - name: Results of earlier stages
       id: try1
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -74,11 +79,17 @@ runs:
           else rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable; fi
         }
         install || { echo "::warning::rustup failed; trying again in 15 s"; sleep 15; install; }
+    # One cache for each job (a matrix's jobs raced to save one key: "Unable to reserve cache"),
+    # saved only from the default branch: a pull request starts from main's and leaves none of its
+    # own, so the repository's 10 GB is main's and is not evicted by branches. Every Cargo
+    # workspace of the repository, not only the root's (plan.cargo_workspaces).
     - if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'rust')
       continue-on-error: true  # a cache is a speed-up: never a reason to fail
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        shared-key: ${{ fromJSON(inputs.stage).name }}
+        shared-key: ${{ fromJSON(inputs.stage).id }}
+        workspaces: ${{ fromJSON(inputs.stage).cargo-workspaces }}
+        save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     - id: try3
       if: steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'pnpm')
       continue-on-error: true
@@ -229,6 +240,18 @@ runs:
         STAGE_JSON: ${{ inputs.stage }}
         SECRETS_JSON: ${{ inputs.secrets }}
       run: python3 "${{ inputs.standards }}/ci/run_stage.py"
+    # A test's own files in target/tmp (cargo's CARGO_TARGET_TMPDIR) are state, not cache; and what a
+    # container wrote there as root stopped rust-cache's tar ("Permission denied"), so moi's
+    # `integration` saved no cache and built from cold on every run. Gone before the cache is saved.
+    - if: always() && steps.needs.outputs.run != 'false' && contains(fromJSON(inputs.stage).setup, 'rust')
+      shell: bash
+      env:
+        WORKSPACES: ${{ fromJSON(inputs.stage).cargo-workspaces }}
+      run: |
+        while read -r ws _ target; do
+          [ -n "$ws" ] && [ -d "$ws/$target/tmp" ] && { sudo -n rm -rf "$ws/$target/tmp" || rm -rf "$ws/$target/tmp"; }
+        done <<<"$WORKSPACES"
+        true
     # Outputs the stage declared, each kept on success, failure or always.
     - id: try14
       if: >-
