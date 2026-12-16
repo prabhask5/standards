@@ -59,6 +59,14 @@ class Detect(unittest.TestCase):
         self.assertEqual(static["setup"], ["node", "pnpm"])
         self.assertEqual(p["quick"], ["pnpm lint", "pnpm typecheck"])
 
+    def test_a_test_binary_of_several_files_must_be_covered(self):
+        cfg = 'version = 1\n[[stage]]\nname = "unit"\nrun = "cargo test"\ncovers = ["tests/*.rs"]\n'
+        files = {"tests/ci.toml": cfg, "Cargo.toml": "", "tests/a.rs": "", "tests/suite/main.rs": "", "tests/suite/b.rs": ""}
+        p = plan.plan(repo(files), "ci", event="push")
+        self.assertEqual([s["file"] for s in p["sync"]], ["tests/suite/main.rs"])
+        files["tests/ci.toml"] = cfg.replace('["tests/*.rs"]', '["tests/*.rs", "tests/suite/*.rs"]')
+        self.assertEqual(plan.plan(repo(files), "ci", event="push")["sync"], [])
+
     def test_nothing_to_run(self):
         p = plan.plan(repo({"README.md": "x"}), "ci", event="push")
         self.assertTrue(p["skip"])

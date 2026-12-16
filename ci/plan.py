@@ -34,6 +34,9 @@ DEFAULT_RUNNER = "ubuntu-24.04"
 TEST_FILE_PATTERNS = [
     "**/*.test.*", "**/*.spec.*", "**/*_test.go", "**/test_*.py", "**/*_test.py",
     "**/*.bats", "tests/*.rs", "tests/**/tests/*.rs",
+    # a test binary of several files (tests/suite/main.rs and its modules: one link instead of one
+    # per file); its modules are covered with it
+    "tests/*/main.rs",
 ]
 # Never test files, wherever they are.
 NOT_TEST_FILES = ["**/fixtures/**", "**/testdata/**", "**/node_modules/**", "**/__snapshots__/**"]
