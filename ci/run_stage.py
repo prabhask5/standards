@@ -736,6 +736,13 @@ def main() -> int:
                 summary(f"### 🌐 {label} passed on attempt {n}, after: {'; '.join(dict.fromkeys(outages))}\n\n"
                         "Not the code: an outside service failed, and the attempt was tried again.\n\n")
             if inner and not first:
+                # The stage passed, but its tests failed once inside it: what the services said
+                # then is the only way to find out why (stellar's Realtime that delivered nothing
+                # for minutes was lost this way).
+                for diag in stage["on-failure"]:
+                    print(f"::group::Diagnostics (flaky): {diag}", flush=True)
+                    run(diag, attempt_env, cwd, [])
+                    print("::endgroup::", flush=True)
                 result.update(first_errors=inner, failed_command="(the test runner retried these itself)")
                 print(f"::warning title=Flaky: {label}::{escape_annotation(chr(10).join(inner))}")
                 summary(f"### ⚠️ {label}: flaky tests passed on the runner's own retry\n\n```\n"

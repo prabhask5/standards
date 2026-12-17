@@ -197,6 +197,19 @@ class Runner(unittest.TestCase):
         self.assertEqual((code, r["status"]), (0, "flaky"))
         self.assertEqual(r["first_errors"], ["[webkit] › a.spec.ts:3:1 › opens"])
 
+    def test_tests_the_runner_retried_itself_get_the_diagnostics(self):
+        # stellar's two-device test passed on Playwright's own retry after Realtime delivered
+        # nothing for 2.6 minutes, and the stage's `on-failure` (the stack's logs) never ran: what
+        # the services did in that time was lost.
+        out = 'printf "  1 flaky\\n    [webkit] › a.spec.ts:3:1 › opens\\n  9 passed (3s)\\n"'
+        code, r = self.run_stage(stage("a", out, **{"on-failure": ['echo "the stack said"']}))
+        self.assertEqual((code, r["status"]), (0, "flaky"))
+        self.assertIn("Diagnostics (flaky): echo", self.output)
+        self.assertIn("the stack said", self.output)
+        # a stage that simply passed runs none
+        self.run_stage(stage("b", "true", **{"on-failure": ['echo "the stack said"']}))
+        self.assertNotIn("the stack said", self.output)
+
     def test_results_stay_out_of_the_checkout(self):
         self.run_stage(stage("a", "true"))
         self.assertFalse((Path(self.dir) / ".ci-results").exists())
