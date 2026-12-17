@@ -19,7 +19,7 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 | `examples/` | Example `tests/ci.toml` files, each tested (`tests/test_examples.py`) |
 | `scripts/adopt.sh` | Repoints a fork at its new owner (`tests/test_adopt.py`) |
 | `agent-kit.toml`, `agents/` | The agent kit (format: `docs/agent-kit.md`): the rules for agents (`agents/RULES.md`), the `repo-standards` skill with its templates, and the hook that keeps suites in CI (`tests/test_agent_hook.py`) |
-| `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` and `push` events → a reconcile dispatch for that repository, and the schedules GitHub's cron doesn't keep (hourly reconcile, nightly CI) on Cloudflare's cron; `setup.mjs` deploys it, creates and installs the App and stores the deploy token in one run; CI's `webhook-deploy` stage deploys it on every merge (`tests/webhook.test.mjs`, `tests/webhook-setup.test.mjs`) |
+| `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` and `push` events → a reconcile dispatch for that repository, and the schedules GitHub's cron doesn't keep (the reconciler's six-hourly sweep, nightly CI) on Cloudflare's cron; `setup.mjs` deploys it, creates and installs the App and stores the deploy token in one run; CI's `webhook-deploy` stage deploys it on every merge (`tests/webhook.test.mjs`, `tests/webhook-setup.test.mjs`) |
 | `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test |
 | `tests/` | Unit tests (stdlib `unittest`, no dependencies except PyNaCl for sealing secrets) |
 

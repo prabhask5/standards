@@ -52,9 +52,42 @@ class Detect(unittest.TestCase):
         p = plan.plan(repo({"package.json": pkg, "pnpm-lock.yaml": "", "Dockerfile": "FROM x"}), "ci", event="push")
         self.assertEqual(labels(p)[0], ["static", "test", "docker"])
         static = p["levels"][0]["include"][0]
-        self.assertEqual(static["run"], ["pnpm install --frozen-lockfile", "pnpm lint", "pnpm typecheck"])
+        # the install is setup; each check runs and reports even when one before it failed
+        self.assertEqual(static["before"], ["pnpm install --frozen-lockfile"])
+        self.assertEqual(static["run"], ["pnpm lint", "pnpm typecheck"])
+        self.assertTrue(static["keep-going"])
         self.assertEqual(static["setup"], ["node", "pnpm"])
         self.assertEqual(p["quick"], ["pnpm lint", "pnpm typecheck"])
+
+    def test_a_test_binary_of_several_files_must_be_covered(self):
+        cfg = 'version = 1\n[[stage]]\nname = "unit"\nrun = "cargo test"\ncovers = ["tests/*.rs"]\n'
+        files = {"tests/ci.toml": cfg, "Cargo.toml": "", "tests/a.rs": "", "tests/suite/main.rs": "", "tests/suite/b.rs": ""}
+        p = plan.plan(repo(files), "ci", event="push")
+        self.assertEqual([s["file"] for s in p["sync"]], ["tests/suite/main.rs"])
+        files["tests/ci.toml"] = cfg.replace('["tests/*.rs"]', '["tests/*.rs", "tests/suite/*.rs"]')
+        self.assertEqual(plan.plan(repo(files), "ci", event="push")["sync"], [])
+
+    def test_cache_paths(self):
+        cfg = 'version = 1\n[defaults]\ncache = "build/.ccache"\n[[stage]]\nname = "unit"\nrun = "make test"\n'
+        p = plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
+        job = p["levels"][0]["include"][0]
+        self.assertEqual((job["cache"], job["cache_text"]), (["build/.ccache"], "build/.ccache"))
+        for bad in ("/root/.cache", "../elsewhere"):
+            with self.assertRaises(plan.PlanError):
+                plan.plan(repo({"tests/ci.toml": cfg.replace("build/.ccache", bad)}), "ci", event="push")
+
+    def test_services(self):
+        cfg = ('version = 1\n[[stage]]\nname = "e2e"\nrun = "make e2e"\n'
+               'services = "dev/stack/compose.yml"\n')
+        files = {"tests/ci.toml": cfg, "dev/stack/compose.yml": "services: {}\n"}
+        job = plan.plan(repo(files), "ci", event="push")["levels"][0]["include"][0]
+        self.assertEqual(job["services"], ["dev/stack/compose.yml"])
+        for bad in ("/etc/compose.yml", "../compose.yml"):
+            with self.assertRaises(plan.PlanError):
+                plan.plan(repo({**files, "tests/ci.toml": cfg.replace("dev/stack/compose.yml", bad)}), "ci", event="push")
+        # a file that is not there is a mistake in the configuration, said before anything runs
+        with self.assertRaises(plan.PlanError):
+            plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
 
     def test_nothing_to_run(self):
         p = plan.plan(repo({"README.md": "x"}), "ci", event="push")

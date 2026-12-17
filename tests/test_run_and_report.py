@@ -149,7 +149,9 @@ class Runner(unittest.TestCase):
         code, r = self.run_stage(stage("a", ['echo ok', 'echo "--- FAIL: TestX (0.01s)"; exit 1']))
         self.assertEqual((code, r["status"], r["attempts"]), (1, "failed", 2))
         self.assertEqual(r["failed_command"], 'echo "--- FAIL: TestX (0.01s)"; exit 1')
-        self.assertIn("--- FAIL: TestX (0.01s)", r["errors"])
+        # the test runner's own report of the failure: the test, and the command that runs it alone
+        self.assertEqual(r["errors"][:2], ["✗ TestX", "  $ go test -run '^TestX$' ./..."])
+        self.assertEqual([t["name"] for t in r["failed_tests"]], ["TestX"])
         self.assertNotIn("unfinished", r)  # a stage that ran to the end failed for real
 
     def test_a_runner_stopped_mid_stage_leaves_an_unfinished_failure(self):
@@ -195,6 +197,59 @@ class Runner(unittest.TestCase):
         self.assertEqual((code, r["status"]), (0, "flaky"))
         self.assertEqual(r["first_errors"], ["[webkit] › a.spec.ts:3:1 › opens"])
 
+    def test_tests_the_runner_retried_itself_get_the_diagnostics(self):
+        # stellar's two-device test passed on Playwright's own retry after Realtime delivered
+        # nothing for 2.6 minutes, and the stage's `on-failure` (the stack's logs) never ran: what
+        # the services did in that time was lost.
+        out = 'printf "  1 flaky\\n    [webkit] › a.spec.ts:3:1 › opens\\n  9 passed (3s)\\n"'
+        code, r = self.run_stage(stage("a", out, **{"on-failure": ['echo "the stack said"']}))
+        self.assertEqual((code, r["status"]), (0, "flaky"))
+        self.assertIn("Diagnostics (flaky): echo", self.output)
+        self.assertIn("the stack said", self.output)
+        # a stage that simply passed runs none
+        self.run_stage(stage("b", "true", **{"on-failure": ['echo "the stack said"']}))
+        self.assertNotIn("the stack said", self.output)
+
+    def fake_docker(self, compose_up: str = "exit 0") -> dict:
+        """A `docker` on PATH that records its arguments; `compose up` does `compose_up`."""
+        bin_dir = Path(self.dir) / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        (bin_dir / "docker").write_text(
+            "#!/bin/bash\n"
+            f'echo "$*" >> "{self.state}/docker"\n'
+            'case "$*" in\n'
+            '  *" config --format json") echo \'{"services":{"db":{"ports":[{"published":"5432"}]}}}\' ;;\n'
+            f'  *" up -d --wait"*) {compose_up} ;;\n'
+            '  *" logs "*) echo "the db said hello" ;;\n'
+            'esac\n')
+        (bin_dir / "docker").chmod(0o755)
+        return {"PATH": f"{bin_dir}:{os.environ['PATH']}", "CI_SERVICES_PORT_WAIT": "0"}
+
+    def test_services_are_started_and_their_logs_said_on_failure(self):
+        env = self.fake_docker()
+        code, r = self.run_stage(stage("a", "echo failing; exit 1", retry=0, services=["dev/compose.yml"], env=env))
+        self.assertEqual((code, r["status"]), (1, "failed"))
+        calls = (self.state / "docker").read_text().splitlines()
+        self.assertIn("compose -f dev/compose.yml up -d --wait", calls)
+        self.assertIn("compose -f dev/compose.yml logs --no-color --tail 300", calls)
+        self.assertIn("the db said hello", self.output)
+        # the ports the services publish were looked at first
+        self.assertEqual(calls[0], "compose -f dev/compose.yml config --format json")
+
+    def test_services_that_do_not_start_are_setup(self):
+        env = self.fake_docker('echo "container db is unhealthy"; exit 1')
+        code, r = self.run_stage(stage("a", "true", services=["dev/compose.yml"], env=env))
+        self.assertEqual((code, r["status"], r["attempts"]), (1, "failed", 0))
+        self.assertIn("docker compose -f dev/compose.yml up -d --wait", r["failed_command"])
+        # what the services said is in the log
+        self.assertIn("the db said hello", self.output)
+
+    def test_ports_published_by_services(self):
+        config = {"services": {"db": {"ports": [{"published": "54322", "target": 5432}, {"published": 8080}]},
+                               "web": {"ports": [{"target": 80}]}}}
+        self.assertEqual(run_stage.published_ports(config, (32768, 60999)), [54322])
+        self.assertEqual(run_stage.published_ports(config, (1024, 65535)), [8080, 54322])
+
     def test_results_stay_out_of_the_checkout(self):
         self.run_stage(stage("a", "true"))
         self.assertFalse((Path(self.dir) / ".ci-results").exists())
@@ -232,6 +287,107 @@ class Runner(unittest.TestCase):
         self.assertEqual(r["first_errors"], ["--- FAIL: TestX"])
         self.assertEqual(r["outages"], ["Docker Hub refused the image download"])
 
+    def test_every_failed_test_is_named_with_its_command_not_the_noise_around_it(self):
+        # moi's unit stage, 2026-12-16: the program under test logs errors on purpose, and those
+        # were the lines shown, while the failing test was further down.
+        out = ("echo 'moi: error: ERROR: dump failed for outline-postgres'; "
+               "echo '     Running tests/backup.rs (target/debug/deps/backup-1a2b)'; "
+               "echo 'test a ... ok'; echo 'test b ... FAILED'; echo; echo 'failures:'; echo; "
+               "echo '---- b stdout ----'; echo \"thread 'b' panicked at tests/backup.rs:9:5:\"; "
+               "echo 'assertion failed: kept'; echo; echo 'failures:'; echo '    b'; "
+               "echo '     Running tests/monitors.rs (target/debug/deps/monitors-3c4d)'; "
+               "echo '---- c stdout ----'; echo \"thread 'c' panicked at tests/monitors.rs:1:1:\"; echo; echo 'failures:'; "
+               "exit 101")
+        code, r = self.run_stage(stage("a", out, retry=0))
+        self.assertEqual(code, 1)
+        self.assertEqual([(t["name"], t["repro"]) for t in r["failed_tests"]], [
+            ("b", "cargo test --test backup -- --exact b"), ("c", "cargo test --test monitors -- --exact c")])
+        self.assertNotIn("outline-postgres", "\n".join(r["errors"]))
+        self.assertIn("assertion failed: kept", r["failed_tests"][0]["lines"])
+        # one annotation for each, which `gh run view` lists
+        self.assertIn("::error title=a: b::$ cargo test --test backup -- --exact b", self.output)
+        self.assertIn("::error title=a: c::", self.output)
+        self.assertIn("2 tests failed", (Path(self.dir) / "summary.md").read_text())
+
+    def test_cargo_test_goes_on_past_the_first_binary_that_fails(self):
+        # a stand-in for cargo, which says what it was asked
+        bin_dir = Path(self.dir) / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "cargo").write_text('#!/bin/sh\necho "cargo $*" >> "$STATE/args"\n')
+        (bin_dir / "cargo").chmod(0o755)
+        s = stage("a", ["cargo test --all-features -- --ignored", "cargo nextest run", "cargo test --no-fail-fast"],
+                    env={"PATH": f"{bin_dir}:{os.environ['PATH']}"})
+        code, _ = self.run_stage(s)
+        self.assertEqual(code, 0)
+        self.assertEqual((self.state / "args").read_text().splitlines(), [
+            "cargo test --no-fail-fast --all-features -- --ignored", "cargo nextest run --no-fail-fast",
+            "cargo test --no-fail-fast"])
+
+    def test_keep_going_runs_every_command_and_names_each_that_failed(self):
+        code, r = self.run_stage(stage("lint", ["echo 'error: fmt'; exit 1", "touch \"$STATE/second\"",
+                                                "echo 'error: clippy'; exit 1"], retry=0, **{"keep-going": True}))
+        self.assertEqual((code, r["status"]), (1, "failed"))
+        self.assertTrue((self.state / "second").exists())
+        self.assertEqual(r["failed_commands"], ["echo 'error: fmt'; exit 1", "echo 'error: clippy'; exit 1"])
+        self.assertEqual(r["errors"], ["error: fmt", "error: clippy"])  # both findings, from one run
+        # without it, the first failure ends the attempt
+        code, r = self.run_stage(stage("lint2", ["exit 1", "touch \"$STATE/third\""], retry=0))
+        self.assertFalse((self.state / "third").exists())
+        self.assertNotIn("failed_commands", r)
+
+    def test_rust_builds_without_debug_info_unless_the_stage_says(self):
+        code, _ = self.run_stage(stage("a", 'echo "$CARGO_PROFILE_DEV_DEBUG $CARGO_INCREMENTAL" > "$STATE/env"', setup=["rust"]))
+        self.assertEqual((self.state / "env").read_text(), "0 0\n")
+        code, _ = self.run_stage(stage("b", 'echo "$CARGO_PROFILE_DEV_DEBUG" > "$STATE/env"', setup=["rust"],
+                                       env={"CARGO_PROFILE_DEV_DEBUG": "1"}))
+        self.assertEqual((self.state / "env").read_text(), "1\n")
+
+    def test_a_cache_path_survives_the_reset_and_the_rest_does_not(self):
+        # attempt 1 fills the cache and leaves other things in build/ and the checkout; attempt 2 looks
+        run = FAIL_ONCE + ('if [ "$n" = 0 ]; then mkdir -p build/.ccache build/dev && echo 0 > build/.ccache/objects && '
+                           'touch build/dev/object leftover && exit 1; fi; cp build/.ccache/objects "$STATE/seen"; '
+                           'for f in leftover build/dev; do test ! -e "$f" || echo "$f survived" >> "$STATE/seen"; done')
+        code, r = self.run_stage(stage("a", run, cache=["build/.ccache"]))
+        self.assertEqual((code, r["attempts"]), (0, 2), self.output)
+        self.assertEqual((self.state / "seen").read_text(), "0\n")  # attempt 1's cache, and nothing else of it
+
+    def test_an_incus_vm_of_the_first_attempt_is_gone_before_the_retry(self):
+        # moi's restore end to end, 2026-12-16: Arch's mirror timed out, the attempt was tried again,
+        # and its `incus init` failed on the VM the first attempt had made.
+        bin_dir = Path(self.dir) / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "sudo").write_text('#!/bin/sh\n[ "$1" = -n ] && shift\nexec "$@"\n')
+        (bin_dir / "incus").write_text(FAKE_INCUS)
+        for f in ("sudo", "incus"):
+            (bin_dir / f).chmod(0o755)
+        (self.state / "incus.json").write_text('[{"project": "default", "name": "kept-from-before"}]')
+        run = FAIL_ONCE + 'incus init images:debian/13 moi-e2e-old && if [ "$n" = 0 ]; then exit 1; fi'
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}", "INCUS_STATE": str(self.state / "incus.json")}):
+            code, r = self.run_stage(stage("e2e", run))
+        self.assertEqual((code, r["status"], r["attempts"]), (0, "flaky", 2), self.output)
+        self.assertIn("removed 1 Incus instance: moi-e2e-old", self.output)
+        # what was there before the stage stays
+        self.assertIn("kept-from-before", (self.state / "incus.json").read_text())
+
+
+FAKE_INCUS = """#!/usr/bin/env python3
+import json, os, sys
+f = os.environ["INCUS_STATE"]
+state = json.load(open(f)) if os.path.exists(f) else []
+a = sys.argv[1:]
+if a[:1] == ["list"]:
+    print(json.dumps(state))
+elif a[:3] == ["storage", "volume", "list"]:
+    print("[]")
+elif a[:1] == ["init"]:
+    if any(i["name"] == a[2] for i in state):
+        sys.exit("Error: Failed creating instance record: Add instance info to the database: This \\"instances\\" entry already exists")
+    state.append({"project": "default", "name": a[2]})
+elif a[:1] == ["delete"]:
+    state = [i for i in state if i["name"] != a[-1]]
+json.dump(state, open(f, "w"))
+"""
+
 
 DOCKER_REFUSED = ("""echo 'docker: Error response from daemon: Head "https://registry-1.docker.io/v2/library/ubuntu/"""
                   """manifests/24.04": unauthorized: incorrect username or password'; exit 125""")
@@ -246,6 +402,9 @@ class Outage(unittest.TestCase):
         self.assertEqual(run_stage.outage(log), "Docker Hub refused the image download")
         self.assertEqual(run_stage.outage(["toomanyrequests: You have reached your pull rate limit.\n"]),
                          "Docker Hub's pull limit was reached")
+        blob = ('failed to copy: httpReadSeeker: failed open: failed to do request: Get "https://production.cloudfront'
+                '.docker.com/registry-v2/docker/registry/v2/blobs/sha256/ab/abc/data?X-Amz-Algorithm=x": EOF\n')
+        self.assertEqual(run_stage.outage([blob]), "Docker Hub refused the image download")
         self.assertEqual(run_stage.outage(['Error response from daemon: Get "https://quay.io/v2/": EOF\n']),
                          "The image registry quay.io refused the download")
 
@@ -341,6 +500,29 @@ class Report(unittest.TestCase):
         self.assertIn("- systems (arch): `docker: unauthorized`", text)
         self.assertIn(f"- e2e: {hub}", text)
         self.assertIn("### ❌ unit", text)
+
+    def test_every_failed_test_of_the_run_in_one_place(self):
+        t = lambda n, r: {"name": n, "where": "", "repro": r, "lines": ["boom"]}
+        failed = [{"label": "unit", "status": "failed", "failed_command": "cargo test",
+                   "failed_tests": [t("a", "cargo test --test x -- --exact a"), t("b", "cargo test --test y -- --exact b")],
+                   "errors": ["✗ a"]},
+                  {"label": "go", "status": "failed", "failed_command": "go test ./...",
+                   "failed_tests": [t("TestC", "go test -run '^TestC$' ./p")], "errors": ["✗ TestC"]},
+                  {"label": "static", "status": "failed", "failed_command": "cargo fmt --check", "errors": ["Diff in x.rs"]}]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            report.annotate_failures(failed)
+        text = out.getvalue()
+        self.assertTrue(text.startswith("::error title=CI: 3 tests failed in 3 stages::"), text)
+        for want in ("a (unit)%0A  $ cargo test --test x -- --exact a", "TestC (go)", "static: $ cargo fmt --check"):
+            self.assertIn(want, text)
+        _, body, _, _ = report.message({"mode": "ci"}, {"name": "r", "where": "#1", "title": ""}, "failed", failed, [], failed)
+        self.assertIn("✗ unit: 2 tests failed\n   a, b", body)
+        with tempfile.NamedTemporaryFile("r", suffix=".md") as fh, mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": fh.name}):
+            report.write_summary({"mode": "ci"}, failed, "failed", failed, [])
+            summary = fh.read()
+        self.assertIn("### ❌ 3 failed tests", summary)
+        self.assertIn("| unit | b | `cargo test --test y -- --exact b` |", summary)
 
     def test_flaky_and_release_headlines(self):
         flaky = [{"label": "e2e", "first_errors": ["Error: reset"]}]

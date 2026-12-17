@@ -5,7 +5,7 @@
 //   node webhook/setup.mjs
 //
 //   1. Logs you in to Cloudflare if you aren't, and deploys the Worker (worker.js).
-//      The Worker also runs the hourly reconcile and the nightly CI runs on Cloudflare's cron,
+//      The Worker also runs the reconciler's sweep (every six hours) and the nightly CI runs on Cloudflare's cron,
 //      which keeps time where GitHub's scheduled workflows don't.
 //   2. Opens your browser to create the GitHub App with everything it needs: the Repository and
 //      Push events, and permission to run workflows and read files. GitHub sends the browser back
@@ -189,7 +189,7 @@ so this makes a new one with everything. Afterwards delete the old one:
   if (!flags.has("--no-auto-deploy")) await autoDeploy({ owner, repo, accountId });
 
   console.log(`\nDone. Creating a repository, or pushing to the main branch of one, now runs Reconcile for it
-within seconds (Actions → Reconcile in ${owner}/${repo}). The Worker also runs Reconcile hourly (:17)
+within seconds (Actions → Reconcile in ${owner}/${repo}). The Worker also runs Reconcile every six hours (:17)
 and the nightly CI runs (07:23 UTC) of every repository that has nightly stages.`);
 }
 

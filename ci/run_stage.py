@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -26,6 +27,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+import failures
 
 # Outside the checkout, so a formatter or linter run by a stage never sees these files.
 RESULTS = Path(os.environ.get("CI_RESULTS_DIR") or Path(os.environ.get("RUNNER_TEMP", ".")) / "ci-results")
@@ -114,7 +117,10 @@ DOCKER_HUB = ("registry-1.docker.io", "index.docker.io", "auth.docker.io", "dock
               "production.cloudflare.docker.com")
 REGISTRY = re.compile(
     r"(?:Error response from daemon|failed to (?:resolve|do request|fetch|copy|authorize)|error pulling image)"
-    r".*?https?://([a-z0-9.-]+\.[a-z]{2,})(?::\d+)?/(?:v2/|token)", re.IGNORECASE)
+    # `/registry-v2/`: Docker Hub's layers, from its CDN (`failed to copy: httpReadSeeker: failed open:
+    # failed to do request: Get "https://production.cloudfront.docker.com/registry-v2/…"`, 9 times in
+    # moi's month of runs)
+    r".*?https?://([a-z0-9.-]+\.[a-z]{2,})(?::\d+)?/(?:v2/|token|registry-v2/)", re.IGNORECASE)
 PULL_LIMIT = re.compile(r"toomanyrequests|reached your pull rate limit", re.IGNORECASE)
 MIRROR_REASON = (r"unexpected size|Hash Sum mismatch|Mirror sync|timed? ?out|timeout|Could not connect|"
                  r"Unable to connect|Could not resolve|Temporary failure resolving|Connection (?:failed|reset|refused)|"
@@ -161,6 +167,71 @@ def escape_annotation(text: str) -> str:
 GROUPS: list[int] = []
 
 
+def published_ports(config: dict, ephemeral: tuple[int, int]) -> list[int]:
+    """The host ports a compose configuration publishes that lie in the range Linux hands out to
+    outgoing connections: a connection the runner made a moment ago can hold one."""
+    found = set()
+    for service in (config.get("services") or {}).values():
+        for port in service.get("ports") or []:
+            try:
+                number = int(port.get("published")) if isinstance(port, dict) else 0
+            except (TypeError, ValueError):
+                continue
+            if ephemeral[0] <= number <= ephemeral[1]:
+                found.add(number)
+    return sorted(found)
+
+
+def compose(files: list[str], *args: str) -> str:
+    return "docker compose " + " ".join(f"-f {shlex.quote(f)}" for f in files) + " " + " ".join(args)
+
+
+def free_ports(files: list[str], env: dict, cwd: str) -> None:
+    """Reserve the services' published ports that lie in Linux's range for outgoing connections,
+    and wait (up to CI_SERVICES_PORT_WAIT seconds, 120 by default) until no connection holds one.
+    stellar's stack on 54321 and 54322 failed to start when one was taken (scripts/stack-ports.sh,
+    which this replaces)."""
+    try:
+        low, high = (int(x) for x in Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split())
+    except (OSError, ValueError):
+        low, high = 32768, 60999
+    out = subprocess.run(["bash", "-c", compose(files, "config", "--format", "json")], cwd=cwd, env=env,
+                         capture_output=True, text=True)
+    try:
+        ports = published_ports(json.loads(out.stdout or "{}"), (low, high))
+    except json.JSONDecodeError:
+        ports = []
+    if not ports:
+        return
+    subprocess.run(["sudo", "-n", "sysctl", "-qw", "net.ipv4.ip_local_reserved_ports=" + ",".join(map(str, ports))],
+                   capture_output=True)
+    deadline = time.time() + int(env.get("CI_SERVICES_PORT_WAIT") or 120)
+    while True:
+        held = subprocess.run(["ss", "-Htan"], capture_output=True, text=True).stdout.split("\n")
+        busy = [p for p in ports if any(line.split()[3:4] and line.split()[3].endswith(f":{p}") for line in held)]
+        if not busy or time.time() >= deadline:
+            if busy:
+                print(f"the services' ports {busy} are still held by connections; starting anyway", flush=True)
+            return
+        time.sleep(1)
+
+
+def services_up(files: list[str], env: dict, cwd: str, log: list[str]) -> str | None:
+    """Start the stage's services and wait until they are healthy; the command that failed, or None."""
+    if not files:
+        return None
+    free_ports(files, env, cwd)
+    cmd = compose(files, "up", "-d", "--wait")
+    return None if run(cmd, env, cwd, log) == 0 else cmd
+
+
+def services_logs(files: list[str], env: dict, cwd: str, why: str) -> None:
+    if files:
+        print(f"::group::Diagnostics ({why}): the services' logs", flush=True)
+        run(compose(files, "logs", "--no-color", "--tail", "300"), env, cwd, [])
+        print("::endgroup::", flush=True)
+
+
 def run(cmd: str, env: dict, cwd: str, log: list[str]) -> int:
     """Run one command in bash, streaming its output to the job log and keeping it."""
     print(f"\033[36m$ {cmd}\033[0m", flush=True)
@@ -179,14 +250,52 @@ def run(cmd: str, env: dict, cwd: str, log: list[str]) -> int:
     return proc.wait()
 
 
-def attempt(commands: list[str], env: dict, cwd: str) -> tuple[bool, str, list[str]]:
+# `cargo test` stops at the first test binary that fails, so the failures in the binaries after it
+# are never seen: a run shows one, the fix is pushed, the next run shows the next (moi's `unit`,
+# 73 binaries). Every failure of an attempt is reported instead.
+CARGO_TESTS = re.compile(r"(\bcargo\s+(?:\+\S+\s+)?(?:test|nextest\s+run))(?=\s|$|;|&|\|)(?![^;&|\n]*--no-fail-fast)")
+
+
+def keep_testing(cmd: str) -> str:
+    """The command with `--no-fail-fast` for every `cargo test` and `cargo nextest run` in it."""
+    return CARGO_TESTS.sub(r"\1 --no-fail-fast", cmd)
+
+
+def attempt(commands: list[str], env: dict, cwd: str, keep_going: bool = False) -> tuple[bool, str, list[str], list[str]]:
+    """Run `commands` in order. The first that fails ends the attempt, unless `keep_going`: then
+    every command runs and each that failed is named (a lint stage shows all its findings at once)."""
     log: list[str] = []
+    failed: list[str] = []
     for cmd in commands:
-        code = run(cmd, env, cwd, log)
+        code = run(keep_testing(cmd), env, cwd, log)
         if code != 0:
             log.append(f"(command exited with status {code})\n")
-            return False, cmd, log
-    return True, "", log
+            failed.append(cmd)
+            if not keep_going:
+                break
+    return not failed, (failed[0] if failed else ""), log, failed
+
+
+def what_failed(log: list[str]) -> tuple[list[str], list[dict]]:
+    """The lines that say what went wrong, and the tests that failed: when a test runner named its
+    failures, those (each with the command that runs it alone) are the lines, not whatever else in
+    the output looked like an error."""
+    tests = failures.failed_tests(log)
+    if tests:
+        return failures.as_text(tests, MAX_ERRORS).splitlines()[:MAX_ERRORS * 4], tests
+    return error_lines(log), []
+
+
+def annotate_tests(label: str, tests: list[dict], level: str = "error") -> None:
+    """One annotation for each failed test (GitHub keeps ten errors a step; the stage's own takes
+    one): `gh run view` lists them, which is where an agent waiting on CI reads them."""
+    for t in tests[:9]:
+        body = f"$ {t['repro']}\n" + "\n".join(t["lines"][:8])
+        print(f"::{level} title={label}: {t['name'][:120]}::{escape_annotation(body)}")
+
+
+def tests_block(tests: list[dict]) -> str:
+    return f"{len(tests)} test{'s' * (len(tests) != 1)} failed:\n\n```\n{failures.as_text(tests)}\n```\n"
 
 
 def write(result: dict) -> None:
@@ -255,6 +364,7 @@ class Slate:
         self.work = work  # outside the checkout: copies of untracked files, attempts' temp dirs
         self.git = sh(["git", "rev-parse", "--is-inside-work-tree"], cwd=str(self.root))[1].strip() == "true"
         self.docker = False
+        self.incus_before: dict[str, set] = {"instances": set(), "volumes": set()}
         self.notes: list[str] = []
         self.temps: list[Path] = []
 
@@ -270,6 +380,62 @@ class Slate:
                 return None  # not running, or not ours to use
             out[kind] = set(text.split())
         return out
+
+    # -- Incus ---------------------------------------------------------------------------------
+    # The VMs and system containers a stage makes, and their custom volumes, as Docker's containers
+    # above. moi's restore end to end makes VMs with fixed names; when an attempt was tried again
+    # (an outage of Arch's mirror, 2026-12-16) the second `incus init` failed on the first one's VM
+    # ("instances entry already exists"), and moi's own script had to clean up after itself.
+    # A stage may install Incus itself (moi's does): then nothing was there before it, and all of it
+    # is the attempt's. What `incus admin init` makes (the default network, pool and profile) stays:
+    # a retry finds Incus installed and does not make them again. Through `sudo -n` where it works,
+    # since a runner's user is not in Incus's group.
+    def incus(self, *args: str, timeout: float = DOCKER_TIMEOUT) -> tuple[int, str]:
+        if not shutil.which("incus"):
+            return 127, "incus is not installed"
+        code, text = sh(["sudo", "-n", "incus", *args], timeout=timeout)
+        if code != 0 and ("sudo" in text or "password" in text):
+            code, text = sh(["incus", *args], timeout=timeout)
+        return code, text
+
+    def incus_ids(self) -> dict[str, set[tuple[str, ...]]]:
+        """Incus's instances (project, name) and custom volumes (project, pool, name); nothing when
+        Incus is not installed or not set up yet, which is what a stage that installs it starts from."""
+        out: dict[str, set[tuple[str, ...]]] = {"instances": set(), "volumes": set()}
+        code, text = self.incus("list", "--all-projects", "--format", "json")
+        if code == 0:
+            try:
+                out["instances"] = {(i.get("project", "default"), i["name"]) for i in json.loads(text or "[]")}
+            except (ValueError, KeyError, TypeError):
+                pass
+        code, text = self.incus("storage", "volume", "list", "--all-projects", "--format", "json")
+        if code == 0:
+            try:
+                out["volumes"] = {(v.get("project", "default"), v.get("pool", ""), v["name"])
+                                  for v in json.loads(text or "[]") if v.get("type") == "custom" and v.get("pool")}
+            except (ValueError, KeyError, TypeError):
+                pass
+        return out
+
+    def reset_incus(self) -> list[str]:
+        now = self.incus_ids()
+        done = []
+        instances = sorted(now["instances"] - self.incus_before["instances"])
+        for project, name in instances:
+            code, text = self.incus("delete", "--force", "--project", project, name, timeout=300)
+            if code != 0:
+                raise ResetError(f"incus delete {name} failed: {text.strip()}")
+        if instances:
+            done.append(f"removed {len(instances)} Incus instance{'s' * (len(instances) > 1)}: "
+                        f"{', '.join(n for _, n in instances)}")
+        volumes = sorted(now["volumes"] - self.incus_before["volumes"])
+        for project, pool, name in volumes:
+            code, text = self.incus("storage", "volume", "delete", pool, name, "--project", project)
+            if code != 0:
+                raise ResetError(f"incus storage volume delete {pool}/{name} failed: {text.strip()}")
+        if volumes:
+            done.append(f"removed {len(volumes)} Incus volume{'s' * (len(volumes) > 1)}")
+        return done
 
     def docker_names(self, kind: str, ids: list[str]) -> list[str]:
         if kind == "volumes" or not ids:
@@ -314,6 +480,11 @@ class Slate:
                             if (p / inner).exists():
                                 found[os.path.join(rel, inner)] = "d"
                         continue
+                    if any(str(k).startswith(e.path + os.sep) for k in self.keep):
+                        # holds a kept path (a stage's `cache`, build/.ccache): entered, so what is new
+                        # in it goes and the kept path stays, and not listed, so it is not removed whole
+                        visit(e.path)
+                        continue
                     found[rel] = "d"
                     if known is not None and rel not in known:
                         continue
@@ -341,6 +512,7 @@ class Slate:
         ids = self.docker_ids()
         self.docker = ids is not None
         self.ids = ids or {}
+        self.incus_before = self.incus_ids()
         self.head = sh(["git", "rev-parse", "HEAD"], cwd=str(self.root))[1].strip() if self.git else ""
         self.paths, _ = self.walk()
         tracked = self.tracked()
@@ -448,6 +620,8 @@ class Slate:
                 if code != 0:
                     raise ResetError(f"git checkout failed: {text.strip()}")
                 done.append(f"restored {len(restore)} tracked file{'s' * (len(restore) > 1)}")
+        # before the checkout: a VM may hold files of it open through a mount
+        done += self.reset_incus()
         now, _ = self.walk(known=self.paths)
         added = sorted(rel for rel in now if rel not in self.paths)  # cargo's tests' directory included
         for rel in added:
@@ -541,6 +715,15 @@ def main() -> int:
     for name in stage["secrets"]:
         if all_secrets.get(name):
             env[name] = all_secrets[name]
+    if "rust" in stage["setup"]:
+        # Test builds without debug info: moi's 73 test binaries were 11.6 GB with line tables and
+        # 3.3 GB without (its target/ 13 GB and 4.6 GB, the build a minute and a quarter shorter),
+        # and a failure still says where it happened (a panic's location is not debug info).
+        # Incremental builds are for an editor, not a runner that starts from a cache. A stage's
+        # own env wins.
+        for key, value in (("CARGO_PROFILE_DEV_DEBUG", "0"), ("CARGO_PROFILE_TEST_DEBUG", "0"),
+                           ("CARGO_INCREMENTAL", "0")):
+            env.setdefault(key, value)
     env.update(stage["env"])
     env["CI_STAGE"] = stage["name"]
     cwd = stage.get("working-directory") or "."
@@ -550,6 +733,7 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix=f"ci-slate-{sid}.", dir=os.environ.get("RUNNER_TEMP") or None))
     keep = [RESULTS, work] + [Path(os.environ[v]) for v in ("GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH")
                               if os.environ.get(v)]
+    keep += [Path(c) for c in stage.get("cache", [])]  # a cache, not state: neither copied aside nor removed
     slate = Slate(Path.cwd(), stage["setup"], keep, work)
     # Always: an outage is tried again even in a stage with `retry = 0`.
     slate.snapshot()
@@ -587,8 +771,14 @@ def main() -> int:
         for cmd in stage["before"]:
             log: list[str] = []
             if run(cmd, attempt_env, cwd, log) != 0:
-                setup_failed = (cmd, error_lines(log), outage(log))
+                setup_failed = (cmd, what_failed(log)[0], outage(log))
                 break
+        if not setup_failed:
+            log = []
+            cmd = services_up(stage.get("services") or [], attempt_env, cwd, log)
+            if cmd:
+                services_logs(stage.get("services") or [], attempt_env, cwd, "the services did not start")
+                setup_failed = (cmd, what_failed(log)[0], outage(log))
         if setup_failed:
             if n > 1:
                 print("::endgroup::", flush=True)
@@ -606,7 +796,7 @@ def main() -> int:
                 summary(f"### 🌐 {label}: {cause}\n\nNot the code: still failing after {n} attempts.\n\n"
                         f"```\n$ {cmd}\n" + "\n".join(errs) + "\n```\n")
             return 1
-        ok, failed_cmd, log = attempt(stage["run"], attempt_env, cwd)
+        ok, failed_cmd, log, failed_cmds = attempt(stage["run"], attempt_env, cwd, bool(stage.get("keep-going")))
         if n > 1:
             print("::endgroup::", flush=True)
         if ok:
@@ -618,31 +808,43 @@ def main() -> int:
                 summary(f"### 🌐 {label} passed on attempt {n}, after: {'; '.join(dict.fromkeys(outages))}\n\n"
                         "Not the code: an outside service failed, and the attempt was tried again.\n\n")
             if inner and not first:
+                # The stage passed, but its tests failed once inside it: what the services said
+                # then is the only way to find out why (stellar's Realtime that delivered nothing
+                # for minutes was lost this way).
+                for diag in stage["on-failure"]:
+                    print(f"::group::Diagnostics (flaky): {diag}", flush=True)
+                    run(diag, attempt_env, cwd, [])
+                    print("::endgroup::", flush=True)
+                services_logs(stage.get("services") or [], attempt_env, cwd, "flaky")
                 result.update(first_errors=inner, failed_command="(the test runner retried these itself)")
                 print(f"::warning title=Flaky: {label}::{escape_annotation(chr(10).join(inner))}")
                 summary(f"### ⚠️ {label}: flaky tests passed on the runner's own retry\n\n```\n"
                         + "\n".join(inner) + "\n```\n")
             if first:
                 result.update(failed_command=first[0], first_errors=first[1])
+                if first[2]:
+                    result["first_failed_tests"] = first[2]
+                    annotate_tests(f"Flaky: {label}", first[2], "warning")
                 msg = f"Failed on an attempt and passed on attempt {n}.\n$ {first[0]}\n" + "\n".join(first[1][:6])
                 print(f"::warning title=Flaky: {label}::{escape_annotation(msg)}")
                 summary(f"### ⚠️ {label} is flaky\n\nFailed on an attempt, passed on attempt {n}.\n\n"
                         f"```\n$ {first[0]}\n" + "\n".join(first[1]) + "\n```\n")
             write(result)
             return 0
-        errs = error_lines(log)
+        errs, tests = what_failed(log)
         cause = outage(log)
         # Before the reset, so they see the failed state.
         for diag in stage["on-failure"]:
             print(f"::group::Diagnostics: {diag}", flush=True)
             run(diag, attempt_env, cwd, [])
             print("::endgroup::", flush=True)
+        services_logs(stage.get("services") or [], attempt_env, cwd, "failed")
         if cause and waits:
             why_again = again_after(label, cause, waits.pop(0), outages)
             continue
         if not cause:
             if first is None:
-                first = (failed_cmd, errs)
+                first = (failed_cmd, errs, tests)
             if retries > 0:
                 retries -= 1
                 why_again = "a retry from a clean slate"
@@ -651,12 +853,18 @@ def main() -> int:
 
     write({**base, "status": "failed", "attempts": n, "failed_command": failed_cmd, "errors": errs,
            "first_errors": first[1] if first else errs, "duration": round(time.time() - started),
+           **({"failed_tests": tests} if tests else {}),
+           **({"failed_commands": failed_cmds} if len(failed_cmds) > 1 else {}),
            **({"outage": cause} if cause else {}), **({"outages": outages} if outages else {})})
     title = f"{label}: {cause}" if cause else f"{label} failed"
-    print(f"::error title={title}::{escape_annotation('$ ' + failed_cmd + chr(10) + chr(10).join(errs))}")
+    cmds = "\n".join(f"$ {c}" for c in failed_cmds) or f"$ {failed_cmd}"
+    print(f"::error title={title}::{escape_annotation(cmds + chr(10) + chr(10).join(errs))}")
+    if not cause:
+        annotate_tests(label, tests)
     head = (f"### 🌐 {label}: {cause}\n\nNot the code: still failing after {n} attempts.\n\n" if cause
             else f"### ❌ {label} failed ({n} attempt{'s' if n > 1 else ''})\n\n")
-    summary(head + f"```\n$ {failed_cmd}\n" + "\n".join(errs) + "\n```\n")
+    body = tests_block(tests) if tests else "```\n" + "\n".join(errs) + "\n```\n"
+    summary(head + "```\n" + cmds + "\n```\n\n" + body)
     return 1
 
 
