@@ -76,6 +76,19 @@ class Detect(unittest.TestCase):
             with self.assertRaises(plan.PlanError):
                 plan.plan(repo({"tests/ci.toml": cfg.replace("build/.ccache", bad)}), "ci", event="push")
 
+    def test_services(self):
+        cfg = ('version = 1\n[[stage]]\nname = "e2e"\nrun = "make e2e"\n'
+               'services = "dev/stack/compose.yml"\n')
+        files = {"tests/ci.toml": cfg, "dev/stack/compose.yml": "services: {}\n"}
+        job = plan.plan(repo(files), "ci", event="push")["levels"][0]["include"][0]
+        self.assertEqual(job["services"], ["dev/stack/compose.yml"])
+        for bad in ("/etc/compose.yml", "../compose.yml"):
+            with self.assertRaises(plan.PlanError):
+                plan.plan(repo({**files, "tests/ci.toml": cfg.replace("dev/stack/compose.yml", bad)}), "ci", event="push")
+        # a file that is not there is a mistake in the configuration, said before anything runs
+        with self.assertRaises(plan.PlanError):
+            plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
+
     def test_nothing_to_run(self):
         p = plan.plan(repo({"README.md": "x"}), "ci", event="push")
         self.assertTrue(p["skip"])

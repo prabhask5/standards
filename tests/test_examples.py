@@ -32,6 +32,9 @@ def repo_for(example: Path) -> Path:
     for stage in cfg.get("stage", []):
         for glob in stage.get("covers", []):
             files[example_file(glob)] = ""
+        services = stage.get("services", [])
+        for compose in [services] if isinstance(services, str) else services:
+            files[compose] = "services: {}\n"
     for path, text in files.items():
         (d / path).parent.mkdir(parents=True, exist_ok=True)
         (d / path).write_text(text)

@@ -189,7 +189,7 @@ STAGE_KEYS = {
     "name", "run", "setup", "tools", "apt", "env", "secrets", "runs-on", "timeout", "retry", "needs",
     "covers", "on", "paths", "matrix", "matrix-from", "upload", "download", "on-failure", "before",
     "environment", "url", "working-directory", "node-version-file", "package-json", "go-version-file",
-    "fetch-depth", "reset", "keep-going", "cache",
+    "fetch-depth", "reset", "keep-going", "cache", "services",
 }
 
 
@@ -223,6 +223,9 @@ def normalize_stage(raw: dict, defaults: dict, idx: int) -> dict:
         # Paths kept between runs (a compiler cache, a downloaded browser): restored before the
         # stage, saved after it on the default branch, and left alone by the reset before a retry.
         "cache": as_list(merged.get("cache"), f"stage {name}.cache"),
+        # Compose files whose services run beside the stage: started after `before`, their logs
+        # said when it fails (run_stage.services_up).
+        "services": as_list(merged.get("services"), f"stage {name}.services"),
         "needs": as_list(raw.get("needs"), f"stage {name}.needs"),
         "covers": as_list(raw.get("covers"), f"stage {name}.covers"),
         "on": as_list(merged.get("on", ["pr", "main"]), f"stage {name}.on"),
@@ -267,6 +270,9 @@ def normalize_stage(raw: dict, defaults: dict, idx: int) -> dict:
     for c in stage["cache"]:
         if c.startswith("/") or ".." in Path(c).parts:
             raise PlanError(f"stage {name}: cache paths are inside the checkout ({c})")
+    for f in stage["services"]:
+        if f.startswith("/") or ".." in Path(f).parts:
+            raise PlanError(f"stage {name}: services are compose files inside the checkout ({f})")
     if "deploy" in stage["on"] and not stage["environment"]:
         raise PlanError(f"stage {name}: a deploy stage needs an environment")
     return stage
@@ -460,6 +466,10 @@ def plan(root: Path, mode: str, ref: str = "", changed: list[str] | None = None,
     stages = [normalize_stage(s, defaults, i) for i, s in enumerate(raw_stages)]
     for s in stages:
         resolve_toolchain_files(s, root)
+        wd = root / (s.get("working-directory") or ".")
+        for f in s["services"]:
+            if not (wd / f).is_file():
+                raise PlanError(f"stage {s['name']}: services file {f} is not in the repository")
 
     trigger = {"ci": "pr" if event == "pull_request" else "main"}.get(mode, mode)
     channel = None

@@ -210,6 +210,46 @@ class Runner(unittest.TestCase):
         self.run_stage(stage("b", "true", **{"on-failure": ['echo "the stack said"']}))
         self.assertNotIn("the stack said", self.output)
 
+    def fake_docker(self, compose_up: str = "exit 0") -> dict:
+        """A `docker` on PATH that records its arguments; `compose up` does `compose_up`."""
+        bin_dir = Path(self.dir) / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        (bin_dir / "docker").write_text(
+            "#!/bin/bash\n"
+            f'echo "$*" >> "{self.state}/docker"\n'
+            'case "$*" in\n'
+            '  *" config --format json") echo \'{"services":{"db":{"ports":[{"published":"5432"}]}}}\' ;;\n'
+            f'  *" up -d --wait"*) {compose_up} ;;\n'
+            '  *" logs "*) echo "the db said hello" ;;\n'
+            'esac\n')
+        (bin_dir / "docker").chmod(0o755)
+        return {"PATH": f"{bin_dir}:{os.environ['PATH']}", "CI_SERVICES_PORT_WAIT": "0"}
+
+    def test_services_are_started_and_their_logs_said_on_failure(self):
+        env = self.fake_docker()
+        code, r = self.run_stage(stage("a", "echo failing; exit 1", retry=0, services=["dev/compose.yml"], env=env))
+        self.assertEqual((code, r["status"]), (1, "failed"))
+        calls = (self.state / "docker").read_text().splitlines()
+        self.assertIn("compose -f dev/compose.yml up -d --wait", calls)
+        self.assertIn("compose -f dev/compose.yml logs --no-color --tail 300", calls)
+        self.assertIn("the db said hello", self.output)
+        # the ports the services publish were looked at first
+        self.assertEqual(calls[0], "compose -f dev/compose.yml config --format json")
+
+    def test_services_that_do_not_start_are_setup(self):
+        env = self.fake_docker('echo "container db is unhealthy"; exit 1')
+        code, r = self.run_stage(stage("a", "true", services=["dev/compose.yml"], env=env))
+        self.assertEqual((code, r["status"], r["attempts"]), (1, "failed", 0))
+        self.assertIn("docker compose -f dev/compose.yml up -d --wait", r["failed_command"])
+        # what the services said is in the log
+        self.assertIn("the db said hello", self.output)
+
+    def test_ports_published_by_services(self):
+        config = {"services": {"db": {"ports": [{"published": "54322", "target": 5432}, {"published": 8080}]},
+                               "web": {"ports": [{"target": 80}]}}}
+        self.assertEqual(run_stage.published_ports(config, (32768, 60999)), [54322])
+        self.assertEqual(run_stage.published_ports(config, (1024, 65535)), [8080, 54322])
+
     def test_results_stay_out_of_the_checkout(self):
         self.run_stage(stage("a", "true"))
         self.assertFalse((Path(self.dir) / ".ci-results").exists())

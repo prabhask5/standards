@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -164,6 +165,71 @@ def escape_annotation(text: str) -> str:
 # Process groups of every command run so far: what an attempt left running in the background
 # (a server started with `&`) is stopped before the next one.
 GROUPS: list[int] = []
+
+
+def published_ports(config: dict, ephemeral: tuple[int, int]) -> list[int]:
+    """The host ports a compose configuration publishes that lie in the range Linux hands out to
+    outgoing connections: a connection the runner made a moment ago can hold one."""
+    found = set()
+    for service in (config.get("services") or {}).values():
+        for port in service.get("ports") or []:
+            try:
+                number = int(port.get("published")) if isinstance(port, dict) else 0
+            except (TypeError, ValueError):
+                continue
+            if ephemeral[0] <= number <= ephemeral[1]:
+                found.add(number)
+    return sorted(found)
+
+
+def compose(files: list[str], *args: str) -> str:
+    return "docker compose " + " ".join(f"-f {shlex.quote(f)}" for f in files) + " " + " ".join(args)
+
+
+def free_ports(files: list[str], env: dict, cwd: str) -> None:
+    """Reserve the services' published ports that lie in Linux's range for outgoing connections,
+    and wait (up to CI_SERVICES_PORT_WAIT seconds, 120 by default) until no connection holds one.
+    stellar's stack on 54321 and 54322 failed to start when one was taken (scripts/stack-ports.sh,
+    which this replaces)."""
+    try:
+        low, high = (int(x) for x in Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split())
+    except (OSError, ValueError):
+        low, high = 32768, 60999
+    out = subprocess.run(["bash", "-c", compose(files, "config", "--format", "json")], cwd=cwd, env=env,
+                         capture_output=True, text=True)
+    try:
+        ports = published_ports(json.loads(out.stdout or "{}"), (low, high))
+    except json.JSONDecodeError:
+        ports = []
+    if not ports:
+        return
+    subprocess.run(["sudo", "-n", "sysctl", "-qw", "net.ipv4.ip_local_reserved_ports=" + ",".join(map(str, ports))],
+                   capture_output=True)
+    deadline = time.time() + int(env.get("CI_SERVICES_PORT_WAIT") or 120)
+    while True:
+        held = subprocess.run(["ss", "-Htan"], capture_output=True, text=True).stdout.split("\n")
+        busy = [p for p in ports if any(line.split()[3:4] and line.split()[3].endswith(f":{p}") for line in held)]
+        if not busy or time.time() >= deadline:
+            if busy:
+                print(f"the services' ports {busy} are still held by connections; starting anyway", flush=True)
+            return
+        time.sleep(1)
+
+
+def services_up(files: list[str], env: dict, cwd: str, log: list[str]) -> str | None:
+    """Start the stage's services and wait until they are healthy; the command that failed, or None."""
+    if not files:
+        return None
+    free_ports(files, env, cwd)
+    cmd = compose(files, "up", "-d", "--wait")
+    return None if run(cmd, env, cwd, log) == 0 else cmd
+
+
+def services_logs(files: list[str], env: dict, cwd: str, why: str) -> None:
+    if files:
+        print(f"::group::Diagnostics ({why}): the services' logs", flush=True)
+        run(compose(files, "logs", "--no-color", "--tail", "300"), env, cwd, [])
+        print("::endgroup::", flush=True)
 
 
 def run(cmd: str, env: dict, cwd: str, log: list[str]) -> int:
@@ -707,6 +773,12 @@ def main() -> int:
             if run(cmd, attempt_env, cwd, log) != 0:
                 setup_failed = (cmd, what_failed(log)[0], outage(log))
                 break
+        if not setup_failed:
+            log = []
+            cmd = services_up(stage.get("services") or [], attempt_env, cwd, log)
+            if cmd:
+                services_logs(stage.get("services") or [], attempt_env, cwd, "the services did not start")
+                setup_failed = (cmd, what_failed(log)[0], outage(log))
         if setup_failed:
             if n > 1:
                 print("::endgroup::", flush=True)
@@ -743,6 +815,7 @@ def main() -> int:
                     print(f"::group::Diagnostics (flaky): {diag}", flush=True)
                     run(diag, attempt_env, cwd, [])
                     print("::endgroup::", flush=True)
+                services_logs(stage.get("services") or [], attempt_env, cwd, "flaky")
                 result.update(first_errors=inner, failed_command="(the test runner retried these itself)")
                 print(f"::warning title=Flaky: {label}::{escape_annotation(chr(10).join(inner))}")
                 summary(f"### ⚠️ {label}: flaky tests passed on the runner's own retry\n\n```\n"
@@ -765,6 +838,7 @@ def main() -> int:
             print(f"::group::Diagnostics: {diag}", flush=True)
             run(diag, attempt_env, cwd, [])
             print("::endgroup::", flush=True)
+        services_logs(stage.get("services") or [], attempt_env, cwd, "failed")
         if cause and waits:
             why_again = again_after(label, cause, waits.pop(0), outages)
             continue
