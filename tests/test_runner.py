@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -935,6 +936,45 @@ class Bench(unittest.TestCase):
 
 
 @needs("shellcheck", "actionlint")
+class Commands(unittest.TestCase):
+    """How a command of a job is run (shell.run)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+
+    def left(self, name: str) -> bool:
+        pid = int((self.dir / name).read_text())
+        try:
+            return "Z" not in Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except OSError:
+            return False
+
+    def test_what_left_the_group_does_not_hold_a_command_past_its_limit(self):
+        """Playwright starts a server in a session of its own; it held the output of a job for 40 minutes."""
+        began = time.monotonic()
+        done = shell.run("setsid sh -c 'echo $$ > server; exec sleep 60' & while [ ! -s server ]; do sleep 0.05; done; echo up; sleep 60", cwd=self.dir, limit=1)
+        self.assertTrue(done.timed_out)
+        self.assertEqual(done.output, "up\n")
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertFalse(self.left("server"))
+
+    def test_what_a_command_leaves_running_is_not_waited_for_and_goes_on(self):
+        with mock.patch.object(shell, "GRACE", 0.5):
+            done = shell.run("setsid sh -c 'echo $$ > server; while :; do echo tick; sleep 0.1; done' & while [ ! -s server ]; do sleep 0.05; done; echo done", cwd=self.dir, limit=60)
+        self.assertEqual((done.code, done.timed_out), (0, False))
+        self.assertIn("done\n", done.output)
+        self.assertLess(done.seconds, 10)
+        self.assertTrue(self.left("server"))
+        os.kill(int((self.dir / "server").read_text()), 9)
+
+    def test_the_output_is_whole(self):
+        done = shell.run("printf 'one\\r\\ntwo\\n\\303\\251\\nlast'; seq 200000 | tail -n 1", cwd=self.dir)
+        self.assertEqual(done.output, "one\ntwo\n\u00e9\nlast200000\n")
+        heard = []
+        self.assertEqual(shell.run("echo a; echo b >&2; exit 3", cwd=self.dir, heard=heard.append).code, 3)
+        self.assertEqual(heard, ["a\n", "b\n"])
+
+
 class ShellScripts(unittest.TestCase):
     def test_a_repository_without_shell_scripts_has_nothing_wrong_with_them(self):
         self.assertEqual(go(repo({"README.md": "# a\n"}), "hygiene")["by"]["shell scripts"]["verdict"], "passed")

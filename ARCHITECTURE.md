@@ -103,7 +103,7 @@ From the history, `optimize.py` puts a suite's tests into the fewest jobs that e
 
 Quick suites share a machine (`runner.together`), because a machine takes longer to come than they take to run.
 
-A test may take five minutes, a job three times what it took lately, or a generous fixed time while nothing is known. *A repository cannot set any of this: a limit somebody chose once is wrong a year later, in both directions.*
+A test may take five minutes, a job three times what it took lately, or a generous fixed time while nothing is known. When a command's time is over, everything it started ends with it, also what moved to a session of its own (`shell.py` finds it by a mark in its environment), and a command that has ended is not waited for because something it left running still holds its output. *A test runner starts its server in a group of its own: ending the command's group alone left the server, and the job waited for its output for 40 minutes.* The log says every five minutes what is still running. *A repository cannot set any of this: a limit somebody chose once is wrong a year later, in both directions.*
 
 ## Providers
 
