@@ -19,6 +19,14 @@ on:
         description: What to release in mode release (patch, minor, major or pre)
         type: string
         default: ""
+      suite:
+        description: One suite to run instead of all of them (`name`, or `name@system`)
+        type: string
+        default: ""
+      tests:
+        description: With `suite`, its tests to run, one a line
+        type: string
+        default: ""
       standards-ref:
         description: Ref of prabhask5/standards whose code to use (keep equal to the @ref the caller uses)
         type: string
@@ -61,7 +69,7 @@ jobs:
           mv .standards "$RUNNER_TEMP/standards" && mkdir -p "$RUNNER_TEMP/plan"
       - id: mode
         env:
-          MODE: ${{ inputs.mode }}
+          MODE: ${{ inputs.suite && 'one' || inputs.mode }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
         run: |
@@ -86,6 +94,8 @@ jobs:
         env:
           MODE: ${{ steps.mode.outputs.mode }}
           RELEASE: ${{ inputs.release }}
+          SUITE: ${{ inputs.suite }}
+          TESTS: ${{ inputs.tests }}
           REF: ${{ github.ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -95,7 +105,7 @@ jobs:
           [ -z "$BASE" ] || export STANDARDS_BASE=$(git merge-base "$BASE" HEAD || echo "$BASE")
           echo "${STANDARDS_BASE:-}" > "$RUNNER_TEMP/plan/base"
           python3 "$RUNNER_TEMP/standards/ci/standards.py" plan --mode "$MODE" --history "$RUNNER_TEMP/plan/history.json" \
-            --standard "$RUNNER_TEMP/standards/standard.toml" --out "$RUNNER_TEMP/plan/plan.json" --release "$RELEASE" --ref "$REF" $([ "$TRUSTED" = true ] || echo --untrusted)
+            --standard "$RUNNER_TEMP/standards/standard.toml" --out "$RUNNER_TEMP/plan/plan.json" --release "$RELEASE" --ref "$REF" --suite "$SUITE" --tests "$TESTS" $([ "$TRUSTED" = true ] || echo --untrusted)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: standards-plan
@@ -205,7 +215,7 @@ jobs:
       - run: echo "A newer push replaced this run, or somebody stopped it."
 
   required:
-    name: required
+    name: ${{ inputs.suite && 'one suite' || 'required' }} # one suite never stands for all of them
     needs: [plan, run, collect, again, cancelled]
     if: always()
     runs-on: ubuntu-24.04
@@ -252,7 +262,7 @@ jobs:
           name: standards-record
           path: ${{ runner.temp }}/report
           retention-days: 90
-      - if: always() && steps.report.outcome != 'skipped' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      - if: always() && steps.report.outcome != 'skipped' && !inputs.suite && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

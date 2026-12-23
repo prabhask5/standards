@@ -21,7 +21,7 @@ from . import optimize
 from .config import Suite
 
 PLAN_VERSION = 2
-MODES = ("pr", "main", "nightly", "release")
+MODES = ("pr", "main", "nightly", "release", "one")  # one: a suite somebody asked for by its name
 TIERS = {1: 5 * 60, 2: 15 * 60, 3: 30 * 60}  # target seconds; standards' settings (standard.toml)
 MAX_JOBS_PER_SUITE = 8
 QUICK = {"hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "cmake-lint", "go-vuln"}
@@ -46,6 +46,8 @@ def tier(s: Suite) -> int:
 
 def runs_in(s: Suite, mode: str) -> bool:
     """`nightly = true` keeps a suite off pull requests, `nightly = "only"` off main as well."""
+    if mode == "one":
+        return True
     if isinstance(s.nightly, dict):
         return mode != "pr" or s.nightly.get("first", "pr") == "pr"
     return mode in ("nightly", "release") or s.nightly != "only" and not (s.nightly is True and mode == "pr")
@@ -106,7 +108,8 @@ def limit(s: Suite, t: int, known: float) -> int:
 
 
 def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None = None,
-         backends: dict | None = None, trusted: bool = True, changed: list[str] | None = None, seconds: dict[str, float] | None = None) -> dict:
+         backends: dict | None = None, trusted: bool = True, changed: list[str] | None = None, seconds: dict[str, float] | None = None,
+         one: str | None = None, only: list[str] | None = None) -> dict:
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
     where = backends_.load(backends)
@@ -114,6 +117,13 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
     history = history or {}
     suites = discover.suites(root, cfg)
     folders = {s.dir for s in suites.values()}
+    asked, _, on = (one or "").partition("@")  # a suite, and the system it is wanted on
+    if one:
+        if asked not in suites:
+            raise config.ConfigError([f"no suite is named {asked}; there are {', '.join(sorted(suites))}"])
+        if on and on not in ((suites[asked].nightly or {}).get("systems", []) if isinstance(suites[asked].nightly, dict) else []):
+            raise config.ConfigError([f"{asked} does not run on {on}"])
+        suites = {asked: suites[asked]}
     seconds = seconds or {}  # what a job of each suite took lately, its build with it
     jobs: list[dict] = []
     skipped: list[str] = []
@@ -130,7 +140,9 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
         known = sum(optimize.percentile(h.durations, 90) for h in own.values() if h.durations)
         if s.runner in SHARDED and not known:
             n = first_guess(root, s)
-        for system in systems(s, mode) if s.runner != "image" else platforms(root, s, mode):
+        if only:
+            n = 1
+        for system in [on] if on else systems(s, mode) if s.runner != "image" else platforms(root, s, mode):
             for i in range(1, n + 1):
                 job = {
                     "id": name + (f"-{system}" if system else "") + (f"-{i}of{n}" if n > 1 else ""),
@@ -139,6 +151,8 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
                     "needs": s.needs, "services": s.services, "machines": s.machines, "devices": s.devices,
                     "run": s.run, "release": (s.release or {}).get("packages", []) if s.release else None, "container": bool(s.container or s.builds and s.builds_in), "builds": [b.get("script", "") for b in s.builds.values()],
                 }
+                if only:
+                    job["only"] = only
                 job["backend"] = backends_.choose(job, where, trusted)
                 job["runs_on"] = backends_.runs_on(job, job["backend"], where)
                 job["fallback"] = backends_.fallback(job)

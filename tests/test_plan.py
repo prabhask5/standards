@@ -277,6 +277,34 @@ SERVER = {"default": "github", "self-hosted": {"labels": ["self-hosted", "standa
           "prefer": {"machines": "self-hosted"}}
 
 
+class OneSuite(unittest.TestCase):
+    ROOT = {"tests/ci.toml": """
+        version = 2
+        [suite.whole]
+        run = "tests/whole.py {system}"
+        nightly = { systems = ["ubuntu", "fedora"], first = "main" }
+        [suite.fuzz]
+        run = "tests/fuzz.py"
+        nightly = "only"
+        """}
+
+    def test_it_runs_whatever_its_night_says_and_alone(self):
+        root = repo(self.ROOT)
+        self.assertEqual([j["id"] for j in plan.plan(root, "one", one="fuzz")["jobs"]], ["fuzz"])
+        self.assertEqual([j["id"] for j in plan.plan(root, "one", one="whole")["jobs"]], ["whole-ubuntu"])
+        self.assertEqual([j["id"] for j in plan.plan(root, "one", one="whole@fedora")["jobs"]], ["whole-fedora"])
+
+    def test_some_of_its_tests_are_one_job(self):
+        job, = plan.plan(repo(self.ROOT), "one", one="fuzz", only=["a", "b"])["jobs"]
+        self.assertEqual((job["only"], job["shard"]), (["a", "b"], [1, 1]))
+
+    def test_what_is_not_there_is_named(self):
+        for one, said in (("nothing", "no suite is named nothing"), ("whole@arch", "whole does not run on arch"), ("fuzz@arch", "fuzz does not run on arch")):
+            with self.assertRaises(config.ConfigError) as e:
+                plan.plan(repo(self.ROOT), "one", one=one)
+            self.assertIn(said, str(e.exception))
+
+
 class Backends(unittest.TestCase):
     def root(self):
         return repo({"Cargo.toml": "", "tests/ci.toml": textwrap.dedent("""

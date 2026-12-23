@@ -19,10 +19,12 @@ import json
 import os
 import re
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # repository running the reconciler, so a fork needs no edit here.
 STANDARDS_REPO = os.environ.get("STANDARDS_REPO") or os.environ.get("GITHUB_REPOSITORY") or "prabhask5/standards"
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-STEPS = ("settings", "security", "ruleset", "secrets", "files", "audit")
+STEPS = ("settings", "security", "ruleset", "secrets", "files", "leftovers", "audit")
 ISSUE_TITLE = "Repository standards"
 BRANCH = "standard/files"
 
@@ -336,6 +338,16 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
                      "Opened by the standards reconciler.")}, "files: open pull request")
 
 
+def step_leftovers(gh: GitHub, repo: dict, now: float | None = None) -> None:
+    """Branches `standards run --on ci` made for a run and could not take away again, after a day."""
+    name = repo["full_name"]
+    for ref in gh.get(f"/repos/{name}/git/matching-refs/heads/standards/run-", ok404=True) or []:
+        commit = gh.get(f"/repos/{name}/git/commits/{ref['object']['sha']}")
+        made = datetime.fromisoformat(commit["committer"]["date"].replace("Z", "+00:00")).timestamp()
+        if (now or time.time()) - made > 24 * 3600:
+            gh.write("DELETE", f"/repos/{name}/git/{ref['ref']}", what=f"branch {ref['ref'].removeprefix('refs/heads/')}: its run is over")
+
+
 def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
     name, aud = repo["full_name"], std["audit"]
     tree = gh.get(f"/repos/{name}/git/trees/{repo['default_branch']}?recursive=1", ok404=True) or {"tree": []}
@@ -409,6 +421,7 @@ def main(argv: list[str] | None = None) -> int:
                  "ruleset": lambda: step_ruleset(gh, repo, std),
                  "secrets": lambda: step_secrets(gh, repo, std),
                  "files": lambda: step_files(gh, repo, std),
+                 "leftovers": lambda: step_leftovers(gh, repo),
                  "audit": lambda: step_audit(gh, repo, std)}[step]()
             except GitHubError as e:
                 failures += 1

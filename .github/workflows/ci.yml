@@ -14,9 +14,15 @@ on:
         type: choice
         options: [main, nightly]
         default: main
+      suite:
+        description: "Only this suite (name, or name@system)"
+        type: string
+      tests:
+        description: "With a suite: only these of its tests, one a line"
+        type: string
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || 'run' }}
+  group: ci-${{ github.ref }}-${{ inputs.suite || (github.event_name == 'schedule' && 'nightly' || 'run') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The most a job of standards may ask for; each asks for its own.
@@ -36,6 +42,8 @@ jobs:
     secrets: inherit
     with:
       mode: ${{ inputs.mode || 'auto' }}
+      suite: ${{ inputs.suite || '' }}
+      tests: ${{ inputs.tests || '' }}
       standards-ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
   # The dashboard's image (docs/dashboard.md), for whoever does not build it: on GitHub's registry, from

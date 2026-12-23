@@ -241,6 +241,16 @@ class Files(unittest.TestCase):
             ("PATCH", "/repos/prabhask5/x/pulls/9"), ("DELETE", "/repos/prabhask5/x/git/refs/heads/standard/files")])
 
 
+class Leftovers(unittest.TestCase):
+    def test_a_runs_branch_goes_after_a_day(self):
+        at = "/repos/prabhask5/x/git/commits/"
+        gh = FakeGitHub({"/repos/prabhask5/x/git/matching-refs/heads/standards/run-": [
+            {"ref": "refs/heads/standards/run-old", "object": {"sha": "a"}}, {"ref": "refs/heads/standards/run-new", "object": {"sha": "b"}}],
+            at + "a": {"committer": {"date": "2026-12-20T00:00:00Z"}}, at + "b": {"committer": {"date": "2026-12-21T12:00:00Z"}}})
+        reconcile.step_leftovers(gh, repo(), now=1797897600)  # 2026-12-22T00:00Z
+        self.assertEqual([p for _, p, _ in gh.sent], ["/repos/prabhask5/x/git/refs/heads/standards/run-old"])
+
+
 class Audit(unittest.TestCase):
     def tree(self, *paths):
         return {"tree": [{"path": p} for p in paths]}

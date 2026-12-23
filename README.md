@@ -69,6 +69,7 @@ The same line updates it. [The script](install.sh) needs no root: it keeps the v
 | `standards wait` | After a push: every failure as soon as it is known. Ends with 0 green, 1 failures, 3 when standards or GitHub could not finish, 4 when only an agent's [review](#for-coding-agents) is missing |
 | `standards why <run>` | The failures of any run, by its number or address |
 | `standards run <suite> [<test>]` | One suite, or one test of it, with the services it needs |
+| `standards run <suite> --on ci` | The same on GitHub's machines, from what is in your checkout now, committed or not: for what your computer cannot run |
 | `standards suites` | What was found to test here |
 | `standards release <patch\|minor\|major\|pre>` | [Starts a release](#releases) |
 | `standards tidy <folder>` | Removes build output nobody has used for two weeks, in every repository below a folder |

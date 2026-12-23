@@ -6,7 +6,7 @@ On a developer's machine or an agent's:
     standards check [--all]            before a push: format, lint and the tests the change can affect
     standards wait [--now] [SHA]       after a push: every failure of its CI run, as each job ends
     standards why RUN                  the failures of any run (its number or its address)
-    standards run SUITE [TEST …]       one suite, or some of its tests, as CI runs it
+    standards run SUITE [TEST …]       one suite, or some of its tests, as CI runs it (--on ci: on GitHub's machines)
     standards review                   what to give a fresh agent that reviews the change
     standards suites                   the repository's suites, and what is wrong in tests/ci.toml
     standards tidy [DIR]               remove build output nobody uses, below a folder
@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, history, job, release, report, review, runner, tidy, wait  # noqa: E402
+from standards_ci import agents, backends, changes, config, coverage, discover, github, history, job, release, remote, report, review, runner, tidy, wait  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -117,6 +117,13 @@ def cmd_run(args) -> int:
     if not suite:
         print(f"No suite named {args.suite}. `standards suites` lists them.", file=sys.stderr)
         return 2
+    if args.on == "ci":
+        try:
+            planner.plan(root, "one", one=args.suite + (f"@{args.system}" if args.system else ""))  # says what is wrong before anything is pushed
+            return remote.run(root, args.suite, args.tests, args.system)
+        except remote.Refused as e:
+            print(f"standards: {e}", file=sys.stderr)
+            return 2
     started, out = time.monotonic(), job.scratch()
     r = job.run(root, {"id": suite.name, "tier": planner.tier(suite)}, suite, out, install=args.install, only=args.tests or None, limit=args.limit)
     _say(r, time.monotonic() - started)
@@ -238,6 +245,9 @@ def cmd_release(args) -> int:
             release._gh("workflow", "run", "ci.yml", "-R", repo, "-f", "mode=release", "-f", f"release={args.what}")
             print(f"The release run starts. `gh run watch -R {repo}` follows it, and nothing is published when a check fails.")
             return 0
+        if args.what == "rehearse":
+            release.rehearse(root_of(args.root), config.load(root_of(args.root)).release)
+            return 0
         about = json.loads(args.about)
         cfg = config.load(root).release
         if args.what == "build":
@@ -267,7 +277,8 @@ def cmd_plan(args) -> int:
     base = changes.base(root) if args.mode == "pr" else None
     changed = changes.files(root, base) if base else None
     past = history.load(Path(args.history) if args.history else None)
-    p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past))
+    p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past),
+                     one=args.suite or None, only=[t for t in (args.tests or "").splitlines() if t.strip()] or None)
     if base:  # the jobs have only the last commit: what the change added is worked out here
         p["changed_lines"] = {f: sorted(n) for f, n in changes.lines(root, base).items() if coverage.counts(f)}
         p["changed"] = changed
@@ -311,7 +322,7 @@ def cmd_job(args) -> int:
         own = {k.removeprefix(f"{suite.name}::"): v for k, v in past.items() if k.startswith(f"{suite.name}::")}
         if len(args.ids) > 1:
             print(f"::group::{id_}", flush=True)
-        r = job.run(root, j, suite, Path(args.out), history=own, changed=lines, files=plan.get("changed"))
+        r = job.run(root, j, suite, Path(args.out), only=j.get("only"), history=own, changed=lines, files=plan.get("changed"))
         if len(args.ids) > 1:
             print("::endgroup::", flush=True)
         for line in report.annotations([r]):
@@ -399,6 +410,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("tests", nargs="*")
     r.add_argument("--install", action="store_true", help="install what it needs, as CI does")
     r.add_argument("--limit", type=int)
+    r.add_argument("--on", choices=("ci",), help="on GitHub's machines, from what is in the checkout now")
+    r.add_argument("--system", help="with --on ci: which of the suite's systems")
     v = add("review", cmd_review, "what to give a fresh agent that reviews the change")
     v.add_argument("--check", action="store_true", help="only say whether a review is still due")
     add("suites", cmd_suites, "the repository's suites")
@@ -411,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--dotfiles", metavar="DIR", help="a devbox dotfiles repository to add it to instead")
     a.add_argument("--home", help=argparse.SUPPRESS)
     e = add("release", cmd_release, "release what is on the default branch, once every check passes")
-    e.add_argument("what", choices=(*release.KINDS, "build", "collect", "publish"), metavar="{patch,minor,major,pre}")
+    e.add_argument("what", choices=(*release.KINDS, "rehearse", "build", "collect", "publish"), metavar="{patch,minor,major,pre}")
     e.add_argument("--about", default="{}", help=argparse.SUPPRESS)
     e.add_argument("--arch", default=release.host_arch(), help=argparse.SUPPRESS)
     e.add_argument("--out", default="dist", help=argparse.SUPPRESS)
@@ -421,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
     for flag in ("--history", "--standard", "--out", "--release"):
         p.add_argument(flag)
     p.add_argument("--ref", default="")
+    p.add_argument("--suite", default="")
+    p.add_argument("--tests", default="")
     p.add_argument("--untrusted", action="store_true")
     j = add("job", cmd_job)
     j.add_argument("ids", nargs="+")
