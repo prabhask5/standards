@@ -215,8 +215,8 @@ class Builtin(unittest.TestCase):
         self.assertEqual([f.file for f in found], ["tests/suite/c.rs"])
 
     def test_a_guide_that_is_split_is_cited_as_one(self):
-        files = {"ARCHITECTURE.md": "# A\n## Limits\n", "docs/architecture/sync.md": "# Sync\n**Order.** x\n## Retries\n",
-                 "a.rs": "// ARCHITECTURE.md § Sync (Order)\n// ARCHITECTURE.md § Retries\n// ARCHITECTURE.md § Limits\n// ARCHITECTURE.md § Nowhere\n"}
+        files = {"ARCHITECTURE.md": "# A\n## Limits\n", "docs/architecture/sync.md": "# Sync\n**Order.** x\n## Retries\n",  # hygiene: allow (made up)
+                 "a.rs": "// ARCHITECTURE.md § Sync (Order)\n// ARCHITECTURE.md § Retries\n// ARCHITECTURE.md § Limits\n// ARCHITECTURE.md § Nowhere\n"}  # hygiene: allow (made up)
         self.assertEqual(self.found("cited sections are there", files), [("a.rs", 4)])
 
     def test_cited_sections(self):
