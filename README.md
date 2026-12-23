@@ -45,7 +45,7 @@ These are the tools [prabhask5](https://github.com/prabhask5)'s repositories run
 
 You don't need to delete anything first, but afterwards the repository's own CI scripts, setup steps and other test workflows have nothing left to do.
 
-**Which version.** Repositories call the tag `v2`. It moves to a new commit only after standards' own CI passed on it. To stay on one commit, name it twice:
+**Which version.** Repositories call the tag `v2`. It moves to a new commit only after standards' own CI passed on it and it turned nothing red in the repositories that call it. To stay on one commit, name it twice:
 
 ```yaml
     uses: prabhask5/standards/.github/workflows/standards.yml@<commit>

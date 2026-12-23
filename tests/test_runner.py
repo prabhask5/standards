@@ -871,6 +871,15 @@ class Bench(unittest.TestCase):
         self.assertIn("measured nothing named size", self.measure("1 60", "1 60", budgets="size = 3\np99 = 5\n")["size"][1])
 
 
+@needs("shellcheck", "actionlint")
+class ShellScripts(unittest.TestCase):
+    def test_a_repository_without_shell_scripts_has_nothing_wrong_with_them(self):
+        self.assertEqual(go(repo({"README.md": "# a\n"}), "hygiene")["by"]["shell scripts"]["verdict"], "passed")
+
+    def test_a_script_that_is_wrong_is_found(self):
+        self.assertEqual(go(repo({"a.sh": "#!/bin/sh\nif [ $x == 1 ]; then\n"}), "hygiene")["by"]["shell scripts"]["verdict"], "failed")
+
+
 class SecretScan(unittest.TestCase):
     def read(self, root: Path, whole: bool = False, **env) -> str:
         suite = config.Suite(name="secrets", runner="secrets", whole_history=whole)

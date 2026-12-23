@@ -49,7 +49,7 @@ def rust(ctx: Context) -> list[Check]:
         some = "--workspace" if len(by) == 1 else " ".join(f"-p {n}" for n in sorted(names))
         out.append(Check(f"builds with Rust {oldest}, the oldest it names",
                          f"RUSTFLAGS= CARGO_TARGET_DIR=target/oldest cargo +{oldest} check {some}{locked}"))
-    out.append(Check("no unused dependency", "cargo machete"))
+    out.append(Check("no unused dependency", "cargo machete --with-metadata"))  # the names of a crate that is not called like its library
     crates = _released_crates(ctx)
     if crates:
         out.append(Check("the crates can be published", f"cargo publish --dry-run --allow-dirty{locked} {' '.join(f'-p {c}' for c in crates)}"))
@@ -109,7 +109,7 @@ def checks(ctx: Context) -> list[Check]:
     if runner == "hygiene":
         return [Check(n, function=f) for n, f in builtin.HYGIENE.items()] + (
             [Check("workflows are valid", "actionlint -shellcheck=")] if (ctx.root / ".github/workflows").is_dir() else []) + (
-            [Check("shell scripts", "git grep -lzE '^#!.*sh' -- '*.sh' ':!:**/fixtures/**' ':!:reference/**' | xargs -0 -r shellcheck -x -S warning -e SC1010,SC2024,SC2034,SC2043,SC2100,SC2124,SC2336 -f gcc")] if shutil.which("shellcheck") else [])
+            [Check("shell scripts", "{ git grep -lzE '^#!.*sh' -- '*.sh' ':!:**/fixtures/**' ':!:reference/**' || true; } | xargs -0 -r shellcheck -x -S warning -e SC1010,SC2024,SC2034,SC2043,SC2100,SC2124,SC2336 -f gcc")] if shutil.which("shellcheck") else [])
     if runner == "secrets":
         config = next((c for c in (".gitleaks.toml", ".github/gitleaks.toml") if (ctx.root / c).is_file()), None)
         extra = f" --config {config}" if config else ""
