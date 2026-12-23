@@ -19,9 +19,10 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 | `examples/` | Example `tests/ci.toml` files, each tested (`tests/test_examples.py`) |
 | `scripts/adopt.sh` | Repoints a fork at its new owner (`tests/test_adopt.py`) |
 | `agent-kit.toml`, `agents/` | The agent kit (format: `docs/agent-kit.md`): the rules for agents (`agents/RULES.md`), the skills (`repo-standards` with its templates, `write-tests`), the command (`agents/bin/standards`) and the hook that keeps suites in CI (`tests/test_agent_hook.py`) |
-| `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` and `push` events → a reconcile dispatch for that repository, and the schedules GitHub's cron doesn't keep (the reconciler's six-hourly sweep, nightly CI) on Cloudflare's cron; `setup.mjs` deploys it, creates and installs the App and stores the deploy token in one run; CI's `webhook-deploy` stage deploys it on every merge (`tests/webhook.test.mjs`, `tests/webhook-setup.test.mjs`) |
+| `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` and `push` events → a reconcile dispatch for that repository, and the schedules GitHub's cron doesn't keep (the reconciler's six-hourly sweep, nightly CI) on Cloudflare's cron; `setup.mjs` deploys it, creates and installs the App and stores the deploy token in one run; CI's `webhook` job deploys it on every merge (`tests/webhook.test.mjs`, `tests/webhook-setup.test.mjs`) |
 | `v2/`, `.github/workflows/standards.yml`, `actions/job/`, `docs/v2/spec.md` | Version 2: the `standards` command and the workflow that runs it, called at the tag `v2` (ARCHITECTURE.md § Version 2). `tests/test_v2*.py` run every adapter against its real tool |
-| `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test |
+| `dashboard/`, `docs/dashboard.md` | The optional dashboard: one Go program (standard library only) with a Preact interface built in (ARCHITECTURE.md § The dashboard). It reads GitHub and the runs' records, presses GitHub's buttons, and decides nothing |
+| `.github/workflows/ci.yml` | This repository's CI: version 2 of the pipeline from the commit under test, then the tag `v2`, the dashboard's image and the webhook |
 | `tests/` | Unit tests (stdlib `unittest`, no dependencies except PyNaCl for sealing secrets) |
 
 ## Rules

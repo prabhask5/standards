@@ -1,0 +1,93 @@
+# The standards dashboard
+
+One page for everything that happens after a push: what waits for you, every pull request with its conversation, changes and CI, every run live, flaky and quarantined tests, how fast CI answers, releases, and standards itself. It pushes to your phone through ntfy. It is one small container with one data directory, and it is optional: pull requests are checked the same without it, and agents never read it.
+
+It is for one person. Whoever has the passcode can merge, release and close.
+
+## Run it
+
+You need a server that GitHub can reach over HTTPS, with a name for the dashboard (`ci.example.com` below).
+
+### With Docker Compose
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/prabhask5/standards/main/dashboard/compose.yml
+echo 'ADDRESS=https://ci.example.com' > .env
+docker compose up -d
+docker compose logs dashboard | grep 'no passcode'
+```
+
+It listens on `127.0.0.1:8080`. Point your reverse proxy at that and let it end the TLS. To listen elsewhere, add `LISTEN=0.0.0.0:8080` to `.env`.
+
+### With Dokploy
+
+Make it an **application**, not a compose service, so it gets Dokploy's health checks, rollbacks and domains:
+
+1. New application, provider **Docker**, image `ghcr.io/prabhask5/standards-dashboard:latest`. (Or your copy of this repository with build type Dockerfile, build path `/dashboard`.)
+2. Environment: `ADDRESS=https://ci.example.com`.
+3. Volume: a named volume at `/data`.
+4. Domain: `ci.example.com`, container port `8080`, HTTPS on.
+5. Health check path: `/health/live`.
+
+With [dokploy-bridge](https://github.com/prabhask5/dokploy-bridge), this description on the application puts Cloudflare Access in front of it and leaves open what GitHub and an uptime monitor call:
+
+```
+access: protected
+exempt: /hooks
+health: /health
+```
+
+### Without Docker
+
+`npm ci && npm run build` in `dashboard/web`, then `go build` in `dashboard`, gives one program. It needs `DATA_DIR` to be a directory it can write.
+
+## Set it up
+
+1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, and for a passcode of your own. The key proves that you run the server; it works once.
+2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself.
+3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**.
+4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it, if the branch rule lets its App through. Copy the App's number from Settings into `standard.toml` of your standards repository, `[ruleset] bypass_apps = [123456]`; the reconciler does the rest. Without it GitHub refuses the merge and the dashboard says so.
+
+For trying it, or where no App can be made, `GITHUB_TOKEN` (a fine-grained token over your repositories) works instead of an App. There are no webhooks then: everything is up to five minutes old.
+
+## What it needs
+
+| Setting | Default | What it is |
+|---|---|---|
+| `ADDRESS` | `http://localhost:8080` | Where browsers and GitHub reach it |
+| `PORT` | `8080` | What it listens on |
+| `DATA_DIR` | `/data` | Its settings, the App's key, the records of 90 days, the log |
+| `GITHUB_TOKEN` | | A token to use instead of an App |
+| `STANDARDS_REPOSITORY` | read from the repositories | The standards repository, `owner/name` |
+| `GITHUB_API` | `https://api.github.com` | Another GitHub's API (GitHub Enterprise) |
+
+Back up `/data`. Everything in it but `settings.json` can be read from GitHub again.
+
+| Path | Answers |
+|---|---|
+| `/health` | `ok`, or 503 with one line: `the data directory cannot be written`, `the settings cannot be read`, `GitHub has not been read for 15 minutes`. For an uptime monitor. |
+| `/health/live` | `ok` while the process runs. For the container's own health check. |
+| `/hooks/github` | GitHub's webhooks. Each is checked against the App's secret, so it needs no sign-in in front of it. |
+
+**If you forgot the passcode**: stop the container, remove `passcode` from `settings.json` in the data directory, and start it. The log has a new setup key; the App and everything else stay.
+
+## What each page is for
+
+| Page | What it shows | What you can do there |
+|---|---|---|
+| Home | What waits for you: ready pull requests, a red main, a failed nightly or release, what standards held up | Merge |
+| Pull requests | Every open one, in every repository. One of them: its conversation with the agent's review among it, its CI, its changes | Merge, merge anyway, update the branch, run failed jobs again, close, reopen, revert, delete the branch |
+| Runs | Every run, live. One of them: its jobs over time, each failure with its place and the command that runs it alone, logs | Run again, cancel |
+| Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let it decide again |
+| Metrics | Twelve weeks: time until the first failure, time of a whole run, how often main passed, runs until green, runs standards held up, runner minutes | |
+| Repos | Each repository: main, nightly, latest release, suites | Release, withdraw a release, run the nightly, check its settings |
+| Standards | The runs standards held up, and which commit every repository runs | Move every repository back to an earlier commit |
+| Settings | GitHub, pushes, whether patch updates merge by themselves, and the log of everything done here | |
+
+## For other programs
+
+The page is a client of its own API, and an app may be another. `POST /api/v1/session` with `{"passcode": "…", "app": true}` answers `{"token", "until"}`; send `Authorization: Bearer <token>`. `GET /api/v1/events` is a stream of names (`pull:owner/name#7`, `run:owner/name/123`, `repo:owner/name`, `all`), each saying what to read again. The routes are listed in [`dashboard/api.go`](../dashboard/api.go), and their answers in [`dashboard/web/src/api.ts`](../dashboard/web/src/api.ts).
+
+## How it works
+
+[ARCHITECTURE.md § The dashboard](../ARCHITECTURE.md#the-dashboard). To work on it, see [`docs/development.md`](development.md#the-dashboard).

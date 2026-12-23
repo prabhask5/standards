@@ -26,6 +26,13 @@ MANIFESTS = {"Cargo.lock": "Cargo.toml", "package-lock.json": "package.json", "p
 NOT_OURS = re.compile(r"(^|/)(node_modules|fixtures|testdata|examples|templates|tests|vendor|third_party|reference|target|dist|build)(/|$)")
 
 
+IMAGE_FILES = ("tests/image.toml", "image.toml")  # what to ask of an image; the second beside a Dockerfile in a folder of its own
+
+
+def image_file(folder: Path) -> str | None:
+    return next((f for f in IMAGE_FILES if (folder / f).is_file()), None)
+
+
 def _json(path: Path) -> dict:
     try:
         return json.loads(path.read_text())
@@ -103,8 +110,11 @@ def found(root: Path) -> list[Suite]:
     # Tests of plain Node scripts, in a repository with no package.json to say so.
     if not (root / "package.json").is_file() and any((root / "tests").glob("*.test.*js")):
         add("js-unit", "node-test")
-    if (root / "Dockerfile").is_file():
-        add("image", "image")
+    # The root's Dockerfile, and any in a folder that is a project of its own or says what to ask of it.
+    for f in sorted(_files(root), key=lambda x: (x.count("/"), x)):
+        folder, _, name = f.rpartition("/")
+        if name == "Dockerfile" and not NOT_OURS.search(folder) and (not folder or image_file(root / folder) or any(d == folder for d, _ in here)):
+            add("image", "image", folder or ".")
     return out
 
 

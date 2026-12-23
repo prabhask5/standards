@@ -1,0 +1,288 @@
+// Package fakegithub answers the way GitHub's API does, for the few repositories of an invented owner.
+// The dashboard's tests run against it, and `go run ./fakegithub/serve` starts it for looking at the
+// interface without an account.
+package fakegithub
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type M = map[string]any
+
+const Owner = "alex"
+
+// GitHub is the whole fake: what it holds is in plain maps, shaped as GitHub answers them.
+type GitHub struct {
+	mu        sync.Mutex
+	Now       time.Time
+	repos     []M
+	files     map[string]string // owner/name/path → text
+	runs      map[string][]M
+	jobs      map[int64][]M
+	artifacts map[int64]map[string][]byte // run → artifact's name → its JSON file
+	pulls     map[string][]M
+	issues    map[string][]M
+	talk      map[string][]M // "owner/name#7/comments", …/reviews, …/line
+	diffs     map[string][]M
+	checks    map[string][]M // commit → its check runs
+	review    map[string]string
+	release   map[string]M
+	variables map[string]string
+	commits   []M
+	Channel   string
+	Calls     []string // every change that was asked for: "PUT repos/…/merge"
+	Broken    bool     // answers 502 to everything
+	mux       *http.ServeMux
+	ids       int64
+	rnd       *rand.Rand
+}
+
+func (g *GitHub) id() int64 { g.ids++; return g.ids }
+
+func (g *GitHub) sha() string {
+	const hex = "0123456789abcdef"
+	b := make([]byte, 40)
+	for i := range b {
+		b[i] = hex[g.rnd.IntN(16)]
+	}
+	return string(b)
+}
+
+func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.Broken {
+		answer(w, 502, M{"message": "Server Error"})
+		return
+	}
+	if r.Header.Get("Authorization") == "" && !strings.HasPrefix(r.URL.Path, "/app-manifests/") {
+		answer(w, 401, M{"message": "Requires authentication"})
+		return
+	}
+	if r.Method != http.MethodGet {
+		g.Calls = append(g.Calls, r.Method+" "+r.URL.Path[1:])
+	}
+	g.mux.ServeHTTP(w, r)
+}
+
+func answer(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if v != nil {
+		_ = json.NewEncoder(w).Encode(v)
+	}
+}
+
+func page(r *http.Request, all []M) []M {
+	n, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	from := min(max(0, n-1)*100, len(all))
+	return append([]M{}, all[from:min(from+100, len(all))]...)
+}
+
+func (g *GitHub) routes() {
+	m := http.NewServeMux()
+	g.mux = m
+	repo := func(r *http.Request) string { return r.PathValue("o") + "/" + r.PathValue("n") }
+	number := func(r *http.Request, k string) int64 { n, _ := strconv.ParseInt(r.PathValue(k), 10, 64); return n }
+	gone := func(w http.ResponseWriter) { answer(w, 404, M{"message": "Not Found"}) }
+	pull := func(r *http.Request) M {
+		for _, p := range g.pulls[repo(r)] {
+			if int64(p["number"].(int)) == number(r, "k") {
+				return p
+			}
+		}
+		return nil
+	}
+	m.HandleFunc("GET /user/repos", func(w http.ResponseWriter, r *http.Request) { answer(w, 200, page(r, g.repos)) })
+	m.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, r *http.Request) { answer(w, 200, M{"repositories": page(r, g.repos)}) })
+	m.HandleFunc("GET /app/installations", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, []M{{"id": 1}}) })
+	m.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, 201, M{"token": "FAKE-installation", "expires_at": time.Now().Add(time.Hour)})
+	})
+	const base = "/repos/{o}/{n}/"
+	m.HandleFunc("GET "+base+"contents/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		text, ok := g.files[repo(r)+"/"+r.PathValue("path")]
+		if !ok {
+			gone(w)
+			return
+		}
+		answer(w, 200, M{"content": base64.StdEncoding.EncodeToString([]byte(text))})
+	})
+	m.HandleFunc("GET "+base+"actions/workflows/ci.yml/runs", func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, M{"workflow_runs": append([]M{}, g.runs[repo(r)]...)})
+	})
+	m.HandleFunc("POST "+base+"actions/workflows/{file}/dispatches", func(w http.ResponseWriter, _ *http.Request) { answer(w, 204, nil) })
+	m.HandleFunc("GET "+base+"actions/runs/{run}/jobs", func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, M{"jobs": page(r, g.jobs[number(r, "run")])})
+	})
+	m.HandleFunc("GET "+base+"actions/runs/{run}/artifacts", func(w http.ResponseWriter, r *http.Request) {
+		out := []M{}
+		for name := range g.artifacts[number(r, "run")] {
+			if want := r.URL.Query().Get("name"); want == "" || want == name {
+				out = append(out, M{"id": number(r, "run")*100 + int64(slices.Index(g.names(number(r, "run")), name)), "name": name, "expired": false})
+			}
+		}
+		answer(w, 200, M{"artifacts": out})
+	})
+	m.HandleFunc("GET "+base+"actions/artifacts/{id}/zip", func(w http.ResponseWriter, r *http.Request) {
+		run, at := number(r, "id")/100, int(number(r, "id")%100)
+		name := g.names(run)[at]
+		file := strings.TrimPrefix(name, "standards-") + ".json"
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		f, _ := z.Create(file)
+		_, _ = f.Write(g.artifacts[run][name])
+		_ = z.Close()
+		_, _ = w.Write(b.Bytes())
+	})
+	m.HandleFunc("GET "+base+"actions/jobs/{job}/logs", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "2026-12-01T10:00:00.0000000Z Job %d\n2026-12-01T10:00:01.0000000Z \x1b[31mthe order was not kept\x1b[0m\n", number(r, "job"))
+	})
+	m.HandleFunc("POST "+base+"actions/runs/{run}/{what}", func(w http.ResponseWriter, _ *http.Request) { answer(w, 201, M{}) })
+	m.HandleFunc("GET "+base+"actions/variables/{name}", func(w http.ResponseWriter, r *http.Request) {
+		v, ok := g.variables[repo(r)+"/"+r.PathValue("name")]
+		if !ok {
+			gone(w)
+			return
+		}
+		answer(w, 200, M{"name": r.PathValue("name"), "value": v})
+	})
+	variable := func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Name, Value string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		g.variables[repo(r)+"/"+in.Name] = in.Value
+		answer(w, 201, nil)
+	}
+	m.HandleFunc("POST "+base+"actions/variables", variable)
+	m.HandleFunc("PATCH "+base+"actions/variables/{name}", variable)
+	m.HandleFunc("GET "+base+"pulls", func(w http.ResponseWriter, r *http.Request) {
+		out := []M{}
+		for _, p := range g.pulls[repo(r)] {
+			if p["state"] == "open" {
+				out = append(out, p)
+			}
+		}
+		answer(w, 200, page(r, out))
+	})
+	m.HandleFunc("GET "+base+"pulls/{k}", func(w http.ResponseWriter, r *http.Request) {
+		if p := pull(r); p != nil {
+			answer(w, 200, p)
+			return
+		}
+		gone(w)
+	})
+	m.HandleFunc("PATCH "+base+"pulls/{k}", func(w http.ResponseWriter, r *http.Request) {
+		var in M
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		p := pull(r)
+		p["state"] = in["state"]
+		answer(w, 200, p)
+	})
+	m.HandleFunc("PUT "+base+"pulls/{k}/merge", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ SHA string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		p := pull(r)
+		if in.SHA != p["head"].(M)["sha"] {
+			answer(w, 409, M{"message": "Head branch was modified. Review and try the merge again."})
+			return
+		}
+		p["state"], p["merged"] = "closed", true
+		answer(w, 200, M{"merged": true})
+	})
+	m.HandleFunc("PUT "+base+"pulls/{k}/update-branch", func(w http.ResponseWriter, _ *http.Request) { answer(w, 202, M{}) })
+	m.HandleFunc("GET "+base+"pulls/{k}/files", func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, page(r, g.diffs[repo(r)+"#"+r.PathValue("k")]))
+	})
+	for path, kind := range map[string]string{"issues/{k}/comments": "comments", "pulls/{k}/reviews": "reviews", "pulls/{k}/comments": "line"} {
+		m.HandleFunc("GET "+base+path, func(w http.ResponseWriter, r *http.Request) {
+			answer(w, 200, page(r, g.talk[repo(r)+"#"+r.PathValue("k")+"/"+kind]))
+		})
+	}
+	m.HandleFunc("DELETE "+base+"git/refs/heads/{branch...}", func(w http.ResponseWriter, _ *http.Request) { answer(w, 204, nil) })
+	m.HandleFunc("GET "+base+"commits/{sha}/check-runs", func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, M{"check_runs": page(r, g.checks[r.PathValue("sha")])})
+	})
+	m.HandleFunc("GET "+base+"commits/{sha}/status", func(w http.ResponseWriter, r *http.Request) {
+		out := []M{}
+		if s := g.review[r.PathValue("sha")]; s != "" {
+			out = append(out, M{"context": "standards/review", "state": s})
+		}
+		answer(w, 200, M{"statuses": out})
+	})
+	m.HandleFunc("GET "+base+"commits", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, g.commits) })
+	m.HandleFunc("GET "+base+"releases/latest", func(w http.ResponseWriter, r *http.Request) {
+		if v := g.release[repo(r)]; v != nil {
+			answer(w, 200, v)
+			return
+		}
+		gone(w)
+	})
+	m.HandleFunc("PATCH "+base+"releases/{id}", func(w http.ResponseWriter, r *http.Request) {
+		delete(g.release, repo(r))
+		answer(w, 200, M{})
+	})
+	m.HandleFunc("GET "+base+"compare/{range}", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, M{"ahead_by": 4}) })
+	m.HandleFunc("GET "+base+"issues", func(w http.ResponseWriter, r *http.Request) { answer(w, 200, page(r, g.issues[repo(r)])) })
+	m.HandleFunc("GET "+base+"git/ref/tags/v2", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, 200, M{"object": M{"sha": g.Channel}})
+	})
+	m.HandleFunc("PATCH "+base+"git/refs/tags/v2", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ SHA string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		g.Channel = in.SHA
+		answer(w, 200, M{})
+	})
+	m.HandleFunc("POST /graphql", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, M{"data": M{}}) })
+	m.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { gone(w) })
+}
+
+func (g *GitHub) names(run int64) []string {
+	out := []string{}
+	for n := range g.artifacts[run] {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Did says whether a change was asked for.
+func (g *GitHub) Did(call string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Contains(g.Calls, call)
+}
+
+// Set changes what is held, under the lock.
+func (g *GitHub) Set(f func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	f()
+}
+
+// Pull is one of its pull requests, to be changed inside Set.
+func (g *GitHub) Pull(repo string, number int) M {
+	for _, p := range g.pulls[repo] {
+		if p["number"] == number {
+			return p
+		}
+	}
+	return nil
+}
+
+// Variable is what a repository's variable holds.
+func (g *GitHub) Variable(repo, name string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.variables[repo+"/"+name]
+}

@@ -24,6 +24,8 @@ This is the setup [prabhask5](https://github.com/prabhask5)'s repositories run o
 - [The pre-push hook](#the-pre-push-hook)
 - [Run your own: fork and the reconciler](#run-your-own-fork-and-the-reconciler)
 - [Set up new repositories at once (optional)](#set-up-new-repositories-at-once-optional)
+- [On your computer](#on-your-computer)
+- [The dashboard](#the-dashboard)
 - [For coding agents](#for-coding-agents)
 - [How it works](#how-it-works)
 - [Limits](#limits)
@@ -203,6 +205,30 @@ From then on:
 GitHub's own cron lines stay as a fallback. A failed run that nobody started by hand sends an ntfy notification.
 
 Running the script again redeploys the Worker. It keeps the Worker's App when the App has every event and permission above. An App that lacks some (made by an older version of the script) is replaced: GitHub lets no script add permissions to an existing App. The script makes a new App with everything and links you to the old one's page to delete it. `--new-app` always registers a new one, and `--no-auto-deploy` skips step 4.
+
+## On your computer
+
+`standards` is one command for the tests of every repository that uses version 2 of the pipeline, whatever its language. It needs Python 3.11 or newer and nothing else:
+
+```bash
+git clone --branch v2 https://github.com/prabhask5/standards ~/.local/share/standards
+ln -s ~/.local/share/standards/agents/bin/standards ~/.local/bin/standards
+```
+
+| Command | What it does |
+|---|---|
+| `standards check` | Before a push: format, lint and the tests your change can affect, in seconds. `--all` runs every quick suite, `--cover` lists the lines you added that no test runs |
+| `standards wait` | After a push: each failure of the CI run as soon as it is known, with the command that runs it alone. It ends when the run does |
+| `standards why <run>` | The failures of any run, by its number or address |
+| `standards run <suite> [<test>]` | One suite, or one test of it, as CI runs it, with the services it needs |
+| `standards suites` | What standards found to test in this repository |
+| `standards tidy <folder>` | Removes build output nobody has used for two weeks, in every repository below a folder |
+
+`wait` and `why` ask GitHub as the [`gh`](https://cli.github.com) command is signed in. The pre-push hook calls `standards check` by itself, and fetches the command when it is not installed.
+
+## The dashboard
+
+An optional page of your own for everything after a push: what waits for you, pull requests with their conversation and changes, live runs, flaky tests and quarantine, metrics, releases, and pushes to your phone. One small container, with Docker Compose or on Dokploy: [docs/dashboard.md](docs/dashboard.md).
 
 ## For coding agents
 

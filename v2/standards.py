@@ -290,7 +290,9 @@ def cmd_report(args) -> int:
     env = os.environ
     about = {"repository": env.get("GITHUB_REPOSITORY", ""), "run_id": env.get("GITHUB_RUN_ID", ""), "commit": args.commit or env.get("GITHUB_SHA", ""),
              "ref": env.get("GITHUB_REF", ""), "started": args.started or history.now(), "ended": history.now()}
-    run = report.assemble(plan, report.gather(Path(args.results)), about, history.quarantined(past, plan.get("never_quarantine", [])))
+    apart = history.quarantined(past, plan.get("never_quarantine", []), history.hold(env.get("STANDARDS_QUARANTINE")))
+    run = report.assemble(plan, report.gather(Path(args.results)), about, apart)
+    run["quarantine"] = history.held(past, apart)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "record.json").write_text(json.dumps(run))

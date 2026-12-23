@@ -35,6 +35,21 @@ GITHUB_TOKEN=... python3 reconcile/reconcile.py --repo <name> --only ruleset    
 
 Without `--apply` nothing changes. Merged changes to `standard.toml`, `reconcile/` or `templates/` run the reconciler at once; it also runs every six hours (from the webhook's Cloudflare cron, with GitHub's cron as a fallback), and on demand from the Actions tab (one repository, or a dry run).
 
+## The dashboard
+
+`dashboard/` is one Go program (standard library only) with the interface in `dashboard/web` (Preact, Vite) built into it. Its tests run it against `dashboard/fakegithub`, an invented GitHub with twelve weeks of runs, which is also how to look at it:
+
+```bash
+cd dashboard
+(cd web && npm ci && npm run build)
+PORT=8081 go run ./fakegithub/serve &
+DATA_DIR=/tmp/dashboard GITHUB_API=http://localhost:8081 GITHUB_TOKEN=FAKE go run .   # http://localhost:8080; the setup key is in its log
+go test ./...                       # the server
+(cd web && npx playwright test)     # the interface, on a desktop and a phone
+```
+
+While you work on the interface, `npm run dev` in `web` serves it with the running program behind it.
+
 ## CI
 
-This repository's CI runs the pipeline from the commit under test (`.github/workflows/ci.yml`). Every other repository uses `@main`, so `ci / required` must pass before anything merges here.
+This repository's CI runs the pipeline from the commit under test (`.github/workflows/ci.yml`). Every repository on version 2 uses the tag `v2`, which moves to a commit of `main` only once this CI has passed on it.

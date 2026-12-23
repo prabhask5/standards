@@ -1,0 +1,6 @@
+dist
+fakegithub
+**/node_modules
+web/tests
+web/test-results
+*_test.go

@@ -1,0 +1,526 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"standards/dashboard/fakegithub"
+)
+
+type world struct {
+	t    *testing.T
+	fake *fakegithub.GitHub
+	s    *Server
+	web  *httptest.Server
+	c    *http.Client
+}
+
+// start is a dashboard that has read the fake once, with nobody signed in.
+func start(t *testing.T) *world {
+	t.Helper()
+	fake := fakegithub.New(time.Now())
+	api := httptest.NewServer(fake)
+	t.Cleanup(api.Close)
+	s, err := newServer(t.TempDir(), "https://ci.example.com", api.URL, "FAKE", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.first(); err != nil {
+		t.Fatal(err)
+	}
+	if !s.watch.everything(context.Background()) {
+		t.Fatal("the fake could not be read")
+	}
+	web := httptest.NewServer(s.routes())
+	t.Cleanup(web.Close)
+	jar, _ := cookiejar.New(nil)
+	return &world{t, fake, s, web, &http.Client{Jar: jar}}
+}
+
+func signedIn(t *testing.T) *world {
+	w := start(t)
+	v, _ := w.s.store.Settings()
+	if status, body := w.ask("POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "lantern-oak"}, nil); status != 200 {
+		t.Fatalf("setting the passcode: %d %s", status, body)
+	}
+	return w
+}
+
+func (w *world) ask(method, path string, body, into any) (int, string) {
+	w.t.Helper()
+	var in io.Reader
+	if body != nil {
+		data, _ := json.Marshal(body)
+		in = bytes.NewReader(data)
+	}
+	req, _ := http.NewRequest(method, w.web.URL+"/api/v1/"+path, in)
+	req.Header.Set("Origin", w.web.URL) // as a browser does
+	res, err := w.c.Do(req)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	data, _ := io.ReadAll(res.Body)
+	if into != nil {
+		if err := json.Unmarshal(data, into); err != nil {
+			w.t.Fatalf("%s %s: %d %s", method, path, res.StatusCode, data)
+		}
+	}
+	return res.StatusCode, string(data)
+}
+
+func (w *world) must(status int, method, path string, body any, says string) {
+	w.t.Helper()
+	if got, text := w.ask(method, path, body, nil); got != status || !strings.Contains(text, says) {
+		w.t.Errorf("%s %s answered %d %s, not %d with %q", method, path, got, text, status, says)
+	}
+}
+
+func TestNothingIsShownToAStranger(t *testing.T) {
+	w := start(t)
+	for _, path := range []string{"home", "pulls", "runs", "tests", "metrics", "repos", "standards", "settings", "audit", "events", "setup/github", "pulls/alex/atlas/212", "runs/alex/atlas/1"} {
+		w.must(401, "GET", path, nil, "sign in first")
+	}
+	w.must(401, "POST", "pulls/alex/harbor/41/merge", nil, "sign in first")
+	if len(w.fake.Calls) > 0 {
+		t.Errorf("a stranger changed something: %v", w.fake.Calls)
+	}
+	for path, want := range map[string]string{"/health": "ok\n", "/health/live": "ok\n"} {
+		res, err := http.Get(w.web.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != 200 || string(body) != want {
+			t.Errorf("%s answered %d %q", path, res.StatusCode, body)
+		}
+	}
+}
+
+func TestThePasscodeIsSetOnceByWhoeverReadsTheLog(t *testing.T) {
+	w := start(t)
+	v, _ := w.s.store.Settings()
+	w.must(409, "POST", "session", map[string]string{"passcode": "anything"}, "no passcode is set")
+	w.must(401, "POST", "setup", map[string]string{"key": "guess", "passcode": "lantern-oak"}, "not the key")
+	w.must(400, "POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "abc"}, "6 characters")
+	w.must(200, "POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "lantern-oak"}, "true")
+	w.must(409, "POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "another-one"}, "set already")
+	w.must(200, "GET", "home", nil, "needs")
+	w.must(200, "DELETE", "session", nil, "false")
+	w.must(401, "GET", "home", nil, "sign in first")
+	w.must(200, "POST", "session", map[string]string{"passcode": "lantern-oak"}, "true")
+	w.must(200, "GET", "home", nil, "needs")
+
+	after, _ := w.s.store.Settings()
+	if strings.Contains(after.Passcode, "lantern-oak") || after.SetupKey != "" {
+		t.Error("the passcode is kept as it was typed, or the setup key still works")
+	}
+	for s := range after.Sessions {
+		for _, c := range w.c.Jar.Cookies(mustURL(w.web.URL)) {
+			if s == c.Value {
+				t.Error("a session's token is kept as it is")
+			}
+		}
+	}
+}
+
+func mustURL(s string) *url.URL { u, _ := url.Parse(s); return u }
+
+func TestGuessingAPasscodeIsSlowedDown(t *testing.T) {
+	w := signedIn(t)
+	for range 20 {
+		status, body := w.ask("POST", "session", map[string]string{"passcode": "wrong"}, nil)
+		if status == 429 {
+			if !strings.Contains(body, "try again in") {
+				t.Errorf("it does not say when: %s", body)
+			}
+			w.must(429, "POST", "session", map[string]string{"passcode": "lantern-oak"}, "too many")
+			return
+		}
+	}
+	t.Error("twenty wrong passcodes in a row were all looked at")
+}
+
+func TestAnotherSiteCannotPressAButton(t *testing.T) {
+	w := signedIn(t)
+	for _, header := range []map[string]string{{"Origin": "https://evil.example.com"}, {"Sec-Fetch-Site": "cross-site"}, {}} {
+		req, _ := http.NewRequest("POST", w.web.URL+"/api/v1/pulls/alex/harbor/41/merge", nil)
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		res, err := w.c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != 403 || w.fake.Did("PUT repos/alex/harbor/pulls/41/merge") {
+			t.Errorf("%v was answered %d", header, res.StatusCode)
+		}
+	}
+}
+
+func TestHomeSaysWhatNeedsTheOwner(t *testing.T) {
+	w := signedIn(t)
+	var home struct {
+		Needs []Need `json:"needs"`
+		Going []Run  `json:"going"`
+		Repos []Repo `json:"repos"`
+	}
+	w.ask("GET", "home", nil, &home)
+	has := func(kind, link string) bool {
+		return slices.ContainsFunc(home.Needs, func(n Need) bool { return n.Kind == kind && strings.HasPrefix(n.Link, link) })
+	}
+	for kind, link := range map[string]string{"merge": "/pulls/alex/harbor/41", "standards": "/pulls/alex/atlas/211", "red": "/runs/alex/lantern/"} {
+		if !has(kind, link) {
+			t.Errorf("%s %s is not among what needs the owner: %+v", kind, link, home.Needs)
+		}
+	}
+	for _, n := range home.Needs {
+		if n.Pull != nil && (n.Pull.Number == 212 || n.Pull.Number == 213) {
+			t.Errorf("#%d is the agent's, not the owner's", n.Pull.Number)
+		}
+	}
+	if len(home.Going) != 1 || home.Going[0].Pull != 213 {
+		t.Errorf("running: %+v", home.Going)
+	}
+	for _, r := range home.Repos {
+		if want := map[string]string{"alex/recipes": "none"}[r.Name]; want != "" && r.Pipeline != want || want == "" && r.Pipeline != "v2" {
+			t.Errorf("%s is on %q", r.Name, r.Pipeline)
+		}
+	}
+	if w.s.watch.standard != "alex/standards" {
+		t.Errorf("the standards repository was taken to be %q", w.s.watch.standard)
+	}
+}
+
+func TestARunIsShownAsStandardsRecordedIt(t *testing.T) {
+	w := signedIn(t)
+	var runs []Run
+	w.ask("GET", "runs", nil, &runs)
+	of := func(pull int) Run {
+		return runs[slices.IndexFunc(runs, func(r Run) bool { return r.Pull == pull })]
+	}
+	failed := of(212)
+	if failed.State != "failed" || failed.Failed != 1 || failed.Flaky != 1 || !failed.Recorded || failed.FirstFail <= 0 {
+		t.Errorf("the failed run: %+v", failed)
+	}
+	var d Detail
+	w.ask("GET", "runs/alex/atlas/"+itoa(failed.ID), nil, &d)
+	if len(d.Failures) != 1 || d.Failures[0].Name != "import::keeps_the_order" || d.Failures[0].Command == "" || !strings.Contains(d.Failures[0].Output, "worker 2") {
+		t.Errorf("failures: %+v", d.Failures)
+	}
+	if len(d.Flakes) != 1 || len(d.Broken) != 0 {
+		t.Errorf("flakes %+v, broken %+v", d.Flakes, d.Broken)
+	}
+	suites := map[string]string{}
+	for _, j := range d.Jobs {
+		for _, s := range j.Suites {
+			suites[s.Suite] = j.State
+		}
+	}
+	if len(suites) != 4 || suites["unit"] != "failed" || suites["e2e"] != "passed" {
+		t.Errorf("suites on their jobs: %v", suites)
+	}
+	w.must(200, "GET", "runs/alex/atlas/"+itoa(failed.ID)+"/jobs/"+itoa(d.Jobs[1].ID)+"/log", nil, "the order was not kept")
+
+	if held := of(211); held.State != "standards" || !slices.Contains(held.Incidents, "download base images") {
+		t.Errorf("a run that standards held up is not told from a failed one: %+v", held)
+	}
+
+	going := of(213) // its jobs that have ended are shown before the run has
+	d = Detail{}
+	w.ask("GET", "runs/alex/atlas/"+itoa(going.ID), nil, &d)
+	if going.State != "running" || !slices.ContainsFunc(d.Jobs, func(j Job) bool { return len(j.Suites) == 1 && j.State == "passed" }) || !slices.ContainsFunc(d.Jobs, func(j Job) bool { return j.State == "running" }) {
+		t.Errorf("the run that goes on: %+v", d.Jobs)
+	}
+	w.must(404, "GET", "runs/alex/atlas/1", nil, "error")
+	w.must(404, "GET", "runs/someone/else/1", nil, "error")
+}
+
+func TestAPullRequestWithItsConversationAndChanges(t *testing.T) {
+	w := signedIn(t)
+	var p struct {
+		Pull  Pull             `json:"pull"`
+		Body  string           `json:"body"`
+		Files []map[string]any `json:"files"`
+		Talk  []Said           `json:"talk"`
+		Run   *Detail          `json:"run"`
+	}
+	w.ask("GET", "pulls/alex/atlas/212", nil, &p)
+	if p.Pull.Merge != "failing" || p.Pull.Review != "due" || p.Run == nil || len(p.Run.Failures) != 1 || len(p.Files) != 2 || !strings.Contains(p.Body, "every core") {
+		t.Errorf("%+v", p)
+	}
+	kinds := []string{}
+	for _, s := range p.Talk {
+		kinds = append(kinds, s.Kind)
+	}
+	if want := []string{"standards", "comment", "line"}; !slices.Equal(kinds, want) {
+		t.Errorf("the conversation is %v, not %v in the order it was said", kinds, want)
+	}
+}
+
+func TestWhatCanBeDoneToAPullRequest(t *testing.T) {
+	w := signedIn(t)
+	w.must(409, "POST", "pulls/alex/atlas/212/merge", nil, "its CI failed")
+	w.must(409, "POST", "pulls/alex/atlas/212/merge-anyway", nil, "")
+	w.must(409, "POST", "pulls/alex/atlas/211/merge", nil, "waits for standards")
+	w.must(404, "POST", "pulls/alex/atlas/212/explode", nil, "")
+	if w.fake.Did("PUT repos/alex/atlas/pulls/212/merge") || w.fake.Did("PUT repos/alex/atlas/pulls/211/merge") {
+		t.Fatal("a pull request that may not merge was merged")
+	}
+	w.must(200, "POST", "pulls/alex/harbor/41/merge", nil, `"merged"`)
+	w.must(200, "POST", "pulls/alex/atlas/211/merge-anyway", nil, `"merged"`)
+	w.must(200, "POST", "pulls/alex/harbor/41/revert", nil, "")
+	w.must(200, "POST", "pulls/alex/harbor/41/delete-branch", nil, "")
+	w.must(200, "POST", "pulls/alex/atlas/212/rerun", nil, "")
+	w.must(200, "POST", "pulls/alex/atlas/212/close", nil, `"closed"`)
+	w.must(200, "POST", "pulls/alex/atlas/212/reopen", nil, `"open"`)
+	for _, call := range []string{"PUT repos/alex/harbor/pulls/41/merge", "PUT repos/alex/atlas/pulls/211/merge", "POST graphql", "DELETE repos/alex/harbor/git/refs/heads/backoff", "PATCH repos/alex/atlas/pulls/212"} {
+		if !w.fake.Did(call) {
+			t.Errorf("GitHub was not asked for %s", call)
+		}
+	}
+	var log []Entry
+	w.ask("GET", "audit", nil, &log)
+	for _, want := range []struct {
+		action, target string
+		failed         bool
+	}{{"merge-anyway", "alex/atlas#211", false}, {"merge", "alex/harbor#41", false}, {"merge", "alex/atlas#212", true}} {
+		if !slices.ContainsFunc(log, func(e Entry) bool {
+			return e.Action == want.action && e.Target == want.target && (e.Error != "") == want.failed
+		}) {
+			t.Errorf("the log has no %+v", want)
+		}
+	}
+}
+
+func TestAPullRequestThatMovedOnIsNotMerged(t *testing.T) {
+	w := signedIn(t)
+	w.fake.Set(func() { w.fake.Pull("alex/harbor", 41)["mergeable_state"] = "dirty" }) // the page still shows it as ready
+	w.must(409, "POST", "pulls/alex/harbor/41/merge", nil, "conflicts")
+}
+
+func TestQuarantineIsWrittenWhereEveryRunReadsIt(t *testing.T) {
+	w := signedIn(t)
+	const test, name = "unit::import::keeps_the_order", "STANDARDS_QUARANTINE"
+	w.must(400, "POST", "tests/alex/atlas", map[string]any{"held": true}, "which test")
+	w.must(200, "POST", "tests/alex/atlas", map[string]any{"test": test, "held": true}, "ok")
+	if v := w.fake.Variable("alex/atlas", name); v != `{"add":["`+test+`"],"release":[]}` {
+		t.Errorf("held: %s", v)
+	}
+	w.must(200, "POST", "tests/alex/atlas", map[string]any{"test": test, "held": false}, "ok")
+	if v := w.fake.Variable("alex/atlas", name); v != `{"add":[],"release":["`+test+`"]}` {
+		t.Errorf("released: %s", v)
+	}
+}
+
+func TestTestsAndTheirTrail(t *testing.T) {
+	w := signedIn(t)
+	var lines []TestLine
+	w.ask("GET", "tests?repo=alex/atlas", nil, &lines)
+	i := slices.IndexFunc(lines, func(l TestLine) bool { return l.ID == "map > zooms where the pointer is" })
+	if i < 0 || lines[i].Held == nil || lines[i].Held.Clean != 11 {
+		t.Fatalf("the quarantined test: %+v", lines)
+	}
+	var one TestLine
+	w.ask("GET", "tests/alex/atlas?test="+url.QueryEscape("unit::import::keeps_the_order"), nil, &one)
+	if len(one.Trail) < 5 || one.Trail[len(one.Trail)-1].Verdict != "failed" || one.Failures < 1 {
+		t.Errorf("the trail ends with the newest run: %+v", one)
+	}
+	w.must(404, "GET", "tests/alex/atlas?test=nothing", nil, "")
+}
+
+func TestReleases(t *testing.T) {
+	w := signedIn(t)
+	w.must(409, "POST", "repos/alex/atlas/release", map[string]string{"kind": "enormous"}, "a patch, a minor")
+	w.must(409, "POST", "repos/alex/harbor/release", map[string]string{"kind": "minor"}, "does not say how it is released")
+	w.must(200, "POST", "repos/alex/atlas/release", map[string]string{"kind": "minor"}, "ok")
+	w.must(409, "POST", "repos/alex/atlas/withdraw", map[string]string{"tag": "v1.3.0"}, "not the latest")
+	w.must(200, "POST", "repos/alex/atlas/withdraw", map[string]string{"tag": "v1.4.0"}, "ok")
+	if !w.fake.Did("POST repos/alex/atlas/actions/workflows/ci.yml/dispatches") || !w.fake.Did("PATCH repos/alex/atlas/releases/77") {
+		t.Errorf("%v", w.fake.Calls)
+	}
+}
+
+func TestMovingTheTagEveryRepositoryRuns(t *testing.T) {
+	w := signedIn(t)
+	var page struct {
+		Channel *Channel `json:"channel"`
+	}
+	w.ask("GET", "standards", nil, &page)
+	if page.Channel.Behind != 1 || !page.Channel.Past[1].Current {
+		t.Fatalf("%+v", page.Channel)
+	}
+	w.must(409, "POST", "standards/channel", map[string]string{"commit": strings.Repeat("a", 40)}, "not one of the last commits")
+	back := page.Channel.Past[2].SHA
+	w.must(200, "POST", "standards/channel", map[string]string{"commit": back}, back)
+	if w.fake.Channel != back {
+		t.Error("the tag did not move")
+	}
+}
+
+func TestMetricsLeaveAWeekWithoutRunsEmpty(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	runs := []Run{
+		{Mode: "main", State: "passed", Created: now.Add(-time.Hour), Ended: now.Add(-50 * time.Minute), Minutes: 12},
+		{Mode: "main", State: "failed", Created: now.Add(-2 * time.Hour), Ended: now.Add(-110 * time.Minute), Minutes: 8},
+		{Mode: "pr", State: "failed", Pull: 1, Repo: "a", Created: now.Add(-3 * time.Hour), Ended: now.Add(-170 * time.Minute), FirstFail: 2},
+		{Mode: "pr", State: "passed", Pull: 1, Repo: "a", Created: now.Add(-100 * time.Minute), Ended: now.Add(-80 * time.Minute)},
+	}
+	weeks := metrics(runs, 3, now)
+	last := weeks[2]
+	if len(weeks) != 3 || last.Main == nil || *last.Main != 0.5 || last.Answer == nil || *last.Answer != 2 || last.Minutes != 20 || last.Rounds == nil || *last.Rounds != 2 {
+		t.Errorf("%+v", last)
+	}
+	if weeks[0].Main != nil || weeks[0].Whole != nil {
+		t.Error("a week without runs has a number")
+	}
+}
+
+func TestSettingsNeverShowTheToken(t *testing.T) {
+	w := signedIn(t)
+	var p Prefs
+	w.ask("GET", "settings", nil, &p)
+	p.Notify.URL, p.Notify.Token = "https://ntfy.example.com/topic", "FAKE-token"
+	status, body := w.ask("PUT", "settings", p, &p)
+	if status != 200 || strings.Contains(body, "FAKE-token") || !p.HasToken {
+		t.Errorf("%d %s", status, body)
+	}
+	p.AutoPatch = true
+	w.must(200, "PUT", "settings", p, `"auto_patch":true`)
+	if v, _ := w.s.store.Settings(); v.Notify.Token != "FAKE-token" {
+		t.Error("saving another setting lost the token")
+	}
+	p.Notify.URL = "javascript:alert(1)"
+	w.must(400, "PUT", "settings", p, "")
+}
+
+func TestPushes(t *testing.T) {
+	var mu sync.Mutex
+	got := []string{}
+	topic := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, r.Header.Get("Title")+" "+string(body))
+	}))
+	defer topic.Close()
+	w := signedIn(t)
+	if err := w.s.store.Change(func(v *Settings) error {
+		v.Notify.URL = topic.URL + "/topic"
+		v.Notify.Rules = map[string]string{"needs": "instant", "ci": "off", "system": "off"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// It was failing, and is ready now: told once, however often it is read.
+	w.fake.Set(func() { w.fake.Pull("alex/harbor", 41)["draft"] = true })
+	w.s.watch.one(context.Background(), "alex/harbor#41")
+	w.fake.Set(func() { w.fake.Pull("alex/harbor", 41)["draft"] = false })
+	for range 3 {
+		w.s.watch.one(context.Background(), "alex/harbor#41")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(got)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || !strings.Contains(got[0], "Retries wait longer each time") {
+		t.Errorf("pushed: %q", got)
+	}
+}
+
+func TestPatchUpdatesMergeByThemselvesOnlyWhereTheOwnerSaidSo(t *testing.T) {
+	for title, want := range map[string]bool{
+		"Bump serde from 1.0.219 to 1.0.221": true, "Bump serde from 1.0.219 to 1.1.0": false, "Bump serde from 1.0.219 to 2.0.0": false, "Bump the all group with 4 updates": false,
+	} {
+		if got := patchBump(&Pull{Author: "dependabot[bot]", Title: title}); got != want {
+			t.Errorf("%s: %v", title, got)
+		}
+		if patchBump(&Pull{Author: "mallory", Title: title}) {
+			t.Error("somebody else's pull request counts as Dependabot's")
+		}
+	}
+}
+
+func TestAWebhookIsTakenOnlyWithGitHubsSignature(t *testing.T) {
+	w := start(t)
+	if err := w.s.store.Change(func(v *Settings) error { v.App = &App{ID: 1, Slug: "dash", WebhookSecret: "FAKE-secret"}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"repository":{"full_name":"alex/atlas"},"pull_request":{"number":212}}`)
+	send := func(secret string) int {
+		m := hmac.New(sha256.New, []byte(secret))
+		m.Write(body)
+		req, _ := http.NewRequest("POST", w.web.URL+"/hooks/github", bytes.NewReader(body))
+		req.Header.Set("X-GitHub-Event", "pull_request")
+		req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(m.Sum(nil)))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if got := send("guess"); got != 401 || len(w.s.watch.wake) != 0 {
+		t.Errorf("a forged webhook was answered %d", got)
+	}
+	if got := send("FAKE-secret"); got != 202 {
+		t.Errorf("GitHub's webhook was answered %d", got)
+	}
+	if got := <-w.s.watch.wake; got != "alex/atlas#212" {
+		t.Errorf("it had %q read again", got)
+	}
+}
+
+func TestGitHubBeingDownForgetsNothing(t *testing.T) {
+	w := signedIn(t)
+	before := len(w.s.pullList())
+	w.fake.Set(func() { w.fake.Broken = true })
+	if w.s.watch.everything(context.Background()) {
+		t.Error("a round that read nothing counts as read")
+	}
+	if len(w.s.pullList()) != before || len(w.s.repoList()) != 5 {
+		t.Error("what was known is gone")
+	}
+	w.must(200, "GET", "home", nil, "Retries wait longer")
+}
+
+func TestARestartKeepsEverything(t *testing.T) {
+	w := signedIn(t)
+	again, err := newServer(w.s.store.dir, w.s.address, "http://127.0.0.1:1", "FAKE", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.pullList()) != 4 || len(again.allRuns()) != len(w.s.allRuns()) {
+		t.Error("the new process does not know what the old one read")
+	}
+	web := httptest.NewServer(again.routes())
+	defer web.Close()
+	w.web = web
+	jar, _ := cookiejar.New(nil)
+	w.c = &http.Client{Jar: jar}
+	w.must(200, "POST", "session", map[string]string{"passcode": "lantern-oak"}, "true")
+}

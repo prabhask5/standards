@@ -1,0 +1,23 @@
+import { defineConfig, devices } from "@playwright/test";
+
+// The interface against the real program, which reads a GitHub that is made up (../fakegithub).
+const data = "/tmp/standards-dashboard-ui";
+export default defineConfig({
+  testDir: "tests",
+  workers: 1, // one server, whose state the tests change
+  use: { baseURL: "http://localhost:8092", trace: "retain-on-failure" },
+  projects: [
+    { name: "desktop", use: { ...devices["Desktop Chrome"] } },
+    { name: "phone", use: { ...devices["Pixel 7"] } },
+  ],
+  webServer: [
+    { command: "go run ./fakegithub/serve", cwd: "..", env: { PORT: "8093" }, port: 8093, timeout: 180_000 },
+    {
+      command: `rm -rf ${data} && npm --prefix web run build && go run .`,
+      cwd: "..",
+      env: { PORT: "8092", DATA_DIR: data, GITHUB_API: "http://localhost:8093", GITHUB_TOKEN: "FAKE" },
+      url: "http://localhost:8092/health/live",
+      timeout: 180_000,
+    },
+  ],
+});

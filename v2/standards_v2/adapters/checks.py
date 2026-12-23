@@ -112,8 +112,20 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
         if not ok:
             t.output = shell.tail(done.output, 80, 8000)
             t.file, t.line, t.message = where(ctx, done.output)
+            if "cargo deny" in c.command:
+                t.message = advisories(done.output) or t.message
         out.tests.append(t)
     return out
+
+
+def advisories(output: str) -> str:
+    """cargo deny's findings, one line each: what is wrong, with which crate, and what helps."""
+    out = []
+    for part in re.split(r"(?m)^(?=error\[)", shell.clean(output))[1:]:
+        crate = re.search(r"│ (\S+ \d\S*) registry\+", part)
+        help_ = re.search(r"Solution: (.+)", part)
+        out.append(re.match(r"error\[\S+\]: (.+)", part).group(1).strip() + (f" ({crate.group(1)})" if crate else "") + (f". {help_.group(1).strip()}" if help_ else ""))
+    return "\n".join(dict.fromkeys(out))[:1500]
 
 
 PLACES = [

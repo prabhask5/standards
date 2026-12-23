@@ -229,6 +229,7 @@ jobs:
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           STARTED: ${{ needs.plan.outputs.started }}
           ISSUES: ${{ !inputs.repository && '--issues' || '' }}
+          STANDARDS_QUARANTINE: ${{ vars.STANDARDS_QUARANTINE }} # written by the dashboard
         run: |
           mkdir -p "$RUNNER_TEMP/results"
           python3 v2/standards.py report --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results" --out "$RUNNER_TEMP/report" \

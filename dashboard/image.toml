@@ -1,0 +1,31 @@
+# What the image must do, asked by standards (docs/v2/spec.md § 8.6).
+health = "/health/live"
+platforms = ["arm64"]
+
+[config]
+user = "65532:65532"
+volumes = ["/data"]
+healthcheck = "/dashboard healthcheck"
+
+[[check]]
+name = "it is well before anything is set up"
+path = "/health"
+body = "ok"
+
+[[check]]
+name = "the interface is in it, and no page may frame it"
+path = "/"
+says = ["<div id=\"app\">"]
+headers = { "X-Frame-Options" = "DENY" }
+
+[[check]]
+name = "nothing is told to a stranger"
+path = "/api/v1/home"
+status = 401
+json = { error = "sign in first" }
+
+[[check]]
+name = "after a restart it still waits for its passcode"
+restart = true
+path = "/api/v1/session"
+json = { passcode = false, signed_in = false }

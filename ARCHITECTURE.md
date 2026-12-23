@@ -27,6 +27,7 @@ The constraints that shaped both:
 - [Security model](#security-model)
 - [Testing and CI](#testing-and-ci)
 - [Version 2](#version-2)
+- [The dashboard](#the-dashboard)
 - [Limits and future work](#limits-and-future-work)
 - [Glossary](#glossary)
 
@@ -315,7 +316,7 @@ A personal account has no webhook of its own that fires when a repository is cre
 3. **Installation.** The script polls `GET /app/installations` with the App's own JWT until an installation exists. It says so if `repository_selection` isn't `all`, because the App would miss new repositories. Before all of this, the script reads the Worker's status. A Worker whose App has everything keeps it, unless `--new-app`. One whose App lacks something gets a new App, because GitHub has no API to change an App's permissions, and the script prints the old App's settings page for deleting it. The new App's secrets replace the old one's in the Worker, so the old App's deliveries then fail their signature check, harmlessly.
 4. **Deploys.** The script opens Cloudflare's token template URL, with `workers_scripts: edit` and `account_settings: read` filled in. It reads the pasted token without echoing it and checks it at `GET /user/tokens/verify`, then stores it and the account id as repository secrets with `gh secret set`.
 
-**Deploying.** The standards repository's own `tests/ci.toml` has a `webhook-deploy` stage: `on = ["deploy"]`, environment `webhook`, the two secrets. After CI passes on a push to `main` it runs `wrangler deploy` with the same two `--var`s (`OWNER` from `GITHUB_REPOSITORY_OWNER`), so the cron triggers deploy with it. Secrets set with `wrangler secret put` survive a deploy, so the App keeps working. Each deploy is a GitHub Deployment. In a copy where the webhook isn't set up, the token is missing and the stage says so and succeeds.
+**Deploying.** The standards repository's own `ci.yml` has a `webhook` job in the environment `webhook`, with the two secrets. After CI passes on a push to `main` it runs `wrangler deploy` with the same two `--var`s (`OWNER` from `GITHUB_REPOSITORY_OWNER`), so the cron triggers deploy with it. Secrets set with `wrangler secret put` survive a deploy, so the App keeps working. Each deploy is a GitHub Deployment. In a copy where the webhook isn't set up, the token is missing and the job says so and succeeds.
 
 `tests/webhook-setup.test.mjs` runs the script for real against stand-ins: an HTTP server playing GitHub's and Cloudflare's APIs, and `wrangler`, `gh` and a browser on `PATH` that record what they were given. The browser follows the manifest page, tries a forged state, then takes GitHub's redirect.
 
@@ -383,6 +384,30 @@ The pipeline that replaces everything above, one repository at a time: a reposit
 - **The parts before a run**: `config.py` reads `tests/ci.toml` version 2 and refuses what a repository may not say (setup, scripts, retries), all mistakes at once; `discover.py` finds suites from the manifests, tracked files only, named by language (`rust-unit`, `js-lint`); `optimize.py` splits a suite by its tests' times into the fewest jobs that meet the tier's target; `plan.py` leaves out what a change cannot affect, and runs a suite in doubt; `backends.py` says where each job runs (GitHub's runners, or the owner's server by `standard.toml`'s `[ci.backends]`; a fork's pull request never leaves GitHub's); `record.py` is the run record's schema.
 
 The modules are a package (`standards_v2`) so that their names don't collide with `ci/`'s in one test process.
+
+## The dashboard
+
+`dashboard/` (setting it up: [docs/dashboard.md](docs/dashboard.md)). One Go program with its interface inside, one data directory, one owner.
+
+**It decides nothing.** GitHub holds the pull requests and runs, and standards' records (the `standards-record` artifact of each run) say what failed and whose it was. The dashboard reads both and presses GitHub's own buttons. Take it away and CI works the same, which is why agents never read it.
+
+| File | What |
+|---|---|
+| `state.go` | The watcher: reads every repository every five minutes, and one pull request or repository again when a webhook names it. Holds all of it in memory and in `cache.json`, so a restart shows what was known |
+| `github.go` | The GitHub client: App tokens, conditional requests (an unchanged answer costs no quota), artifacts, webhook signatures, the manifest that makes the App |
+| `api.go`, `actions.go` | What the page asks for, and what it can do. Every action reads its pull request again first, and is written into `audit.jsonl` with who asked and how it ended |
+| `numbers.go` | Tests and weekly metrics, worked out from the records when asked |
+| `notify.go` | Pushes through ntfy: three kinds, each at once, collected or never, with quiet hours |
+| `hub.go` | One event stream for each open page. It carries names ("this pull request changed"), not data: the page reads again what it shows |
+| `store.go`, `auth.go` | Files in `DATA_DIR`, each written whole and moved into place; the passcode (PBKDF2), sessions (kept as hashes), and the slowing down of guesses |
+| `web/` | The interface: Preact, no router or chart library, 52 KB gzip |
+| `fakegithub/` | The invented GitHub of the tests |
+
+**A run held up by standards is not red.** Its record says `pending`; the pull request then reads "Held up by standards", and "Merge anyway" merges it through the App's bypass of the ruleset, which reaches pull requests only and never a push. The dashboard refuses it when any job of the change itself failed.
+
+**Quarantine by hand** is the repository variable `STANDARDS_QUARANTINE` (`{"add": [...], "release": [...]}`), which the dashboard writes and every run reads next to the history (`v2/standards_v2/history.py`). A test a repository marks `never-quarantine` decides whatever the variable says.
+
+**Security.** The first visit needs a key from the container's log. A session is a random token in an `HttpOnly`, `SameSite` cookie, and a request that changes something must come from the dashboard's own page. Webhooks count only with GitHub's signature. The App's key stays in `DATA_DIR`. The image is the program alone, without a shell, as a user without rights.
 
 ## Limits and future work
 

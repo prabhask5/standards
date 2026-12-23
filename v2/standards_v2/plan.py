@@ -60,7 +60,7 @@ def platforms(root: Path, s: Suite, mode: str) -> list[str | None]:
     """The architectures an image is tested on: the runner's own, and outside pull requests the others
     that tests/image.toml names."""
     try:
-        more = tomllib.loads((root / s.dir / "tests/image.toml").read_text()).get("platforms", [])
+        more = tomllib.loads((root / s.dir / (discover.image_file(root / s.dir) or "tests/image.toml")).read_text()).get("platforms", [])
     except (OSError, tomllib.TOMLDecodeError):
         more = []
     return [None, *(["arm64"] if "arm64" in more and mode != "pr" else [])]

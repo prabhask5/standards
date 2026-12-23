@@ -1,0 +1,8 @@
+import { defineConfig } from "vite";
+
+// Built into the program: `go build` embeds ../dist. `npm run dev` talks to a dashboard on :8080.
+export default defineConfig({
+  oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
+  build: { outDir: "../dist", emptyOutDir: true, target: "es2022" },
+  server: { proxy: { "/api": "http://localhost:8080", "/setup/github": "http://localhost:8080" } },
+});

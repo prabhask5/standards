@@ -1,0 +1,19 @@
+# The standards dashboard. `docker compose up -d`, then docs/dashboard.md.
+services:
+  dashboard:
+    image: ghcr.io/prabhask5/standards-dashboard:latest
+    build: . # used by `docker compose up --build`, to run it from this folder
+    restart: unless-stopped
+    environment:
+      # Where browsers and GitHub reach it. GitHub sends its webhooks to <ADDRESS>/hooks/github.
+      ADDRESS: ${ADDRESS:-http://localhost:8080}
+    ports:
+      - "${LISTEN:-127.0.0.1:8080}:8080"
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

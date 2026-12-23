@@ -1,0 +1,403 @@
+import DOMPurify from "dompurify";
+import { marked } from "marked";
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { call, type Detail, type Failure, type Job, type State } from "./api";
+
+export const short = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
+
+const WORDS: Record<string, string> = {
+  passed: "Passed",
+  failed: "Failed",
+  running: "Running",
+  queued: "Waiting for a runner",
+  standards: "Held up by standards",
+  cancelled: "Cancelled",
+  none: "No CI yet",
+  ready: "Ready to merge",
+  conflicts: "Conflicts",
+  failing: "CI failed",
+  behind: "Behind its base",
+  waiting: "CI is running",
+  draft: "Draft",
+  merged: "Merged",
+  closed: "Closed",
+  reviewed: "Reviewed by an agent",
+  due: "Review is due",
+  "timed-out": "Ran out of time",
+  flaky: "Flaky",
+  quarantined: "Quarantined",
+};
+
+export function Status({ of, text }: { of: State | string; text?: string }) {
+  return (
+    <span class={`state is-${of}`}>
+      <span class="lamp" aria-hidden="true" />
+      {text ?? WORDS[of] ?? of}
+    </span>
+  );
+}
+
+const units = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+export function ago(when: string | undefined): string {
+  if (!when || when.startsWith("0001")) return "never";
+  const s = (new Date(when).getTime() - Date.now()) / 1000;
+  const steps: [number, Intl.RelativeTimeFormatUnit][] = [
+    [60, "second"],
+    [3600, "minute"],
+    [86400, "hour"],
+    [86400 * 30, "day"],
+    [86400 * 365, "month"],
+  ];
+  const sizes = [1, 60, 3600, 86400, 86400 * 30, 86400 * 365];
+  const i = steps.findIndex(([most]) => Math.abs(s) < most);
+  const at = i < 0 ? 5 : i;
+  if (at === 0) return "just now";
+  return units.format(Math.round(s / sizes[at]!), i < 0 ? "year" : steps[at]![1]);
+}
+
+export function lasted(seconds: number): string {
+  if (seconds < 1) return `${Math.round(seconds * 1000)} ms`;
+  if (seconds < 90) return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
+  const m = Math.round(seconds / 60);
+  return m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`;
+}
+
+export function Time({ at }: { at: string | undefined }) {
+  if (!at || at.startsWith("0001")) return null;
+  return (
+    <time dateTime={at} title={new Date(at).toLocaleString()}>
+      {ago(at)}
+    </time>
+  );
+}
+
+/** What went wrong, or that it is still coming. */
+export function Waiting({ error, again }: { error: string; again: () => void }) {
+  if (!error) return <p class="quiet">Reading…</p>;
+  return (
+    <div class="note bad">
+      <p>{error}</p>
+      <button type="button" class="button" onClick={again} style={{ marginTop: "0.75rem" }}>
+        Try again
+      </button>
+    </div>
+  );
+}
+
+let tell: (text: string) => void = () => undefined;
+export const toast = (text: string) => tell(text);
+export function Toast() {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    let timer = 0;
+    tell = (t) => {
+      setText(t);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setText(""), 6000);
+    };
+  }, []);
+  return (
+    <div role="status" aria-live="polite">
+      {text && <p class="toast">{text}</p>}
+    </div>
+  );
+}
+
+/** A button that does something on GitHub: asks first where that cannot be taken back, says what
+ *  happened, and cannot be pressed twice. */
+export function Act({
+  path,
+  body,
+  method = "POST",
+  done,
+  ask,
+  after,
+  kind = "",
+  children,
+}: {
+  path: string;
+  body?: unknown;
+  method?: string;
+  /** What is said once it is done. */
+  done: string;
+  /** What will happen, when that is worth a second look. */
+  ask?: string;
+  after?: () => void;
+  kind?: "main" | "danger" | "";
+  children: ComponentChildren;
+}) {
+  const [busy, setBusy] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const go = async () => {
+    dialog.current?.close();
+    setBusy(true);
+    try {
+      await call(method, path, body);
+      toast(done);
+      after?.();
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" class={`button ${kind}`} disabled={busy} onClick={() => (ask ? dialog.current?.showModal() : void go())}>
+        {children}
+      </button>
+      {ask && (
+        <dialog ref={dialog}>
+          <h2>{children}?</h2>
+          <p style={{ marginTop: "0.5rem" }}>{ask}</p>
+          <div class="acts">
+            <button type="button" class="button" onClick={() => dialog.current?.close()}>
+              Not now
+            </button>
+            <button type="button" class={`button ${kind || "main"}`} onClick={() => void go()}>
+              {children}
+            </button>
+          </div>
+        </dialog>
+      )}
+    </>
+  );
+}
+
+export function Prose({ text }: { text: string }) {
+  const html = DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true }), {
+    ADD_ATTR: ["target"],
+    FORBID_TAGS: ["style", "form", "input"],
+  });
+  return <div class="prose" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+export function Command({ text }: { text: string }) {
+  return (
+    <div class="command">
+      <code>{text}</code>
+      <button
+        type="button"
+        class="button"
+        onClick={() =>
+          navigator.clipboard.writeText(text).then(
+            () => toast("Copied."),
+            () => toast("This browser does not let the page copy."),
+          )
+        }
+      >
+        Copy
+      </button>
+    </div>
+  );
+}
+
+const jobName = (name: string) => name.slice(name.lastIndexOf(" / ") + 1).replace(/^\/? ?/, "");
+
+/** The line: each job over the run's time. A thin rail while it waits for a runner, a train while it
+ *  runs. What a person sees at once is where the time went, and where it stopped. */
+export function Line({ jobs, live, tall = false }: { jobs: Job[]; live: boolean; tall?: boolean }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!live) return;
+    const t = window.setInterval(() => setNow(Date.now()), 2000);
+    return () => window.clearInterval(t);
+  }, [live]);
+  if (!jobs.length) return null;
+  const at = (s: string | undefined) => (s ? new Date(s).getTime() : now);
+  const from = Math.min(...jobs.map((j) => at(j.queued)));
+  const to = Math.max(from + 60_000, ...jobs.map((j) => at(j.ended)));
+  const rowH = tall ? 22 : 9;
+  const narrow = window.innerWidth < 768;
+  const left = tall ? (narrow ? 90 : 150) : 0;
+  const W = narrow ? 360 : 1000;
+  const x = (t: number) => left + ((t - from) / (to - from)) * (W - left);
+  const H = jobs.length * rowH;
+  const minutes = (to - from) / 60_000;
+  const step = [1, 2, 5, 10, 15, 30, 60].find((s) => minutes / s <= (narrow ? 4 : 8)) ?? 120;
+  return (
+    <svg
+      class="line"
+      viewBox={`0 0 ${W} ${H + (tall ? 22 : 0)}`}
+      role="img"
+      aria-label={`${jobs.length} jobs over ${lasted((to - from) / 1000)}`}
+    >
+      {jobs.map((j, i) => {
+        const y = i * rowH + rowH / 2;
+        const start = j.started ? at(j.started) : now;
+        const end = at(j.ended);
+        return (
+          <g key={j.id} class={`is-${j.state}`}>
+            {tall && (
+              <text x="0" y={y + 4} style={{ fill: "var(--ink)" }}>
+                {jobName(j.name).slice(0, narrow ? 14 : 22)}
+              </text>
+            )}
+            <line class="wait" x1={x(at(j.queued))} x2={x(start)} y1={y} y2={y} />
+            {j.started && (
+              <rect
+                class="job"
+                x={x(start)}
+                y={y - (tall ? 6 : 3)}
+                width={Math.max(3, x(end) - x(start))}
+                height={tall ? 12 : 6}
+                rx={tall ? 3 : 2}
+              >
+                <title>{`${jobName(j.name)}: ${WORDS[j.state] ?? j.state}, waited ${lasted((start - at(j.queued)) / 1000)}, ran ${lasted((end - start) / 1000)}`}</title>
+              </rect>
+            )}
+          </g>
+        );
+      })}
+      {live && <line class="now" x1={x(now)} x2={x(now)} y1="0" y2={H} />}
+      {tall &&
+        Array.from({ length: Math.floor(minutes / step) + 1 }, (_, i) => (
+          <text key={i} x={x(from + i * step * 60_000)} y={H + 16}>
+            {i === 0 ? "0" : `${i * step} min`}
+          </text>
+        ))}
+    </svg>
+  );
+}
+
+export function Failures({ list }: { list: Failure[] }) {
+  return (
+    <div class="plate">
+      {list.map((f, i) => (
+        <article class="failure" key={i}>
+          <h3>{f.name}</h3>
+          <p class="small quiet">
+            {f.suite}
+            {f.file && (
+              <>
+                {", "}
+                <code>
+                  {f.file}
+                  {f.line ? `:${f.line}` : ""}
+                </code>
+              </>
+            )}
+          </p>
+          {f.message && <pre>{f.message}</pre>}
+          {f.output && f.output !== f.message && (
+            <details>
+              <summary class="small">Output</summary>
+              <pre class="output">{f.output}</pre>
+            </details>
+          )}
+          {f.command && <Command text={f.command} />}
+        </article>
+      ))}
+    </div>
+  );
+}
+
+/** What a run did, for its own page and for a pull request's. */
+export function RunBody({ run }: { run: Detail }) {
+  const live = run.state === "running" || run.state === "queued";
+  return (
+    <>
+      <div class="plate pad">
+        <Line jobs={run.jobs} live={live} tall />
+      </div>
+      {run.failures.length > 0 && (
+        <section>
+          <h2>{run.failures.length === 1 ? "One failure" : `${run.failures.length} failures`}</h2>
+          <Failures list={run.failures} />
+        </section>
+      )}
+      {run.broken.length > 0 && (
+        <section>
+          <h2>Not this repository's to fix</h2>
+          <ul class="plate">
+            {run.broken.map((b, i) => (
+              <li key={i}>
+                <p class="title">{b.name}</p>
+                {b.error && <pre class="quiet">{b.error}</pre>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {run.flakes.length > 0 && (
+        <section>
+          <h2>Failed once, then passed by itself</h2>
+          <Failures list={run.flakes} />
+        </section>
+      )}
+      <section>
+        <h2>Suites</h2>
+        <Suites run={run} />
+      </section>
+    </>
+  );
+}
+
+function Suites({ run }: { run: Detail }) {
+  const all = run.jobs.flatMap((j) => (j.suites ?? []).map((s) => ({ ...s, job: j })));
+  const shown = run.jobs.filter((j) => !j.suites?.length);
+  return (
+    <div class="plate">
+      {all.map((s) => {
+        const ran = s.tests.filter((t) => t.verdict !== "skipped");
+        const bad = ran.filter((t) => t.verdict === "failed" || t.verdict === "timed-out").length;
+        return (
+          <details key={s.id} class="file">
+            <summary>
+              {s.id}{" "}
+              <span class="quiet small">{`${ran.length} ${ran.length === 1 ? "check" : "checks"} in ${lasted(s.runner_seconds)}`}</span>{" "}
+              <Status of={bad ? "failed" : s.steps.some((x) => !x.ok) ? "standards" : "passed"} text={bad ? `${bad} failed` : undefined} />
+            </summary>
+            <table class="list">
+              <tbody>
+                {s.tests.map((t, i) => (
+                  <tr key={i}>
+                    <td style={{ overflowWrap: "anywhere" }}>{t.name}</td>
+                    <td class="num small">{lasted(t.seconds)}</td>
+                    <td>
+                      <Status of={t.verdict} text={t.verdict === "skipped" ? "Skipped" : undefined} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p class="pad">
+              <Log repo={run.repo} run={run.id} job={s.job} />
+            </p>
+          </details>
+        );
+      })}
+      {shown.map((j) => (
+        <div class="row" key={j.id}>
+          <div>
+            <p class="title">{jobName(j.name)}</p>
+            <Log repo={run.repo} run={run.id} job={j} />
+          </div>
+          <Status of={j.state} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Log({ repo, run, job }: { repo: string; run: number; job: Job }) {
+  const [text, setText] = useState<string>();
+  const [error, setError] = useState("");
+  if (!job.ended) return <span class="small quiet">Its log is there once it has ended.</span>;
+  if (text !== undefined) return <pre class="output">{text}</pre>;
+  return (
+    <button
+      type="button"
+      class="button"
+      onClick={() =>
+        call<{ text: string; cut: boolean }>("GET", `runs/${repo}/${run}/jobs/${job.id}/log`).then(
+          (l) => setText((l.cut ? "… (its end)\n" : "") + l.text.replace(/^\S+Z /gm, "").replace(/\u001b\[[0-9;]*m/g, "")),
+          (e: Error) => setError(e.message),
+        )
+      }
+    >
+      {error || "Show the log"}
+    </button>
+  );
+}

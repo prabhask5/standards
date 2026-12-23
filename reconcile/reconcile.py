@@ -129,7 +129,9 @@ def step_security(gh: GitHub, repo: dict, std: dict, skip: set[str]) -> None:
 def desired_ruleset(std: dict) -> dict:
     rs = std["ruleset"]
     return {
-        "name": rs["name"], "target": "branch", "enforcement": "active", "bypass_actors": [],
+        "name": rs["name"], "target": "branch", "enforcement": "active",
+        # The dashboard's App, for "Merge anyway": through a pull request only, never by a push.
+        "bypass_actors": [{"actor_id": a, "actor_type": "Integration", "bypass_mode": "pull_request"} for a in rs.get("bypass_apps", [])],
         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
         "rules": [
             {"type": "deletion"},
@@ -211,7 +213,7 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
         gh.write("POST", f"/repos/{name}/rulesets", want, f"ruleset: create '{rs['name']}'")
     else:
         full = gh.get(f"/repos/{name}/rulesets/{mine['id']}")
-        same = (full.get("enforcement") == "active" and not full.get("bypass_actors")
+        same = (full.get("enforcement") == "active" and sorted(a.get("actor_id") or 0 for a in full.get("bypass_actors") or []) == sorted(rs.get("bypass_apps", []))
                 and normalize_rules(full.get("rules", [])) == normalize_rules(want["rules"])
                 and full.get("conditions", {}).get("ref_name", {}).get("include") == ["~DEFAULT_BRANCH"])
         if not same:

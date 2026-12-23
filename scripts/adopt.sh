@@ -21,7 +21,7 @@ from_repo="prabhask5/standards"
 from_owner="prabhask5"
 
 files=(.github/workflows/pipeline.yml .github/workflows/standards.yml templates/ci-v2.yml templates/pre-push-v2 templates/ci.yml templates/pre-push .githooks/pre-push standard.toml
-       README.md CONTRIBUTING.md SECURITY.md docs/development.md)
+       README.md CONTRIBUTING.md SECURITY.md docs/development.md docs/dashboard.md dashboard/compose.yml)
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue
   # Repository first (it contains the owner), then the owner in the standard.

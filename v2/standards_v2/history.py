@@ -77,8 +77,26 @@ def tests(data: dict) -> dict[str, TestHistory]:
             for k, v in data.get("tests", {}).items()}
 
 
-def quarantined(data: dict, exempt: list[str] = ()) -> set[str]:
-    return {k for k, v in data.get("tests", {}).items() if v.get("quarantined")} - set(exempt)
+def hold(text: str | None) -> dict[str, list[str]]:
+    """What the owner said about quarantine, from the repository's variable STANDARDS_QUARANTINE (the
+    dashboard writes it): tests put there by hand, and tests let out though the history would keep them.
+    Text that is not that is nothing said: a variable never stops a run."""
+    try:
+        said = json.loads(text or "{}")
+        return {k: [str(x) for x in said.get(k, [])] for k in ("add", "release")}
+    except (ValueError, AttributeError, TypeError):
+        return {"add": [], "release": []}
+
+
+def quarantined(data: dict, exempt: list[str] = (), said: dict | None = None) -> set[str]:
+    said = said or {"add": [], "release": []}
+    return ({k for k, v in data.get("tests", {}).items() if v.get("quarantined")} | set(said["add"])) - set(said["release"]) - set(exempt)
+
+
+def held(data: dict, tests: set[str]) -> list[dict]:
+    """The quarantined tests as a record has them: since when, and how near each is to coming back."""
+    known = data.get("tests", {})
+    return [{"test": t, "since": str(known.get(t, {}).get("quarantined") or ""), "clean": known.get(t, {}).get("clean", 0), "needs": CLEAN_RUNS} for t in sorted(tests)]
 
 
 def now() -> str:
