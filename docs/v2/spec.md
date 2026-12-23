@@ -447,7 +447,7 @@ Local runs use the supply store read-only, so a laptop gets the same packages an
   - cache hits, queue time and gateway misses.
 
   The schema is in `v2/standards_v2/record.py`, versioned, and only grows.
-- **ci.prabhas.io.** A Docker Compose app, deployed by its owner wherever he likes, behind Cloudflare Access, for the owner only: agents read GitHub (§ 9). It reads the results store and shows:
+- **ci.prabhas.io.** A Docker Compose app, for the owner only: agents read GitHub (§ 9). It has no sign-in of its own and knows nothing of Cloudflare or of where it is deployed. Who may open it is decided in front of it, by whatever hosts it: on the owner's server, dokploy-bridge puts the name behind Cloudflare Access. Its compose file publishes no port to the host; it answers only on its compose network, where the host's proxy reaches it, so it is never open by accident. It reads the results store and shows:
 
   | View | |
   |---|---|
@@ -516,7 +516,7 @@ The questions on the whiteboard, settled here; change them in this file.
 | Outside programs in providers? | Yes: providers may use Incus, Docker, a proxy image. The planner and the runner stay standard-library Python, so a plan never needs an install. |
 | Replace `scripts/ci.sh` with `standards run`? | Yes |
 | Quarantine flaky tests? | Yes, as in §7.3, with an issue for each |
-| ci.prabhas.io behind Cloudflare Access with a token for agents? | Behind Access for the owner only; no agent token, because everything agents need is on GitHub (§ 9) |
+| ci.prabhas.io behind Cloudflare Access with a token for agents? | For the owner only, with no agent token (agents read GitHub, § 9). Access is not the dashboard's concern: dokploy-bridge puts its name behind Cloudflare Access where it is deployed; the app is a plain Docker Compose project with no sign-in and no published port |
 | Can CI run on the owner's server instead of GitHub's runners? | Yes, as a backend (§ 4.1): built after the rest, chosen in `standard.toml`, with GitHub-hosted runners still the default and the fallback |
 
 ## 17. Risks
