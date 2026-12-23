@@ -157,7 +157,7 @@ To hold all *your* repositories to your own standard:
 1. **Fork or copy** this repository into your account. Make it public, so that private repositories can call it too.
 2. **Adopt it**: `scripts/adopt.sh <you>/<repository> "Your Name"` points everything at your copy. Review the diff and commit. The first run on `main` that passes makes the tag `v2`.
 3. **Edit [`standard.toml`](standard.toml)**: the settings, the ruleset, the files every repository must have, and exceptions.
-4. **Create a fine-grained personal access token** over *All repositories*, with read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues. Store it as the secret `STANDARDS_TOKEN` of your copy.
+4. **Create a fine-grained personal access token** over *All repositories*, with read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues, and read on Actions. Store it as the secret `STANDARDS_TOKEN` of your copy.
 5. **Look before it acts**: *Actions → Reconcile → Run workflow*, with *dry run*, prints every change it would make. Then let its schedule apply them.
 6. Optional: `node webhook/setup.mjs` ([below](#set-up-new-repositories-at-once)).
 
