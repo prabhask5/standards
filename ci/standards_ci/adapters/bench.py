@@ -22,7 +22,8 @@ LINE = re.compile(r"^\s*([A-Za-z][\w.\-/]*)\s*[:=]?\s+(-?[\d,_]+(?:\.\d+)?)(?:\s
 WORSE = 0.10     # how much worse than the base is worse, and not the weather
 HEADROOM = 1.5   # where nothing can be compared: a size or a count this far over is no machine's fault
 TIMED = re.compile(r"(^|[^a-z])(ns|us|µs|ms|s|rps|mbps|percent|permille|cpu|%)$|/s$", re.I)  # depends on the machine
-MORE = 2         # further measurements of what is over, each of both commits, the best of all counts
+MORE, MOST = 2, 5  # further measurements of what is over, each of both commits: so many, and more while it is not clear
+UNCLEAR_S = 1200   # and not once it has taken this long
 
 
 def budgets(path: Path) -> dict[str, dict]:
@@ -46,8 +47,17 @@ def better(b: dict, *values: float) -> float:
     return min(values) if "max" in b else max(values)
 
 
+def poorer(b: dict, *values: float) -> float:
+    return max(values) if "max" in b else min(values)
+
+
 def worse(b: dict, head: float, base: float) -> bool:
     return head > base * (1 + WORSE) if "max" in b else head < base * (1 - WORSE)
+
+
+def clearly(b: dict, head: float, worst: float) -> bool:
+    """The best of the change is not as good as the worst of the base: the two do not overlap."""
+    return head != worst and poorer(b, head, worst) == head
 
 
 def run(ctx: Context, only: list[str] | None = None) -> Outcome:
@@ -60,15 +70,20 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
     head = {n: v for n, (v, _) in got.items()}
     late = [n for n, b in limits.items() if n in head and over(b, head[n])]
     base: dict[str, float] = {}
+    worst: dict[str, float] = {}  # of the base: what it can look like on this machine
     if late:
         place = _base(ctx)
         try:
-            for _ in range(MORE):
+            for n_round in range(1, MOST + 1):
                 if place:
-                    base = _best(limits, base, _again(ctx, command, place))
+                    once = _again(ctx, command, place)
+                    base = _best(limits, base, once)
+                    for n in once.keys() & limits.keys():
+                        worst[n] = poorer(limits[n], once[n], worst.get(n, once[n]))
                 head = _best(limits, head, _again(ctx, command, ctx.dir))
                 late = [n for n in late if over(limits[n], head[n])]
-                if not late:
+                unclear = [n for n in late if n in base and worse(limits[n], head[n], base[n]) and not clearly(limits[n], head[n], worst[n])]
+                if not late or n_round >= MORE and (not unclear or time.monotonic() - started > UNCLEAR_S):
                     break
         finally:
             if place:
@@ -84,7 +99,7 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
         elif name in late:
             value = f"{head[name]:,g}{' ' + unit if unit else ''}"
             if name in base:
-                if worse(b, head[name], base[name]):
+                if worse(b, head[name], base[name]) and clearly(b, head[name], worst[name]):
                     t.verdict, t.message = "failed", f"{value}, over its budget; the base commit has {base[name]:,g} on the same machine"
             elif TIMED.search(unit or name):
                 t.message = f"{value}, over its budget, and nothing to compare it with on this machine"
