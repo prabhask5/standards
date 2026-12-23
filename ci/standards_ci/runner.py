@@ -66,6 +66,12 @@ def together(jobs: list[dict], seconds: dict[str, float]) -> list[list[dict]]:
     return packs + alone
 
 
+def minutes(limit: float) -> int:
+    """When GitHub ends the machine: after everything of ours had its time. The tests have their limit
+    twice, because what failed runs once more, and the rest is setting up."""
+    return min(int(limit * 2 // 60) + 15, 350)
+
+
 def matrix(root: Path, jobs: list[dict], seconds: dict[str, float] | None = None, today: date | None = None) -> list[dict]:
     """The workflow's matrix: one entry for each runner, with the jobs it runs one after another."""
     out, quick = [], 0
@@ -81,7 +87,7 @@ def matrix(root: Path, jobs: list[dict], seconds: dict[str, float] | None = None
                    "go": next((p["go"] for p in parts if p["go"]), ""), "tools": ",".join(sorted({t for p in parts for t in p["tools"].split(",")} - {""})),
                    "docker": any(p["docker"] for p in parts), "cache": f"{hashlib.sha256(keys.encode()).hexdigest()[:16]}" if keys else "",
                    "cache_paths": "\n".join(dict.fromkeys(x for p in parts for x in p["cache_paths"].splitlines())),
-                   "minutes": sum(min(j["limit_s"], 300) for j in pack) // 60 + 15}
+                   "minutes": minutes(sum(min(j["limit_s"], 300) for j in pack))}
         out.append({**one, "jobs": " ".join(j["id"] for j in pack)})
     return out
 
@@ -120,4 +126,4 @@ def entry(root: Path, job: dict, today: date | None = None) -> dict:
     tools = [t for t in (TOOLS.get(job["runner"], ""), *[PACKAGERS[p] for p in job.get("release") or []]) if t]
     return {"id": job["id"], "tier": job["tier"], "runs_on": job["runs_on"], "node": node, "go": go,
             "tools": ",".join(tools), "docker": job["runner"] == "image" or bool(job.get("container")) or bool(job["services"]) or bool(job["machines"]) or job.get("release") is not None,
-            "cache": f"{h.hexdigest()[:16]}-{week}" if paths else "", "cache_paths": "\n".join(paths), "minutes": job["limit_s"] // 60 + 15}
+            "cache": f"{h.hexdigest()[:16]}-{week}" if paths else "", "cache_paths": "\n".join(paths), "minutes": minutes(job["limit_s"])}
