@@ -96,7 +96,15 @@ func (g *GitHub) add(r run) (int64, string) {
 			steps = append(steps, M{"name": r.broken, "seconds": 61, "ok": false, "error": "registry-1.docker.io answered 503 four times in 60 s"})
 			tests = []M{} // standards' own failure is not a red job
 		}
-		rec := M{"id": s.name, "suite": s.name, "tier": s.tier, "runner_seconds": secs, "tests": tests, "steps": steps}
+		if g.rnd.IntN(25) == 0 {
+			steps = append(steps, M{"name": []string{"JavaScript packages", "crates", "browsers (chromium)", "service images"}[g.rnd.IntN(4)], "seconds": 40, "ok": true, "attempts": 2})
+		}
+		hit := 1
+		if g.rnd.IntN(8) == 0 {
+			hit = 0
+		}
+		rec := M{"id": s.name, "suite": s.name, "tier": max(1, s.tier), "runner_seconds": secs, "tests": tests, "steps": steps,
+			"queue_seconds": started.Sub(queued).Seconds(), "ended_seconds": done.Sub(r.at).Seconds(), "cache_hits": hit, "cache_misses": 1 - hit}
 		job := M{"id": g.id() + 90000, "name": "ci / " + s.name, "status": "completed", "conclusion": state, "created_at": queued, "started_at": started, "completed_at": done,
 			"runner_name": "GitHub Actions 4", "runner_group_name": "GitHub Actions", "html_url": "https://github.com/" + name}
 		if r.going && done.After(g.Now) {
@@ -155,13 +163,27 @@ func (g *GitHub) open(repo string, number int, title, author, branch, commit, ho
 	name := Owner + "/" + repo
 	g.pulls[name] = append(g.pulls[name], M{"number": number, "node_id": fmt.Sprintf("PR_%d", number), "title": title, "state": "open", "draft": false, "merged": false, "created_at": at.Add(-2 * time.Hour), "updated_at": at,
 		"html_url": fmt.Sprintf("https://github.com/%s/pull/%d", name, number), "mergeable_state": how, "additions": 7, "deletions": 4, "changed_files": 2,
-		"body": "Rows are cleaned on every core, so an import of a whole country takes a quarter of the time.\n\n- `Import::read` hands rows to rayon\n- doubled rows are dropped by their id\n",
-		"user": M{"login": author, "type": kind}, "head": M{"ref": branch, "sha": commit}, "base": M{"ref": "main", "sha": g.sha()}, "merge_commit_sha": g.sha()})
+		"body":      "Rows are cleaned on every core, so an import of a whole country takes a quarter of the time.\n\n- `Import::read` hands rows to rayon\n- doubled rows are dropped by their id\n",
+		"body_html": description,
+		"user":      M{"login": author, "type": kind}, "head": M{"ref": branch, "sha": commit}, "base": M{"ref": "main", "sha": g.sha()}, "merge_commit_sha": g.sha()})
 	g.diffs[fmt.Sprintf("%s#%d", name, number)] = []M{
 		{"filename": "src/import.rs", "status": "modified", "additions": 5, "deletions": 4, "patch": patch},
 		{"filename": "assets/pin.png", "status": "added", "additions": 0, "deletions": 0},
 	}
 }
+
+// What GitHub makes of a description, with a bit of everything.
+const description = `<p dir="auto">Rows are cleaned on every core, so an import of a whole country takes a quarter of the time. Follows <a class="issue-link js-issue-link" href="https://github.com/alex/atlas/issues/198">#198</a>.</p>
+<h3 dir="auto">What changed</h3>
+<ul dir="auto">
+<li><code class="notranslate">Import::read</code> hands rows to <a href="https://github.com/rayon-rs/rayon">rayon</a></li>
+<li>doubled rows are dropped by their id</li>
+</ul>
+<p dir="auto"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='120'%3E%3Crect width='520' height='120' rx='8' fill='%23dfe8e4'/%3E%3Crect x='20' y='28' width='440' height='22' rx='4' fill='%238a9893'/%3E%3Crect x='20' y='68' width='116' height='22' rx='4' fill='%231c7d4d'/%3E%3C/svg%3E" alt="Seconds an import takes, before and after" style="max-width: 100%;"></p>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled="" checked=""> measured on a whole country</li>
+<li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled=""> the export reads the new order</li>
+</ul>`
 
 func user(name string) M { return M{"login": name, "avatar_url": ""} }
 
@@ -223,9 +245,9 @@ func New(now time.Time) *GitHub {
 	g.review[ready], g.review[failed] = "success", "pending"
 
 	at := Owner + "/atlas#212"
-	g.talk[at+"/comments"] = []M{{"user": user("github-actions[bot]"), "body": "<!-- standards:report -->\n❌ **1 test failed** of 17 checks.\n\n`import::keeps_the_order` in `tests/import.rs:58`", "created_at": ago(28 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#1"},
-		{"user": user("alex"), "body": "The order matters to the export. Collect into slots instead of a list?", "created_at": ago(20 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#2"}}
-	g.talk[at+"/line"] = []M{{"user": user("alex"), "body": "`dedup_by_key` only drops neighbours.", "path": "src/import.rs", "line": 48, "created_at": ago(19 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#3"}}
+	g.talk[at+"/comments"] = []M{{"user": user("github-actions[bot]"), "body": "<!-- standards:report -->\n❌ **1 test failed** of 17 checks.\n\n`import::keeps_the_order` in `tests/import.rs:58`", "body_html": "<p>❌ <strong>1 test failed</strong> of 17 checks.</p><p><code>import::keeps_the_order</code> in <code>tests/import.rs:58</code></p>", "created_at": ago(28 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#1"},
+		{"user": user("alex"), "body": "The order matters to the export. Collect into slots instead of a list?", "body_html": "<p>The order matters to the export. Collect into slots instead of a list?</p>", "created_at": ago(20 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#2"}}
+	g.talk[at+"/line"] = []M{{"user": user("alex"), "body": "`dedup_by_key` only drops neighbours.", "body_html": "<p><code>dedup_by_key</code> only drops neighbours.</p>", "path": "src/import.rs", "line": 48, "created_at": ago(19 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#3"}}
 	g.release[Owner+"/atlas"] = M{"id": 77, "tag_name": "v1.4.0", "html_url": "https://github.com/alex/atlas/releases/tag/v1.4.0", "published_at": ago(5 * day)}
 	g.issues[Owner+"/lantern"] = []M{{"number": 88, "title": "CI on main: 1 failure", "body": "<!-- standards:run:main -->", "html_url": "https://github.com/alex/lantern/issues/88", "created_at": ago(44 * time.Minute)}}
 	for i, t := range []string{"Retries read the registry's own wait", "Suites share a runner when they are quick", "One issue for each kind of run", "The first version 2"} {

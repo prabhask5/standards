@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -97,13 +98,15 @@ func (s *Server) tests(repo, only string) []TestLine {
 	return out
 }
 
-func median(v []float64) float64 {
+func median(v []float64) float64 { return percentile(v, 0.5) }
+
+func percentile(v []float64, p float64) float64 {
 	if len(v) == 0 {
 		return 0
 	}
 	v = slices.Clone(v)
 	slices.Sort(v)
-	return v[len(v)/2]
+	return v[min(len(v)-1, int(float64(len(v))*p))]
 }
 
 // Week is one point of the metrics. A number nobody measured that week is absent, not zero.
@@ -116,6 +119,14 @@ type Week struct {
 	Standards float64   `json:"standards"` // runs that ended for standards' own reason
 	Minutes   float64   `json:"minutes"`   // runner minutes
 	Runs      int       `json:"runs"`
+	Slow      *float64  `json:"slow"`   // the minutes nine of ten pull request runs stayed under
+	Queue     *float64  `json:"queue"`  // median seconds a run's longest wait for a machine took
+	Cached    *float64  `json:"cached"` // share of the jobs that found their packages in the cache
+	Checks    *float64  `json:"checks"` // the most checks a run of a default branch had
+	Flaky     float64   `json:"flaky"`  // tests that failed once and then passed
+	Passed    int       `json:"passed"`
+	Failed    int       `json:"failed"`
+	Pulls     int       `json:"pulls"` // pull requests that had a run
 }
 
 // metrics are weekly, over the last weeks, for one repository or all of them.
@@ -126,6 +137,8 @@ func metrics(runs []Run, weeks int, now time.Time) []Week {
 	type sums struct {
 		mains, green  float64
 		answer, whole []float64
+		queue         []float64
+		hits, misses  float64
 		tries         map[string]float64
 	}
 	all := make([]sums, weeks)
@@ -141,12 +154,26 @@ func metrics(runs []Run, weeks int, now time.Time) []Week {
 		w, s := &out[i], &all[i]
 		w.Runs++
 		w.Minutes += r.Minutes
+		w.Flaky += float64(r.Flaky)
+		if r.Sums != nil {
+			s.queue = append(s.queue, r.Sums.Queue)
+			s.hits += float64(r.Sums.Hits)
+			s.misses += float64(r.Sums.Misses)
+		}
 		if r.State == "standards" {
 			w.Standards++
 			continue
 		}
+		if r.State == "passed" {
+			w.Passed++
+		} else {
+			w.Failed++
+		}
 		switch r.Mode {
 		case "main":
+			if n := float64(r.Tests); n > 0 && (w.Checks == nil || n > *w.Checks) {
+				w.Checks = &n
+			}
 			s.mains++
 			if r.State == "passed" {
 				s.green++
@@ -170,9 +197,18 @@ func metrics(runs []Run, weeks int, now time.Time) []Week {
 			out[i].Answer = &v
 		}
 		if len(s.whole) > 0 {
-			v := median(s.whole)
-			out[i].Whole = &v
+			v, slow := median(s.whole), percentile(s.whole, 0.9)
+			out[i].Whole, out[i].Slow = &v, &slow
 		}
+		if len(s.queue) > 0 {
+			v := median(s.queue)
+			out[i].Queue = &v
+		}
+		if all := s.hits + s.misses; all > 0 {
+			v := s.hits / all
+			out[i].Cached = &v
+		}
+		out[i].Pulls = len(s.tries)
 		if len(s.tries) > 0 {
 			total := 0.0
 			for _, n := range s.tries {
@@ -183,4 +219,139 @@ func metrics(runs []Run, weeks int, now time.Time) []Week {
 		}
 	}
 	return out
+}
+
+const weeksShown = 12
+
+// Numbers is everything the metrics page draws.
+type Numbers struct {
+	Weeks  []Week    `json:"weeks"`
+	Repos  []string  `json:"repos"`
+	Runs   []Point   `json:"runs"` // oldest first
+	Again  []Named   `json:"again"`
+	Suites []Named   `json:"suites"`
+	Tiers  []Tier    `json:"tiers"`
+	Until  time.Time `json:"until"`
+}
+
+// Point is one run, small: there are thousands.
+type Point struct {
+	Repo    int     `json:"r"` // its place in Repos
+	ID      int64   `json:"i"`
+	At      int64   `json:"t"` // seconds
+	Mode    string  `json:"m"`
+	State   string  `json:"s"`
+	Minutes float64 `json:"d"` // from its start to its verdict
+}
+
+type Named struct {
+	Name  string  `json:"name"`
+	Repo  string  `json:"repo,omitempty"`
+	Value float64 `json:"value"`
+}
+
+// Tier is a group of suites and how its end compares with what is aimed at, in minutes.
+type Tier struct {
+	Tier   int     `json:"tier"`
+	Target float64 `json:"target"`
+	Middle float64 `json:"middle"`
+	Slow   float64 `json:"slow"`
+	Runs   int     `json:"runs"`
+}
+
+var targets = map[int]float64{1: 5, 2: 15, 3: 30} // ci/standards_ci/plan.py, TIERS
+
+func numbers(runs []Run, weeks int, now time.Time) *Numbers {
+	out := &Numbers{Weeks: metrics(runs, weeks, now), Repos: []string{}, Runs: []Point{}, Again: []Named{}, Suites: []Named{}, Tiers: []Tier{}, Until: now.UTC()}
+	from := out.Weeks[0].Start
+	place, again, suites, tiers := map[string]int{}, map[string]float64{}, map[[2]string]float64{}, map[int][]float64{}
+	for _, r := range runs {
+		if r.Created.Before(from) || r.Ended.IsZero() || r.State == "cancelled" {
+			continue
+		}
+		at, known := place[r.Repo]
+		if !known {
+			at = len(out.Repos)
+			place[r.Repo] = at
+			out.Repos = append(out.Repos, r.Repo)
+		}
+		out.Runs = append(out.Runs, Point{at, r.ID, r.Created.Unix(), r.Mode, r.State, float64(int(r.Ended.Sub(r.Created).Minutes()*10)) / 10})
+		if r.Sums == nil {
+			continue
+		}
+		for name, n := range r.Sums.Again {
+			again[name] += float64(n)
+		}
+		for name, m := range r.Sums.Suites {
+			suites[[2]string{r.Repo, name}] += m
+		}
+		if r.Mode == "pr" {
+			for t, m := range r.Sums.Tiers {
+				tiers[t] = append(tiers[t], m)
+			}
+		}
+	}
+	slices.Reverse(out.Runs)
+	for name, n := range again {
+		out.Again = append(out.Again, Named{Name: name, Value: n})
+	}
+	for key, m := range suites {
+		out.Suites = append(out.Suites, Named{Name: key[1], Repo: key[0], Value: m})
+	}
+	most := func(a, b Named) int {
+		return cmp.Or(cmp.Compare(b.Value, a.Value), cmp.Compare(a.Repo, b.Repo), cmp.Compare(a.Name, b.Name))
+	}
+	slices.SortFunc(out.Again, most)
+	slices.SortFunc(out.Suites, most)
+	out.Again, out.Suites = out.Again[:min(10, len(out.Again))], out.Suites[:min(12, len(out.Suites))]
+	for t := 1; t <= 3; t++ {
+		if v := tiers[t]; len(v) > 0 {
+			out.Tiers = append(out.Tiers, Tier{t, targets[t], median(v), percentile(v, 0.9), len(v)})
+		}
+	}
+	return out
+}
+
+// index is a repository's tests ready to be searched, kept until it has another run.
+type index struct {
+	last     int64
+	runs     int
+	lines    []TestLine
+	names    []string // what is searched, in small letters
+	slowness []int    // each one's place when the slowest come first
+}
+
+func (s *Server) index(repo string) *index {
+	s.watch.state.mu.RLock()
+	runs, last := s.watch.state.Runs[repo], int64(0)
+	n := 0
+	for _, r := range runs {
+		if r.Recorded {
+			if n++; last == 0 {
+				last = r.ID
+			}
+		}
+	}
+	s.watch.state.mu.RUnlock()
+	s.tested.Lock()
+	defer s.tested.Unlock()
+	if had := s.indexes[repo]; had != nil && had.last == last && had.runs == n {
+		return had
+	}
+	made := &index{last: last, runs: n, lines: s.tests(repo, "")}
+	order := make([]int, len(made.lines))
+	for i, l := range made.lines {
+		order[i] = i
+		made.names = append(made.names, strings.ToLower(repo[strings.LastIndex(repo, "/")+1:]+" "+l.Suite+" "+l.Name))
+	}
+	slices.SortFunc(order, func(a, b int) int { return cmp.Compare(made.lines[b].Seconds, made.lines[a].Seconds) })
+	made.slowness = make([]int, len(order))
+	for at, i := range order {
+		made.slowness[i] = at
+	}
+	if s.indexes == nil {
+		s.indexes = map[string]*index{}
+	}
+	s.indexes[repo] = made
+	return made
 }

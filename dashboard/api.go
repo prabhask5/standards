@@ -12,9 +12,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -29,6 +31,9 @@ type Server struct {
 	address string // where people reach it, without a slash at the end
 	web     http.Handler
 	started time.Time
+
+	tested  sync.Mutex // indexes
+	indexes map[string]*index
 }
 
 type handler func(w http.ResponseWriter, r *http.Request) (any, error)
@@ -51,6 +56,7 @@ func (s *Server) routes() http.Handler {
 	mine := func(pattern string, h handler) { m.Handle(pattern, s.json(h, true)) }
 	open("GET /api/v1/session", s.session)
 	open("POST /api/v1/session", s.signIn)
+	open("POST /api/v1/setup/key", s.checkKey)
 	open("POST /api/v1/setup", s.setPasscode)
 	mine("DELETE /api/v1/session", s.signOut)
 	mine("GET /api/v1/setup/github", s.connect)
@@ -66,6 +72,7 @@ func (s *Server) routes() http.Handler {
 	mine("GET /api/v1/home", s.home)
 	mine("GET /api/v1/pulls", func(_ http.ResponseWriter, _ *http.Request) (any, error) { return s.pullList(), nil })
 	mine("GET /api/v1/pulls/{owner}/{name}/{number}", s.pull)
+	mine("GET /api/v1/pulls/{owner}/{name}/{number}/files", s.pullFiles)
 	mine("POST /api/v1/pulls/{owner}/{name}/{number}/{action}", s.pullDo)
 	mine("GET /api/v1/runs", s.runList)
 	mine("GET /api/v1/runs/{owner}/{name}/{id}", s.run)
@@ -94,7 +101,7 @@ func protect(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https://*.githubusercontent.com https://github.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' https://github.com; base-uri 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https://*.githubusercontent.com https://github.com; media-src 'self' https://*.githubusercontent.com https://github.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' https://github.com; base-uri 'none'")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -230,6 +237,33 @@ func spoken(d time.Duration) string {
 	return fmt.Sprintf("%d seconds", int(d.Seconds())+1)
 }
 
+var passcode = regexp.MustCompile(`^\d{6,12}$`)
+
+// checkKey says whether the setup key is the one in the log, before a passcode is chosen.
+func (s *Server) checkKey(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Key string `json:"key"`
+	}
+	if err := read(r, &in); err != nil {
+		return nil, err
+	}
+	if left := s.guard.wait(); left > 0 {
+		return nil, say{429, "too many tries: wait " + spoken(left)}
+	}
+	v, err := s.store.Settings()
+	if err != nil {
+		return nil, err
+	}
+	if v.Passcode != "" {
+		return nil, say{409, "a passcode is set already"}
+	}
+	if in.Key != v.SetupKey {
+		s.guard.failed()
+		return nil, say{401, "that is not the key in the server's log"}
+	}
+	return map[string]bool{"ok": true}, nil
+}
+
 // setPasscode is the first thing anyone does here. The key in the server's log shows that it is
 // whoever runs the server, and not the first stranger to find the page.
 func (s *Server) setPasscode(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -243,8 +277,8 @@ func (s *Server) setPasscode(w http.ResponseWriter, r *http.Request) (any, error
 	if left := s.guard.wait(); left > 0 {
 		return nil, say{429, "too many tries: wait " + spoken(left)}
 	}
-	if len(in.Passcode) < 6 {
-		return nil, say{400, "a passcode has 6 characters or more"}
+	if !passcode.MatchString(in.Passcode) {
+		return nil, say{400, "a passcode has 6 to 12 digits"}
 	}
 	hash, err := hashPasscode(in.Passcode)
 	if err != nil {
@@ -498,27 +532,16 @@ func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	var body struct {
-		Body string `json:"body"`
+		HTML string `json:"body_html"`
 	}
-	if err := s.gh.Get(ctx, pullPath(p), &body); err != nil {
-		return nil, err
-	}
-	files, err := Pages[struct {
-		Name    string `json:"filename"`
-		Before  string `json:"previous_filename,omitempty"`
-		State   string `json:"status"`
-		Added   int    `json:"additions"`
-		Removed int    `json:"deletions"`
-		Patch   string `json:"patch"`
-	}](ctx, s.gh, pullPath(p)+"/files", "", 300)
-	if err != nil {
+	if err := s.gh.Get(asHTML(ctx), pullPath(p), &body); err != nil {
 		return nil, err
 	}
 	talk, err := s.conversation(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"pull": p, "body": body.Body, "files": files, "talk": talk}
+	out := map[string]any{"pull": p, "body": body.HTML, "talk": talk}
 	for _, run := range s.watch.runsOf(repo.Name) {
 		if run.Commit == p.Commit && run.State != "cancelled" {
 			detail, err := s.detail(ctx, run)
@@ -532,10 +555,36 @@ func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return out, nil
 }
 
+// pullFiles is the change itself, asked for when somebody looks at it: it is most of a pull request's
+// weight.
+func (s *Server) pullFiles(_ http.ResponseWriter, r *http.Request) (any, error) {
+	repo, err := s.known(repoOf(r))
+	if err != nil {
+		return nil, err
+	}
+	number, err := strconv.Atoi(r.PathValue("number"))
+	if err != nil {
+		return nil, errNotThere
+	}
+	files, err := Pages[struct {
+		Name    string `json:"filename"`
+		Before  string `json:"previous_filename,omitempty"`
+		State   string `json:"status"`
+		Added   int    `json:"additions"`
+		Removed int    `json:"deletions"`
+		Patch   string `json:"patch"`
+	}](r.Context(), s.gh, "repos/"+repo.Name+"/pulls/"+itoa(int64(number))+"/files", "", 3000) // (GitHub's own limit)
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
 func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 	type note struct {
 		User  person    `json:"user"`
 		Body  string    `json:"body"`
+		HTML  string    `json:"body_html"`
 		State string    `json:"state"`
 		Path  string    `json:"path"`
 		Line  int       `json:"line"`
@@ -545,7 +594,7 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 	}
 	out := []Said{}
 	for kind, path := range map[string]string{"comment": "repos/" + p.Repo + "/issues/" + itoa(int64(p.Number)) + "/comments", "review": pullPath(p) + "/reviews", "line": pullPath(p) + "/comments"} {
-		notes, err := Pages[note](ctx, s.gh, path, "", 300)
+		notes, err := Pages[note](asHTML(ctx), s.gh, path, "", 300)
 		if err != nil {
 			return nil, err
 		}
@@ -563,7 +612,7 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 			if at.IsZero() {
 				at = n.Sent
 			}
-			out = append(out, Said{n.User.Login, n.User.Avatar, k, strings.ToLower(n.State), strings.TrimSpace(text), n.Path, n.Line, at, n.URL})
+			out = append(out, Said{n.User.Login, n.User.Avatar, k, strings.ToLower(n.State), n.HTML, n.Path, n.Line, at, n.URL})
 		}
 	}
 	slices.SortFunc(out, func(a, b Said) int { return a.At.Compare(b.At) })
@@ -672,15 +721,18 @@ func (s *Server) live(ctx context.Context, run Run) (map[string]*JobRec, error) 
 }
 
 func (s *Server) runList(_ http.ResponseWriter, r *http.Request) (any, error) {
-	repo, state, out := r.URL.Query().Get("repo"), r.URL.Query().Get("state"), []Run{}
+	repo, state, out, most, total := r.URL.Query().Get("repo"), r.URL.Query().Get("state"), []Run{}, 200, 0
+	if n, err := strconv.Atoi(r.URL.Query().Get("most")); err == nil {
+		most = min(max(n, 1), 5000)
+	}
 	for _, x := range s.allRuns() {
 		if (repo == "" || x.Repo == repo) && (state == "" || x.State == state) {
-			if out = append(out, x); len(out) == 200 {
-				break
+			if total++; len(out) < most {
+				out = append(out, x)
 			}
 		}
 	}
-	return out, nil
+	return map[string]any{"total": total, "runs": out}, nil
 }
 
 func (s *Server) runOf(r *http.Request) (Run, error) {
@@ -719,29 +771,51 @@ func (s *Server) log(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return map[string]any{"text": text[cut:], "cut": cut > 0}, nil
 }
 
+const listed = 100 // tests in one answer; more are asked for
+
+// testList is the tests that match, the ones worth looking at first. Every test of every repository is
+// searched; without a word to look for and a repository to look in it is the ones that make trouble
+// and the slowest.
 func (s *Server) testList(_ http.ResponseWriter, r *http.Request) (any, error) {
-	want, out := r.URL.Query().Get("repo"), []TestLine{}
+	q := r.URL.Query()
+	words, most := strings.Fields(strings.ToLower(q.Get("find"))), listed
+	if n, err := strconv.Atoi(q.Get("most")); err == nil {
+		most = min(max(n, 1), 2000)
+	}
+	found := []TestLine{}
 	for _, repo := range s.repoList() {
-		if want != "" && repo.Name != want {
+		if want := q.Get("repo"); want != "" && repo.Name != want {
 			continue
 		}
-		lines := s.tests(repo.Name, "")
-		if want == "" { // of all repositories only what is worth looking at: trouble, and the slowest
-			slow := slices.Clone(lines)
-			slices.SortFunc(slow, func(a, b TestLine) int { return cmp.Compare(b.Seconds, a.Seconds) })
-			keep := slices.Clone(slow[:min(8, len(slow))])
-			for _, l := range lines {
-				if l.Flakes+l.Failures > 0 || l.Held != nil {
-					if !slices.ContainsFunc(keep, func(k TestLine) bool { return k.Suite == l.Suite && k.ID == l.ID }) {
-						keep = append(keep, l)
-					}
-				}
-			}
-			lines = keep
+		all := s.index(repo.Name)
+		slow := len(all.lines)
+		if len(words) == 0 && q.Get("repo") == "" {
+			slow = 8
 		}
-		out = append(out, lines...)
+		for i, l := range all.lines {
+			if all.slowness[i] >= slow && l.Flakes+l.Failures == 0 && l.Held == nil {
+				continue
+			}
+			if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(all.names[i], w) }) {
+				found = append(found, l)
+			}
+		}
 	}
-	return out, nil
+	trouble := func(l TestLine) int {
+		n := l.Flakes*3 + l.Failures
+		if l.Held != nil {
+			n += 1000
+		}
+		return n
+	}
+	slices.SortFunc(found, func(a, b TestLine) int {
+		slower := cmp.Compare(b.Seconds, a.Seconds)
+		if q.Get("order") == "slow" {
+			return cmp.Or(slower, cmp.Compare(a.Name, b.Name))
+		}
+		return cmp.Or(cmp.Compare(trouble(b), trouble(a)), slower, cmp.Compare(a.Name, b.Name))
+	})
+	return map[string]any{"total": len(found), "tests": found[:min(most, len(found))]}, nil
 }
 
 func (s *Server) test(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -754,19 +828,12 @@ func (s *Server) test(_ http.ResponseWriter, r *http.Request) (any, error) {
 
 func (s *Server) metrics(_ http.ResponseWriter, r *http.Request) (any, error) {
 	repo, runs := r.URL.Query().Get("repo"), []Run{}
-	since := map[string]int{}
 	for _, x := range s.allRuns() {
-		if repo != "" && x.Repo != repo {
-			continue
-		}
-		runs = append(runs, x)
-		if time.Since(x.Created) < 12*7*24*time.Hour {
-			for _, i := range x.Incidents {
-				since[i]++
-			}
+		if repo == "" || x.Repo == repo {
+			runs = append(runs, x)
 		}
 	}
-	return map[string]any{"weeks": metrics(runs, 12, time.Now()), "incidents": since}, nil
+	return numbers(runs, weeksShown, time.Now()), nil
 }
 
 func (s *Server) standards(_ http.ResponseWriter, r *http.Request) (any, error) {

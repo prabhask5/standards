@@ -1,6 +1,6 @@
 import { type Need, type Repo, type Run, useData, type Week } from "../api";
 import { Link } from "../router";
-import { Act, lasted, short, Status, Time, Waiting } from "../ui";
+import { Act, Dotted, Entry, lasted, short, Status, Time, Waiting } from "../ui";
 
 export interface Home {
   needs: Need[];
@@ -43,21 +43,17 @@ export function HomePage() {
         </p>
       </header>
       {data.needs.length > 0 && (
-        <ul class="plate">
+        <ul class="plate entries">
           {data.needs.map((n) => (
-            <li class="row" key={n.link + n.kind}>
-              <div>
-                <Link to={n.link} class="plain title">
-                  {n.title}
-                </Link>
-                <p class="under">
-                  <span>{short(n.repo) + (n.pull ? ` #${n.pull.number}` : "")}</span>
-                  <Status of={KIND[n.kind]} text={n.text} />
-                  <Time at={n.at} />
-                </p>
-              </div>
-              <div class="acts">
-                {n.kind === "merge" && n.pull ? (
+            <Entry
+              key={n.link + n.kind}
+              to={n.link}
+              title={n.title}
+              lines={[short(n.repo) + (n.pull ? ` #${n.pull.number}` : "")]}
+              state={<Status of={KIND[n.kind]} text={n.text} />}
+              when={<Time at={n.at} />}
+              act={
+                n.kind === "merge" && n.pull ? (
                   <Act
                     path={`pulls/${n.repo}/${n.pull.number}/merge`}
                     done={`Merged ${short(n.repo)} #${n.pull.number}.`}
@@ -70,9 +66,9 @@ export function HomePage() {
                   <Link to={n.link} class="button">
                     {n.kind === "standards" ? "Decide" : "See what failed"}
                   </Link>
-                )}
-              </div>
-            </li>
+                )
+              }
+            />
           ))}
         </ul>
       )}
@@ -81,7 +77,7 @@ export function HomePage() {
         {data.going.length === 0 ? (
           <p class="quiet">Nothing is running.</p>
         ) : (
-          <ul class="plate">
+          <ul class="plate entries">
             {data.going.map((r) => (
               <RunRow run={r} key={r.id} />
             ))}
@@ -91,24 +87,24 @@ export function HomePage() {
       {watched.length > 0 && (
         <section>
           <h2>Main, everywhere</h2>
-          <ul class="plate">
+          <ul class="plate entries">
             {watched.map((r) => (
-              <li class="row" key={r.name}>
-                <div>
-                  <Link to={`/repos/${r.name}`} class="plain title">
-                    {short(r.name)}
+              <Entry
+                key={r.name}
+                to={`/repos/${r.name}`}
+                title={short(r.name)}
+                lines={[
+                  <>
+                    Pushed <Time at={r.pushed} />
+                  </>,
+                  r.open_pulls > 0 && (r.open_pulls === 1 ? "1 pull request" : `${r.open_pulls} pull requests`),
+                ]}
+                state={
+                  <Link to={r.main_run ? `/runs/${r.name}/${r.main_run}` : `/repos/${r.name}`} class="plain">
+                    <Status of={r.main || "none"} />
                   </Link>
-                  <p class="under">
-                    <span>
-                      Pushed <Time at={r.pushed} />
-                    </span>
-                    {r.open_pulls > 0 && <span>{r.open_pulls === 1 ? "1 pull request" : `${r.open_pulls} pull requests`}</span>}
-                  </p>
-                </div>
-                <Link to={r.main_run ? `/runs/${r.name}/${r.main_run}` : `/repos/${r.name}`} class="plain">
-                  <Status of={r.main || "none"} />
-                </Link>
-              </li>
+                }
+              />
             ))}
           </ul>
         </section>
@@ -117,25 +113,27 @@ export function HomePage() {
   );
 }
 
-export const MODES: Record<string, string> = { pr: "Pull request", main: "Main", nightly: "Nightly", release: "Release" };
+export const MODES: Record<string, string> = { pr: "Pull request", main: "Main", nightly: "Nightly", release: "Release", one: "One suite" };
 
 export function RunRow({ run }: { run: Run }) {
   const long = ((run.ended ? new Date(run.ended).getTime() : Date.now()) - new Date(run.created).getTime()) / 1000;
+  const live = run.state === "running" || run.state === "queued";
+  const checks = (run.tests ?? 0).toLocaleString();
   return (
-    <li class="row">
-      <div>
-        <Link to={`/runs/${run.repo}/${run.id}`} class="plain title">
-          {run.title}
-        </Link>
-        <p class="under">
-          <span>{short(run.repo)}</span>
-          <span>{run.mode === "pr" && run.pull ? `Pull request #${run.pull}` : MODES[run.mode]}</span>
-          <Time at={run.created} />
-          <span>{lasted(long)}</span>
-          {run.recorded && <span>{`${(run.tests ?? 0).toLocaleString()} checks`}</span>}
-        </p>
-      </div>
-      <Status of={run.state} text={run.failed ? `${run.failed} failed` : undefined} />
-    </li>
+    <Entry
+      to={`/runs/${run.repo}/${run.id}`}
+      title={run.title}
+      lines={[
+        <Dotted>
+          {short(run.repo)}
+          {run.mode === "pr" && run.pull ? `Pull request #${run.pull}` : MODES[run.mode]}
+        </Dotted>,
+        <>
+          Started <Time at={run.created} />, {live ? "running" : "ran"} for {lasted(long)}
+          {run.recorded && `, with ${checks} ${checks === "1" ? "check" : "checks"}`}
+        </>,
+      ]}
+      state={<Status of={run.state} text={run.failed ? `${run.failed} failed` : undefined} />}
+    />
   );
 }

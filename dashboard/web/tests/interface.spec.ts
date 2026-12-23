@@ -1,24 +1,69 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 
-const passcode = "lantern-oak";
+const passcode = "482615";
+const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 700;
+
+/** Taps a passcode on the keypad, as a thumb would. */
+async function tap(page: Page, code: string) {
+  const pad = page.getByRole("group", { name: "Keypad" });
+  await expect(pad).toBeVisible();
+  for (const digit of code) await pad.getByRole("button", { name: digit, exact: true }).click();
+}
 
 /** Signs in, or on the first visit of all sets the passcode with the key the server wrote down. */
 async function enter(page: Page) {
   await page.goto("/");
   const key = page.getByLabel("Setup key");
-  await expect(page.locator("form")).toBeVisible();
+  await expect(key.or(page.getByText("Enter your passcode"))).toBeVisible();
   if (await key.count()) {
     await key.fill(JSON.parse(readFileSync("/tmp/standards-dashboard-ui/settings.json", "utf8")).setup_key);
-    await page.getByLabel("A passcode for signing in").fill(passcode);
-    await page.getByRole("button", { name: "Set passcode" }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("heading", { name: "Choose a passcode" })).toBeVisible();
+    await tap(page, passcode);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("heading", { name: "Enter it once more" })).toBeVisible();
+    await tap(page, passcode);
   } else {
-    await page.getByLabel("Passcode").fill(passcode);
+    await tap(page, passcode);
     await page.getByRole("button", { name: "Sign in" }).click();
   }
-  await expect(page.getByRole("navigation")).toBeVisible();
   await expect(page.getByRole("link", { name: "atlas", exact: true })).toBeVisible();
 }
+
+const PLACES = ["Home", "Pull requests", "Runs", "Tests", "Metrics", "Repositories", "Standards", "Settings"];
+/** Goes to a place as a person does: from the side, or on a phone from the bar and what is behind More. */
+async function to(page: Page, name: string) {
+  const places = page.getByRole("navigation", { name: "Places" });
+  if (phone(page) && PLACES.indexOf(name) > 3) await places.getByRole("button", { name: "More" }).click();
+  await places.getByRole("link", { name: new RegExp(`^${name}`) }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await expect(page.getByText("Reading…")).toHaveCount(0);
+}
+
+/** What stands off the middle by more than a pixel: words in what is pressed, and lamps beside their words. */
+const offCentre = (page: Page) =>
+  page.evaluate(() => {
+    const middle = (r: DOMRect | undefined) => (r && r.height ? (r.top + r.bottom) / 2 : undefined);
+    const words = (el: Element) => {
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let n = walk.nextNode(); n; n = walk.nextNode())
+        if (n.textContent!.trim()) {
+          range.selectNodeContents(n);
+          return middle(range.getClientRects()[0]);
+        }
+      return undefined;
+    };
+    const off: string[] = [];
+    const say = (el: Element, a?: number, b?: number) => {
+      if (a !== undefined && b !== undefined && Math.abs(a - b) > 1) off.push(`${el.textContent}: ${(b - a).toFixed(1)}px`);
+    };
+    for (const el of document.querySelectorAll(".button, .keys button, .rail a, .sheet a, [role=tab]"))
+      say(el, middle(el.getBoundingClientRect()), words(el));
+    for (const el of document.querySelectorAll(".state")) say(el, middle(el.querySelector(".lamp")?.getBoundingClientRect()), words(el));
+    return off;
+  });
 
 let wrong: string[] = [];
 test.beforeEach(async ({ page }) => {
@@ -29,16 +74,66 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(() => expect(wrong, "the page wrote no errors").toEqual([]));
 
-test("every page opens, fits the screen, and has one heading", async ({ page }) => {
-  for (const name of ["Pull requests", "Runs", "Tests", "Metrics", "Repos", "Standards", "Settings", "Home"]) {
-    await page.getByRole("navigation").getByRole("link", { name }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
-    await expect(page.getByText("Reading…")).toHaveCount(0);
+test("every page opens, fits the screen, has one heading, and nothing in it is off centre", async ({ page }) => {
+  for (const name of [...PLACES.slice(1), "Home"]) {
+    await to(page, name);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
       `${name} is not wider than the screen`,
     ).toBeLessThanOrEqual(0);
+    expect(await offCentre(page), name).toEqual([]);
   }
+  for (const path of ["/pulls/alex/atlas/212", "/repos/alex/atlas"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+    expect(await offCentre(page), path).toEqual([]);
+  }
+});
+
+test("the letters stand in the middle of their line", async ({ page }) => {
+  // The other test compares boxes; this one, where the font puts a capital in its box.
+  const off = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const c = document.createElement("canvas").getContext("2d")!;
+    c.font = '600 100px "Overpass Variable"';
+    const m = c.measureText("H");
+    return (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 - m.actualBoundingBoxAscent / 2;
+  });
+  expect(Math.abs(off), "hundredths of the size").toBeLessThan(2);
+});
+
+test("on a phone what does not fit the bar is behind More", async ({ page }) => {
+  test.skip(!phone(page), "a wide screen shows every place");
+  const more = page.getByRole("button", { name: "More" });
+  await expect(page.getByRole("link", { name: "Metrics" })).toHaveCount(0);
+  await more.click();
+  await expect(page.getByRole("link", { name: "Metrics" })).toBeVisible();
+  await page.mouse.click(20, 200);
+  await expect(page.getByRole("link", { name: "Metrics" })).toHaveCount(0);
+});
+
+test("a very large change opens at once and scrolls", async ({ page }) => {
+  const lines = 100_000;
+  const patch = `@@ -0,0 +1,${lines} @@\n${Array.from({ length: lines }, (_, i) => `+line ${i + 1}`).join("\n")}`;
+  await page.route("**/api/v1/pulls/alex/atlas/212/files", (r) =>
+    r.fulfill({ json: [{ filename: "data.txt", status: "added", additions: lines, deletions: 0, patch }] }),
+  );
+  await page.goto("/pulls/alex/atlas/212");
+  await page.getByRole("tab", { name: "2 changed files" }).click();
+  await expect(page.locator(".diff .add").first()).toContainText("line 1");
+  const drawn = () => page.locator(".diff .line-of").count();
+  expect(await drawn()).toBeLessThan(1000);
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await expect(page.getByText(`line ${lines}`, { exact: true })).toBeVisible();
+  expect(await drawn(), "only what is near the screen is on the page").toBeLessThan(1000);
+});
+
+test("the metrics are there as charts and as numbers", async ({ page }) => {
+  await to(page, "Metrics");
+  await expect(page.getByRole("figure")).toHaveCount(10);
+  await expect(page.locator(".tile")).toHaveCount(8);
+  await page.getByRole("button", { name: "Show numbers" }).click();
+  await expect(page.getByRole("row")).toHaveCount(13);
 });
 
 test("a failure is shown with where it is and how to run it", async ({ page }) => {
@@ -50,7 +145,7 @@ test("a failure is shown with where it is and how to run it", async ({ page }) =
   await expect(failure).toContainText("standards run unit 'import::keeps_the_order'");
   await page.getByRole("tab", { name: "2 changed files" }).click();
   await expect(page.locator(".diff .add").first()).toContainText("let mut out: Vec<Row> = rows");
-  await expect(page.getByRole("button", { name: "Merge", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Merge", exact: true })).toBeDisabled();
 });
 
 test("a test is quarantined after a question", async ({ page }) => {
@@ -86,9 +181,8 @@ test("what is ready is merged from the first page, and is gone from it", async (
 test("a wrong passcode says so, and signing out ends it", async ({ page }) => {
   await page.goto("/settings");
   await page.getByRole("button", { name: "Sign out" }).click();
-  await page.getByLabel("Passcode").fill("not-it");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await tap(page, "111111");
   await expect(page.getByRole("alert")).toContainText("not the passcode");
   await page.goto("/runs");
-  await expect(page.getByLabel("Passcode")).toBeVisible();
+  await expect(page.getByText("Enter your passcode")).toBeVisible();
 });
