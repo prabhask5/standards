@@ -10,9 +10,9 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import github, report
+from . import changes, github, report, review
 
-GREEN, RED, USAGE, STANDARDS = 0, 1, 2, 3
+GREEN, RED, USAGE, STANDARDS, REVIEW = 0, 1, 2, 3, 4
 EVERY = 15          # seconds between two looks
 APPEAR = 180        # how long a push may take to have a run
 PATIENCE = 90 * 60  # how long to wait for a run that goes on
@@ -80,6 +80,18 @@ def noted(repo: str, sha: str, seen: set[int], new: bool = False) -> list[dict]:
     return out
 
 
+def reviewed(root: Path, repo: str, sha: str, out) -> str | None:
+    """Post the review that is in the checkout, and say why one is still due. A review of another
+    checkout's commit is not looked at, and a sign-in that may not write says so and goes on."""
+    if not sha.startswith(head(root)[:7]):
+        return None
+    try:
+        return review.post(root, repo, changes.base(root), head(root))
+    except github.Error as e:
+        out(f"The review was not posted: {e}")
+        return None
+
+
 def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> int:
     """Print every failure of the commit's run as it comes; end when the run does. `now` looks once."""
     repo, sha = github.here(root), sha or head(root)
@@ -96,6 +108,7 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
         time.sleep(EVERY)
     out(f"{repo} {sha[:7]}: {run['html_url']}")
     fetches, two, jobs, checks = True, False, [], set()
+    due = reviewed(root, repo, sha, out)
     while True:
         run = github.get(f"repos/{repo}/actions/runs/{run['id']}")
         done = run["status"] == "completed"
@@ -132,6 +145,9 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
         out(f"{failed} failed. Fix all of them, then push once.")
         return RED
     if run["conclusion"] == "success":
+        if due:
+            out(f"Everything passed, and one thing is left: {due}. `standards review` says what to give a fresh agent; then `standards wait` again posts what it wrote.")
+            return REVIEW
         out("Green: everything passed.")
         return GREEN
     if not done:

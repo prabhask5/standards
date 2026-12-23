@@ -8,6 +8,7 @@ An **agent kit** is a git repository with an `agent-kit.toml` at its root. It gi
 version = 1
 instructions = "agents/RULES.md"
 skills = "agents/skills"
+commands = "agents/bin"
 hooks = [
   { agent = "claude", event = "PreToolUse", matcher = "Bash", command = "python3 {kit}/agents/hooks/tests-stay-in-ci.py", timeout = 10 },
 ]
@@ -18,6 +19,7 @@ hooks = [
 | `version` | yes | The integer `1`. A loader refuses a kit whose version it does not know |
 | `instructions` | no | A Markdown file. The loader adds it to the agent's instructions for every repository (for Claude Code, the user-level instructions, beside the user's own) |
 | `skills` | no | A folder. Each folder in it that holds a `SKILL.md` is one skill, named by its folder, which must equal the `name` in its front matter. The loader makes each available to the agent as a skill |
+| `commands` | no | A folder of programs. The loader links each executable file in it into a folder on the agent's `PATH`, under its own name, and leaves a program of the user's with that name alone |
 | `hooks` | no | A list of hooks, each a table with the keys below |
 
 Each hook:
@@ -30,7 +32,7 @@ Each hook:
 | `command` | yes | The command the agent runs, with `{kit}` replaced first |
 | `timeout` | no | Seconds before the agent gives up on the command. Without it, the agent's default |
 
-**Paths.** `instructions`, `skills` and every path a file of the kit names are relative to the kit's root, and stay inside it: no absolute paths, no `..` out of the kit, no symbolic links that lead out. Files link to each other with relative links (the skill here links to `../../../README.md`), so the loader keeps the kit's tree as it is and never copies single files away from it.
+**Paths.** `instructions`, `skills`, `commands` and every path a file of the kit names are relative to the kit's root, and stay inside it: no absolute paths, no `..` out of the kit, no symbolic links that lead out. Files link to each other with relative links (the skill here links to `../../../README.md`), so the loader keeps the kit's tree as it is and never copies single files away from it.
 
 **`{kit}`** stands for the absolute path of the kit's directory once installed. It is replaced in `command`, and nowhere else. A path with spaces is the loader's to quote; a kit does not.
 
@@ -40,7 +42,7 @@ Each hook:
 
 A kit is data that an agent reads, plus commands the agent runs at its hook events. Loading one changes nothing else:
 
-- **No code at install.** A loader runs nothing from the kit while fetching or installing it: no install script, no build, no package manager. A hook's command runs only when the agent fires its event.
+- **No code at install.** A loader runs nothing from the kit while fetching or installing it: no install script, no build, no package manager. A hook's command runs only when the agent fires its event, and a program of `commands` only when somebody calls it.
 - **No git configuration.** A kit sets no git config, global or per repository (`core.hooksPath`, user, credentials, aliases), and installs no git hooks. The standard's pre-push hook reaches a repository through the reconciler and is enabled by its user, not through a kit.
-- **No settings beyond its own.** A loader adds the kit's instructions, skills and hooks beside the user's own and takes away only what it added; it never replaces or removes the user's.
+- **No settings beyond its own.** A loader adds the kit's instructions, skills, commands and hooks beside the user's own and takes away only what it added; it never replaces or removes the user's.
 - **No secrets.** A kit holds none and asks for none.

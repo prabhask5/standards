@@ -25,13 +25,14 @@ def slug(text: str) -> str:
 
 
 def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, history: dict | None = None,
-        only: list[str] | None = None, limit: float | None = None, related: list[str] | None = None) -> dict:
+        only: list[str] | None = None, limit: float | None = None, related: list[str] | None = None,
+        changed: dict[str, set[int]] | None = None) -> dict:
     """Run the job and return its record (record.JOB), also written to out/<id>.json."""
     out = out.resolve() / slug(job["id"])
     out.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     ctx = adapters.Context(root=root.resolve(), dir=(root / suite.dir).resolve(), out=out, suite=suite,
-                           limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related)
+                           limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related, changed=changed)
     if ctx.shard[1] > 1:
         ctx.pick = lambda ids: optimize.into(ids, history or {}, ctx.shard[1])[ctx.shard[0] - 1]
     ctx.env.update({"CI": "true", "STANDARDS": "2"} if install else {"STANDARDS": "2"})
@@ -64,6 +65,9 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
         bench.steps.append(providers.Step("adapter", 0, False, error=f"no adapter for {suite.runner!r}"))
     record = {"id": job["id"], "suite": suite.name, "tier": job.get("tier", 1), "runner_seconds": round(time.monotonic() - started, 1),
               "queue_seconds": 0, "tests": tests, "steps": [s.record() for s in bench.steps]}
+    ran = ctx.lines.of(changed) if changed else {}
+    if ran:
+        record["changed_lines"] = ran
     (out.parent / f"{slug(job['id'])}.json").write_text(json.dumps(record))
     return record
 

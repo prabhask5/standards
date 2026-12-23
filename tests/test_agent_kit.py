@@ -36,13 +36,15 @@ def links(path):
 class Kit(unittest.TestCase):
     def test_the_manifest_follows_the_format(self):
         self.assertEqual(KIT["version"], 1)
-        self.assertLessEqual(set(KIT), {"version", "instructions", "skills", "hooks"})
+        self.assertLessEqual(set(KIT), {"version", "instructions", "skills", "commands", "hooks"})
         self.assertTrue((ROOT / KIT["instructions"]).is_file())
         skills = [d for d in (ROOT / KIT["skills"]).iterdir() if (d / "SKILL.md").is_file()]
         self.assertTrue(skills)
         for skill in skills:
             front = (skill / "SKILL.md").read_text().split("---")[1]
             self.assertIn(f"\nname: {skill.name}\n", front, msg=f"{skill.name}: name in front matter")
+        for command in (ROOT / KIT["commands"]).iterdir():
+            self.assertTrue(command.stat().st_mode & 0o111, msg=f"{command.name} is executable")
         for hook in KIT["hooks"]:
             self.assertLessEqual(set(hook), {"agent", "event", "matcher", "command", "timeout"})
             self.assertEqual(hook["agent"], "claude")

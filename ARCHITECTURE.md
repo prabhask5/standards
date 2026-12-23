@@ -405,3 +405,15 @@ The modules are a package (`standards_v2`) so that their names don't collide wit
 - **Stub**: the identical `.github/workflows/ci.yml` every repository has.
 - **Reconciler**: the scheduled program that converges repositories to `standard.toml`.
 - **Sealed box**: libsodium's anonymous public-key encryption, which GitHub requires for secret values written through the API.
+
+## Version 2
+
+The pipeline that replaces everything above, one repository at a time: a repository writes its tests and next to nothing else. Its contract is [docs/v2/spec.md](docs/v2/spec.md); this is how it is built. The code is `v2/standards_v2/` (standard library only), one program for CI and for a computer: `v2/standards.py`, on an agent's `PATH` as `standards`.
+
+- **A run** (`.github/workflows/standards.yml`): `plan` → `run`, one job for each runner → `collect` and `again`, only when a job failed or was lost → `required`, the check the ruleset asks for. The plan resolves the `v2` tag to a commit once and every job uses that one. A job for one runner may hold several suites (`runner.together`): the quick ones share, by what each took lately, because a runner takes longer to come than they take to run.
+- **Who owns a failure** follows from where it happened (`job.py`): in a provider's step (a download, a toolchain, a service's start) it is standards', and the job is tried again on a new runner; in a test, or in building the code, it is the repository's. Each failed test runs once more by itself: one that passes then is flaky and does not fail the run.
+- **Adapters** (`adapters/`) read each runner's own report, never its log, and give every test its name, file, line, message and the command that runs it alone.
+- **History** (`history.py`) is one JSON file in the Actions cache, written by `main`: what each test and suite took, flakes, quarantine. *Chose the cache over a branch or a store because it needs no permission and no upkeep, at the cost of a repository that is quiet for a week starting without one: its first run is then planned like a new repository's.*
+- **The report** (`report.py`) is one comment, changed in place, plus annotations and `failures.json`. **Changed lines no test runs** (`coverage.py`) come from what each runner can say by itself: Go's profile, node's lcov, Vitest's coverage where the project has it, and for Python `sys.monitoring` in the test's process and every Python it starts. It informs and never fails a run.
+- **For agents**: `wait.py` follows a run and prints each failure once, from the jobs' records, or from the annotations and the comment where the store of artifacts cannot be reached; `review.py` says what to give a fresh agent and posts what it wrote with the status `standards/review`; `agents.py` puts the kit where agents read it; `tidy.py` removes build output of older versions, and of checkouts nobody builds.
+- **The channel**: repositories call the tag `v2`. The `channel` job of this repository's CI moves it, forward only, once everything passed on a commit of `main`.

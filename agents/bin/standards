@@ -1,0 +1,8 @@
+#!/bin/sh
+# `standards`, as the agent kit puts it on the PATH. Follows its own link back to the kit.
+self=$0
+while [ -h "$self" ]; do
+  to=$(readlink "$self")
+  case $to in /*) self=$to ;; *) self=$(dirname "$self")/$to ;; esac
+done
+exec python3 "$(cd "$(dirname "$self")/../.." && pwd -P)/v2/standards.py" "$@"

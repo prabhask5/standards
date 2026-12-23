@@ -136,7 +136,7 @@ A test richer than steps is written in the repository's own language with standa
 
 ### 3.3 The stub
 
-`.github/workflows/ci.yml` is the same 20 lines in every repository, kept by the reconciler. It calls `prabhask5/standards/.github/workflows/v2.yml@v2`.
+`.github/workflows/ci.yml` is the same 20 lines in every repository, kept by the reconciler. It calls `prabhask5/standards/.github/workflows/standards.yml@v2`.
 
 ### 3.4 What standards finds by itself
 
@@ -514,7 +514,7 @@ The app is in this repository (`dashboard/`): a Go server with SQLite and a Prea
 
 ## 13. Releasing standards
 
-- **Versions.** Repositories call `v2.yml@v2`. `v2` is a tag that standards moves only after a canary passes.
+- **Versions.** Repositories call `standards.yml@v2`. `v2` is a tag that standards moves only after a canary passes.
 - **The canary.** Every pull request to standards runs, besides its own tests, every repository's last green `main` commit on the pull request's code.
 - **Releasing.** A release moves `v2` only when no repository is worse:
   - no test newly failing;

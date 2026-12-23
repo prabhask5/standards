@@ -9,6 +9,8 @@ from pathlib import Path
 HOOK = Path(__file__).resolve().parent.parent / "agents/hooks/tests-stay-in-ci.py"
 
 REFUSED = [
+    "standards run python-unit",
+    "~/x/agents/bin/standards run js-unit --limit 50",
     "scripts/ci.sh", "./scripts/ci.sh static go", "bash scripts/ci.sh unit", "cd web && ../scripts/ci.sh",
     "scripts/ci.sh 2>&1 | tail -50",
     "cargo test", "cargo test --workspace", "cargo +nightly test -p devbox-core", "cargo test --test setup",
@@ -27,6 +29,10 @@ REFUSED = [
 ]
 
 ALLOWED = [
+    "standards check --cover",
+    "standards run python-unit tests.test_a.A.test_b",
+    "standards wait",
+    "standards suites",
     "cargo test -p devbox-core --test setup the_plan -- --exact", "cargo test --no-run", "cargo build", "cargo clippy",
     "cargo nextest run -E 'test(=setup::one)'", "go test ./internal/gateway -run '^TestWake$'", "go vet ./...",
     'pnpm vitest run tests/x.test.ts -t "exact name"', 'pnpm playwright test tests/x.spec.ts -g "exact name"',

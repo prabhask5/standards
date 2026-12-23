@@ -1,7 +1,7 @@
 name: Run one job of a version 2 plan
 description: >-
   Toolchains and caches for one job, then `standards job`, then its record as an artifact. Used by
-  .github/workflows/v2.yml from the standards checkout itself, so it is always the version the
+  .github/workflows/standards.yml from the standards checkout itself, so it is always the version the
   workflow runs. Not meant to be used directly.
 inputs:
   job:

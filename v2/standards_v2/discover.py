@@ -34,7 +34,7 @@ def _json(path: Path) -> dict:
 
 
 def _files(root: Path) -> list[str]:
-    got = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True)
+    got = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root, capture_output=True, text=True)
     names = [x for x in got.stdout.split("\0") if x]
     return names or [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts]
 

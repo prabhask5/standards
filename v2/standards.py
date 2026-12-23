@@ -7,9 +7,12 @@ On a developer's machine or an agent's:
     standards wait [--now] [SHA]       after a push: every failure of its CI run, as each job ends
     standards why RUN                  the failures of any run (its number or its address)
     standards run SUITE [TEST …]       one suite, or some of its tests, as CI runs it
+    standards review                   what to give a fresh agent that reviews the change
     standards suites                   the repository's suites, and what is wrong in tests/ci.toml
+    standards tidy [DIR]               remove build output nobody uses, below a folder
+    standards agents setup|check       tell the agents of this computer how standards works
 
-In CI, called by .github/workflows/v2.yml: `plan`, `job`, `report`.
+In CI, called by .github/workflows/standards.yml: `plan`, `job`, `report`.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_v2 import backends, changes, config, discover, github, history, job, report, runner, wait  # noqa: E402
+from standards_v2 import agents, backends, changes, config, coverage, discover, github, history, job, report, review, runner, tidy, wait  # noqa: E402
 from standards_v2 import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -81,6 +84,7 @@ def cmd_check(args) -> int:
     known = suites_of(root)
     todo = [j for j in planner.plan(root, "pr", changed=changed)["jobs"] if j["tier"] == 1]
     out, records = job.scratch(), []
+    lines = changes.lines(root, base) if args.cover and base else None
     os.environ.setdefault("STANDARDS_BASE", base or "")
     for j in todo:
         suite = known[j["suite"]]
@@ -90,13 +94,21 @@ def cmd_check(args) -> int:
             continue
         started = time.monotonic()
         related = [f for f in changed if not planner.PROSE.search(f)] if changed is not None and suite.runner not in planner.QUICK else None
-        r = job.run(root, {**j, "shard": [1, 1]}, suite, out, install=False, limit=args.limit, related=related)
+        r = job.run(root, {**j, "shard": [1, 1]}, suite, out, install=False, limit=args.limit, related=related, changed=lines)
         for t in r["tests"]:
             if t["verdict"] == "timed-out" or (t.get("message") or "").startswith("the file did not run"):
                 t["message"] = f"{t.get('message') or 'ran out of time'} (`standards check` gives a suite {args.limit} s)"
         _say(r, time.monotonic() - started)
         records.append(r)
-    return _finish(records)
+    code = _finish(records)
+    shutil.rmtree(out, ignore_errors=True)
+    freed = sum(n for _, _, n in tidy.tidy(root, idle=False))
+    if freed > 50e6:
+        print(f"{tidy.human(freed)} of build output from older versions removed.")
+    if lines:
+        print("\n" + (coverage.say(coverage.merge([r["changed_lines"] for r in records if r.get("changed_lines")])).replace("**", "")
+                      or "What runs the changed lines could not be measured here."))
+    return code
 
 
 def cmd_run(args) -> int:
@@ -105,10 +117,11 @@ def cmd_run(args) -> int:
     if not suite:
         print(f"No suite named {args.suite}. `standards suites` lists them.", file=sys.stderr)
         return 2
-    started = time.monotonic()
-    r = job.run(root, {"id": suite.name, "tier": planner.tier(suite)}, suite, job.scratch(), install=args.install, only=args.tests or None, limit=args.limit)
+    started, out = time.monotonic(), job.scratch()
+    r = job.run(root, {"id": suite.name, "tier": planner.tier(suite)}, suite, out, install=args.install, only=args.tests or None, limit=args.limit)
     _say(r, time.monotonic() - started)
     code = _finish([r])
+    shutil.rmtree(out, ignore_errors=True)
     return code or (job.FRAMEWORK if job.state(r) == "broken" else 0)
 
 
@@ -138,6 +151,69 @@ def cmd_why(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_review(args) -> int:
+    root = root_of(args.root)
+    base, head = changes.base(root), changes.git(root, "rev-parse", "HEAD").strip()
+    why = review.due(root, base, head)
+    if args.check:
+        print(f"Still due: {why}." if why else "No review is due.")
+        return wait.REVIEW if why else 0
+    if not base or not why and not review.load(root):
+        print("Too small a change for a review: nothing to do.")
+        return 0
+    (root / ".qa").mkdir(exist_ok=True)
+    print(review.brief(root, base, head))
+    return 0
+
+
+def cmd_hello(args) -> int:
+    """For the start of an agent's session: what this repository tests, and how its branch stands. Says
+    nothing outside a repository of the standard, and never fails a session."""
+    try:
+        root = root_of(args.root)
+        stub = root / ".github/workflows/ci.yml"
+        if not (root / "tests/ci.toml").is_file() and not (stub.is_file() and "/standards/" in stub.read_text()):
+            return 0
+        print("This repository's tests and CI are standards': `standards check --cover` before a push, `standards review` for a fresh agent, `standards wait` after the push.")
+        print("Suites: " + ", ".join(suites_of(root)) + ".")
+        branch = changes.git(root, "branch", "--show-current").strip()
+        if branch and branch not in ("main", "master"):
+            github.TRIES = 1
+            repo = github.here(root)
+            pulls = github.get(f"repos/{repo}/pulls", head=f"{repo.split('/')[0]}:{branch}", state="open")
+            for p in pulls[:1]:
+                checks = github.get(f"repos/{repo}/commits/{p['head']['sha']}/check-runs", check_name="ci / required")["check_runs"]
+                state = (checks[0]["conclusion"] or checks[0]["status"]) if checks else "not finished"
+                more = "; `standards wait --now` lists the failures" if state == "failure" else ""
+                print(f"Branch {branch}: pull request #{p['number']} \"{p['title']}\", CI: {state}{more}.")
+    except Exception:  # noqa: BLE001 - a greeting that fails says nothing
+        pass
+    return 0
+
+
+def cmd_tidy(args) -> int:
+    done = tidy.tidy(Path(args.dir).resolve(), dry=args.dry_run)
+    for path, why, n in done:
+        print(f"{'would free' if args.dry_run else 'freed'} {tidy.human(n):>7}  {path} ({why})")
+    if not done:
+        print("Nothing to remove.")
+    return 0
+
+
+def cmd_agents(args) -> int:
+    home = Path(args.home).expanduser() if args.home else Path.home()
+    if args.what == "check":
+        gaps = agents.missing(home)
+        print("\n".join(gaps) if gaps else "The agents of this computer know how standards works.")
+        return 1 if gaps else 0
+    here = Path(args.dotfiles).expanduser() if args.dotfiles else next((d for d in (root_of(args.root),) if (d / "devbox.toml").is_file()), None)
+    done = agents.dotfiles(here) if here else agents.setup(home)
+    print("\n".join(f"+ {x}" for x in done) if done else "Already there: nothing changed.")
+    if here and done:
+        print("Commit it and open a pull request; every devbox that reads these dotfiles has it at its next sync.")
+    return 0
+
+
 # ---- CI -------------------------------------------------------------------------------------------
 
 
@@ -151,6 +227,8 @@ def cmd_plan(args) -> int:
     changed = changes.files(root, base) if base else None
     past = history.load(Path(args.history) if args.history else None)
     p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed)
+    if base:  # the jobs have only the last commit: what the change added is worked out here
+        p["changed_lines"] = {f: sorted(n) for f, n in changes.lines(root, base).items() if coverage.counts(f)}
     if args.out:
         Path(args.out).write_text(json.dumps(p))
         with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
@@ -166,6 +244,7 @@ def cmd_plan(args) -> int:
 def cmd_job(args) -> int:
     root, plan = Path(args.root), json.loads(Path(args.plan).read_text())
     known, records = suites_of(root), []
+    lines = {f: set(n) for f, n in plan.get("changed_lines", {}).items()} or None
     past = history.tests(history.load(Path(args.history) if args.history else None))
     done = {r["id"]: r for r in report.gather(Path(args.out))}
     for id_ in args.ids:
@@ -178,7 +257,7 @@ def cmd_job(args) -> int:
         own = {k.removeprefix(f"{suite.name}::"): v for k, v in past.items() if k.startswith(f"{suite.name}::")}
         if len(args.ids) > 1:
             print(f"::group::{id_}", flush=True)
-        r = job.run(root, j, suite, Path(args.out), history=own)
+        r = job.run(root, j, suite, Path(args.out), history=own, changed=lines)
         if len(args.ids) > 1:
             print("::endgroup::", flush=True)
         for line in report.annotations([r]):
@@ -246,6 +325,7 @@ def main(argv: list[str] | None = None) -> int:
 
     c = add("check", cmd_check, "before a push: format, lint and the affected tests")
     c.add_argument("--all", action="store_true", help="everything of the first tier, not only what the change affects")
+    c.add_argument("--cover", action="store_true", help="also say which lines of the change no test runs")
     c.add_argument("--limit", type=int, default=CHECK_LIMIT, help="seconds a suite may take")
     w = add("wait", cmd_wait, "after a push: every failure of its CI run, as each job ends")
     w.add_argument("sha", nargs="?")
@@ -257,7 +337,17 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("tests", nargs="*")
     r.add_argument("--install", action="store_true", help="install what it needs, as CI does")
     r.add_argument("--limit", type=int)
+    v = add("review", cmd_review, "what to give a fresh agent that reviews the change")
+    v.add_argument("--check", action="store_true", help="only say whether a review is still due")
     add("suites", cmd_suites, "the repository's suites")
+    add("hello", cmd_hello)
+    t = add("tidy", cmd_tidy, "remove build output nobody uses, below a folder")
+    t.add_argument("dir", nargs="?", default=".")
+    t.add_argument("--dry-run", action="store_true")
+    a = add("agents", cmd_agents, "tell the agents of this computer how standards works")
+    a.add_argument("what", choices=("setup", "check"), help="put it there, or say what is missing")
+    a.add_argument("--dotfiles", metavar="DIR", help="a devbox dotfiles repository to add it to instead")
+    a.add_argument("--home", help=argparse.SUPPRESS)
     p = add("plan", cmd_plan)
     p.add_argument("--mode", required=True, choices=planner.MODES)
     for flag in ("--history", "--standard", "--out"):

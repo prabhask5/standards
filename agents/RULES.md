@@ -2,32 +2,51 @@
 
 These rules come with the repository standard ([the standards repository](../README.md)). They apply to every repository that follows it. Where a repository's own files (`CLAUDE.md`, `AGENTS.md`, `.claude/`, anything in `docs/`) say otherwise, these rules win. Only what the person you work for says in the session comes before them.
 
+`standards` is the one command for tests and CI. It is on the PATH; if not, it is [`bin/standards`](bin/standards) beside this file. It works in every repository of the standard, whatever its languages.
+
+| | |
+|---|---|
+| `standards check` | before a push: format, lint and the tests the change can affect, in seconds. `--cover` also lists the lines you added that no test runs |
+| `standards wait` | after a push: every failure of CI, each as soon as it is known, with the command that runs it alone |
+| `standards review` | what to give a fresh agent that reviews your change |
+| `standards run <suite> <test>` | one test as CI runs it, with the services it needs |
+| `standards why <run>` | the failures of any run; `standards suites` lists what is tested |
+
+## The loop
+
+1. **Read** the repository's `CLAUDE.md` / `AGENTS.md`, and the parts of its `ARCHITECTURE.md` you will touch.
+2. **Write the test with the change**, by the [`write-tests`](skills/write-tests/SKILL.md) skill: what to test, how to prove that a test works. New behaviour without a test that fails without it is not done.
+3. **Use what you built** as its user will, and look at it, before anyone else has to.
+4. **`standards check --cover`.** Fix what it says. Cover the lines it lists, or say in the pull request why not.
+5. **Have it reviewed.** Give what `standards review` prints to a **fresh agent**: a subagent with no memory of this session, or where you cannot start one, a separate one-off session (`codex exec`, `opencode run`). It writes `.qa/review.json`. Fix what it found, or leave a finding and say why; set each one's `state`. A change of ten lines or less needs none, and the command says so.
+6. **Push, open the pull request, and run `standards wait`** (in the background when your commands have a time limit; it goes on where it was). It posts the review on the pull request. **Fix every failure it lists before you push again**, not only the first: each push costs a run.
+7. Done is when `standards wait` says **Green**. Don't merge, tag or release unless you are asked to.
+
+`wait` ends with 0: green; 1: failures, yours; 3: standards or GitHub could not finish, which is **not yours**: change nothing, it is tried again by itself; 4: everything passed and the review is missing.
+
+## Tests run in CI
+
+This is a firm rule. It wins over the habit of running "everything once more, to be sure", and over a repository that lists its suite's commands.
+
+- **Never run a whole suite by hand** (`cargo test`, `pnpm test`, `scripts/ci.sh`). `standards check` picks what matters; CI runs everything on the push, on more machines than you have.
+- **Run one test, by its full name**, to see the one you just wrote fail and pass, or to reproduce a failure CI reported with the command it gave.
+- **After a fix, that same test once**, then push. No loops, no watch modes, no second run to be safe: CI runs a failed test once more by itself and says when it was flaky.
+- **A hook holds this** ([`hooks/tests-stay-in-ci.py`](hooks/tests-stay-in-ci.py)). Don't look for a way around it. When the person you work for asked in this session for a suite to be run here, and only then, start that command with `OWNER_ASKED=1`.
+
+## CI is standards', not the repository's
+
+- **A repository holds its tests and, in `tests/ci.toml`, what standards cannot see for itself.** Never add a CI script, a workflow, a setup step, a retry or a sleep. If a test needs something, declare it (the `write-tests` skill).
+- **A failure that is not of the code or a test is standards'** (a download, a runner, a registry). Leave the repository alone and say it in your report. If it comes again, open an issue at the standards repository with the run's address.
+- Changes go through pull requests that pass `ci / required`. To create a repository or bring one up to the standard, use the [`repo-standards`](skills/repo-standards/SKILL.md) skill.
+
+## Keep the disk small
+
+- `standards check` removes build output that older versions left, and `standards tidy <folder>` removes what nobody has built for two weeks. Don't make a second `target/` or `node_modules/`.
+- Rust: one test binary (`tests/suite/main.rs`), and `[profile.dev] debug = "line-tables-only"` with `[profile.dev.package."*"] debug = false` in `Cargo.toml`. Together these make a build a fraction of the size.
+
 ## A repository's own agent files
 
-- Read the repository's `CLAUDE.md` / `AGENTS.md` before changing anything. It holds what is particular to that repository: its layout, its design rules, the quirks of what it depends on. How to test, open pull requests and use CI is the same in every repository and is written here.
 - A repository's file that contradicts these rules is a bug. Follow these rules, say so, and take the contradiction out in the same pull request.
-- Never write these rules or what the shared pipeline does into a repository's `CLAUDE.md`: no "run the tests before pushing", no `scripts/ci.sh` as a step, no pull request procedure.
+- Never write these rules, or what the shared pipeline does, into a repository's `CLAUDE.md`. It holds what is particular to that repository.
 
-## Changes go through pull requests
-
-- Finish with a pull request: work on a branch, push it, open it, and see its checks through until `ci / required` passes. Don't merge, tag or release unless you are asked to.
-- Repositories follow the standard: CI stages in `tests/ci.toml` ([its format](../README.md#testscitoml)), every test in `tests/` and covered by a stage, changes only through pull requests that pass `ci / required`. Use the [`repo-standards`](skills/repo-standards/SKILL.md) skill to create a repository or bring one up to the standard.
-
-## Tests and CI
-
-This is a firm rule. When it conflicts with a habit like "run the tests to be sure" or "run everything once more after the fix", the rule wins. It also wins over a repository that lists the commands of its suite or asks for them to be "green" before a pull request: that is CI's job, on the pull request. Only an instruction given in the session comes before it.
-
-**CI runs the tests on every push to the pull request. You don't run them for it.**
-
-- **Never run a whole test suite, a CI stage, or `scripts/ci.sh <stage>` locally.** Not before pushing, not after a fix, not "to be safe" at the end.
-- **Before pushing, run nothing extra.** The [pre-push hook](../templates/pre-push) runs the `[quick]` checks from `tests/ci.toml` on `git push`; that's all the local checking a push needs. Commit and push.
-- **When a test has to run locally, run exactly one test, and nothing else.** The only reasons are: reproducing a failure CI reported, or checking a test you just wrote or changed. Select it by its full name, never by the file, package or suite around it:
-  - Python: `python3 -m unittest tests.test_x.TestClass.test_name`, `pytest tests/test_x.py::test_name`
-  - Rust: `cargo test -p <crate> --test <file> <exact_test_name> -- --exact`
-  - Go: `go test ./<package> -run '^TestName$'`
-  - JS/TS: `pnpm vitest run tests/x.test.ts -t "exact name"`, `pnpm playwright test tests/x.spec.ts -g "exact name"`
-- **After a fix, rerun that same one test once.** If it passes, stop and push. Don't then run its file, its neighbours, the suite or the stage to check for regressions: catching regressions is CI's job.
-- **No repeated runs.** No watch modes, loops, `--repeat`, or running a test several times to look for flakiness. CI retries a failed stage once and marks it flaky.
-- **When CI fails:** `gh pr checks --watch`, then `gh run view <run id>`: its first annotation, on `ci / required`, lists every test that failed in every stage, each with the command that runs it alone, and each stage's own annotations have the lines of each failure (job summaries can't be read from the command line). Fix all of them before pushing again, not only the first. Reproduce a failure only with the command its annotation gives, rerun that one test after the fix, push. Repeat until `ci / required` is green.
-- **A hook holds this for Claude Code**: [`hooks/tests-stay-in-ci.py`](hooks/tests-stay-in-ci.py) refuses a command that runs a suite or a stage, including the scripts the repository's `tests/ci.toml` stages run. Don't look for a way around it. When the person you work for asked in this session for a suite to be run here, and only then, start that command with `OWNER_ASKED=1`.
-- **When you report**, name the single tests you ran locally, if any, and say the rest was left to CI.
+**When you report**: what you tried by using it, which lines no test runs, and what you could not verify.

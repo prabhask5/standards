@@ -27,7 +27,7 @@ class Finding:
 
 
 def tracked(root: Path) -> list[str]:
-    got = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True)
+    got = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root, capture_output=True, text=True)
     return sorted(x for x in got.stdout.split("\0") if x and (root / x).is_file())
 
 

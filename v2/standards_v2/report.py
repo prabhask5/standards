@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from . import history, record
+from . import coverage, history, record
 
 MARK = "<!-- standards:report -->"
 SHOWN = 25            # failures written out in the comment; the rest are counted and in failures.json
@@ -72,7 +72,7 @@ def fence(text: str) -> str:
     return f"{ticks}\n{text}\n{ticks}"
 
 
-def comment(run: dict, url: str = "", since: dict | None = None, coverage: str = "") -> str:
+def comment(run: dict, url: str = "", since: dict | None = None) -> str:
     """The pull request's one comment, updated in place."""
     failed, flaky, held, infra = failures(run), _some(run, "flaky"), _some(run, "quarantined"), broken(run)
     head = {"passed": f"✅ **Passed**: {_count(run)}.",
@@ -94,8 +94,9 @@ def comment(run: dict, url: str = "", since: dict | None = None, coverage: str =
         out.append(f"…and {len(failed) - SHOWN} more, in `failures.json` on the run (`standards why`).\n")
     if since and failed:
         out.append(f"Since the last green run ([`{since['commit'][:7]}`]({since.get('url', '')})): {since['commits']} commits, {since['files']} files.\n")
-    if coverage:
-        out.append(coverage + "\n")
+    lines = coverage.say(coverage.merge([j["changed_lines"] for j in run["jobs"] if j.get("changed_lines")]))
+    if lines:
+        out.append(lines + "\n")
     if flaky:
         out.append("<details><summary>⚠️ " + _plural(len(flaky), "flaky test") + ": failed, then passed by itself</summary>\n")
         out += [f"- {t['name']}: {t.get('message') or 'failed once'}" for t in flaky]
