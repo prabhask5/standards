@@ -481,6 +481,11 @@ Local runs use the supply store read-only, so a laptop gets the same packages an
   - Agents read GitHub, not the dashboard (§ 9).
   - It knows nothing of Cloudflare or of where it is deployed. Who may open it is decided in front of it; on the owner's server, dokploy-bridge puts it behind Cloudflare Access. Its compose file publishes no port to the host.
   - It reads the run records from the results store; CI never waits on it, and a dashboard that is down loses nothing.
+  - **It has a health path**, open without a sign-in and never cached, for an uptime monitor:
+    - `GET /health` answers `200 ok` when the dashboard does its job, and `503` with one fixed line when it does not: its database cannot be read or written, or it has taken in no run records for 15 minutes while the store has newer ones. It names no repository, run or setting, because anyone can read it. The strings are an interface: monitors match on them.
+    - `GET /health/live` answers `200 ok` as long as the process serves. The image's `HEALTHCHECK` uses this one, so that an outage of the store or of GitHub is reported and never restarts the container or rolls a deploy back.
+  - **What machines call is under one path**, `/hooks`: GitHub's webhooks (`/hooks/github`, their signature checked) and the runners' live progress (`/hooks/progress`, GitHub's OIDC token of the run checked). So whoever puts a sign-in in front opens two paths, `/health` and `/hooks`, and nothing else.
+  - **It is one container**, so it ships both ways from the same `Dockerfile`: a compose file for any host, and an image that a platform runs as a single application. dokploy-bridge handles Dokploy's applications and not its compose services, so on Dokploy it is deployed as an application, with `access: protected`, `exempt: /hooks` and `health: /health` in its description.
 
 - **Alerts** (through ntfy):
   - a framework failure pending over 1 hour;
