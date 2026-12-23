@@ -52,8 +52,10 @@ class Config(unittest.TestCase):
             [build.moi]
             targets = ["x86_64-unknown-linux-musl"]
             [release]
-            crates = true
-            binaries = "moi"
+            when = "asked"
+            binaries = ["moi"]
+            packages = ["deb", "rpm"]
+            crates = ["cestmoi"]
         """, root), [])
 
     def test_version_one_is_refused(self):
@@ -98,6 +100,23 @@ class Config(unittest.TestCase):
     def test_files_it_names_must_exist(self):
         self.assertTrue(any("tests/nope.yml does not exist" in p
                             for p in problems('version = 2\n[suite.x]\nservices = "tests/nope.yml"', repo({}))))
+
+    def test_a_release_is_asked_for_unless_it_says_merge(self):
+        self.assertEqual(config.parse('version = 2\n[release]\nbinaries = "x"').release, {"when": "asked", "binaries": ["x"]})
+        self.assertEqual(config.parse('version = 2\n[release]\nwhen = "merge"').release["when"], "merge")
+
+    def test_mistakes_in_a_release_are_named(self):
+        found = problems("""
+            version = 2
+            [release]
+            when = "friday"
+            binaries = ["x"]
+            packages = ["msi"]
+            installer = "install.sh"
+            files = { "y-{arch}" = "y" }
+        """, repo({}))
+        for part in ("release.when: 'friday'", "release.packages: 'msi'", "release: install.sh does not exist", "release.files: 'y-{arch}'"):
+            self.assertTrue(any(p.startswith(part) for p in found), (part, found))
 
     def test_every_mistake_is_reported_at_once(self):
         self.assertGreaterEqual(len(problems('version = 2\n[suite.x]\ntimeout = 1\nmachines = { a = "b" }\nrun = "sudo x"')), 3)
@@ -228,9 +247,9 @@ class Plan(unittest.TestCase):
         self.assertIn("fuzz-long", suites("main"))
 
     def test_release_only_on_release(self):
-        root = repo({"tests/ci.toml": "version = 2\n[release]\ncrates = true"})
+        root = repo({"tests/ci.toml": 'version = 2\n[release]\ncrates = ["x"]'})
         self.assertEqual(plan.plan(root, "pr")["release"], {})
-        self.assertEqual(plan.plan(root, "release")["release"], {"crates": True})
+        self.assertEqual(plan.plan(root, "release")["release"], {"when": "asked", "crates": ["x"]})
 
 
 SERVER = {"default": "github", "self-hosted": {"labels": ["self-hosted", "standards"], "jobs": 6},

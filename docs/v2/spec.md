@@ -53,9 +53,11 @@ nightly = { systems = ["debian", "fedora", "arch", "rocky", "opensuse"] }
 [build.moi]                       # built once per run, handed to every suite that names it
 targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
 
-[release]                         # on a tag: what is published
-crates = true
-binaries = "moi"
+[release]                         # what a release is made of, and when there is one (§ 13.1)
+when = "asked"
+binaries = ["moi"]
+packages = ["deb", "rpm"]
+crates = ["cestmoi"]
 ```
 
 ### 3.1 Keys
@@ -72,7 +74,8 @@ binaries = "moi"
 | `nightly` | what runs only nightly or on `main`: a matrix such as `systems`, or `true` | none |
 | `budgets` | performance budgets, as a bench (§8.4) | none |
 | `[build.<name>]` | something built once and shared | none |
-| `[release]`, `[deploy]` | what a tag publishes, what `main` deploys | none |
+| `[release]` | when there is a release and what it publishes (§ 13.1) | none |
+| `[deploy]` | what `main` deploys | none |
 
 What is not a key, by design: commands, setup, toolchains, timeouts, retries, shards, tiers, caches, paths that trigger a stage, matrices for speed. Standards works those out (§6), and a repository that wants one is asking for a framework change.
 
@@ -479,6 +482,9 @@ Local runs use the supply store read-only, so a laptop gets the same packages an
   The schema is in `v2/standards_v2/record.py`, versioned, and only grows.
 - **The standards dashboard.** A Docker Compose app, deployed by whoever runs standards, under a name of their choosing. It is where everything after a push is managed: pull requests, runs, tests and quarantine, metrics, releases, and standards itself. Its features are being settled with the owner on the board "Standards dashboard: features"; this section is rewritten from it once they are. What is settled:
   - Agents read GitHub, not the dashboard (§ 9).
+  - **It is for its owner alone, and asks for a passcode**, as the owner's Stellar and Feed do. It can merge and release, and a sign-in put in front of it does not cover someone who reaches the server without passing through it, on the home network for one. `/health` and `/hooks` are the only paths that answer without it.
+  - **Pull requests and CI have one backend.** DevRex's iPhone screens for them use this dashboard's API. How the app signs in to it is not settled.
+  - **Every push about CI is standards'**: ntfy's rules move here, with categories (needs you, CI, system), each instant, batched or off, and quiet hours.
   - It knows nothing of Cloudflare or of where it is deployed. Who may open it is decided in front of it; on the owner's server, dokploy-bridge puts it behind Cloudflare Access. Its compose file publishes no port to the host.
   - It reads the run records from the results store; CI never waits on it, and a dashboard that is down loses nothing.
   - **It has a health path**, open without a sign-in and never cached, for an uptime monitor:
@@ -506,6 +512,49 @@ The app is in this repository (`dashboard/`): a Go server with SQLite and a Prea
 
   The reconciler moves the stubs to a new major version by pull request.
 - **Rollback.** Moving `v2` back is one command, and the supervisor does it by itself when framework failures across repositories double within an hour of a release.
+
+### 13.1 Releases of the repositories
+
+A repository says what its releases are made of; standards makes them. There is one path for every repository, whatever starts it.
+
+```toml
+# devbox: every merge that changes what ships is a release
+[release]
+when = "merge"
+binaries = ["devbox", "devbox-gateway"]
+crates = ["devbox-core", "devbox-sync", "devbox-context"]
+installer = "install.sh"
+files = { "devbox-linux-{arch}" = "devbox", "devbox-gateway-linux-{arch}" = "devbox-gateway", "devbox-vm-linux-{arch}.tar.gz" = "devbox" }
+```
+
+| Key | What it says |
+|---|---|
+| `when` | `"merge"`: each merge to `main` that changes shipped code is the next minor. `"asked"` (the default): only when the owner asks |
+| `binaries`, `packages`, `images`, `npm` | what is built and published |
+| `crates` | the crates published to crates.io, in dependency order, each only when it changed |
+| `installer` | the install script shipped with the release, stamped with its version |
+| `files` | the names of the release's files, where installers and updaters already look for them; default `<name>-<version>-<target>.tar.gz` |
+
+**Starting one.**
+- `when = "merge"`: the merge is the go-ahead. Standards takes the next minor when a file that goes into the binaries, crates or installer changed since the last release; tests, docs and CI do not count.
+- `when = "asked"`: `standards release <patch|minor|major>`, or the dashboard. Where the version is written in a manifest, standards opens the pull request that raises it, merges it when it is green, and goes on; asking for the release is the go-ahead for that merge. Nobody pushes a tag by hand.
+- `--rc` makes a pre-release of either kind, which no updater takes.
+
+**What happens.**
+1. **The version is decided first**, so `main`'s run builds the binaries with it.
+2. **Everything runs**: every suite, every system, and the secret scan of the whole history. A quarantined test does not block a merge but is named in the release's report.
+3. **The files that were tested are the files that are published.** They are packaged, summed and attested; nothing is built a second time.
+4. **They are installed as a user would**, on a clean machine of every supported system: the installer, each package, and an **upgrade from the last release** with that release's configuration and state in place.
+5. **Published, what cannot be undone last.** A draft GitHub release with every file; then the crates; then the draft is made public, and "latest" is the highest version, never the newest date. Each step first looks at what is already there, so a release that stopped half way is run again and goes on.
+6. **Checked from outside**: the public install command is run once on a clean machine, and the version it installs is compared.
+
+A failure before step 5 publishes nothing. A framework failure waits and goes on by itself, as in § 7.2.
+
+**Repositories that build on each other.** When a release publishes a crate that another managed repository uses, standards opens the pull request there that takes the new version, tested like any other. So devbox's libraries reach moi without a `crates-v*` tag or an order to remember.
+
+**Taking one back.** `standards release --withdraw <version>`, or the dashboard: the release becomes a draft again, so installers and updaters no longer see it, its crates are yanked, and "latest" is the one before. A server that already took it is that program's own matter (devbox goes back by itself when an update fails its checks).
+
+**Credentials.** crates.io and npm by trusted publishing (the run's own OIDC identity); no registry token is stored anywhere.
 
 ## 14. Migration
 
@@ -565,7 +614,7 @@ Each phase ends with standards' own tests green, the canary green, and the phase
 | 0 | **Contract.** This spec; `v2/` with the config schema and validation, suite discovery from manifests, the plan, the run record; the gate as a commit status | the planner plans every repository's v2 config from its manifests, and refuses setup commands |
 | 1 | **Runner and adapters.** `standards run`, `check`, `wait`, `why`; nextest, go, Playwright, Vitest, pytest, ctest adapters; per-test results and retries; the PR comment | tier 1 of devbox and moi runs on v2 beside v1, with the same verdicts |
 | 2 | **Supply and gateway.** The supply job, the store, the gateway; toolchains, images, dependency caches | a v2 run of feed reaches the internet only through the gateway |
-| 3 | **Machines and scenarios.** Incus provider, VM images, scenarios | moi's restore suite passes as a scenario, its scripts deleted |
+| 3 | **Machines, scenarios and releases.** Incus provider, VM images, scenarios; the release provider (§ 13.1), which installs and upgrades on those machines | moi's restore suite passes as a scenario, its scripts deleted; a pre-release of moi goes from `standards release` to a verified install |
 | 4 | **Optimizer.** History, splitting, ordering, selection, limits, quotas | every repository meets tier targets on PRs (first answer ≤ 5 min) |
 | 5 | **Observability.** Results store, the standards dashboard, quarantine, alerts | the dashboard shows a month of every repository |
 | 6 | **Self-hosted backend.** The runner VM image, ephemeral runners on Incus, spill to hosted, the stores on the server | a week of one repository's runs on the server, with the same verdicts as hosted |
@@ -582,7 +631,7 @@ The questions on the whiteboard, settled here; change them in this file.
 | Outside programs in providers? | Yes: providers may use Incus, Docker, a proxy image. The planner and the runner stay standard-library Python, so a plan never needs an install. |
 | Replace `scripts/ci.sh` with `standards run`? | Yes |
 | Quarantine flaky tests? | Yes, as in §7.3, with an issue for each |
-| The standards dashboard behind Cloudflare Access with a token for agents? | For the owner only, with no agent token (agents read GitHub, § 9). Access is not the dashboard's concern: dokploy-bridge puts its name behind Cloudflare Access where it is deployed; the app is a plain Docker Compose project with no sign-in and no published port |
+| The standards dashboard behind Cloudflare Access with a token for agents? | For the owner only, with no agent token (agents read GitHub, § 9). Access is not the dashboard's concern: dokploy-bridge puts its name behind Cloudflare Access where it is deployed; the app asks for a passcode of its own (§ 12) and publishes no port |
 | Can CI run on the owner's server instead of GitHub's runners? | Yes, as a backend (§ 4.1): built after the rest, chosen in `standard.toml`, with GitHub-hosted runners still the default and the fallback |
 
 ## 17. Risks

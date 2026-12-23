@@ -17,7 +17,9 @@ VERSION = 2
 SUITE_KEYS = {"tests", "services", "machines", "devices", "scenario", "needs", "nightly", "budgets", "run", "never-quarantine", "runner"}
 BUILD_KEYS = {"targets", "kind"}
 TOP_KEYS = {"version", "suite", "build", "release", "deploy"}
-RELEASE_KEYS = {"crates", "binaries", "images", "npm"}
+RELEASE_KEYS = {"when", "crates", "binaries", "packages", "images", "npm", "installer", "files"}
+RELEASE_WHEN = ("asked", "merge")
+PACKAGES = ("deb", "rpm")
 DEPLOY_KEYS = {"environment", "secrets", "run"}
 
 # Keys a repository wrote in version 1 that standards decides in version 2, with the reason given.
@@ -115,6 +117,33 @@ def _unknown(table: dict, allowed: set[str], where: str, problems: list[str]) ->
             problems.append(f"{where}.{key}: unknown key (allowed: {', '.join(sorted(allowed))})")
 
 
+def _release(table: dict, problems: list[str], root: Path | None) -> dict:
+    """[release] with its lists as lists and `when` filled in (docs/v2/spec.md § 13.1)."""
+    out = {**table, "when": table.get("when", "asked")}
+    if out["when"] not in RELEASE_WHEN:
+        problems.append(f"release.when: {out['when']!r} is not one of {', '.join(RELEASE_WHEN)}")
+    for key in ("crates", "binaries", "packages", "images", "npm"):
+        if key in table:
+            out[key] = _strings(table[key], f"release.{key}", problems)
+    for kind in out.get("packages", []):
+        if kind not in PACKAGES:
+            problems.append(f"release.packages: {kind!r} is not one of {', '.join(PACKAGES)}")
+    installer = table.get("installer")
+    if installer is not None:
+        if not isinstance(installer, str):
+            problems.append("release.installer: must be a string")
+        elif root is not None and not (root / installer).is_file():
+            problems.append(f"release: {installer} does not exist")
+    files = table.get("files", {})
+    if not isinstance(files, dict):
+        problems.append("release.files: must be a table of file name = binary")
+        files = {}
+    for name, binary in files.items():
+        if binary not in out.get("binaries", []):
+            problems.append(f"release.files: {name!r} is made of {binary!r}, which is not in release.binaries")
+    return out
+
+
 def parse(text: str, root: Path | None = None) -> Config:
     """Read the text of tests/ci.toml. `root` (the repository) lets files it names be checked."""
     try:
@@ -209,6 +238,8 @@ def parse(text: str, root: Path | None = None) -> Config:
         _unknown(table, allowed, key, problems)
         if isinstance(table.get("run"), str) and forbidden(table["run"]):
             problems.append(f"{key}.run: {table['run']!r} {forbidden(table['run'])}")
+        if key == "release" and table:
+            table = _release(table, problems, root)
         setattr(cfg, attr, table)
 
     if problems:
