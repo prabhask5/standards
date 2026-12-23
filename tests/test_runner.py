@@ -872,7 +872,7 @@ class Bench(unittest.TestCase):
 
     def test_a_number_that_comes_and_goes_is_measured_until_it_is_clear(self):
         self.assertEqual(self.measured([140, 150, 130], [110, 104]), ("failed", 3))
-        self.assertEqual(self.measured([140, 150, 130, 135, 120, 125], [110, 180, 112, 111, 115]), ("passed", 6), "the base is as bad now and then")
+        self.assertEqual(self.measured([140, 150, 130, 135, 128, 125], [110, 180, 112, 111, 115]), ("passed", 6), "the base is as bad now and then")
         self.assertEqual(self.measured([140, 150, 130, 105], [110, 180, 112]), ("passed", 4), "not worse after all")
 
     def test_with_nothing_to_compare_time_never_fails_and_a_size_does(self):
