@@ -58,7 +58,7 @@ While you work on the interface, `npm run dev` in `web` serves it with the runni
 
 ## CI
 
-This repository's CI is the pipeline from the commit under test (`.github/workflows/ci.yml`). When it has passed on `main`, its last jobs move the tag `v2`, which every repository follows, publish the dashboard's image, and deploy the webhook. To take a bad change back at once, move the tag: the dashboard's Standards page does it, or
+This repository's CI is the pipeline from the commit under test (`.github/workflows/ci.yml`). When it has passed on `main`, and `neighbours` found nothing it would turn red in the repositories that call it, its last jobs move the tag `v2`, which every repository follows, publish the dashboard's image, and deploy the webhook. To take a bad change back at once, move the tag: the dashboard's Standards page does it, or
 
 ```bash
 gh api -X PATCH repos/<owner>/standards/git/refs/tags/v2 -f sha=<an earlier commit of main> -F force=true

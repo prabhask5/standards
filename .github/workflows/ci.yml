@@ -68,10 +68,30 @@ jobs:
           done
           exit 1
 
+  # This version on the repositories that call the pipeline, beside the one they call now: what it would
+  # turn red there is found here, before the tag moves.
+  neighbours:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/now"
+          git archive v2 2>/dev/null | tar -x -C "$RUNNER_TEMP/now" || echo "No tag yet: there is nothing to compare with."
+          python3 ci/neighbours.py "$RUNNER_TEMP/now"
+
   # Repositories call the pipeline at the tag `v2`. It moves to a commit of main once everything above
   # passed on it, and only forward.
   channel:
-    needs: ci
+    needs: [ci, neighbours]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
