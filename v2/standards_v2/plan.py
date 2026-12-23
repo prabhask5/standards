@@ -90,7 +90,7 @@ def touched(s: Suite, changed: list[str] | None, folders: set[str]) -> bool:
     if s.runner == "image" or s.declared:
         return bool(code)  # may use anything
     if s.dir != ".":
-        return any(f.startswith(s.dir + "/") for f in code)
+        return any(f.startswith((s.dir + "/", "tests/")) for f in code)  # its tests may be the repository's
     return any(not any(f.startswith(d + "/") for d in others) for f in code)
 
 

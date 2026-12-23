@@ -289,8 +289,8 @@ def parse(text: str, root: Path | None = None) -> Config:
     if isinstance(generated, dict):
         _unknown(generated, {"run"}, "generated", problems)
         cfg.generated = _strings(generated.get("run", []), "generated.run", problems)
-        for command in cfg.generated:
-            why = forbidden(command)
+        for command in cfg.generated:  # (a generator is the repository's own, also when it is a script)
+            why = forbidden(re.sub(r"(^|\s)(\./)?scripts/", r"\1", command))
             if why:
                 problems.append(f"generated.run: {command!r} {why}")
     else:

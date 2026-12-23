@@ -244,11 +244,13 @@ def sync(root: Path) -> list[Finding]:
     out = []
     runners = {(s.dir, s.runner) for s in suites.values()}
     ignore = settings(root).get("not-tests", [])
+    # A project in a folder whose runner's settings send it to the repository's own tests/.
+    away = {(d, r) for d, r in runners if d != "." and "tests/" in "".join(p.read_text(errors="replace") for p in (root / d).glob("*.config.*"))}
     for f in tracked(root):
         if not any(fnmatch.fnmatch(os.path.basename(f), g) for g in TEST_FILES) or re.search(r"(^|/)(fixtures|testdata|examples|templates|node_modules|reference)/", f):
             continue
         if any(fnmatch.fnmatch(f, g) for g in ignore) or not Path(f).suffix in LANGUAGE:
             continue
-        if not any(r in LANGUAGE[Path(f).suffix] and (d == "." or f.startswith(d + "/")) for d, r in runners):
+        if not any(r in LANGUAGE[Path(f).suffix] and (d == "." or f.startswith(d + "/") or (d, r) in away and f.startswith("tests/")) for d, r in runners):
             out.append(Finding("no suite runs this test file: standards finds a suite from the project's manifest, or tests/ci.toml declares one", f))
     return out

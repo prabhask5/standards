@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "v2"))
-from standards_v2 import adapters, builtin, changes, config, coverage, discover, github, history, job, record, report, runner, shell  # noqa: E402
+from standards_v2 import adapters, builtin, changes, config, coverage, discover, github, history, job, plan as planner, record, report, runner, shell  # noqa: E402
 from standards_v2.adapters import checks, cmake, image  # noqa: E402
 
 
@@ -524,6 +524,22 @@ class Containers(unittest.TestCase):
         for part in ("-v /work:/work", "-v /out:/out", "-w /work/sub", "-e A=1", "tools:1 bash -o pipefail -c make all"):
             self.assertIn(part, argv)
         self.assertNotIn("PATH=", argv)
+
+
+class TestsOfAFolder(unittest.TestCase):
+    def test_a_project_whose_tests_are_the_repositorys(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        for name, text in {"web/package.json": '{"devDependencies": {"vitest": "5"}, "scripts": {"test": "vitest run"}}', "web/pnpm-lock.yaml": "", "tests/web/a.test.ts": ""}.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        subprocess.run("git init -q && git add -A", shell=True, cwd=root, check=True)
+        self.assertEqual([f.file for f in builtin.sync(root)], ["tests/web/a.test.ts"])
+        (root / "web/vitest.config.ts").write_text("export default { root: '..', test: { include: ['tests/web/**'] } };")
+        self.assertEqual(builtin.sync(root), [])
+        suite = discover.suites(root, config.load(root))["js-unit-web"]
+        self.assertTrue(planner.touched(suite, ["tests/web/a.test.ts"], {".", "web"}))
+        self.assertFalse(planner.touched(suite, ["engine/x.cpp"], {".", "web"}))
 
 
 class Advisories(unittest.TestCase):
