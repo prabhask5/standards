@@ -199,7 +199,7 @@ Each job is the same command on every backend, `standards job <plan> <job-id>`, 
 |---|---|---|---|
 | `github` | GitHub-hosted runners | GitHub Actions (the stub) | now; the default |
 | `self-hosted` | the owner's server, one fresh Incus VM per job, registered as an ephemeral GitHub runner and deleted after the job | GitHub Actions (the same stub, other runner labels) | once the server has the cores for it |
-| `standalone` | the owner's server, the same VMs | GitHub's webhooks, received by standards' own scheduler, with results posted back as commit statuses and the PR comment | if GitHub Actions is ever left; the backend interface keeps the door open, nothing more is built for it now |
+| `standalone` | the owner's server, the same VMs | GitHub's webhooks, received by standards' own scheduler, with results posted back to GitHub as check runs (one per job, with its failures), the gate's status and the PR comment, so agents still read only GitHub | if GitHub Actions is ever left; the backend interface keeps the door open, nothing more is built for it now |
 
 The rules that make a self-hosted runner safe and equal to a hosted one:
 
@@ -410,7 +410,7 @@ v1's log parsers (`ci/failures.py`) stay only for `run` escape hatches.
   - framework incidents in one line, saying they're not the repository's.
 - **`standards wait`.** Waits for the current push's run and prints each failure as soon as its job ends, so an agent fixes tier 1's failures while tier 3 runs. Exit code: 0 green, 1 the code or a test, 3 still pending on standards.
 - **`standards why <run>`.** The report of any run, for an agent arriving later.
-- **The API.** `ci.prabhas.io/api/runs/<id>` and `…/failures` return the same as JSON, read with a read-only token.
+- **Everything an agent reads is on GitHub.** `standards wait` and `standards why` read the PR comment, the jobs' annotations and the failures file each job attaches to its run (`failures.json`, also reachable with `gh run download`), with the agent's own `gh` login. An agent never needs ci.prabhas.io or a token of its own, on any backend (§ 4.1).
 - **The agent kit's rules** say: run `standards check` before pushing; after pushing, `standards wait`; fix every failure it lists before the next push; a failure marked standards' is not the repository's to fix.
 
 ## 10. Isolation, quotas and limits
@@ -447,7 +447,7 @@ Local runs use the supply store read-only, so a laptop gets the same packages an
   - cache hits, queue time and gateway misses.
 
   The schema is in `v2/standards_v2/record.py`, versioned, and only grows.
-- **ci.prabhas.io.** A Docker Compose app, deployed by its owner wherever he likes, behind Cloudflare Access, with a read-only token for agents. It reads the results store and shows:
+- **ci.prabhas.io.** A Docker Compose app, deployed by its owner wherever he likes, behind Cloudflare Access, for the owner only: agents read GitHub (§ 9). It reads the results store and shows:
 
   | View | |
   |---|---|
@@ -516,7 +516,7 @@ The questions on the whiteboard, settled here; change them in this file.
 | Outside programs in providers? | Yes: providers may use Incus, Docker, a proxy image. The planner and the runner stay standard-library Python, so a plan never needs an install. |
 | Replace `scripts/ci.sh` with `standards run`? | Yes |
 | Quarantine flaky tests? | Yes, as in §7.3, with an issue for each |
-| ci.prabhas.io behind Cloudflare Access with a token for agents? | Yes |
+| ci.prabhas.io behind Cloudflare Access with a token for agents? | Behind Access for the owner only; no agent token, because everything agents need is on GitHub (§ 9) |
 | Can CI run on the owner's server instead of GitHub's runners? | Yes, as a backend (§ 4.1): built after the rest, chosen in `standard.toml`, with GitHub-hosted runners still the default and the fallback |
 
 ## 17. Risks
