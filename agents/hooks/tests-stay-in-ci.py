@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code's PreToolUse hook for Bash: refuses a command that runs a whole test suite.
+"""The hook of Claude Code, Codex and OpenCode before a shell command: refuses one that runs a whole test suite.
 
 Part of the standard's agent kit. The rule is "Tests run in CI" in agents/RULES.md; instructions alone did
 not hold it. One test selected by its name is let through, and so is a command the person the agent
@@ -7,7 +7,7 @@ works for asked for in the session, which starts with OWNER_ASKED=1. It reads th
 would, so a suite named in a commit message or a file that is being written is no matter. The scripts
 it refuses come from the repository it runs in: every one a suite of its tests/ci.toml runs (and
 `ci.sh`, the usual name for a runner of everything, wherever it is). Whatever it cannot read it lets through: it is a
-guard against a habit, not a sandbox. Exit 2 refuses, and Claude reads the reason from stderr.
+guard against a habit, not a sandbox. Exit 2 refuses, and the agent reads the reason from stderr.
 """
 
 import json

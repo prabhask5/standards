@@ -136,7 +136,7 @@ An agent reads the same comment and the same `standards wait` as you. What makes
 
 - **The rules** ([`agents/RULES.md`](agents/RULES.md)): the loop from the first test to a green pull request, and what never to add to a repository.
 - **Skills**: [`write-tests`](agents/skills/write-tests/SKILL.md) (which tests a change needs, how to prove that a test works, where it goes) and [`repo-standards`](agents/skills/repo-standards/SKILL.md) (bring a repository to the standard).
-- **A hook** for Claude Code that refuses whole test suites on the agent's machine, since `standards check` runs what matters and CI runs the rest.
+- **A hook** for Claude Code, Codex and OpenCode that refuses whole test suites on the agent's machine, since `standards check` runs what matters and CI runs the rest.
 - **A review by a fresh agent.** `standards review` says what to give an agent that did not write the change; `standards wait` puts what it found on the pull request and says when it is missing.
 
 ```bash

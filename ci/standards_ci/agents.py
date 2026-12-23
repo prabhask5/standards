@@ -86,6 +86,34 @@ def _hooks(path: Path, hooks: list[dict]) -> bool:
     return True
 
 
+PLUGIN = """// standards: written by `standards agents setup`, and again by each run of it.
+// OpenCode has plugins and no hooks: this runs the agent kit's before a tool, as other agents do.
+import { spawnSync } from "node:child_process";
+
+const HOOKS = %s;
+
+export const Standards = async ({ directory }) => ({
+  "tool.execute.before": async (input, output) => {
+    for (const { matcher, command, timeout } of HOOKS) {
+      if (matcher && matcher !== input.tool) continue;
+      const call = { tool_name: input.tool, tool_input: output.args, cwd: output.args?.workdir ?? directory };
+      const said = spawnSync("bash", ["-c", command], { input: JSON.stringify(call), encoding: "utf8", timeout: (timeout ?? 60) * 1000 });
+      if (said.status === 2) throw new Error(said.stderr || "refused by " + command);
+    }
+  },
+});
+"""
+
+
+def _plugin(path: Path, hooks: list[dict]) -> bool:
+    text = PLUGIN % json.dumps([{"matcher": h.get("matcher", ""), "command": h["command"].replace("{kit}", str(KIT)), "timeout": h.get("timeout")} for h in hooks], indent=2)
+    if path.is_file() and path.read_text() == text:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return True
+
+
 def setup(home: Path) -> list[str]:
     """The kit for the agents of a computer without devbox. The changes made, in words."""
     kit, done = manifest(), []
@@ -103,6 +131,10 @@ def setup(home: Path) -> list[str]:
                     done.append(f"~/{folder}/{skill.name}")
     if _hooks(home / ".claude/settings.json", [h for h in kit["hooks"] if h["agent"] == "claude"]):
         done.append("~/.claude/settings.json: the hooks")
+    if (home / ".codex").is_dir() and _hooks(home / ".codex/hooks.json", [h for h in kit["hooks"] if h["agent"] == "codex"]):
+        done.append("~/.codex/hooks.json: the hooks. Codex runs a new one only once it is trusted: open /hooks in Codex")
+    if (home / ".config/opencode").is_dir() and _plugin(home / ".config/opencode/plugins/standards.js", [h for h in kit["hooks"] if h["agent"] == "opencode"]):
+        done.append("~/.config/opencode/plugins/standards.js: the hooks")
     for command in sorted((KIT / kit["commands"]).iterdir()):
         if _link(home / ".local/bin" / command.name, command):
             done.append(f"~/.local/bin/{command.name}")

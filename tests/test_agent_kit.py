@@ -46,7 +46,7 @@ class Kit(unittest.TestCase):
             self.assertTrue(command.stat().st_mode & 0o111, msg=f"{command.name} is executable")
         for hook in KIT["hooks"]:
             self.assertLessEqual(set(hook), {"agent", "event", "matcher", "command", "timeout"})
-            self.assertEqual(hook["agent"], "claude")
+            self.assertIn(hook["agent"], ("claude", "codex", "opencode"))
             for path in re.findall(r"\{kit\}/(\S+)", hook["command"]):
                 self.assertTrue((ROOT / path).is_file(), msg=path)
 
