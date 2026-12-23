@@ -344,7 +344,7 @@ ntfy tells the owner once per issue, when it opens. A framework failure there fo
 | A `run` escape hatch (§ 3.1) | the repository, one per suite | the reconciler finds a `run` | an adapter replaces it |
 | A framework failure (§ 7.2) | standards, one per cause | a standards step still fails after retries | the next run of it passes |
 
-Nothing else opens issues; Dependabot opens pull requests.
+Nothing else opens issues; Dependabot opens pull requests. A repository's own workflow that opens issues (moi's `nightly-issue.yml` today) is CI machinery of the repository's, and goes when the repository moves (§ 14).
 
 ### 7.5 Hermetic runs
 
@@ -507,7 +507,7 @@ Each repository moves on its own, in one pull request that deletes its CI code:
 | feed, stellar | `before` lists, stack scripts | `services`, Playwright adapter |
 | distributed-stock-exchange | `scripts/ci.sh` (273 lines) | suites; the toolchain image as a provider image |
 | devbox | `scripts/ci.sh` (158 lines) | suites; the Mac and Android leases as devices |
-| moi | `tests/e2e/{vm,lib,prepare,run,whole}.sh`, `scripts/it-services.sh` (~820 lines) | scenarios and `services` |
+| moi | `tests/e2e/{vm,lib,prepare,run,whole}.sh`, `scripts/it-services.sh` (~820 lines); `.github/workflows/nightly-issue.yml` | scenarios and `services`; the issues of § 7.4 |
 
 v1 is removed when no repository calls it.
 
