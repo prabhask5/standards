@@ -171,7 +171,7 @@ def compile_(root: Path, release: dict, version: str, arch: str) -> dict[str, Pa
             raise Refused(f"release.binaries: there is neither cmd/{name} nor a Cargo binary {name}")
     if cargo:
         _run(root, ["rustup", "target", "add", target])
-        _run(root, ["cargo", "build", "--release", "--locked", "--target", target, *[x for n in cargo for x in ("-p", bins[n])]], RUSTFLAGS="", CARGO_PROFILE_RELEASE_DEBUG="0")
+        _run(root, ["cargo", "build", "--release", "--locked", "--target", target, *[x for n in cargo for x in ("-p", bins[n])]], RUSTFLAGS="")
     for name, path in out.items():
         said = subprocess.run(["file", "-b", str(path)], capture_output=True, text=True).stdout
         if said and not re.search(r"statically linked|static-pie linked", said):
@@ -198,6 +198,11 @@ def build(root: Path, release: dict, version: str, arch: str, out: Path, stamped
     if stamped:
         stamp(root, version)
     made, target, files = compile_(root, release, version, arch), TARGETS[arch], []
+    if stamped and arch == host_arch():
+        for name, path in made.items():  # (a program without --version says nothing, and that is fine)
+            said = subprocess.run([str(path), "--version"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+            if said.returncode == 0 and version not in said.stdout + said.stderr:
+                raise Refused(f"`{name} --version` says {(said.stdout + said.stderr).strip()[:100]!r}, not {version}")
     named = {k.format(arch=arch, target=target, version=version): v for k, v in release.get("files", {}).items()}
     for name, binary in named.items():
         if name.endswith(".sha256"):

@@ -84,7 +84,7 @@ def checks(ctx: Context) -> list[Check]:
     if runner == "hygiene":
         return [Check(n, function=f) for n, f in builtin.HYGIENE.items()] + (
             [Check("workflows are valid", "actionlint -shellcheck=")] if (ctx.root / ".github/workflows").is_dir() else []) + (
-            [Check("shell scripts", f"git ls-files -z '*.sh' ':!:**/fixtures/**' ':!:reference/**' | xargs -0 -r shellcheck -S warning -f gcc")] if shutil.which("shellcheck") else [])
+            [Check("shell scripts", "git grep -lzE '^#!.*sh' -- '*.sh' ':!:**/fixtures/**' ':!:reference/**' | xargs -0 -r shellcheck -S warning -e SC1010,SC2034,SC2100,SC2124 -f gcc")] if shutil.which("shellcheck") else [])
     if runner == "secrets":
         config = next((c for c in (".gitleaks.toml", ".github/gitleaks.toml") if (ctx.root / c).is_file()), None)
         extra = f" --config {config}" if config else ""

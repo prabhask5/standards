@@ -309,11 +309,11 @@ GO_TOOLS = {
 
 def go_tool(ctx: Context, name: str, module: str) -> None:
     """Built from its source at a fixed version: the module's checksum is Go's to verify. With the
-    repository's Go, which has to read the repository's code."""
+    repository's Go or a newer one, when the tool asks for it: whatever the runner was told to use."""
     bin_ = Path(os.environ.get("RUNNER_TEMP") or Path.home() / ".cache") / "standards-bin"
     if not (bin_ / name).exists():
         ours = ctx.shell("go env GOVERSION", limit=60).output.strip() if (ctx.dir / "go.mod").is_file() else ""
-        must(ctx, f"go install {module}", cwd=ctx.root, env={"GOBIN": str(bin_), **({"GOTOOLCHAIN": ours} if ours.startswith("go1") else {})}, limit=900)
+        must(ctx, f"go install {module}", cwd=ctx.root, env={"GOBIN": str(bin_), "GOTOOLCHAIN": f"{ours}+auto" if ours.startswith("go1") else "auto"}, limit=900)
     ctx.env["PATH"] = f"{bin_}{os.pathsep}{ctx.env.get('PATH', os.environ.get('PATH', ''))}"
 
 
