@@ -183,6 +183,13 @@ def compile_(root: Path, release: dict, version: str, arch: str) -> dict[str, Pa
     return out
 
 
+def program(root: Path, name: str) -> Path:
+    """Where `build` left one of the release's programs for this machine."""
+    arch = host_arch()
+    cargo = root / "target" / TARGETS[arch] / "release" / name
+    return cargo if cargo.is_file() else root / "target" / "release-go" / arch / name
+
+
 def _add(tar: tarfile.TarFile, path: Path, name: str) -> None:
     info = tar.gettarinfo(str(path), name)
     info.uid = info.gid = 0

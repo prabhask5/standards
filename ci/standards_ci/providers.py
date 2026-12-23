@@ -119,10 +119,16 @@ def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
         browsers(ctx, bench, install)
     for name, b in ctx.suite.builds.items():
         build(ctx, bench, name, b, install)
+    if isinstance(ctx.suite.machines, str):
+        from . import machines
+        ctx.host = machines.Host(ctx, os.environ.get("STANDARDS_STORE", ""))
+        bench.undo.append(ctx.host.close)
     if os.path.exists("/dev/kvm") and not os.access("/dev/kvm", os.R_OK | os.W_OK) and (ctx.suite.machines or "android" in ctx.suite.devices):
         bench.step("virtual machines", lambda: must(ctx, "sudo chmod 666 /dev/kvm", limit=20))
     if ctx.suite.release:
         release_files(ctx, bench, install)
+    if ctx.host:
+        bench.step("virtual machines", ctx.host.ready)
     if ctx.suite.services:
         services(ctx, bench)
 

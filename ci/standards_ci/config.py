@@ -12,6 +12,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import scenario
+
 VERSION = 2
 
 SUITE_KEYS = {"tests", "services", "machines", "devices", "needs", "nightly", "budgets", "run", "never-quarantine", "runner", "script", "projects", "dir", "preset", "container"}
@@ -71,7 +73,7 @@ class Suite:
     name: str
     tests: list[str] = field(default_factory=list)
     services: list[str] = field(default_factory=list)
-    machines: bool = False       # it makes virtual machines, which a runner must be able to
+    machines: bool | str = False  # a scenario's file, or true for a program that makes virtual machines itself
     devices: list[str] = field(default_factory=list)
     needs: list[str] = field(default_factory=list)
     nightly: dict | bool = False
@@ -226,8 +228,21 @@ def parse(text: str, root: Path | None = None) -> Config:
                 problems.append(f"{where}.devices: {d!r} is not a device (mac, android, browser:<chromium|firefox|webkit>)")
         suite.projects = _strings(s.get("projects", []), f"{where}.projects", problems)
         suite.machines = s.get("machines", False)
-        if not isinstance(suite.machines, bool):
-            problems.append(f"{where}.machines: true, for a suite that makes virtual machines")
+        if isinstance(suite.machines, str):
+            if s.get("run") or s.get("tests"):
+                problems.append(f"{where}: a scenario is the whole suite: `machines` names its file, without `run` or `tests`")
+            if root is not None:
+                try:
+                    steps = scenario.load(root, suite.machines)
+                    for program in steps.install:
+                        if program not in data.get("release", {}).get("binaries", []):
+                            problems.append(f"{suite.machines}: install: {program!r} is not in [release] binaries")
+                    if steps.install and "release" not in suite.needs:
+                        problems.append(f"{where}.needs: must have \"release\": the scenario installs {', '.join(steps.install)}")
+                except scenario.Wrong as e:
+                    problems += str(e).splitlines()
+        elif not isinstance(suite.machines, bool):
+            problems.append(f"{where}.machines: the file of a scenario, or true for a program that makes virtual machines itself")
         for need in suite.needs:
             b = need.removeprefix("build:")
             if need == "release" and data.get("release"):

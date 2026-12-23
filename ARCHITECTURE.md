@@ -113,6 +113,25 @@ Whatever a step starts it also registers the end of; the end runs whatever happe
 
 The repository's own part of the preparation is told apart: code that does not compile, or a lockfile that does not match its manifest, is raised as `Theirs` and reported like a failed test.
 
+### Virtual machines
+
+`machines.py` makes the machines of a [scenario](docs/ci-toml.md#scenarios) with Incus and KVM, from each distribution's own cloud image. `ci/machine/prepare.sh` then makes the image what the distribution's installer leaves: sshd and the usual tools, firewalld running and SELinux enforcing on Fedora, Rocky and openSUSE, Arch brought up to date. It ends with 100 to be run again after a reboot. *An image is not a server: tests that ran on bare images missed what a firewall and SELinux do to a program.*
+
+- **A machine is reached through Incus's agent, never over the network**, so a test may do to the network what it wants. Under SELinux the agent runs from a labelled copy; nothing of the policy is loosened.
+- **The bridge is always `standards0`, 10.87.0.1**: a machine keeps what it is told of it, and a server rebuilt from another's backup finds the same.
+- **Making and preparing are a provider's steps**, each tried again on a new machine; what a script of the scenario does is the repository's. When a step fails, what the machines say of themselves (failed units, warnings, memory, disk) is kept beside the report.
+- **A failed scenario runs once more from the start**, since a step alone has nothing to stand on.
+
+### The gateway
+
+`ci/gateway.py` is a small server on the runner that Docker, package managers and virtual machines ask first:
+
+- **Docker Hub's images** from Google's copy, else Docker Hub, else `standards-supply`, the store the [nightly supply](#the-supply) fills. Docker itself falls back to the internet when the gateway has nothing.
+- **Packages over plain HTTP** (Ubuntu, Debian, openSUSE) from the distribution's mirrors in turn. What has a version or digest in its name is fetched once; indexes are asked for each time, and when no mirror answers, the last one that was good is served with the packages it names. They are kept for the next run in the Actions cache, 600 MB for each job at most. HTTPS goes through as it is, with the connection tried again.
+- **`/outside`**, a page that stands for the internet when a test asks whether a machine gets out. *A real site tested that and the site.*
+
+Nothing has to trust it: package managers check signatures and Docker checks digests, so a wrong answer is refused by who asked. When it does not start, everything goes to the internet as before.
+
 ## Adapters
 
 One for each runner, with one task: run these tests and say what became of each, from the runner's own report (JUnit, JSON, `go test -json`, TAP), never from its log. A result has the test's name, file, line, message, output, and the command that runs it alone. An adapter can also run a chosen few tests, which is what a second look at a failure needs.
@@ -334,6 +353,8 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 |---|---|
 | `tests/test_plan.py` | the configuration and every mistake in it, what is found in repositories of each kind, splitting, selection, tiers, systems, backends, the record's schema, the command line |
 | `tests/test_runner.py` | every adapter against its real tool, in small repositories made for the purpose; the providers; the built-in checks; coverage; budgets against real commits; images in real containers (in CI) |
+| `tests/test_scenario.py`, `tests/machines/` | scenarios with stand-ins, and on real machines of every system |
+| `tests/test_gateway.py` | the gateway between a client and upstreams that fail |
 | `tests/test_agents.py` | `wait`, `why` and the review against a stand-in for GitHub; `agents setup`; `tidy` |
 | `tests/test_release.py` | versions, stamping, files, the order of publishing and going on after a stop, against stand-ins for GitHub and crates.io |
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |

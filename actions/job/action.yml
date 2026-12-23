@@ -18,20 +18,26 @@ runs:
   using: composite
   steps:
     # What a runner brings that has failed jobs before: apt's Microsoft sources (403s), and a mirror
-    # that stalls. Docker Hub's images come through Google's copy first; a daemon that does not come
-    # back is put back as it was.
+    # that stalls. A Docker daemon that does not come back with our mirror is put back as it was.
     - if: runner.os == 'Linux'
       shell: bash
       env:
         JOB: ${{ inputs.job }}
       run: |
+        # (the owner of this copy of standards, whose store it is)
+        owner=$(sed -n 's/^owner = "\(.*\)"$/\1/p' "$RUNNER_TEMP/standards/standard.toml" | head -n 1)
+        export STANDARDS_GATEWAY="$RUNNER_TEMP/gateway" STANDARDS_STORE="ghcr.io/${owner,,}/standards-supply"
+        printf '%s\n' "STANDARDS_GATEWAY=$STANDARDS_GATEWAY" "STANDARDS_STORE=$STANDARDS_STORE" >> "$GITHUB_ENV"
         printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/99-standards >/dev/null
         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
         # A machine's or a container's download is not reset when a packet comes late (nf_conntrack).
         sudo modprobe nf_conntrack 2>/dev/null; sudo sysctl -qw net.netfilter.nf_conntrack_tcp_be_liberal=1 2>/dev/null || true
         if jq -e '.docker' <<<"$JOB" >/dev/null; then
+          # Docker Hub's images come through the gateway: Google's copy, Docker Hub, then standards' own store.
+          mkdir -p "$STANDARDS_GATEWAY"
+          setsid nohup python3 "$RUNNER_TEMP/standards/ci/gateway.py" --at 127.0.0.1:8098 --cache "$STANDARDS_GATEWAY" --store "$STANDARDS_STORE" --stats "$STANDARDS_GATEWAY/docker.json" >"$RUNNER_TEMP/gateway.log" 2>&1 </dev/null &
           f=/etc/docker/daemon.json old=$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')
-          jq '.["registry-mirrors"] = ["https://mirror.gcr.io"]' <<<"$old" | sudo tee $f >/dev/null
+          jq '.["registry-mirrors"] = ["http://127.0.0.1:8098", "https://mirror.gcr.io"]' <<<"$old" | sudo tee $f >/dev/null
           sudo systemctl restart docker && timeout 60 bash -c 'until docker info >/dev/null 2>&1; do sleep 1; done' \
             || { echo "$old" | sudo tee $f >/dev/null; sudo systemctl restart docker; sleep 5; }
         fi
@@ -63,6 +69,16 @@ runs:
         path: ${{ fromJSON(inputs.job).cache_paths }}
         key: standards-${{ runner.os }}-${{ runner.arch }}-${{ fromJSON(inputs.job).id }}-${{ fromJSON(inputs.job).cache }}
         restore-keys: standards-${{ runner.os }}-${{ runner.arch }}-${{ fromJSON(inputs.job).id }}-
+    # What the package managers of a job's virtual machines downloaded last time: served again when their
+    # mirrors cannot (ci/gateway.py).
+    - id: packages
+      if: fromJSON(inputs.job).machines
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/gateway/packages
+        key: standards-packages-${{ fromJSON(inputs.job).id }}-${{ github.run_id }}
+        restore-keys: standards-packages-${{ fromJSON(inputs.job).id }}-
     - id: tools
       if: fromJSON(inputs.job).tools != ''
       continue-on-error: true
@@ -110,3 +126,12 @@ runs:
       with:
         path: ${{ fromJSON(inputs.job).cache_paths }}
         key: standards-${{ runner.os }}-${{ runner.arch }}-${{ fromJSON(inputs.job).id }}-${{ fromJSON(inputs.job).cache }}
+    - if: always() && fromJSON(inputs.job).machines && steps.run.outcome == 'success' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      shell: bash
+      run: python3 "$RUNNER_TEMP/standards/ci/gateway.py" --prune --cache "$STANDARDS_GATEWAY"
+    - if: always() && fromJSON(inputs.job).machines && steps.run.outcome == 'success' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/gateway/packages
+        key: standards-packages-${{ fromJSON(inputs.job).id }}-${{ github.run_id }}

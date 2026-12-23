@@ -133,7 +133,7 @@ def suites(root: Path, cfg: Config) -> dict[str, Suite]:
     for name, declared in cfg.suites.items():
         base = result.get(name)
         if base is None:
-            runner = declared.runner or ("bench" if declared.budgets else "command" if declared.run else _runner_for(root, declared, result))
+            runner = declared.runner or ("scenario" if isinstance(declared.machines, str) else "bench" if declared.budgets else "command" if declared.run else _runner_for(root, declared, result))
             result[name] = replace(declared, runner=runner)
             continue
         merged = replace(base, declared=True)

@@ -62,7 +62,7 @@ Tests live in `tests/`; small ones of pure functions may sit beside the code whe
 What a test needs besides code is **declared in `tests/ci.toml`, never set up in the test or a script** ([the format](../../../docs/ci-toml.md)):
 
 - **A database or another service**: `services = ["postgres"]` on the suite (`mysql`, `redis`, `mongo` too), or a compose file of the repository. Its address is in the environment (`DATABASE_URL`), here and in CI. Give each test its own schema or database.
-- **A virtual machine**: `machines = true`. **Several systems**: `nightly = { systems = [...] }`, and `{system}` in `run`.
+- **Virtual machines**: a scenario, `machines = "tests/e2e/<name>.toml"`: steps on machines standards makes ([its format](https://github.com/prabhask5/standards/blob/main/docs/ci-toml.md#scenarios)). Never make, start or prepare a machine in a script; a script does what the test is about. **Several systems**: `nightly = { systems = [...] }`. Try it with `standards run <suite> --on ci --system <system>`.
 - **What a release ships**, installed as a user would: `needs = ["release"]`, and the files are in `dist/`.
 - **Speed**: `budgets`, compared with the base commit on the same machine, so another machine's speed does not matter.
 
