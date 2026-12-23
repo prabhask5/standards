@@ -95,6 +95,12 @@ audit_exempt = ["tests/ci.toml"]
 files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
 [repos.feed]
 files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
+[repos.moi]
+files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
+[repos.devbox]
+files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
+[repos.distributed-stock-exchange]
+files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
 [repos.".github"]
 # If prabhask5/.github exists, GitHub shows these default community files in every repository
 # that has none of its own.
