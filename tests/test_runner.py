@@ -82,7 +82,7 @@ class Node(unittest.TestCase):
         self.assertEqual(r["state"], "failed")
         bad = r["by"]["tests/sum.test.mjs::is told"]
         self.assertEqual((bad["verdict"], bad["file"], bad["line"], bad["attempts"]), ("failed", "tests/sum.test.mjs", 5, 2))
-        self.assertIn("2 == 3", bad["message"])
+        self.assertIn("expected 3, got 2", bad["message"])
         self.assertEqual(r["by"]["tests/sum.test.mjs::adds"]["verdict"], "passed")
         self.assertEqual(r["by"]["tests/sum.test.mjs::later"]["verdict"], "skipped")
         alone = subprocess.run(bad["command"], shell=True, cwd=self.root, capture_output=True, text=True)
