@@ -26,6 +26,7 @@ The constraints that shaped both:
 - [The agent kit](#the-agent-kit)
 - [Security model](#security-model)
 - [Testing and CI](#testing-and-ci)
+- [Version 2 (in progress)](#version-2-in-progress)
 - [Limits and future work](#limits-and-future-work)
 - [Glossary](#glossary)
 
@@ -367,6 +368,22 @@ The standard is also a set of habits for whoever changes a repository, and codin
 | `tests/webhook-setup.test.mjs` | `setup.mjs` end to end against stand-ins (GitHub's and Cloudflare's APIs, the Worker's status, `wrangler`, `gh`, a browser): an App that lacks something replaced (with the old one's page to delete it), one that has everything kept; deploy with the account and both `--var`s, the manifest and its forged-state refusal, the App's secrets (key as PKCS#8), waiting for the installation with the App's JWT, the checked Cloudflare token stored with `gh`; remote parsing, account ids, the token page |
 
 This repository's own `.github/workflows/ci.yml` runs the pipeline **from the commit under test** (`uses: ./.github/workflows/pipeline.yml`, `standards-ref` = the PR head), so a change to the engine is exercised by the engine before it merges. The stages: `static` (byte-compiling, the agent hook included, actionlint, `bash -n` on the pre-push hook), `unit` and `webhook`; after CI on `main`, `webhook-deploy`.
+
+## Version 2 (in progress)
+
+[docs/v2/spec.md](docs/v2/spec.md) is the design of the next pipeline: repositories declare suites and what they need, and standards provisions, runs, splits, retries and owns every failure that is not the code's. Nothing of it runs in a repository's CI yet; v1 above is unchanged.
+
+What exists is Phase 0, in `v2/`, standard-library Python like `ci/`:
+
+- `standards_v2/config.py` reads `tests/ci.toml` version 2 and refuses what a repository may not say: unknown keys, the v1 keys standards now decides (each with the reason), and `run` commands that install, start or download something. Every mistake is reported in one pass.
+- `standards_v2/discover.py` finds suites from the manifests, named by language (`rust-unit`, `js-lint`); a declared suite of the same name adds to the found one.
+- `standards_v2/optimize.py` turns per-test history into jobs. It packs the longest tests first into the least loaded job, using the fewest jobs that meet the tier's target, and never starts a job for under 90 s of work. Within a job, the likely failures run first. Each test's time limit is 3 × its p99.
+- `standards_v2/plan.py` puts suites in tiers by what they need and expands a system matrix outside PRs. It writes the plan as JSON.
+- `standards_v2/backends.py` says where each job runs. GitHub-hosted runners are the default. The owner's server is a backend, chosen in `standard.toml`'s `[ci.backends]` overall or per need (`prefer = { machines = "self-hosted" }`). A fork's or a stranger's pull request and a Mac job always stay on GitHub, and every job carries a hosted fallback for when the server is full or down. The core never asks where it runs, so self-hosting needs no change in any repository (spec § 4.1).
+- `standards_v2/record.py` holds the run record's schema, and the rule that only the repository's own failures make a run red: a standards failure alone is pending.
+- `standards.py` is the command line (`check-config`, `plan`, `record`).
+
+The modules are a package (`standards_v2`) so that their names don't collide with `ci/`'s in one test process. Tests: `tests/test_v2.py`.
 
 ## Limits and future work
 

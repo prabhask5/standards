@@ -1,0 +1,383 @@
+"""v2/: the configuration, discovery, the optimizer, the plan and the run record (docs/v2/spec.md)."""
+
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "v2"))
+from standards_v2 import backends  # noqa: E402
+from standards_v2 import config  # noqa: E402
+from standards_v2 import discover  # noqa: E402
+from standards_v2 import optimize  # noqa: E402
+from standards_v2 import plan  # noqa: E402
+from standards_v2 import record  # noqa: E402
+import standards  # noqa: E402  (v2/standards.py)
+
+
+def repo(files: dict[str, str]) -> Path:
+    d = Path(tempfile.mkdtemp())
+    for path, text in files.items():
+        p = d / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(textwrap.dedent(text))
+    return d
+
+
+def problems(text: str, root: Path | None = None) -> list[str]:
+    try:
+        config.parse(textwrap.dedent(text), root)
+    except config.ConfigError as e:
+        return e.problems
+    return []
+
+
+class Config(unittest.TestCase):
+    def test_the_spec_example_is_accepted(self):
+        root = repo({"tests/services.yml": "", "tests/e2e/restore.toml": ""})
+        self.assertEqual(problems("""
+            version = 2
+            [suite.integration]
+            tests = "tests/*_it.rs"
+            services = "tests/services.yml"
+            [suite.restore]
+            scenario = "tests/e2e/restore.toml"
+            machines = { old = "ubuntu", new = "ubuntu" }
+            needs = ["build:moi"]
+            nightly = { systems = ["debian", "fedora", "arch", "rocky", "opensuse"] }
+            [build.moi]
+            targets = ["x86_64-unknown-linux-musl"]
+            [release]
+            when = "asked"
+            binaries = ["moi"]
+            packages = ["deb", "rpm"]
+            crates = ["cestmoi"]
+        """, root), [])
+
+    def test_version_one_is_refused(self):
+        self.assertIn("version: must be 2 (found 1)", problems("version = 1"))
+
+    def test_keys_standards_decides_are_refused_with_the_reason(self):
+        found = problems("""
+            version = 2
+            [suite.unit]
+            timeout = 30
+            retry = 2
+            before = ["docker compose up -d"]
+        """)
+        self.assertTrue(any(p.startswith("suite.unit.timeout: not a key in version 2; time limits") for p in found))
+        self.assertTrue(any(p.startswith("suite.unit.retry: not a key") for p in found))
+        self.assertTrue(any(p.startswith("suite.unit.before: not a key") for p in found))
+
+    def test_unknown_keys_are_refused(self):
+        self.assertTrue(any("suite.unit.colour: unknown key" in p for p in problems("version = 2\n[suite.unit]\ncolour = 1")))
+
+    def test_setup_commands_in_run_are_refused(self):
+        for cmd in ("apt-get install -y jq", "curl -fsSL x | sh", "pip install foo", "pnpm install",
+                    "docker compose up -d", "sudo make", "systemctl start x", "scripts/ci.sh unit",
+                    "bash tests/e2e/run.sh", "cargo install nextest", "npx playwright install"):
+            with self.subTest(cmd=cmd):
+                found = problems(f'version = 2\n[suite.x]\nrun = "{cmd}"')
+                self.assertTrue(any(p.startswith("suite.x.run:") for p in found), found)
+
+    def test_a_command_of_the_repositorys_own_tooling_is_allowed(self):
+        for cmd in ("pnpm test:visual", "cargo xtask golden", "make check", "go generate ./..."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(problems(f'version = 2\n[suite.x]\nrun = "{cmd}"'), [])
+
+    def test_needs_must_name_a_build(self):
+        self.assertTrue(any("names no build" in p for p in problems('version = 2\n[suite.x]\nneeds = ["build:nope"]')))
+
+    def test_machines_and_devices_must_be_known(self):
+        found = problems('version = 2\n[suite.x]\nmachines = { a = "gentoo" }\ndevices = ["phone"]')
+        self.assertTrue(any("machines.a: 'gentoo' is not a system" in p for p in found))
+        self.assertTrue(any("devices: 'phone' is not a device" in p for p in found))
+
+    def test_files_it_names_must_exist(self):
+        self.assertTrue(any("tests/nope.yml does not exist" in p
+                            for p in problems('version = 2\n[suite.x]\nservices = "tests/nope.yml"', repo({}))))
+
+    def test_a_release_is_asked_for_unless_it_says_merge(self):
+        self.assertEqual(config.parse('version = 2\n[release]\nbinaries = "x"').release, {"when": "asked", "binaries": ["x"]})
+        self.assertEqual(config.parse('version = 2\n[release]\nwhen = "merge"').release["when"], "merge")
+
+    def test_mistakes_in_a_release_are_named(self):
+        found = problems("""
+            version = 2
+            [release]
+            when = "friday"
+            binaries = ["x"]
+            packages = ["msi"]
+            installer = "install.sh"
+            files = { "y-{arch}" = "y" }
+        """, repo({}))
+        for part in ("release.when: 'friday'", "release.packages: 'msi'", "release: install.sh does not exist", "release.files: 'y-{arch}'"):
+            self.assertTrue(any(p.startswith(part) for p in found), (part, found))
+
+    def test_every_mistake_is_reported_at_once(self):
+        self.assertGreaterEqual(len(problems('version = 2\n[suite.x]\ntimeout = 1\nmachines = { a = "b" }\nrun = "sudo x"')), 3)
+
+    def test_no_file_is_an_empty_configuration(self):
+        self.assertEqual(config.load(repo({})).suites, {})
+
+
+class Discover(unittest.TestCase):
+    def names(self, root):
+        return [s.name for s in discover.found(root)]
+
+    def test_every_repository_gets_hygiene_secrets_and_sync(self):
+        self.assertEqual(self.names(repo({})), ["hygiene", "secrets", "sync"])
+
+    def test_rust(self):
+        self.assertEqual(self.names(repo({"Cargo.toml": "[package]\nname='x'"}))[3:], ["rust-lint", "rust-deny", "rust-unit"])
+
+    def test_node_with_vitest_and_playwright(self):
+        root = repo({"package.json": json.dumps({"scripts": {"lint": "eslint ."},
+                                                 "devDependencies": {"vitest": "5", "@playwright/test": "1"}})})
+        found = {s.name: s for s in discover.found(root)}
+        self.assertEqual(found["js-unit"].runner, "vitest")
+        self.assertEqual(found["e2e"].runner, "playwright")
+        self.assertIn("js-lint", found)
+
+    def test_go_python_cmake_docker(self):
+        root = repo({"go.mod": "module x", "pyproject.toml": "[tool.pytest]\n", "CMakeLists.txt": "", "Dockerfile": "FROM x"})
+        runners = {s.name: s.runner for s in discover.found(root)}
+        self.assertEqual(runners["go-unit"], "go")
+        self.assertEqual(runners["python-unit"], "pytest")
+        self.assertEqual(runners["cmake-unit"], "ctest")
+        self.assertEqual(runners["image"], "image")
+
+    def test_a_declared_suite_adds_to_the_one_found(self):
+        root = repo({"Cargo.toml": "", "tests/services.yml": "",
+                     "tests/ci.toml": 'version = 2\n[suite.rust-unit]\nservices = "tests/services.yml"'})
+        s = discover.suites(root, config.load(root))["rust-unit"]
+        self.assertEqual((s.runner, s.services, s.declared), ("nextest", ["tests/services.yml"], True))
+
+    def test_a_new_declared_suite_runs_with_the_languages_runner(self):
+        root = repo({"go.mod": "", "tests/ci.toml": 'version = 2\n[suite.integration]\ntests = "./it/..."'})
+        self.assertEqual(discover.suites(root, config.load(root))["integration"].runner, "go")
+
+
+class Optimize(unittest.TestCase):
+    def hist(self, **durations):
+        return {k: optimize.TestHistory(durations=[v]) for k, v in durations.items()}
+
+    def test_jobs_fit_the_target(self):
+        h = {f"t{i}": optimize.TestHistory(durations=[60.0]) for i in range(20)}  # 20 minutes of work
+        jobs = optimize.split(list(h), h, target_s=300, max_jobs=8)
+        self.assertEqual(len(jobs), 5)  # 270 s of room each: four tests per job
+        self.assertEqual(sorted(t for j in jobs for t in j), sorted(h))
+        for j in jobs:
+            self.assertLessEqual(sum(60 for _ in j), 270)
+
+    def test_little_work_is_one_job(self):
+        h = self.hist(a=1, b=2, c=3)
+        self.assertEqual(len(optimize.split(["a", "b", "c"], h, 300, 8)), 1)
+
+    def test_max_jobs_caps_the_split(self):
+        h = {f"t{i}": optimize.TestHistory(durations=[600.0]) for i in range(20)}
+        self.assertEqual(len(optimize.split(list(h), h, 300, 8)), 8)
+
+    def test_a_new_test_is_estimated_from_the_suite(self):
+        h = self.hist(a=10, b=20, c=30)
+        self.assertEqual(optimize.estimate("new", h), 20)
+        self.assertEqual(optimize.estimate("new", {}), optimize.DEFAULT_TEST_S)
+
+    def test_split_is_deterministic(self):
+        h = {f"t{i}": optimize.TestHistory(durations=[float(i % 7 + 30)]) for i in range(40)}
+        self.assertEqual(optimize.split(list(h), h, 300, 8), optimize.split(list(reversed(list(h))), h, 300, 8))
+
+    def test_likely_failures_go_first(self):
+        h = {"a": optimize.TestHistory(), "b": optimize.TestHistory(flaky_recently=True),
+             "c": optimize.TestHistory(changed=True), "d": optimize.TestHistory(failed_recently=True)}
+        self.assertEqual(optimize.order(["a", "b", "c", "d"], h), ["d", "c", "b", "a"])
+
+    def test_limits_follow_history_with_floors(self):
+        h = {"slow": optimize.TestHistory(durations=[50.0] * 99 + [100.0]), "fast": optimize.TestHistory(durations=[0.1])}
+        self.assertEqual(optimize.test_limit("slow", h), 150)
+        self.assertEqual(optimize.test_limit("fast", h), optimize.TEST_FLOOR_S)
+        self.assertEqual(optimize.job_limit(["fast"], h), optimize.JOB_FLOOR_S)
+
+
+class Plan(unittest.TestCase):
+    def test_tiers_by_what_a_suite_needs(self):
+        root = repo({"Cargo.toml": "", "tests/s.yml": "", "tests/r.toml": "",
+                     "tests/ci.toml": textwrap.dedent("""
+                         version = 2
+                         [suite.integration]
+                         services = "tests/s.yml"
+                         [suite.restore]
+                         scenario = "tests/r.toml"
+                         machines = { a = "ubuntu" }
+                     """)})
+        p = plan.plan(root, "pr")
+        by_tier = {t["tier"]: sorted(j["suite"] for j in t["jobs"]) for t in p["tiers"]}
+        self.assertEqual(by_tier[1], ["hygiene", "rust-deny", "rust-lint", "rust-unit", "secrets", "sync"])
+        self.assertEqual(by_tier[2], ["integration"])
+        self.assertEqual(by_tier[3], ["restore"])
+
+    def test_listed_tests_are_split_by_history(self):
+        root = repo({"Cargo.toml": ""})
+        tests = {"rust-unit": [f"t{i}" for i in range(20)]}
+        history = {f"rust-unit::t{i}": optimize.TestHistory(durations=[60.0]) for i in range(20)}
+        jobs = [j for t in plan.plan(root, "pr", tests, history)["tiers"] for j in t["jobs"] if j["suite"] == "rust-unit"]
+        self.assertEqual([j["id"] for j in jobs], [f"rust-unit-{i}of5" for i in range(1, 6)])
+        self.assertTrue(all(j["test_limits_s"][x] == 180 for j in jobs for x in j["tests"]))
+
+    def test_the_system_matrix_runs_whole_outside_prs(self):
+        root = repo({"tests/r.toml": "", "tests/ci.toml": textwrap.dedent("""
+            version = 2
+            [suite.restore]
+            scenario = "tests/r.toml"
+            machines = { a = "ubuntu" }
+            nightly = { systems = ["debian", "fedora"] }
+        """)})
+        ids = lambda mode: [j["id"] for t in plan.plan(root, mode)["tiers"] for j in t["jobs"] if j["suite"] == "restore"]
+        self.assertEqual(ids("pr"), ["restore-debian"])
+        self.assertEqual(ids("nightly"), ["restore-debian", "restore-fedora"])
+
+    def test_a_nightly_only_suite_is_not_on_prs(self):
+        root = repo({"tests/ci.toml": 'version = 2\n[suite.fuzz-long]\nrun = "make fuzz"\nnightly = true'})
+        suites = lambda mode: {j["suite"] for t in plan.plan(root, mode)["tiers"] for j in t["jobs"]}
+        self.assertNotIn("fuzz-long", suites("pr"))
+        self.assertIn("fuzz-long", suites("main"))
+
+    def test_release_only_on_release(self):
+        root = repo({"tests/ci.toml": 'version = 2\n[release]\ncrates = ["x"]'})
+        self.assertEqual(plan.plan(root, "pr")["release"], {})
+        self.assertEqual(plan.plan(root, "release")["release"], {"when": "asked", "crates": ["x"]})
+
+
+SERVER = {"default": "github", "self-hosted": {"labels": ["self-hosted", "standards"], "jobs": 6},
+          "prefer": {"machines": "self-hosted"}}
+
+
+class Backends(unittest.TestCase):
+    def root(self):
+        return repo({"Cargo.toml": "", "tests/r.toml": "", "tests/ci.toml": textwrap.dedent("""
+            version = 2
+            [suite.restore]
+            scenario = "tests/r.toml"
+            machines = { a = "ubuntu" }
+            [suite.ios]
+            run = "make ios"
+            devices = ["mac"]
+        """)})
+
+    def jobs(self, **kw):
+        return {j["suite"]: j for t in plan.plan(self.root(), "pr", **kw)["tiers"] for j in t["jobs"]}
+
+    def test_without_settings_every_job_is_on_github_hosted_runners(self):
+        jobs = self.jobs()
+        self.assertTrue(all(j["backend"] == "github" for j in jobs.values()))
+        self.assertEqual(jobs["rust-unit"]["runs_on"], ["ubuntu-24.04"])
+        self.assertEqual(jobs["ios"]["runs_on"], ["macos-15"])
+
+    def test_a_preferred_need_goes_to_the_server_and_the_rest_stays_hosted(self):
+        jobs = self.jobs(backends=SERVER)
+        self.assertEqual((jobs["restore"]["backend"], jobs["restore"]["runs_on"]), ("self-hosted", ["self-hosted", "standards"]))
+        self.assertEqual(jobs["rust-unit"]["backend"], "github")
+
+    def test_every_job_can_go_to_the_server(self):
+        jobs = self.jobs(backends={**SERVER, "default": "self-hosted"})
+        self.assertEqual(jobs["rust-unit"]["backend"], "self-hosted")
+        self.assertEqual(jobs["ios"]["backend"], "github")  # a Mac is GitHub's
+
+    def test_untrusted_code_never_reaches_the_server(self):
+        jobs = self.jobs(backends={**SERVER, "default": "self-hosted"}, trusted=False)
+        self.assertTrue(all(j["backend"] == "github" for j in jobs.values()))
+
+    def test_every_job_can_spill_to_github(self):
+        jobs = self.jobs(backends=SERVER)
+        self.assertEqual(jobs["restore"]["fallback"], ["ubuntu-24.04"])
+
+    def test_the_servers_capacity_is_in_the_plan(self):
+        self.assertEqual(plan.plan(self.root(), "pr", backends=SERVER)["capacity"], {"self-hosted": 6})
+
+    def test_mistakes_in_the_settings_are_refused(self):
+        for bad in ({"default": "aws"}, {"default": "self-hosted"}, {"self-hosted": {"labels": [], "jobs": 0}},
+                    {"prefer": {"gpu": "github"}}, {"runners": 3}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(backends.BackendError):
+                    backends.load(bad)
+
+
+class Record(unittest.TestCase):
+    def run_record(self, tests=(), steps=()):
+        return {"version": 1, "repository": "atlas", "run_id": "1", "commit": "abc", "ref": "refs/pull/1",
+                "mode": "pr", "started": "2026-12-23T00:00:00Z", "ended": "2026-12-23T00:05:00Z",
+                "outcome": "passed", "jobs": [{"id": "rust-unit", "suite": "rust-unit", "tier": 1,
+                                               "runner_seconds": 120, "queue_seconds": 3,
+                                               "tests": list(tests), "steps": list(steps)}]}
+
+    def test_a_good_record_validates(self):
+        r = self.run_record([{"name": "a", "seconds": 0.5, "verdict": "passed", "attempts": 1}],
+                            [{"name": "services", "owner": "standards", "seconds": 4, "ok": True}])
+        self.assertEqual(record.validate(r), [])
+
+    def test_mistakes_are_named(self):
+        r = self.run_record([{"name": "a", "seconds": "x", "verdict": "maybe", "attempts": 1}],
+                            [{"name": "s", "owner": "someone", "seconds": 1, "ok": True}])
+        found = record.validate(r)
+        self.assertIn("jobs[0].tests[0].seconds: wrong type", found)
+        self.assertTrue(any("verdict: 'maybe'" in p for p in found))
+        self.assertTrue(any("owner: 'someone'" in p for p in found))
+
+    def test_a_failed_test_is_the_repositorys(self):
+        r = self.run_record([{"name": "a", "seconds": 1, "verdict": "failed", "attempts": 2}],
+                            [{"name": "gateway", "owner": "standards", "seconds": 1, "ok": False}])
+        self.assertEqual(record.outcome(r), "failed")
+
+    def test_a_framework_failure_alone_is_pending_never_failed(self):
+        r = self.run_record([{"name": "a", "seconds": 1, "verdict": "passed", "attempts": 1}],
+                            [{"name": "machines", "owner": "standards", "seconds": 1, "ok": False}])
+        self.assertEqual(record.outcome(r), "pending")
+
+    def test_flaky_and_quarantined_pass(self):
+        r = self.run_record([{"name": "a", "seconds": 1, "verdict": "flaky", "attempts": 2},
+                             {"name": "b", "seconds": 1, "verdict": "quarantined", "attempts": 1}])
+        self.assertEqual(record.outcome(r), "passed")
+
+
+class Cli(unittest.TestCase):
+    def call(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = standards.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_check_config_lists_suites(self):
+        code, out, _ = self.call("check-config", "--root", str(repo({"go.mod": ""})))
+        self.assertEqual(code, 0)
+        self.assertIn("go-unit", out)
+
+    def test_check_config_annotates_mistakes(self):
+        code, _, err = self.call("check-config", "--root", str(repo({"tests/ci.toml": 'version = 2\n[suite.x]\nrun = "sudo x"'})))
+        self.assertEqual(code, 1)
+        self.assertIn("::error file=tests/ci.toml::suite.x.run:", err)
+
+    def test_plan_reads_backends_from_standard_toml(self):
+        std = repo({"standard.toml": '[ci.backends]\ndefault = "self-hosted"\nself-hosted = { labels = ["standards"], jobs = 2 }\n'})
+        code, out, _ = self.call("plan", "--mode", "pr", "--root", str(repo({})), "--standard", str(std / "standard.toml"))
+        self.assertEqual(code, 0)
+        self.assertEqual({j["backend"] for t in json.loads(out)["tiers"] for j in t["jobs"]}, {"self-hosted"})
+        code, out, _ = self.call("plan", "--mode", "pr", "--root", str(repo({})), "--standard", str(std / "standard.toml"), "--untrusted")
+        self.assertEqual({j["backend"] for t in json.loads(out)["tiers"] for j in t["jobs"]}, {"github"})
+
+    def test_plan_annotates_bad_backend_settings(self):
+        std = repo({"standard.toml": '[ci.backends]\ndefault = "aws"\n'})
+        code, _, err = self.call("plan", "--mode", "pr", "--root", str(repo({})), "--standard", str(std / "standard.toml"))
+        self.assertEqual(code, 1)
+        self.assertIn("::error file=standard.toml::ci.backends.default", err)
+
+    def test_plan_prints_json(self):
+        code, out, _ = self.call("plan", "--mode", "pr", "--root", str(repo({})))
+        self.assertEqual((code, json.loads(out)["version"]), (0, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()
