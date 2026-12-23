@@ -181,9 +181,9 @@ A suite written in `tests/ci.toml` under a found suite's name adds to it (`[suit
 | Providers | Machines (Incus VMs), services (compose), images, toolchains, browsers, devices (the Mac and Android leases) | On the runner |
 | Adapters | One per test runner: discover tests, run a chosen set, read their structured results (JUnit, JSON). No log parsing. | On the runner |
 | Egress gateway | A caching proxy on every runner. It serves package mirrors, container registries, toolchains and dependency registries from the supply store, falls back upstream with several mirrors and retries, and records every miss. Machines and containers reach the internet only through it. | On the runner, on the VMs' bridge |
-| Supply store | What runs need, gathered nightly and on `main`: VM images per system with their packages, container images, toolchains, dependency caches | Any S3-compatible store: Cloudflare R2, or one on the owner's server; a local copy in front of it on each runner |
+| Supply store | What runs need, gathered nightly and on `main`: VM images per system with their packages, container images, toolchains, dependency caches | GitHub's registry (GHCR), written with the run's own token; an S3-compatible store (R2, or one on the owner's server) with the self-hosted backend. A local copy in front of it on each runner |
 | Reporter | Writes the PR comment, the gate's commit status (`standards/required`), ntfy pushes and run records | The report job |
-| Results store | Every run record, as JSON | The same S3-compatible store |
+| Results store | Every run record, as JSON | An artifact of each run, gathered by the reporter into the `records` branch of the standards repository, one file per repository and month; the same S3-compatible store with the self-hosted backend |
 | The standards dashboard | Where everything after a push is managed: pull requests, runs, tests, quarantine, metrics (§ 12) | A Docker Compose app the owner deploys |
 | Supervisor | Re-runs framework failures, sets the gate's status when a job could not, and refreshes the supply when it is stale. It talks to the backend through its interface (§ 4.1). | The webhook worker on Cloudflare (exists), or a service on the owner's server |
 
@@ -210,7 +210,7 @@ The rules that make a self-hosted runner safe and equal to a hosted one:
 - **Never a stranger's code.** A pull request from a fork, or from anyone who is not a collaborator, always runs on GitHub-hosted runners. Self-hosted runners are available only to the owner's repositories (a runner group), and a job's VM cannot reach the server's network beyond the gateway.
 - **The same image.** The runner VM image is built by the supply job to match the hosted runners' toolchain set, and the planner refuses to place a job on a backend that lacks what it needs (KVM, a device, enough memory), so a test passing on one backend and failing on the other is a standards bug.
 - **Capacity is a quota.** `standard.toml` says how many jobs the server takes at once and of what size. The scheduler fills the server first and spills to GitHub-hosted runners when it is full, busy with the owner's own work, or down, so a run is never stuck behind the server.
-- **Stores can move home.** The supply and results stores are S3-compatible, so on the server they can be a local S3 service beside the VMs; the gateway's cache then sits on the same disk. The standards dashboard reads either.
+- **Stores move with it.** The stores sit behind one small interface with two implementations, GitHub's and S3's. With the self-hosted backend they are S3-compatible (R2), and on the server they can be a local S3 service beside the VMs; the gateway's cache then sits on the same disk. The standards dashboard reads either.
 
 `standard.toml` chooses:
 
@@ -311,6 +311,7 @@ A test's verdict is the adapter's structured result, not the exit code of a shel
    - Standards opens or updates an issue in standards, and ntfy tells the owner once.
    - When the outside service is back, the run goes on by itself.
 4. **A person is told** after 1 hour pending.
+5. **The owner may merge anyway**, from the dashboard, a pull request that waits only on standards: nothing of the repository's failed. It asks once, it is logged, and no agent and no command can do it.
 
 A run can also fail because standards itself is wrong: a provider bug, or an adapter that misread a result. That is a framework failure too. The standards dashboard counts these per provider, and the target is zero.
 
@@ -491,7 +492,7 @@ Local runs use the supply store read-only, so a laptop gets the same packages an
   - Agents read GitHub, not the dashboard (§ 9).
   - **It is for its owner alone, and asks for a passcode**, as the owner's Stellar and Feed do. It can merge and release, and a sign-in put in front of it does not cover someone who reaches the server without passing through it, on the home network for one. `/health` and `/hooks` are the only paths that answer without it.
   - **A pull request's page** shows its title and description, the diff, the comments (the agent's review among them, § 9), its CI live by tier, and whether it can merge. From it: merge, update branch, close, reopen, delete branch, revert, re-run.
-  - **Pull requests and CI have one backend.** DevRex's iPhone screens for them use this dashboard's API. How the app signs in to it is not settled.
+  - **Pull requests and CI have one backend.** DevRex's iPhone screens for them use this dashboard's API. How the app signs in is decided with DevRex's design.
   - **Releases are made and withdrawn there** (§ 13.1): each repository's latest release, what has merged since, and a release under way step by step; Release (patch, minor, major or a pre-release) and Withdraw ask once before they go. It starts the same thing `standards release` does.
   - **Every push about CI is standards'**: ntfy's rules move here, with categories (needs you, CI, system), each instant, batched or off, and quiet hours.
   - It knows nothing of Cloudflare or of where it is deployed. Who may open it is decided in front of it; on the owner's server, dokploy-bridge puts it behind Cloudflare Access. Its compose file publishes no port to the host.
@@ -639,6 +640,11 @@ The questions on the whiteboard, settled here; change them in this file.
 | A framework failure after retries: red or pending? | Pending with the reason; never red for the repository; the owner is told after 1 hour |
 | Outside programs in providers? | Yes: providers may use Incus, Docker, a proxy image. The planner and the runner stay standard-library Python, so a plan never needs an install. |
 | Replace `scripts/ci.sh` with `standards run`? | Yes |
+| Where do the stores live? | GitHub's registry and a branch of standards; S3-compatible (R2) with the self-hosted backend |
+| May a pull request that waits only on standards be merged? | Yes, by the owner, from the dashboard (§ 7.2) |
+| Is a pull request held until an agent's review of its last commit? | Yes, for agents (§ 9); not for people or Dependabot |
+| May agents call outside services while they work? | Yes, reading; and on the pull request they work on they may change its title and description and run its CI again |
+| What do repositories follow before the canary exists (phase 7)? | `@v2` from the first repository on, moved by hand after standards' own v2 run and a plan of every repository are green |
 | Quarantine flaky tests? | Yes, as in §7.3, with an issue for each |
 | The standards dashboard behind Cloudflare Access with a token for agents? | For the owner only, with no agent token (agents read GitHub, § 9). Access is not the dashboard's concern: dokploy-bridge puts its name behind Cloudflare Access where it is deployed; the app asks for a passcode of its own (§ 12) and publishes no port |
 | Can CI run on the owner's server instead of GitHub's runners? | Yes, as a backend (§ 4.1): built after the rest, chosen in `standard.toml`, with GitHub-hosted runners still the default and the fallback |
@@ -649,7 +655,7 @@ The questions on the whiteboard, settled here; change them in this file.
 - **GitHub's limits.**
   - 20 concurrent jobs, a reusable workflow's fixed structure, and no way to retry a single matrix job from inside it.
   - The supervisor (a Cloudflare Worker reacting to `workflow_run` and `check_run` events) does what a workflow can't.
-- **R2** (or the owner's own S3-compatible store, § 4.1).
-  - The store and records live there: free up to 10 GB, no egress fees.
+- **GHCR is GitHub's too.**
+  - When GitHub is down the store is as well, but then no job starts either. The gateway keeps upstream as its fallback.
   - VM images are the largest part, kept to the systems in use, with the oldest versions evicted.
 - **Affected-test selection can miss a test.** `main` runs everything, and a test that fails on `main` after passing on its PR marks the selection as wrong. That is counted as a framework failure, and the next PRs run everything until the graph is fixed.
