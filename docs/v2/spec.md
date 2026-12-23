@@ -30,6 +30,7 @@ These are hard rules. The planner, the code reviews and the tests hold v2 to the
 7. **Local equals CI.** `standards run` runs the same plan, with the same images and commands, on a developer's machine.
 8. **Safe to change.** A change to standards runs every repository's CI before it is released. Repositories follow a released major version, not `main`.
 9. **Observable.** Every run leaves a structured record. ci.prabhas.io shows the health of the whole system, and alerts on what needs a person.
+10. **Runs on GitHub or on the owner's own server.** Nothing in the core (planner, runner, providers, adapters, gateway, records) depends on where a job runs. GitHub-hosted runners are one place to run jobs and the owner's server is another, chosen in `standard.toml` and per job, with the same plan and the same results (§ 4.1). Moving between them, or using both, needs no change in any repository.
 
 ## 3. What a repository writes
 
@@ -156,7 +157,7 @@ A suite written in `tests/ci.toml` under a found suite's name adds to it (`[suit
 
 ```
                 ┌──────────── standards ────────────────────────────────────────┐
- tests/ci.toml → │ planner ── optimizer ── scheduler (GitHub Actions)            │
+ tests/ci.toml → │ planner ── optimizer ── scheduler (a backend, § 4.1)          │
                  │                │                │                             │
                  │          run records      runner on each job:                │
                  │                │            providers (machines, services,   │
@@ -172,16 +173,52 @@ A suite written in `tests/ci.toml` under a found suite's name adds to it (`[suit
 |---|---|---|
 | Planner | Reads `tests/ci.toml` and the manifests. Finds the suites, then the tests in them (adapters' `list`). Decides what the change affects. Writes the plan: tiers, jobs, the tests of each job. | The plan job; `standards plan` locally |
 | Optimizer | Uses the run history (each test's time, failures and flakes) to split, order and size jobs to each tier's target, and to choose a time limit for every test. | Inside the planner |
-| Scheduler | GitHub Actions: one reusable workflow, four tiers, each a matrix the plan fills | GitHub-hosted runners |
+| Scheduler | Starts the plan's jobs on a backend (§ 4.1): GitHub Actions' matrices, or the owner's own server | A backend |
 | Runner (`standards`) | One program for CI and local runs: `plan`, `run`, `check`, `wait`, `why`, `report`. It provisions, runs the tests through adapters, retries what is retryable, and writes the run record. | Every job; developers' machines |
 | Providers | Machines (Incus VMs), services (compose), images, toolchains, browsers, devices (the Mac and Android leases) | On the runner |
 | Adapters | One per test runner: discover tests, run a chosen set, read their structured results (JUnit, JSON). No log parsing. | On the runner |
 | Egress gateway | A caching proxy on every runner. It serves package mirrors, container registries, toolchains and dependency registries from the supply store, falls back upstream with several mirrors and retries, and records every miss. Machines and containers reach the internet only through it. | On the runner, on the VMs' bridge |
-| Supply store | What runs need, gathered nightly and on `main`: VM images per system with their packages, container images, toolchains, dependency caches | Cloudflare R2, with GitHub's cache in front on each runner |
+| Supply store | What runs need, gathered nightly and on `main`: VM images per system with their packages, container images, toolchains, dependency caches | Any S3-compatible store: Cloudflare R2, or one on the owner's server; a local copy in front of it on each runner |
 | Reporter | Writes the PR comment, the gate's commit status (`standards/required`), ntfy pushes and run records | The report job |
-| Results store | Every run record, as JSON | R2 |
+| Results store | Every run record, as JSON | The same S3-compatible store |
 | ci.prabhas.io | Dashboard and API over the results store | A Docker Compose app the owner deploys |
-| Supervisor | The webhook worker, extended. It re-runs framework failures, applies the gate's status when GitHub could not, and refreshes the supply when it is stale. | Cloudflare Worker (exists) |
+| Supervisor | Re-runs framework failures, sets the gate's status when a job could not, and refreshes the supply when it is stale. It talks to the backend through its interface (§ 4.1). | The webhook worker on Cloudflare (exists), or a service on the owner's server |
+
+### 4.1 Where jobs run: backends
+
+The core takes a plan and runs one job of it; it never asks what started it. A backend is the small part that does what GitHub Actions does today:
+
+- receives events: push, pull request, tag, schedule;
+- starts each job of the plan on a machine that fits its needs (KVM for machines, a Mac for `devices = ["mac"]`);
+- cancels the jobs of a superseded push;
+- reports each job's end to the reporter.
+
+Each job is the same command on every backend, `standards job <plan> <job-id>`, and its results are the same files.
+
+| Backend | Jobs run on | Events from | When |
+|---|---|---|---|
+| `github` | GitHub-hosted runners | GitHub Actions (the stub) | now; the default |
+| `self-hosted` | the owner's server, one fresh Incus VM per job, registered as an ephemeral GitHub runner and deleted after the job | GitHub Actions (the same stub, other runner labels) | once the server has the cores for it |
+| `standalone` | the owner's server, the same VMs | GitHub's webhooks, received by standards' own scheduler, with results posted back as commit statuses and the PR comment | if GitHub Actions is ever left; the backend interface keeps the door open, nothing more is built for it now |
+
+The rules that make a self-hosted runner safe and equal to a hosted one:
+
+- **A fresh machine per job.** A job's VM is made from the supply's runner image and deleted after the job, as a hosted runner is. Nothing is reused between jobs, so isolation (§ 10) holds the same; a job never runs on the server itself.
+- **Never a stranger's code.** A pull request from a fork, or from anyone who is not a collaborator, always runs on GitHub-hosted runners. Self-hosted runners are available only to the owner's repositories (a runner group), and a job's VM cannot reach the server's network beyond the gateway.
+- **The same image.** The runner VM image is built by the supply job to match the hosted runners' toolchain set, and the planner refuses to place a job on a backend that lacks what it needs (KVM, a device, enough memory), so a test passing on one backend and failing on the other is a standards bug.
+- **Capacity is a quota.** `standard.toml` says how many jobs the server takes at once and of what size. The scheduler fills the server first and spills to GitHub-hosted runners when it is full, busy with the owner's own work, or down, so a run is never stuck behind the server.
+- **Stores can move home.** The supply and results stores are S3-compatible, so on the server they can be a local S3 service beside the VMs; the gateway's cache then sits on the same disk. ci.prabhas.io reads either.
+
+`standard.toml` chooses:
+
+```toml
+[ci.backends]
+default = "github"                  # where a job goes when nothing says otherwise
+self-hosted = { labels = ["self-hosted", "standards"], jobs = 6, cpus = 4, memory_gb = 8 }
+prefer = { machines = "self-hosted" } # e.g. VM scenarios on the server, where nested KVM is fast
+```
+
+Nothing of a backend's appears in a repository: the stub is the same for every backend, and `tests/ci.toml` has no key for it.
 
 ## 5. A run
 
@@ -225,7 +262,7 @@ The optimizer works from history: the last 30 days of run records for the reposi
   - `main`, the nightly run and a tag run everything.
   - A change to `tests/ci.toml`, a lockfile or standards' version runs everything.
 - **Scheduling.**
-  - The account runs at most 20 jobs at once (GitHub's free plan; 5 for macOS).
+  - On GitHub-hosted runners the account runs at most 20 jobs at once (GitHub's free plan; 5 for macOS); a self-hosted backend adds its own capacity (§ 4.1).
   - The scheduler gives each repository a share: a running PR first, then `main`, then nightly.
   - It caps any one run's width, so one repository can't hold every runner.
 - **Time limits.**
@@ -379,7 +416,7 @@ v1's log parsers (`ci/failures.py`) stay only for `run` escape hatches.
 ## 10. Isolation, quotas and limits
 
 - **Isolation:**
-  - each job on a fresh GitHub-hosted runner;
+  - each job on a fresh machine: a GitHub-hosted runner, or a VM made for the job on the owner's server and deleted after it;
   - ports, machines, services and temporary directories per job;
   - caches read on PRs and written from `main`;
   - no shared state between runs or workflows;
@@ -465,7 +502,8 @@ Each phase ends with standards' own tests green, the canary green, and the phase
 | 3 | **Machines and scenarios.** Incus provider, VM images, scenarios | moi's restore suite passes as a scenario, its scripts deleted |
 | 4 | **Optimizer.** History, splitting, ordering, selection, limits, quotas | every repository meets tier targets on PRs (first answer ≤ 5 min) |
 | 5 | **Observability.** Results store, ci.prabhas.io, quarantine, alerts | the dashboard shows a month of every repository |
-| 6 | **Canary and release.** `v2` tag, the canary, rollback; every repository moved; v1 removed | no repository calls v1 |
+| 6 | **Self-hosted backend.** The runner VM image, ephemeral runners on Incus, spill to hosted, the stores on the server | a week of one repository's runs on the server, with the same verdicts as hosted |
+| 7 | **Canary and release.** `v2` tag, the canary, rollback; every repository moved; v1 removed | no repository calls v1 |
 
 ## 16. Decisions taken
 
@@ -479,6 +517,7 @@ The questions on the whiteboard, settled here; change them in this file.
 | Replace `scripts/ci.sh` with `standards run`? | Yes |
 | Quarantine flaky tests? | Yes, as in §7.3, with an issue for each |
 | ci.prabhas.io behind Cloudflare Access with a token for agents? | Yes |
+| Can CI run on the owner's server instead of GitHub's runners? | Yes, as a backend (§ 4.1): built after the rest, chosen in `standard.toml`, with GitHub-hosted runners still the default and the fallback |
 
 ## 17. Risks
 
@@ -486,7 +525,7 @@ The questions on the whiteboard, settled here; change them in this file.
 - **GitHub's limits.**
   - 20 concurrent jobs, a reusable workflow's fixed structure, and no way to retry a single matrix job from inside it.
   - The supervisor (a Cloudflare Worker reacting to `workflow_run` and `check_run` events) does what a workflow can't.
-- **R2.**
+- **R2** (or the owner's own S3-compatible store, § 4.1).
   - The store and records live there: free up to 10 GB, no egress fees.
   - VM images are the largest part, kept to the systems in use, with the oldest versions evicted.
 - **Affected-test selection can miss a test.** `main` runs everything, and a test that fails on `main` after passing on its PR marks the selection as wrong. That is counted as a framework failure, and the next PRs run everything until the graph is fixed.

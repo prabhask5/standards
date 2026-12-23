@@ -379,6 +379,7 @@ What exists is Phase 0, in `v2/`, standard-library Python like `ci/`:
 - `standards_v2/discover.py` finds suites from the manifests, named by language (`rust-unit`, `js-lint`); a declared suite of the same name adds to the found one.
 - `standards_v2/optimize.py` turns per-test history into jobs. It packs the longest tests first into the least loaded job, using the fewest jobs that meet the tier's target, and never starts a job for under 90 s of work. Within a job, the likely failures run first. Each test's time limit is 3 × its p99.
 - `standards_v2/plan.py` puts suites in tiers by what they need and expands a system matrix outside PRs. It writes the plan as JSON.
+- `standards_v2/backends.py` says where each job runs. GitHub-hosted runners are the default. The owner's server is a backend, chosen in `standard.toml`'s `[ci.backends]` overall or per need (`prefer = { machines = "self-hosted" }`). A fork's or a stranger's pull request and a Mac job always stay on GitHub, and every job carries a hosted fallback for when the server is full or down. The core never asks where it runs, so self-hosting needs no change in any repository (spec § 4.1).
 - `standards_v2/record.py` holds the run record's schema, and the rule that only the repository's own failures make a run red: a standards failure alone is pending.
 - `standards.py` is the command line (`check-config`, `plan`, `record`).
 

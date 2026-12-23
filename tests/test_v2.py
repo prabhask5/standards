@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "v2"))
+from standards_v2 import backends  # noqa: E402
 from standards_v2 import config  # noqa: E402
 from standards_v2 import discover  # noqa: E402
 from standards_v2 import optimize  # noqa: E402
@@ -232,6 +233,60 @@ class Plan(unittest.TestCase):
         self.assertEqual(plan.plan(root, "release")["release"], {"crates": True})
 
 
+SERVER = {"default": "github", "self-hosted": {"labels": ["self-hosted", "standards"], "jobs": 6},
+          "prefer": {"machines": "self-hosted"}}
+
+
+class Backends(unittest.TestCase):
+    def root(self):
+        return repo({"Cargo.toml": "", "tests/r.toml": "", "tests/ci.toml": textwrap.dedent("""
+            version = 2
+            [suite.restore]
+            scenario = "tests/r.toml"
+            machines = { a = "ubuntu" }
+            [suite.ios]
+            run = "make ios"
+            devices = ["mac"]
+        """)})
+
+    def jobs(self, **kw):
+        return {j["suite"]: j for t in plan.plan(self.root(), "pr", **kw)["tiers"] for j in t["jobs"]}
+
+    def test_without_settings_every_job_is_on_github_hosted_runners(self):
+        jobs = self.jobs()
+        self.assertTrue(all(j["backend"] == "github" for j in jobs.values()))
+        self.assertEqual(jobs["rust-unit"]["runs_on"], ["ubuntu-24.04"])
+        self.assertEqual(jobs["ios"]["runs_on"], ["macos-15"])
+
+    def test_a_preferred_need_goes_to_the_server_and_the_rest_stays_hosted(self):
+        jobs = self.jobs(backends=SERVER)
+        self.assertEqual((jobs["restore"]["backend"], jobs["restore"]["runs_on"]), ("self-hosted", ["self-hosted", "standards"]))
+        self.assertEqual(jobs["rust-unit"]["backend"], "github")
+
+    def test_every_job_can_go_to_the_server(self):
+        jobs = self.jobs(backends={**SERVER, "default": "self-hosted"})
+        self.assertEqual(jobs["rust-unit"]["backend"], "self-hosted")
+        self.assertEqual(jobs["ios"]["backend"], "github")  # a Mac is GitHub's
+
+    def test_untrusted_code_never_reaches_the_server(self):
+        jobs = self.jobs(backends={**SERVER, "default": "self-hosted"}, trusted=False)
+        self.assertTrue(all(j["backend"] == "github" for j in jobs.values()))
+
+    def test_every_job_can_spill_to_github(self):
+        jobs = self.jobs(backends=SERVER)
+        self.assertEqual(jobs["restore"]["fallback"], ["ubuntu-24.04"])
+
+    def test_the_servers_capacity_is_in_the_plan(self):
+        self.assertEqual(plan.plan(self.root(), "pr", backends=SERVER)["capacity"], {"self-hosted": 6})
+
+    def test_mistakes_in_the_settings_are_refused(self):
+        for bad in ({"default": "aws"}, {"default": "self-hosted"}, {"self-hosted": {"labels": [], "jobs": 0}},
+                    {"prefer": {"gpu": "github"}}, {"runners": 3}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(backends.BackendError):
+                    backends.load(bad)
+
+
 class Record(unittest.TestCase):
     def run_record(self, tests=(), steps=()):
         return {"version": 1, "repository": "atlas", "run_id": "1", "commit": "abc", "ref": "refs/pull/1",
@@ -285,6 +340,20 @@ class Cli(unittest.TestCase):
         code, _, err = self.call("check-config", "--root", str(repo({"tests/ci.toml": 'version = 2\n[suite.x]\nrun = "sudo x"'})))
         self.assertEqual(code, 1)
         self.assertIn("::error file=tests/ci.toml::suite.x.run:", err)
+
+    def test_plan_reads_backends_from_standard_toml(self):
+        std = repo({"standard.toml": '[ci.backends]\ndefault = "self-hosted"\nself-hosted = { labels = ["standards"], jobs = 2 }\n'})
+        code, out, _ = self.call("plan", "--mode", "pr", "--root", str(repo({})), "--standard", str(std / "standard.toml"))
+        self.assertEqual(code, 0)
+        self.assertEqual({j["backend"] for t in json.loads(out)["tiers"] for j in t["jobs"]}, {"self-hosted"})
+        code, out, _ = self.call("plan", "--mode", "pr", "--root", str(repo({})), "--standard", str(std / "standard.toml"), "--untrusted")
+        self.assertEqual({j["backend"] for t in json.loads(out)["tiers"] for j in t["jobs"]}, {"github"})
+
+    def test_plan_annotates_bad_backend_settings(self):
+        std = repo({"standard.toml": '[ci.backends]\ndefault = "aws"\n'})
+        code, _, err = self.call("plan", "--mode", "pr", "--root", str(repo({})), "--standard", str(std / "standard.toml"))
+        self.assertEqual(code, 1)
+        self.assertIn("::error file=standard.toml::ci.backends.default", err)
 
     def test_plan_prints_json(self):
         code, out, _ = self.call("plan", "--mode", "pr", "--root", str(repo({})))

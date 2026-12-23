@@ -5,8 +5,11 @@ Phase 0 has the commands that need no runner:
 
     standards.py check-config [--root DIR]     # tests/ci.toml v2 and the suites found; exit 1 on a mistake
     standards.py plan --mode pr|main|nightly|release [--root DIR] [--tests FILE] [--history FILE]
+                      [--standard standard.toml] [--untrusted]
     standards.py record FILE                   # validate a run record; print its outcome
 
+`--standard` is the file whose `[ci.backends]` says where jobs run (GitHub-hosted runners or the
+owner's server); `--untrusted` is a fork's or a stranger's pull request, kept on GitHub-hosted runners.
 `--tests` is JSON {suite: [test, …]}; `--history` is JSON {"suite::test": {"durations": […], …}}.
 """
 
@@ -15,10 +18,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from standards_v2 import backends  # noqa: E402
 from standards_v2 import config  # noqa: E402
 from standards_v2 import discover  # noqa: E402
 from standards_v2 import optimize  # noqa: E402
@@ -43,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--mode", required=True, choices=planner.MODES)
     p.add_argument("--tests")
     p.add_argument("--history")
+    p.add_argument("--standard")
+    p.add_argument("--untrusted", action="store_true")
     r = sub.add_parser("record")
     r.add_argument("file")
     args = ap.parse_args(argv)
@@ -57,7 +64,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "plan":
             tests = json.loads(Path(args.tests).read_text()) if args.tests else None
-            out = planner.plan(Path(args.root), args.mode, tests, _history(args.history))
+            settings = tomllib.loads(Path(args.standard).read_text()).get("ci", {}).get("backends") if args.standard else None
+            out = planner.plan(Path(args.root), args.mode, tests, _history(args.history), settings, not args.untrusted)
             print(json.dumps(out, indent=2))
             return 0
         rec = json.loads(Path(args.file).read_text())
@@ -68,6 +76,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(record.outcome(rec))
         return 0
+    except backends.BackendError as e:
+        for problem in str(e).splitlines():
+            print(f"::error file=standard.toml::{problem}", file=sys.stderr)
+        return 1
     except config.ConfigError as e:
         for problem in e.problems:
             print(f"::error file=tests/ci.toml::{problem}", file=sys.stderr)

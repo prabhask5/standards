@@ -1,16 +1,18 @@
 """A run's plan: tiers of jobs, each with the tests it runs and its time limit (docs/v2/spec.md § 5, § 6).
 
-    plan(root, mode, tests=…, history=…) -> dict
+    plan(root, mode, tests=…, history=…, backends=…, trusted=…) -> dict
 
 `tests` maps a suite to its test names, as its runner's adapter lists them (Phase 1); a suite
 without a list is one job that runs everything. `history` maps a test (`suite::name`) to its
-`optimize.TestHistory`. The plan is JSON, read by the workflow's matrices and by `standards run`.
+`optimize.TestHistory`. `backends` is standard.toml's `[ci.backends]`; `trusted` is false for a
+fork's or a stranger's pull request, whose jobs never leave GitHub-hosted runners. The plan is JSON, read by the workflow's matrices and by `standards run`.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+from . import backends as backends_
 from . import config
 from . import discover
 from . import optimize
@@ -46,9 +48,11 @@ def systems(s: Suite, mode: str) -> list[str | None]:
 
 
 def plan(root: Path, mode: str, tests: dict[str, list[str]] | None = None,
-         history: dict[str, optimize.TestHistory] | None = None) -> dict:
+         history: dict[str, optimize.TestHistory] | None = None,
+         backends: dict | None = None, trusted: bool = True) -> dict:
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
+    where = backends_.load(backends)
     cfg = config.load(root)
     tests = tests or {}
     history = history or {}
@@ -86,10 +90,15 @@ def plan(root: Path, mode: str, tests: dict[str, list[str]] | None = None,
                     "run": s.run,
                     "quarantine_exempt": s.never_quarantine,
                 })
+                job = tiers[t][-1]
+                job["backend"] = backends_.choose(job, where, trusted)
+                job["runs_on"] = backends_.runs_on(job, job["backend"], where)
+                job["fallback"] = backends_.fallback(job)
     return {
         "version": PLAN_VERSION,
         "mode": mode,
         "builds": cfg.builds,
+        "capacity": {"self-hosted": where.self_hosted.jobs} if where.self_hosted else {},
         "tiers": [{"tier": t, "target_s": TIERS[t], "jobs": jobs} for t, jobs in tiers.items() if jobs],
         "release": cfg.release if mode == "release" else {},
         "deploy": cfg.deploy if mode == "main" else {},
