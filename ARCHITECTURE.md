@@ -89,6 +89,8 @@ Everything that decides something is Python in `ci/` (3.11 or newer, the standar
 
 `builtin.py` has the checks of every repository, whatever its language: leftovers, conflicts, unfinished work, pinned Actions, links and headings, sections a guide is cited by, words the repository forbids and words of a private list, and **`sync`**: a test file that no suite would run, or a Rust file no `mod` line names, is a test nobody runs. A word of the private list is found but never repeated in what is said, because logs are public.
 
+The secret scan of a change reads the change's own commits: what a branch added to `main`, and after a merge what the push brought. The whole history is read at night and before a release. An old finding is therefore an issue in the morning, never a red `main` for a change that has nothing to do with it; one that is a made-up value goes into the repository's `.gitleaks.toml`.
+
 ## The plan
 
 **Which suites.** On a pull request a suite is left out only when the change certainly cannot matter to it: prose changes no code, a file inside one project is that project's, advisories depend on lockfiles. In doubt it runs; a change of `tests/ci.toml` runs everything. Within a suite, Go packages and Rust crates that cannot be affected are left out by their dependency graph. `main`, nights and releases run everything.

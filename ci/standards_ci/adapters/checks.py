@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import subprocess
 import time
 import tomllib
 from dataclasses import dataclass
@@ -90,6 +92,18 @@ def scripts(ctx: Context) -> list[Check]:
     return out
 
 
+def new_commits(ctx: Context) -> str:
+    """What the secret scan reads: a change's own commits. The whole history is read at night and
+    before a release, so that an old finding never holds up a change that has nothing to do with it."""
+    if getattr(ctx.suite, "whole_history", False):
+        return ""
+    for name in ("STANDARDS_BASE", "STANDARDS_PUSHED"):  # where a branch left main; what main was before a push
+        since = os.environ.get(name, "")
+        if since.strip("0") and subprocess.run(["git", "merge-base", "--is-ancestor", since, "HEAD"], cwd=ctx.root, capture_output=True).returncode == 0:
+            return f" --log-opts={since}..HEAD"
+    return " --log-opts=HEAD"
+
+
 def checks(ctx: Context) -> list[Check]:
     runner = ctx.suite.runner
     if runner == "hygiene":
@@ -99,8 +113,7 @@ def checks(ctx: Context) -> list[Check]:
     if runner == "secrets":
         config = next((c for c in (".gitleaks.toml", ".github/gitleaks.toml") if (ctx.root / c).is_file()), None)
         extra = f" --config {config}" if config else ""
-        whole = "" if getattr(ctx.suite, "whole_history", False) else " --log-opts=\"${STANDARDS_BASE:+$STANDARDS_BASE..}HEAD\""
-        return [Check("no secret in the commits", f"gitleaks git{extra}{whole} --redact --no-banner --verbose .")]
+        return [Check("no secret in the commits", f"gitleaks git{extra}{new_commits(ctx)} --redact --no-banner --verbose .")]
     if runner == "sync":
         return [Check("every test file is run by a suite", function=builtin.sync)]
     if runner == "rust-lint":
