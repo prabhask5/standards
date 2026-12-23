@@ -811,9 +811,27 @@ class Bench(unittest.TestCase):
         self.assertEqual(got["p99"], ("failed", "150 ns, over its budget; the base commit has 90 on the same machine"))
         self.assertEqual(got["rate"][0], "failed")
 
-    def test_without_a_base_there_is_room_for_the_machine(self):
-        self.assertEqual(self.measure("1 1", "140 40", pull=False)["p99"][0], "passed")
-        self.assertEqual(self.measure("1 1", "160 40", pull=False)["p99"][0], "failed")
+    def test_outside_a_pull_request_the_commit_before_is_the_base(self):
+        self.assertEqual(self.measure("150 60", "150 60", pull=False)["p99"][0], "passed")
+        self.assertIn("the base commit has 90", self.measure("90 60", "150 60", pull=False)["p99"][1])
+
+    def test_a_program_the_base_does_not_have_yet_measures_both(self):
+        root = repo({"speed": "90", "budgets.toml": "p99_ms = 100\n"})
+        first = git(root, "rev-parse", "HEAD").strip()
+        (root / "speed").write_text("150")
+        (root / "tests").mkdir()
+        (root / "tests/bench.py").write_text("print('p99_ms', open('speed').read())\n")
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "second")
+        with mock.patch.dict(os.environ, {"STANDARDS_BASE": first}):
+            r = job.run(root, {"id": "speed", "tier": 2}, config.Suite("speed", runner="bench", run="python3 tests/bench.py", budgets="budgets.toml"), Path(tempfile.mkdtemp()), install=False)
+        self.assertEqual(r["tests"][0]["message"], "150, over its budget; the base commit has 90 on the same machine")
+
+    def test_with_nothing_to_compare_time_never_fails_and_a_size_does(self):
+        root = repo({"budgets.toml": "p99_ms = 100\nsize_mb = 10\n", "bench.py": "print('p99_ms 900\\nsize_mb 30')"})
+        with mock.patch.dict(os.environ, {"STANDARDS_BASE": ""}):
+            r = job.run(root, {"id": "speed", "tier": 2}, config.Suite("speed", runner="bench", run="python3 bench.py", budgets="budgets.toml"), Path(tempfile.mkdtemp()), install=False)
+        self.assertEqual([t["verdict"] for t in r["tests"]], ["passed", "failed"])
 
     def test_a_budget_nothing_measures_fails(self):
         self.assertIn("measured nothing named size", self.measure("1 60", "1 60", budgets="size = 3\np99 = 5\n")["size"][1])
