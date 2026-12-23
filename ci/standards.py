@@ -148,6 +148,11 @@ def cmd_why(args) -> int:
     for n, f in enumerate(failed, 1):
         print(wait.say(f, n))
     print(f"{len(failed)} failed." if failed else "Nothing of the repository's failed.")
+    if not failed and run["conclusion"] == "failure":  # a step of the pipeline's own, publishing for one
+        for j in github.every(f"repos/{repo}/actions/runs/{run['id']}/jobs", "jobs"):
+            for s in j["steps"]:
+                if s["conclusion"] == "failure":
+                    print(f"The pipeline stopped in {j['name']}, at \"{s['name']}\": {j['html_url']}")
     return 1 if failed else 0
 
 
@@ -247,7 +252,7 @@ def cmd_release(args) -> int:
             release.publish(args.repo, about, files)
             print(f"{about['tag']} is out: https://github.com/{args.repo}/releases/tag/{about['tag']}")
             github.upsert_issue(args.repo, report.ISSUE.format(mode="release"), report.TITLES["release"], None)
-    except release.Refused as e:
+    except (release.Refused, subprocess.SubprocessError, github.Error, OSError) as e:
         print(f"::error title=The release stopped::{e}" if os.environ.get("GITHUB_ACTIONS") else f"The release stopped: {e}")
         if args.what == "publish":
             mark = report.ISSUE.format(mode="release")

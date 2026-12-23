@@ -140,7 +140,11 @@ def stamp(root: Path, version: str, crates: dict[str, str] | None = None) -> Non
                 line = re.sub(r'(\bversion\s*=\s*)"[^"]*"', rf'\1"{crates.get(dep[1], version)}"', line)
             out.append(line)
         file.write_text("\n".join(out))
-    subprocess.run(["cargo", "update", "--workspace", "--offline", "--quiet"], cwd=root, check=True)
+    # Only the repository's own entries change. A machine that has built nothing yet has no index to
+    # look the others up in, and gets it first.
+    lock = ["cargo", "update", "--workspace", "--quiet"]
+    if subprocess.run([*lock, "--offline"], cwd=root, capture_output=True).returncode:
+        _run(root, lock)
 
 
 def host_arch() -> str:
@@ -352,7 +356,8 @@ def _gh(*args: str, ok: bool = True) -> str:
 
 
 def draft(repo: str, about: dict, files: list[Path]) -> None:
-    """The release with its files, not public yet. One that stopped here before is filled again."""
+    """The release with its files, not public yet. One that stopped here before is made again: it may
+    have been another commit's, and nobody has seen it."""
     tag = about["tag"]
     if about.get("last"):
         before = json.loads(_gh("release", "view", f"v{about['last']}", "-R", repo, "--json", "assets", ok=False) or '{"assets": []}')
@@ -362,9 +367,10 @@ def draft(repo: str, about: dict, files: list[Path]) -> None:
     is_draft = json.loads(_gh("release", "view", tag, "-R", repo, "--json", "isDraft", ok=False) or "{}").get("isDraft")
     if is_draft is False:
         raise Refused(f"{tag} is released already")
-    if is_draft is None:
-        _gh("release", "create", tag, "-R", repo, "--draft", "--target", about["commit"], "--title", tag, "--generate-notes",
-            *(["--notes-start-tag", f"v{about['last']}"] if about.get("last") else []), *(["--prerelease"] if about["pre"] else []))
+    if is_draft:
+        _gh("release", "delete", tag, "-R", repo, "--yes")
+    _gh("release", "create", tag, "-R", repo, "--draft", "--target", about["commit"], "--title", tag, "--generate-notes",
+        *(["--notes-start-tag", f"v{about['last']}"] if about.get("last") else []), *(["--prerelease"] if about["pre"] else []))
     _gh("release", "upload", tag, "-R", repo, "--clobber", *map(str, files))
 
 

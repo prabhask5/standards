@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ci"))
 from standards_ci import adapters, builtin, changes, config, coverage, discover, github, history, job, plan as planner, providers, record, report, runner, shell  # noqa: E402
-from standards_ci.adapters import checks, cmake, image  # noqa: E402
+from standards_ci.adapters import bench, checks, cmake, image  # noqa: E402
 
 
 def repo(files: dict[str, str], commit: bool = True) -> Path:
@@ -860,6 +860,20 @@ class Bench(unittest.TestCase):
         with mock.patch.dict(os.environ, {"STANDARDS_BASE": first}):
             r = job.run(root, {"id": "speed", "tier": 2}, config.Suite("speed", runner="bench", run="python3 tests/bench.py", budgets="budgets.toml"), Path(tempfile.mkdtemp()), install=False)
         self.assertEqual(r["tests"][0]["message"], "150, over its budget; the base commit has 90 on the same machine")
+
+    def measured(self, head: list[float], base: list[float]) -> tuple[str, int]:
+        """The verdict on a budget of 100, and how often the change was measured, when the runs give these."""
+        root = repo({"budgets.toml": "p99_ms = 100\n", "x": ""})
+        ctx = mock.Mock(root=root, dir=root, out=root, base="b", suite=config.Suite("speed", runner="bench", run="measure", budgets="budgets.toml"), where=lambda: "")
+        ctx.shell = lambda c, cwd=None: shell.Done(0, f"p99_ms {(head if cwd in (None, root) else base).pop(0)}", 0)
+        n = len(head)
+        with mock.patch.object(bench, "_base", lambda _: root / "base"), mock.patch.object(bench.changes, "git"):
+            return bench.run(ctx).tests[0].verdict, n - len(head)
+
+    def test_a_number_that_comes_and_goes_is_measured_until_it_is_clear(self):
+        self.assertEqual(self.measured([140, 150, 130], [110, 104]), ("failed", 3))
+        self.assertEqual(self.measured([140, 150, 130, 135, 128, 125], [110, 180, 112, 111, 115]), ("passed", 6), "the base is as bad now and then")
+        self.assertEqual(self.measured([140, 150, 130, 105], [110, 180, 112]), ("passed", 4), "not worse after all")
 
     def test_with_nothing_to_compare_time_never_fails_and_a_size_does(self):
         root = repo({"budgets.toml": "p99_ms = 100\nsize_mb = 10\n", "bench.py": "print('p99_ms 900\\nsize_mb 30')"})

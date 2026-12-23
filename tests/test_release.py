@@ -147,6 +147,21 @@ class TheFiles(Repo):
         self.assertIn('version = "1.5.0"', (self.root / "crates/core/Cargo.toml").read_text())
         subprocess.run(["cargo", "metadata", "--locked", "--offline", "--format-version", "1"], cwd=self.root, check=True, capture_output=True)
 
+    def test_a_machine_that_has_built_nothing_stamps_a_repository_with_dependencies(self):
+        with (self.root / "crates/tool/Cargo.toml").open("a") as f:
+            f.write('itoa = "1"\n')
+        subprocess.run(["cargo", "generate-lockfile", "--quiet"], cwd=self.root, check=True)
+        before = [x for x in (self.root / "Cargo.lock").read_text().split("[[package]]") if "itoa" in x and "checksum" in x]
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        if (config := Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo") / "config.toml").is_file():
+            shutil.copy(config, home)
+        with mock.patch.dict(os.environ, {"CARGO_HOME": str(home)}):
+            release.stamp(self.root, "1.7.0")
+        lock = (self.root / "Cargo.lock").read_text()
+        self.assertIn('name = "tool-cli"\nversion = "1.7.0"', lock)
+        self.assertIn(before[0], lock, "no dependency moved")
+
     def test_a_crate_is_published_when_it_changed_or_one_it_needs_did(self):
         conf = {"crates": ["core-lib", "tool-cli"]}
         have = {"core-lib": ["1.0.0"], "tool-cli": ["1.0.0"]}
@@ -209,7 +224,7 @@ class Publishing(unittest.TestCase):
     def test_a_release_that_stopped_goes_on_and_one_that_is_out_is_left(self):
         self.state = True
         release.draft("alex/tool", self.ABOUT, self.files)
-        self.assertEqual((self.did("create"), len(self.did("upload"))), ([], 1))
+        self.assertEqual([c[1] for c in self.calls][-3:], ["delete", "create", "upload"], "of this commit, whatever the draft was of")
         self.state = False
         with self.assertRaisesRegex(release.Refused, "released already"):
             release.draft("alex/tool", self.ABOUT, self.files)
