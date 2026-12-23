@@ -225,6 +225,19 @@ class Builtin(unittest.TestCase):
         self.assertEqual(len(got), 1)
         self.assertNotIn("host", got[0].message.lower())
 
+    def test_the_private_words_may_say_whose_project_it_is(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        for name, text in {"README.md": "[x](https://github.com/alexhome/tool)\ncurl https://get.alexhome.io/tool/install.sh\nsee alexhome/other\nssh alexhome.lan\n",
+                           "LICENSE": "Copyright alexhome\n", "src/a.rs": "use alexhome::x;\n", "alexhome.txt": "x\n"}.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        subprocess.run("git init -q && git add -A && git remote add origin https://github.com/alexhome/tool.git", shell=True, cwd=root, check=True)
+        with mock.patch.dict(os.environ, {"STANDARDS_FORBID": "AlexHome"}):
+            found = builtin.private(root)
+        self.assertEqual([(f.file, f.line) for f in found], [("README.md", 4), ("alexhome.txt", None)])
+        self.assertFalse(any("alexhome" in f.message.lower() for f in found))
+
     def test_a_test_file_nobody_runs(self):
         self.assertEqual([f.file for f in builtin.sync(repo({"src/a.spec.ts": "", "tests/fixtures/b.test.ts": ""}))], ["src/a.spec.ts"])
         self.assertEqual(builtin.sync(repo({"package.json": '{"devDependencies": {"vitest": "5"}}', "src/a.spec.ts": ""})), [])
