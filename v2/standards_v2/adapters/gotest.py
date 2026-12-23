@@ -50,7 +50,7 @@ def careful() -> str:
     """The race detector, wherever there is a C compiler for it, and half the packages at a time: tests
     that measure time fail on a machine with nothing left for them."""
     race = "-race " if shutil.which("gcc") or shutil.which("cc") else ""
-    return f"{race}-p {max(2, (os.cpu_count() or 2) // 2)} "
+    return f"{race}-timeout 45m -p {max(2, (os.cpu_count() or 2) // 2)} "  # (Go's own ten minutes are one package's; the job has its limit)
 
 
 FUZZ_S = 240          # for all targets of a suite together, on a pull request and on main
