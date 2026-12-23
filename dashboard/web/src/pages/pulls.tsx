@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { type Pull, type PullPage, type Said, useData } from "../api";
 import { Diff } from "../diff";
-import { Act, Entry, Prose, RunBody, short, Status, Time, Waiting } from "../ui";
+import { Act, Dotted, Entry, Prose, RunBody, short, Status, Time, Waiting } from "../ui";
 
 export function PullsPage() {
   const { data, error, again } = useData<Pull[]>("pulls");
@@ -206,12 +206,14 @@ function Talk({ body, talk }: { body: string; talk: Said[] }) {
               <article class="said" key={s.url + s.at}>
                 <header class="small">
                   {s.avatar && !WHO[s.kind] && <img src={s.avatar} alt="" loading="lazy" />}
-                  <strong>{WHO[s.kind] ?? s.author}</strong>
-                  {s.kind === "review" && s.state && <span>{SAID[s.state.toLowerCase()] ?? "reviewed"}</span>}
-                  {s.file && <code>{s.file + (s.line ? `:${s.line}` : "")}</code>}
-                  <a href={s.url} class="plain quiet">
-                    <Time at={s.at} />
-                  </a>
+                  <Dotted>
+                    <strong>{WHO[s.kind] ?? s.author}</strong>
+                    {s.kind === "review" && s.state && (SAID[s.state.toLowerCase()] ?? "reviewed")}
+                    {s.file && <code>{s.file + (s.line ? `:${s.line}` : "")}</code>}
+                    <a href={s.url} class="plain quiet">
+                      <Time at={s.at} />
+                    </a>
+                  </Dotted>
                 </header>
                 {s.body && <Prose html={s.body} />}
               </article>
