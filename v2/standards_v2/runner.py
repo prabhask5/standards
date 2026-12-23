@@ -100,6 +100,8 @@ def entry(root: Path, job: dict, today: date | None = None) -> dict:
     builds = [p for b in job.get("builds", []) if (p := cargo_project(root, b))]
     for project in builds:
         paths += [x for x in (*PATHS["rust"], str(project.relative_to(root) / "target").removeprefix("./")) if x not in paths]
+    if job.get("builds") and lang == "node":  # what an unchanged package was built into
+        paths += [".turbo/cache", "apps/*/.next/cache", ".next/cache"]
     h = hashlib.sha256()
     for project in builds:
         h.update((project / "Cargo.lock").read_bytes() if (project / "Cargo.lock").is_file() else b"-")

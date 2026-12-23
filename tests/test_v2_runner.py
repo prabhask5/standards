@@ -215,7 +215,7 @@ class Builtin(unittest.TestCase):
         self.assertEqual(self.found("no merge conflict committed", {"a": "x\n<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\n", "b.md": "=======\n"}), [("a", 2)])
 
     def test_forbidden_words_and_a_private_list_that_is_never_printed(self):
-        files = {"tests/ci.toml": 'version = 2\n[hygiene]\nforbid = ["FIX(ME)"]\nallow = ["ok/*"]\n', "a": "x FIXME\n", "ok/b": "FIXME"}
+        files = {"tests/ci.toml": 'version = 2\n[hygiene]\nforbid = ["FIX(ME)"]\nallow = ["ok/*"]\n', "a": "x FIXME\n", "ok/b": "FIXME"}  # hygiene: allow (a test of the rule)
         self.assertEqual(self.found("no forbidden words", files), [("a", 1)])
         os.environ["STANDARDS_FORBID"] = "secret-host\n"
         try:
@@ -472,6 +472,35 @@ class Image(unittest.TestCase):
         root = repo({"Dockerfile": "FROM mirror.gcr.io/library/busybox:1.37\nRUN exit 4\n"})
         record = job.run(root, {"id": "image", "tier": 2}, config.Suite("image", runner="image"), Path(tempfile.mkdtemp()), install=False)
         self.assertEqual(job.state(record), "failed")
+
+
+class Unfinished(unittest.TestCase):
+    """What every repository is held to, and the rules one adds."""
+
+    def test_what_is_not_finished_and_what_a_line_says_about_itself(self):
+        root = repo({"a.rs": "fn a() { dbg!(1); }\n// about todo lists\n#[ignore]\n#[ignore = \"needs a server\"]\n",
+                     "a.py": "x = 1  # " + "TO" + "DO: later\ny = 2  # " + "FIX" + "ME hygiene: allow (its name)\n", "docs/a.md": "TO" + "DO\n",
+                     "tests/a.test.ts": "it.only('x', f)\n", "tests/fixtures/b.rs": "dbg!(1)\n"})
+        self.assertEqual({(f.file, f.line) for f in builtin.unfinished(root)}, {("a.rs", 1), ("a.rs", 3), ("a.py", 1), ("tests/a.test.ts", 1)})
+
+    def test_a_repositorys_own_words_say_where_and_why(self):
+        root = repo({"tests/ci.toml": """\
+            version = 2
+            [[hygiene.forbid]]
+            match = '\\b[Mm]ilestone\\b'
+            why = "how it was built is not said"
+            in = "docs/*"
+            not-in = "docs/plan.md"
+            unless = "Bay"
+            """, "docs/a.md": "A milestone\nMilestone Bay\n", "docs/plan.md": "milestone\n", "README.md": "milestone\n"})
+        config.load(root)
+        self.assertEqual([(f.file, f.line, f.message) for f in builtin.forbidden(root)], [("docs/a.md", 1, "how it was built is not said")])
+
+    def test_a_mistake_in_one_is_said(self):
+        root = repo({"tests/ci.toml": "version = 2\n[hygiene]\nforbid = ['(', { match = 'x' }]\n"})
+        with self.assertRaises(config.ConfigError) as e:
+            config.load(root)
+        self.assertEqual(len(e.exception.problems), 2)
 
 
 class Runners(unittest.TestCase):

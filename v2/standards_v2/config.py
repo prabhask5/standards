@@ -18,6 +18,7 @@ SUITE_KEYS = {"tests", "services", "machines", "devices", "scenario", "needs", "
 BUILD_KEYS = {"targets", "kind", "dockerfile", "script", "fetch", "files"}
 TOP_KEYS = {"version", "suite", "build", "release", "deploy", "hygiene", "generated"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
+FORBID_KEYS = {"match", "why", "in", "not-in", "unless"}
 RELEASE_KEYS = {"when", "crates", "binaries", "packages", "images", "npm", "installer", "files"}
 RELEASE_WHEN = ("asked", "merge")
 PACKAGES = ("deb", "rpm")
@@ -123,6 +124,24 @@ def _unknown(table: dict, allowed: set[str], where: str, problems: list[str]) ->
             problems.append(f"{where}.{key}: not a key in version 2; {DECIDED[key]}")
         else:
             problems.append(f"{where}.{key}: unknown key (allowed: {', '.join(sorted(allowed))})")
+
+
+def _forbid(value, problems: list[str]) -> None:
+    """[hygiene] forbid: expressions, or tables that say where one counts, why, and what makes a line fine."""
+    for i, w in enumerate(value if isinstance(value, list) else [value], 1):
+        where = f"hygiene.forbid[{i}]"
+        if isinstance(w, dict):
+            _unknown(w, FORBID_KEYS, where, problems)
+            if not isinstance(w.get("match"), str) or not isinstance(w.get("why"), str):
+                problems.append(f"{where}: needs `match`, an expression, and `why`, what is said about a line that has it")
+            for key in ("in", "not-in"):
+                if key in w:
+                    _strings(w[key], f"{where}.{key}", problems)
+        for text in ([w.get("match"), w.get("unless")] if isinstance(w, dict) else [w]):
+            try:
+                re.compile(text or "")
+            except (re.error, TypeError) as e:
+                problems.append(f"{where}: {text!r} is not a regular expression: {e}")
 
 
 def _release(table: dict, problems: list[str], root: Path | None) -> dict:
@@ -244,12 +263,10 @@ def parse(text: str, root: Path | None = None) -> Config:
     if isinstance(hygiene, dict):
         _unknown(hygiene, HYGIENE_KEYS, "hygiene", problems)
         for key in HYGIENE_KEYS & set(hygiene):
-            for word in _strings(hygiene[key], f"hygiene.{key}", problems):
-                if key == "forbid":
-                    try:
-                        re.compile(word)
-                    except re.error as e:
-                        problems.append(f"hygiene.forbid: {word!r} is not a regular expression: {e}")
+            if key == "forbid":
+                _forbid(hygiene[key], problems)
+            else:
+                _strings(hygiene[key], f"hygiene.{key}", problems)
     else:
         problems.append("hygiene: must be a table")
 
