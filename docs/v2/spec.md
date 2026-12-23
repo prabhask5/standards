@@ -484,6 +484,7 @@ Local runs use the supply store read-only, so a laptop gets the same packages an
   - Agents read GitHub, not the dashboard (§ 9).
   - **It is for its owner alone, and asks for a passcode**, as the owner's Stellar and Feed do. It can merge and release, and a sign-in put in front of it does not cover someone who reaches the server without passing through it, on the home network for one. `/health` and `/hooks` are the only paths that answer without it.
   - **Pull requests and CI have one backend.** DevRex's iPhone screens for them use this dashboard's API. How the app signs in to it is not settled.
+  - **Releases are made and withdrawn there** (§ 13.1): each repository's latest release, what has merged since, and a release under way step by step; Release (patch, minor, major or a pre-release) and Withdraw ask once before they go. It starts the same thing `standards release` does.
   - **Every push about CI is standards'**: ntfy's rules move here, with categories (needs you, CI, system), each instant, batched or off, and quiet hours.
   - It knows nothing of Cloudflare or of where it is deployed. Who may open it is decided in front of it; on the owner's server, dokploy-bridge puts it behind Cloudflare Access. Its compose file publishes no port to the host.
   - It reads the run records from the results store; CI never waits on it, and a dashboard that is down loses nothing.
