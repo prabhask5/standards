@@ -147,7 +147,7 @@ jobs:
   collect:
     name: collect
     needs: [plan, run]
-    if: ${{ !cancelled() && (needs.run.result == 'failure' || needs.run.outputs.again == 'true') }}
+    if: ${{ !cancelled() && (contains(fromJSON('["failure", "cancelled"]'), needs.run.result) || needs.run.outputs.again == 'true') }} # GitHub calls a job that ran out of time cancelled
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

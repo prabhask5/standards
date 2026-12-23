@@ -142,7 +142,7 @@ It follows from where it happened, never from the words of a log (`job.py`):
 | a test, a check, a compiler | the repository's | red, reported |
 | an image whose base commit does not build now either | nobody's | the same as the next row |
 | a provider's step | standards' | tried again there, then on a new machine, then the run waits |
-| an adapter that broke, a machine that was lost | standards' | the same |
+| an adapter that broke, a machine that was lost or ran out of its time | standards' | the same |
 
 A failed test runs **once more, alone**. If it passes it is flaky. More than ten failures at once are broken code, not chance, and none is run again; neither is a check, whose answer would be the same.
 
