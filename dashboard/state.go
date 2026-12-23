@@ -156,7 +156,7 @@ func (w *Watcher) keep() {
 	}
 }
 
-var calls = regexp.MustCompile(`(?m)uses:\s*([\w.-]+/[\w.-]+)/\.github/workflows/(?:standards|pipeline)\.yml@`)
+var calls = regexp.MustCompile(`(?m)uses:\s*([\w.-]+/[\w.-]+)/\.github/workflows/standards\.yml@`)
 
 type ghRepo struct {
 	Full     string    `json:"full_name"`
@@ -214,16 +214,13 @@ func (w *Watcher) repo(ctx context.Context, name string) error {
 		if m := calls.FindStringSubmatch(string(text)); m != nil && w.standard == "" {
 			w.standard = m[1] // whose standards these repositories run
 		}
-		switch {
-		case strings.Contains(string(text), "/workflows/standards.yml"):
-			next.Pipeline = "v2"
-		case strings.Contains(string(text), "/workflows/pipeline.yml"):
-			next.Pipeline = "v1"
+		if strings.Contains(string(text), "/workflows/standards.yml") {
+			next.Pipeline = "standards"
 		}
 	} else if !missing(err) {
 		return err
 	}
-	if next.Pipeline == "v2" {
+	if next.Pipeline == "standards" {
 		var ci struct {
 			Content string `json:"content"`
 		}
@@ -432,8 +429,8 @@ func withRecord(r, was Run) Run {
 	return r
 }
 
-// record fetches what standards left for the run and puts its numbers on it. A run of version 1, or
-// one whose record has gone, stays as GitHub has it.
+// record fetches what standards left for the run and puts its numbers on it. A run whose
+// record has gone stays as GitHub has it.
 func (w *Watcher) record(ctx context.Context, r Run) Run {
 	rec := w.store.Record(r.Repo, r.ID)
 	if rec == nil || r.Attempt > 1 {

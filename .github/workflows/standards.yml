@@ -1,6 +1,6 @@
 name: standards
 
-# The version 2 pipeline for every repository that calls it (docs/v2/spec.md). A repository's
+# The version 2 pipeline for every repository that calls it (ARCHITECTURE.md § A run). A repository's
 # .github/workflows/ci.yml calls this file; its suites are found from its manifests and tests/ci.toml.
 #
 #   plan ─▶ every job, tier 1 first ─▶ again (what failed for standards' own reason) ─▶ required
@@ -94,7 +94,7 @@ jobs:
           # A pull request is checked as it would be merged: its changes are what differs from the base.
           [ -z "$BASE" ] || export STANDARDS_BASE=$(git merge-base "$BASE" HEAD || echo "$BASE")
           echo "${STANDARDS_BASE:-}" > "$RUNNER_TEMP/plan/base"
-          python3 "$RUNNER_TEMP/standards/v2/standards.py" plan --mode "$MODE" --history "$RUNNER_TEMP/plan/history.json" \
+          python3 "$RUNNER_TEMP/standards/ci/standards.py" plan --mode "$MODE" --history "$RUNNER_TEMP/plan/history.json" \
             --standard "$RUNNER_TEMP/standards/standard.toml" --out "$RUNNER_TEMP/plan/plan.json" --release "$RELEASE" --ref "$REF" $([ "$TRUSTED" = true ] || echo --untrusted)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -173,7 +173,7 @@ jobs:
       - id: again
         run: |
           mv .standards "$RUNNER_TEMP/standards"; mkdir -p "$RUNNER_TEMP/results"
-          python3 "$RUNNER_TEMP/standards/v2/standards.py" again --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results"
+          python3 "$RUNNER_TEMP/standards/ci/standards.py" again --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results"
 
   # A job that could not finish for standards' own reason (an outage, a lost runner) starts over on a
   # new runner, and waits there for the outage to end: 5, 10, 15 and 20 minutes between its tries.
@@ -242,7 +242,7 @@ jobs:
           STANDARDS_QUARANTINE: ${{ vars.STANDARDS_QUARANTINE }} # written by the dashboard
         run: |
           mkdir -p "$RUNNER_TEMP/results"
-          python3 v2/standards.py report --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results" --out "$RUNNER_TEMP/report" \
+          python3 ci/standards.py report --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results" --out "$RUNNER_TEMP/report" \
             --history "$RUNNER_TEMP/plan/history.json" --new-history history.json --commit "$COMMIT" --started "$STARTED" ${PULL:+--pull "$PULL"} $ISSUES
       - if: always() && steps.report.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -257,7 +257,7 @@ jobs:
           path: history.json
           key: standards-history-${{ github.run_id }}-${{ github.run_attempt }}
 
-  # ---- A release (docs/v2/spec.md § 13): its files are built beside the tests, and published only when
+  # ---- A release (ARCHITECTURE.md § A run): its files are built beside the tests, and published only when
   # everything passed. Nothing is built twice: what is published is what was built here.
   release-files:
     name: release ${{ matrix.at.arch }}
@@ -302,7 +302,7 @@ jobs:
             again cargo fetch --locked
           fi
           [ ! -f go.mod ] || again go mod download
-      - run: python3 "$RUNNER_TEMP/standards/v2/standards.py" release build --about "$ABOUT" --arch "$ARCH" --out "$RUNNER_TEMP/release"
+      - run: python3 "$RUNNER_TEMP/standards/ci/standards.py" release build --about "$ABOUT" --arch "$ARCH" --out "$RUNNER_TEMP/release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: standards-release-${{ matrix.at.arch }}
@@ -343,11 +343,11 @@ jobs:
       - name: The installer and the sums
         run: |
           mv .standards "$RUNNER_TEMP/standards" && mkdir -p "$RUNNER_TEMP/release"
-          python3 "$RUNNER_TEMP/standards/v2/standards.py" release collect --about "$ABOUT" --out "$RUNNER_TEMP/release"
+          python3 "$RUNNER_TEMP/standards/ci/standards.py" release collect --about "$ABOUT" --out "$RUNNER_TEMP/release"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release/*
       - name: Publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: python3 "$RUNNER_TEMP/standards/v2/standards.py" release publish --about "$ABOUT" --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release"
+        run: python3 "$RUNNER_TEMP/standards/ci/standards.py" release publish --about "$ABOUT" --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/release"

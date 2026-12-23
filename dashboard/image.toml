@@ -1,4 +1,4 @@
-# What the image must do, asked by standards (docs/v2/spec.md § 8.6).
+# What the image must do, asked by standards (docs/ci-toml.md § Images).
 health = "/health/live"
 platforms = ["arm64"]
 

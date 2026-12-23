@@ -48,24 +48,19 @@ ALLOWED = [
 ]
 
 
-# A repository's tests/ci.toml: the scripts its stages run are refused, except those [quick] runs too.
+# A repository's tests/ci.toml: the scripts its suites run are refused.
 CI_TOML = """
-version = 1
-[quick]
-run = ["scripts/lint.sh"]
-[[stage]]
-name = "static"
-run = ["scripts/lint.sh", "~/.local/bin/actionlint", "./node_modules/.bin/eslint ."]
-[[stage]]
-name = "e2e"
-run = "FOO=1 scripts/e2e.sh --all"
-[[stage]]
-name = "live"
-matrix = { what = ["web", "android"] }
-run = 'LIVE_OUT="$PWD/live" bash tests/live/{matrix.what}.sh'
-[[stage]]
-name = "build"
+version = 2
+[suite.e2e]
+run = "FOO=1 tests/e2e/all.sh --all"
+[suite.live]
+run = 'LIVE_OUT="$PWD/live" bash tests/live/{system}.sh'
+[suite.budgets]
+run = "python3 tests/perf/run.py"
+[suite.build]
 run = "if [[ -n ${X:-} ]]; then exit 0; fi; pnpm build"
+[suite.unit]
+runner = "vitest"
 """
 
 
@@ -83,18 +78,18 @@ class Hook(unittest.TestCase):
         return self.ask(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cwd or self.repo.name,
                                     "tool_input": {"command": command}}))
 
-    def test_the_scripts_of_the_repositorys_stages_are_refused(self):
+    def test_the_scripts_of_the_repositorys_suites_are_refused(self):
         Path(self.repo.name, "tests").mkdir()
         Path(self.repo.name, "tests/ci.toml").write_text(CI_TOML)
         Path(self.repo.name, "web").mkdir()
         for cwd in (self.repo.name, str(Path(self.repo.name, "web"))):   # found from a folder below, too
-            for command in ("scripts/e2e.sh", "./scripts/e2e.sh --all", "bash tests/live/web.sh", "tests/live/android.sh",
-                            "cd .. && scripts/e2e.sh", "../scripts/e2e.sh", "/abs/repo/scripts/e2e.sh"):
+            for command in ("tests/e2e/all.sh", "./tests/e2e/all.sh --all", "bash tests/live/web.sh", "tests/live/android.sh",
+                            "cd .. && tests/e2e/all.sh", "../tests/e2e/all.sh", "/abs/repo/tests/e2e/all.sh", "python3 tests/perf/run.py", "tests/perf/run.py"):
                 with self.subTest(command=command, cwd=cwd):
                     self.assertEqual(self.call(command, cwd).returncode, 2)
-        for command in ("scripts/lint.sh", "actionlint", "eslint .", "pnpm build", "exit 0", "scripts/other.sh",
-                        "dev/e2e.sh", "e2e.sh", "tests/live/web/x.sh",
-                        'scripts/e2e.sh -g "one"', "cat scripts/e2e.sh"):
+        for command in ("pnpm build", "exit 0", "scripts/other.sh", "python3 tests/perf/other.py", "standards run e2e one",
+                        "dev/all.sh", "all.sh", "tests/live/web/x.sh",
+                        'tests/e2e/all.sh -g "one"', "cat tests/e2e/all.sh"):
             with self.subTest(command=command):
                 self.assertEqual(self.call(command).returncode, 0)
 
@@ -102,7 +97,7 @@ class Hook(unittest.TestCase):
         Path(self.repo.name, "tests").mkdir()
         Path(self.repo.name, "tests/ci.toml").write_text("this is [not toml")
         self.assertEqual(self.call("cargo test").returncode, 2)
-        self.assertEqual(self.call("scripts/e2e.sh").returncode, 0)
+        self.assertEqual(self.call("tests/e2e/all.sh").returncode, 0)
 
     def test_suites_are_refused(self):
         for command in REFUSED:

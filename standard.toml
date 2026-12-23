@@ -39,8 +39,9 @@ replaces = ["main", "main: CI must pass"]
 remove_branch_protection = true
 
 [secrets]
-# Copied from this repository's secrets into every repository, so the pipeline can notify.
-copy = ["NTFY_URL", "NTFY_TOKEN"]
+# Copied from this repository's secrets into every repository. The pipeline needs none of them; a
+# token that several repositories use (CARGO_REGISTRY_TOKEN, say) can be kept in one place this way.
+copy = []
 
 [files]
 # Kept identical in every repository, by pull request (never pushed to the default branch).
@@ -55,7 +56,6 @@ required = [
   "LICENSE",
   "CLAUDE.md",
   "ARCHITECTURE.md",
-  "tests/ci.toml",
   "docs/development.md",
   ".githooks/pre-push",
   "Dockerfile | install.sh | deploy | */Dockerfile | wrangler.jsonc | wrangler.toml",
@@ -75,32 +75,6 @@ leave = ["allow_auto_merge"]
 # repositories use it through GitHub, and what it deploys is the webhook Worker (wrangler.jsonc).
 skip = ["files"]
 audit_exempt = ["Dockerfile | install.sh | deploy | */Dockerfile | wrangler.jsonc | wrangler.toml"]
-# On version 2 (docs/v2/spec.md): the stub and the hook are version 2's, and most need no tests/ci.toml.
-[repos.get]
-files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
-audit_exempt = ["tests/ci.toml"]
-[repos.static]
-files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
-audit_exempt = ["tests/ci.toml"]
-[repos.shortless-yt]
-files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
-audit_exempt = ["tests/ci.toml"]
-[repos.dokploy-bridge]
-files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
-audit_exempt = ["tests/ci.toml"]
-[repos.compiler-ui]
-files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
-audit_exempt = ["tests/ci.toml"]
-[repos.stellar]
-files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
-[repos.feed]
-files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
-[repos.moi]
-files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
-[repos.devbox]
-files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
-[repos.distributed-stock-exchange]
-files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
 [repos.".github"]
 # If prabhask5/.github exists, GitHub shows these default community files in every repository
 # that has none of its own.

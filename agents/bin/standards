@@ -5,4 +5,4 @@ while [ -h "$self" ]; do
   to=$(readlink "$self")
   case $to in /*) self=$to ;; *) self=$(dirname "$self")/$to ;; esac
 done
-exec python3 "$(cd "$(dirname "$self")/../.." && pwd -P)/v2/standards.py" "$@"
+exec python3 "$(cd "$(dirname "$self")/../.." && pwd -P)/ci/standards.py" "$@"

@@ -23,11 +23,11 @@ class Adopt(unittest.TestCase):
     def test_points_everything_at_the_new_repository(self):
         out = self.adopt("octocat/ci", "Mona Octocat")
         self.assertEqual(out.returncode, 0, out.stderr)
-        for f in [".github/workflows/pipeline.yml", "templates/ci.yml", "templates/pre-push", "standard.toml"]:
+        for f in [".github/workflows/standards.yml", "templates/ci.yml", "templates/pre-push", "standard.toml"]:
             text = (self.dir / f).read_text()
             self.assertNotIn("prabhask5", text, msg=f"{f} still names prabhask5")
-        self.assertIn("uses: octocat/ci/.github/workflows/pipeline.yml@main", (self.dir / "templates/ci.yml").read_text())
-        self.assertIn("uses: octocat/ci/actions/stage@main", (self.dir / ".github/workflows/pipeline.yml").read_text())
+        self.assertIn("uses: octocat/ci/.github/workflows/standards.yml@v2", (self.dir / "templates/ci.yml").read_text())
+        self.assertIn("repository: octocat/ci\n", (self.dir / ".github/workflows/standards.yml").read_text())
         std = tomllib.loads((self.dir / "standard.toml").read_text())
         self.assertEqual(std["owner"], "octocat")
         self.assertEqual(std["audit"]["license_holder"], "Mona Octocat")

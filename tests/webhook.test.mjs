@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, verify as rsaVerify } from "node:crypto";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import worker, { SWEEP, NIGHTLY, appJwt, hasNightly, lacking, schedule, status, target, verify } from "../webhook/worker.js";
+import worker, { SWEEP, NIGHTLY, appJwt, callsStandards, lacking, schedule, status, target, verify } from "../webhook/worker.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PEM = privateKey.export({ type: "pkcs8", format: "pem" });
@@ -182,12 +182,14 @@ describe("schedules", () => {
   ];
   const repoNode = (name, toml, extra = {}) => ({ name, isArchived: false, defaultBranchRef: { name: "main" }, ci: toml === null ? null : { text: toml }, ...extra });
 
-  it("knows a tests/ci.toml with nightly stages", () => {
-    assert.equal(hasNightly('[[stage]]\nname = "fuzz"\non = ["nightly"]\n'), true);
-    assert.equal(hasNightly("[[stage]]\non = ['pr', 'nightly']\n"), true);
-    assert.equal(hasNightly('[[stage]]\nname = "unit"\n# on = ["nightly"]\n'), false);
-    assert.equal(hasNightly('[[stage]]\non = ["deploy"]\n'), false);
-    assert.equal(hasNightly(undefined), false);
+  const CALLS = "jobs:\n  ci:\n    uses: someone/standards/.github/workflows/standards.yml@v2\n";
+
+  it("knows a ci.yml that calls standards", () => {
+    assert.equal(callsStandards(CALLS), true);
+    assert.equal(callsStandards("jobs:\n  ci:\n    uses: ./.github/workflows/standards.yml\n"), true); // the standards repository's own
+    assert.equal(callsStandards("jobs:\n  ci:\n    # uses: someone/standards/.github/workflows/standards.yml@v2\n"), false);
+    assert.equal(callsStandards("jobs:\n  ci:\n    runs-on: ubuntu-24.04\n"), false);
+    assert.equal(callsStandards(undefined), false);
   });
 
   it("sweep: the reconciler for every repository, in the owner's installation", async () => {
@@ -202,16 +204,16 @@ describe("schedules", () => {
     assert.deepEqual(d.body, { ref: "main", inputs: { repo: "", dry_run: false } });
   });
 
-  it("nightly: CI in nightly mode in each repository with nightly stages, read in one request", async () => {
+  it("nightly: CI in nightly mode in each repository that calls standards, read in one request", async () => {
     routes["/app/installations"] = [200, INSTALLS];
     routes["/graphql"] = [200, { data: { repositoryOwner: { repositories: {
       pageInfo: { hasNextPage: false, endCursor: null },
       nodes: [
-        repoNode("devbox", '[[stage]]\nname = "real-vm"\non = ["nightly"]\n'),
-        repoNode("feed", '[[stage]]\nname = "unit"\n'),
-        repoNode("old", '[[stage]]\non = ["nightly"]\n', { isArchived: true }),
+        repoNode("devbox", CALLS),
+        repoNode("feed", "jobs: {}\n"),
+        repoNode("old", CALLS, { isArchived: true }),
         repoNode("empty", null, { defaultBranchRef: null }),
-        repoNode("moi", "[[stage]]\non = ['nightly']\n", { defaultBranchRef: { name: "trunk" } }),
+        repoNode("moi", CALLS, { defaultBranchRef: { name: "trunk" } }),
       ] } } } }];
     const line = await schedule(NIGHTLY, { ...ENV, OWNER: "someone" });
     assert.equal(line, "nightly: devbox started, moi started");

@@ -11,6 +11,7 @@ These rules come with the repository standard ([the standards repository](../REA
 | `standards review` | what to give a fresh agent that reviews your change |
 | `standards run <suite> <test>` | one test as CI runs it, with the services it needs |
 | `standards why <run>` | the failures of any run; `standards suites` lists what is tested |
+| `standards release <kind>` | makes a release, when the person you work for asks for one |
 
 ## The loop
 

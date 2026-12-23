@@ -36,19 +36,19 @@ docker compose -f dev/compose.yml down -v   # stop and wipe
 
 ## Tests
 
-Every test lives in `tests/`, and `tests/ci.toml` says which CI stage runs it. A new test file must match a stage's `covers`, or CI fails. That way no test can sit unrun.
+Every test lives in `tests/`. `standards suites` lists them, and `standards check` runs what your change can affect, as CI does ([how to get the command](https://github.com/<owner>/standards#on-your-computer)).
 
 ```bash
 <unit test command>
-<other suites, and what they need running>
+standards run <suite>       # <a suite that needs services: it starts them>
 ```
 
-Before every push, `.githooks/pre-push` runs the quick checks from `tests/ci.toml` (`[quick]`): <list>. To skip it once, use `git push --no-verify`.
+Before every push, `.githooks/pre-push` runs `standards check`. To skip it once, use `git push --no-verify`.
 
 ## CI
 
-Pull requests run the shared pipeline from [<owner>/standards](https://github.com/<owner>/standards). Each stage of `tests/ci.toml` shows as its own check. A failed stage is retried once, and one that passes on the retry is marked flaky. `ci / required` must pass before a pull request can merge.
+Pull requests run [standards](https://github.com/<owner>/standards). It finds the tests by itself; `tests/ci.toml` says what it cannot see. `standards wait` prints what failed, with the command that runs it alone. `ci / required` must pass before a pull request can merge.
 
 ## Releasing
 
-<For repositories that ship: bump the version in <file>, merge, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The pipeline builds, publishes the GitHub release (and the image on GHCR), and notifies. Delete for repositories that don't release.>
+<For repositories that ship: `standards release patch|minor|major`, or CI's "Run workflow" on GitHub. The version is worked out from the tags. Delete for repositories that don't release.>

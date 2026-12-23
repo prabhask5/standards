@@ -33,7 +33,7 @@ Typical sections: frontend (rendering, state, routing, offline/PWA, accessibilit
 
 ## Testing and CI
 
-<The layers of tests and what each proves (unit, integration, end-to-end, property, golden, visual, performance), the fakes and fixtures, how flaky tests are handled, and the CI pipeline (stages in tests/ci.toml, what gates a merge, releases).>
+<The layers of tests and what each proves (unit, integration, end-to-end, property, golden, visual, performance), the fakes and fixtures, how flaky tests are handled, what tests/ci.toml adds to what standards finds, what runs only on main or at night and why, releases.>
 
 ## Limits and future work
 

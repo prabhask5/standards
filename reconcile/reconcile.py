@@ -163,7 +163,7 @@ def normalize_rules(rules: list[dict]) -> str:
 
 def uses_pipeline(workflow: str | None) -> bool:
     return bool(workflow) and re.search(
-        r"uses:\s*(\./|" + re.escape(STANDARDS_REPO) + r"/)\.github/workflows/pipeline\.yml", workflow) is not None
+        r"uses:\s*(\./|" + re.escape(STANDARDS_REPO) + r"/)\.github/workflows/standards\.yml", workflow) is not None
 
 
 def pipeline_ready(gh: GitHub, repo: dict) -> tuple[bool, str]:
@@ -235,6 +235,8 @@ def seal(public_key_b64: str, value: str) -> str:
 
 
 def step_secrets(gh: GitHub, repo: dict, std: dict) -> None:
+    if not std["secrets"]["copy"]:
+        return
     name = repo["full_name"]
     values = {k: os.environ[k] for k in std["secrets"]["copy"] if os.environ.get(k)}
     if not values:
@@ -326,9 +328,9 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
             "head": BRANCH, "base": base,
             "body": ("Brings the files the repository standard keeps identical everywhere up to date: "
                      + ", ".join(f"`{d}`" for d in dests) + ".\n\nThe pipeline itself lives in "
-                     f"[{STANDARDS_REPO}](https://github.com/{STANDARDS_REPO}); this repository's stages "
-                     "are in `tests/ci.toml` (worked out from its manifests until that file exists), and "
-                     "`.githooks/pre-push` runs its `[quick]` checks before a push.\n\n"
+                     f"[{STANDARDS_REPO}](https://github.com/{STANDARDS_REPO}); it finds this "
+                     "repository's tests by itself, and what it cannot see goes in `tests/ci.toml`. "
+                     "`.githooks/pre-push` runs `standards check` before a push.\n\n"
                      "Opened by the standards reconciler.")}, "files: open pull request")
 
 

@@ -1,0 +1,140 @@
+"""One job of a plan, start to end (ARCHITECTURE.md § Whose failure it is): what it needs is provided, its tests run
+through their adapter, each failed test runs once more by itself, and what became of everything is
+one JSON file. Who owns a failure follows from where it happened, never from a log."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+import time
+import traceback
+from dataclasses import asdict, replace
+from pathlib import Path
+
+from . import adapters, optimize, plan, providers, shell
+from .config import Suite
+
+AGAIN = 10     # more failed tests than this is broken code, not chance: none is run again
+FRAMEWORK = 3  # the exit code of a job that failed for standards' own reason
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9.-]+", "-", text).strip("-")
+
+
+def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, history: dict | None = None,
+        only: list[str] | None = None, limit: float | None = None, related: list[str] | None = None,
+        changed: dict[str, set[int]] | None = None, files: list[str] | None = None) -> dict:
+    """Run the job and return its record (record.JOB), also written to out/<id>.json."""
+    out = out.resolve() / slug(job["id"])
+    out.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    if job.get("system") and suite.run:
+        suite = replace(suite, run=suite.run.replace("{system}", job["system"]))
+    ctx = adapters.Context(root=root.resolve(), dir=(root / suite.dir).resolve(), out=out, suite=suite,
+                           limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related, changed=changed, files=files, base=os.environ.get("STANDARDS_BASE") or None, container=suite.container or None, whole=suite.whole_history)
+    if ctx.shard[1] > 1:
+        ctx.pick = lambda ids: optimize.into(ids, history or {}, ctx.shard[1])[ctx.shard[0] - 1]
+    ctx.env.update({"CI": "true", "STANDARDS": "2"} if install else {"STANDARDS": "2"})
+    if suite.runner not in plan.QUICK:
+        ctx.env["STANDARDS_BASE"] = ""  # standards' own; a repository's tests run as if it were not there
+    if install and suite.runner in providers.RUST:
+        # No debug information and nothing incremental: a test build of a third of the size, and a
+        # cache that fits. A panic still names its line.
+        ctx.env.update({"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "line-tables-only", "CARGO_PROFILE_TEST_DEBUG": "line-tables-only", "CARGO_TERM_COLOR": "never"})
+    bench = providers.Bench()
+    tests: list[dict] = []
+    adapter = adapters.get(suite.runner or "")
+    try:
+        if adapter is None:
+            raise providers.Failed(f"standards has no adapter for {suite.runner!r} yet")
+        providers.provide(ctx, bench, install)
+        first = adapter(ctx, only)
+        tests = _verdicts(ctx, adapter, first)
+        if any(t["verdict"] in ("failed", "timed-out", "flaky") for t in tests):
+            logs = providers.service_logs(ctx)
+            if logs:
+                (out / "services.log").write_text(logs)
+    except providers.Theirs as e:
+        tests = [_broken(e.message, e.output, e.command)]
+    except providers.Failed:
+        pass  # the step is in bench.steps, or is added below
+    except Exception:  # an adapter that broke is standards' bug, whatever the repository did
+        bench.steps.append(providers.Step(f"the {suite.runner} adapter", 0, False, error=shell.tail(traceback.format_exc(), 20, 3000)))
+    finally:
+        bench.close()
+    if adapter is None:
+        bench.steps.append(providers.Step("adapter", 0, False, error=f"no adapter for {suite.runner!r}"))
+    record = {"id": job["id"], "suite": suite.name, "tier": job.get("tier", 1), "runner_seconds": round(time.monotonic() - started, 1),
+              "queue_seconds": 0, "tests": tests, "steps": [s.record() for s in bench.steps]}
+    ran = ctx.lines.of(changed) if changed else {}
+    if ran:
+        record["changed_lines"] = ran
+    (out.parent / f"{slug(job['id'])}.json").write_text(json.dumps(record))
+    return record
+
+
+def _broken(message: str, output: str, command: str | None) -> dict:
+    file, line, said = first_error(output)
+    return {"name": message, "seconds": 0, "verdict": "failed", "attempts": 1, "message": said or message, "output": output, **({"file": file, "line": line} if file else {}), **({"command": command} if command else {})}
+
+
+FIRST = [
+    # rustc: the error, and where it is on the next line
+    re.compile(r"^error(?:\[E\d+\])?: (?P<said>(?!could not compile|aborting).+)\n(?:\s+--> (?P<file>[^\s:]+):(?P<line>\d+))?", re.M),
+    # gcc, clang, tsc, go: file:line:column: words
+    re.compile(r"^(?P<file>[\w@./+-]+\.\w+)[:(](?P<line>\d+)(?:[:,]\d+)?\)?: (?P<said>(?:fatal )?error:? .+|error TS\d+: .+)$", re.M),
+    re.compile(r"^(?P<file>[\w@./+-]+\.go):(?P<line>\d+)(?::\d+)?: (?P<said>.+)$", re.M),
+]
+
+
+def first_error(output: str) -> tuple[str | None, int | None, str | None]:
+    """Where a build stopped first and why: what is said of code that does not build."""
+    text = shell.clean(output)
+    for pattern in FIRST:
+        m = pattern.search(text)
+        if m:
+            file = m["file"] if m["file"] and not m["file"].startswith("/") else None
+            return file, int(m["line"]) if file and m["line"] else None, m["said"].strip()[:300]
+    return None, None, None
+
+
+def _verdicts(ctx: adapters.Context, adapter, first: adapters.Outcome) -> list[dict]:
+    """The tests' records, each failed one run once more by itself: one that passes then is flaky."""
+    tests = {i: _record(t) for i, t in enumerate(first.tests)}
+    failed = [(i, t) for i, t in enumerate(first.tests) if t.verdict in ("failed", "timed-out")]
+    checks = ctx.suite.runner in plan.QUICK or ctx.suite.runner in ("command", "bench")  # the same input gives the same answer
+    if failed and len(failed) <= AGAIN and not checks and all(t.id for _, t in failed):
+        print(f"standards: {len(failed)} failed; each runs once more by itself", flush=True)
+        second = adapter(ctx, [t.id for _, t in failed])
+        passed = {t.id for t in second.tests if t.verdict == "passed"} - {t.id for t in second.tests if t.verdict in ("failed", "timed-out")}
+        for i, t in failed:
+            tests[i]["attempts"] = 2
+            if t.id in passed:
+                tests[i]["verdict"] = "flaky"
+    out = list(tests.values())
+    if first.broken:
+        out.insert(0, _broken("the code does not build" if ctx.suite.runner not in ("vitest", "jest", "playwright") else "the tests did not start",
+                              first.broken, first.broken_command))
+    return out
+
+
+def _record(t: adapters.Test) -> dict:
+    d = {k: v for k, v in asdict(t).items() if v is not None}
+    d["seconds"] = round(d["seconds"], 3)
+    return {**d, "attempts": 1}
+
+
+def state(record: dict) -> str:
+    """failed (the repository's), broken (standards'), or passed."""
+    if any(t["verdict"] in ("failed", "timed-out") for t in record["tests"]):
+        return "failed"
+    return "broken" if any(not s["ok"] for s in record["steps"]) else "passed"
+
+
+def scratch() -> Path:
+    """Where a run's files go: outside the checkout, so no formatter or hygiene check sees them."""
+    base = os.environ.get("RUNNER_TEMP") or os.environ.get("DEVBOX_SESSION_DIR") or tempfile.gettempdir()
+    return Path(tempfile.mkdtemp(prefix="standards-", dir=base))

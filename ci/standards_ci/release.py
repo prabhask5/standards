@@ -1,0 +1,381 @@
+"""Releases (ARCHITECTURE.md § Releases): which version is next, its files, and publishing them.
+
+The version is never written into the default branch: it is worked out from the tags, and stamped into
+the manifests of the checkout that is built. The version a manifest carries is the lowest the next
+release may have, which is how a major is started: raise it in the pull request that breaks something."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+import tomllib
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+KINDS = ("patch", "minor", "major", "pre")
+FINAL = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+TAG = re.compile(r"^v(\d+\.\d+\.\d+)(-[0-9A-Za-z.]+)?$")
+NOT_SHIPPED = re.compile(r"^(tests|docs|\.github|\.githooks|\.claude|scripts)/|(^|/)[^/]*\.md$|^(LICENSE|\.gitignore|budgets\.toml|deny\.toml|clippy\.toml|rustfmt\.toml)$")
+TARGETS = {"amd64": "x86_64-unknown-linux-musl", "arm64": "aarch64-unknown-linux-musl"}
+RUNNERS = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
+
+
+class Refused(Exception):
+    """A release that cannot be made, said to whoever asked for it."""
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True).stdout.strip()
+
+
+def numbers(v: str) -> tuple[int, int, int]:
+    return tuple(int(x) for x in v.split("-")[0].split("."))  # type: ignore[return-value]
+
+
+# ---- the version ----------------------------------------------------------------------------------
+
+
+def manifest_version(root: Path) -> str | None:
+    """The version the repository's manifest carries: Cargo's workspace or package, or npm's."""
+    try:
+        cargo = tomllib.loads((root / "Cargo.toml").read_text())
+        for table in (cargo.get("workspace", {}).get("package", {}), cargo.get("package", {})):
+            if isinstance(table.get("version"), str):
+                return table["version"]
+    except (OSError, tomllib.TOMLDecodeError):
+        pass
+    try:
+        return json.loads((root / "package.json").read_text()).get("version")
+    except (OSError, ValueError):
+        return None
+
+
+def last(root: Path, major: int | None = None) -> str | None:
+    """The highest final release before this commit, of one major when the manifest says which."""
+    tags = [m for t in _git(root, "tag", "--list", "v*", "--merged", "HEAD").split() if (m := FINAL.match(t))]
+    known = sorted((int(m[1]), int(m[2]), int(m[3])) for m in tags if major is None or int(m[1]) <= major)
+    return ".".join(map(str, known[-1])) if known else None
+
+
+def bumped(version: str, kind: str) -> str:
+    a, b, c = numbers(version)
+    return {"patch": f"{a}.{b}.{c + 1}", "major": f"{a + 1}.0.0"}.get(kind, f"{a}.{b + 1}.0")
+
+
+def shipped(root: Path, since: str) -> list[str]:
+    """The files changed since a release that go into one."""
+    return [f for f in _git(root, "diff", "--name-only", f"v{since}", "HEAD").split("\n") if f and not NOT_SHIPPED.search(f)]
+
+
+def wanted(root: Path, release: dict, mode: str, kind: str | None = None, ref: str = "") -> dict:
+    """The release a run makes, or {}: {version, tag, last, pre, commit}. A tag somebody pushed is
+    released as it is; `when = "merge"` releases what a merge changed; else one is asked for."""
+    if not release:
+        return {}
+    tag = re.fullmatch(r"refs/tags/(.+)", ref or "")
+    commit = _git(root, "rev-parse", "HEAD")
+    if tag:
+        m = TAG.match(tag[1])
+        return {"version": tag[1][1:], "tag": tag[1], "last": last_before(root, tag[1]), "pre": bool(m[2]), "commit": commit} if m else {}
+    if mode == "main" and release.get("when") == "merge":
+        kind = "minor"
+    elif mode != "release" or not kind:
+        return {}
+    if kind not in KINDS:
+        raise Refused(f"a release is one of {', '.join(KINDS)}, not {kind!r}")
+    floor = manifest_version(root)
+    before = last(root, numbers(floor)[0] if floor else None)
+    if mode == "main":
+        if not before:
+            return {}  # the first release is asked for
+        if not shipped(root, before):
+            return {}
+    version = bumped(before, kind) if before else (floor or "0.1.0")
+    if floor and numbers(floor) > numbers(version):
+        version = floor.split("-")[0]
+    if kind == "pre":
+        n = max([int(m[1]) for t in _git(root, "tag", "--list", f"v{version}-rc.*").split() if (m := re.search(r"-rc\.(\d+)$", t))] or [0])
+        version = f"{version}-rc.{n + 1}"
+    return {"version": version, "tag": f"v{version}", "last": before, "pre": kind == "pre", "commit": commit}
+
+
+def last_before(root: Path, tag: str) -> str | None:
+    known = [t[1:] for t in _git(root, "tag", "--list", "v*", "--merged", "HEAD").split() if FINAL.match(t) and t != tag and numbers(t[1:]) < numbers(tag[1:])]
+    return max(known, key=numbers, default=None)
+
+
+# ---- the files ------------------------------------------------------------------------------------
+
+
+def packages(root: Path) -> list[dict]:
+    done = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=root, capture_output=True, text=True)
+    return json.loads(done.stdout)["packages"] if done.returncode == 0 else []
+
+
+def stamp(root: Path, version: str, crates: dict[str, str] | None = None) -> None:
+    """The version, written into the checkout's Cargo manifests and lockfile. `crates` is what the crates
+    of the repository are published as: a crate that needs another names that version."""
+    if not (root / "Cargo.toml").is_file():
+        return
+    ours = {p["name"]: Path(p["manifest_path"]) for p in packages(root)}
+    crates = crates or {}
+    for file in dict.fromkeys([root / "Cargo.toml", *ours.values()]):
+        out, table, name = [], "", next((n for n, p in ours.items() if p == file), None)
+        for line in file.read_text().split("\n"):
+            t = re.match(r"^\[([^\]]+)\]", line)
+            table = t[1] if t else table
+            if table in ("package", "workspace.package") and re.match(r'^version\s*=\s*"', line):
+                own = crates.get(name or "", version) if table == "package" else version
+                line = re.sub(r'"[^"]*"', f'"{own}"', line, count=1)
+            dep = re.match(r"^([\w-]+)\s*=\s*\{.*\bpath\s*=", line)
+            if dep and "dependencies" in table and dep[1] in ours:
+                line = re.sub(r'(\bversion\s*=\s*)"[^"]*"', rf'\1"{crates.get(dep[1], version)}"', line)
+            out.append(line)
+        file.write_text("\n".join(out))
+    subprocess.run(["cargo", "update", "--workspace", "--offline", "--quiet"], cwd=root, check=True)
+
+
+def host_arch() -> str:
+    return {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(os.uname().machine, "amd64")
+
+
+def _run(root: Path, command: list[str], **env: str) -> None:
+    print("$ " + " ".join(command), flush=True)
+    done = subprocess.run(command, cwd=root, env={**os.environ, **env})
+    if done.returncode:
+        raise Refused(f"`{' '.join(command)}` ended with {done.returncode}")
+
+
+def compile_(root: Path, release: dict, version: str, arch: str) -> dict[str, Path]:
+    """Each of the release's programs, static, for one architecture: Go's from cmd/<name>, else Cargo's
+    binary of that name."""
+    target, out, cargo = TARGETS[arch], {}, []
+    bins = {t["name"]: p["name"] for p in packages(root) for t in p["targets"] if "bin" in t["kind"]} if (root / "Cargo.toml").is_file() else {}
+    for name in release.get("binaries", []):
+        if (root / "cmd" / name).is_dir():
+            made = root / "target" / "release-go" / arch / name
+            _run(root, ["go", "build", "-trimpath", "-ldflags", f"-s -w -X main.version={version}", "-o", str(made), f"./cmd/{name}"], CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
+            out[name] = made
+        elif name in bins:
+            cargo.append(name)
+            out[name] = root / "target" / target / "release" / name
+        else:
+            raise Refused(f"release.binaries: there is neither cmd/{name} nor a Cargo binary {name}")
+    if cargo:
+        _run(root, ["rustup", "target", "add", target])
+        _run(root, ["cargo", "build", "--release", "--locked", "--target", target, *[x for n in cargo for x in ("-p", bins[n])]], RUSTFLAGS="")
+    for name, path in out.items():
+        said = subprocess.run(["file", "-b", str(path)], capture_output=True, text=True).stdout
+        if said and not re.search(r"statically linked|static-pie linked", said):
+            raise Refused(f"{name} is not a static program: {said.strip()}")
+    return out
+
+
+def _add(tar: tarfile.TarFile, path: Path, name: str) -> None:
+    info = tar.gettarinfo(str(path), name)
+    info.uid = info.gid = 0
+    info.uname = info.gname = "root"
+    if path.is_dir():
+        tar.addfile(info)
+        for child in sorted(path.iterdir()):
+            _add(tar, child, f"{name}/{child.name}")
+        return
+    with path.open("rb") as f:
+        tar.addfile(info, f)
+
+
+def build(root: Path, release: dict, version: str, arch: str, out: Path, stamped: bool = True) -> list[Path]:
+    """The release's files for one architecture, in `out`."""
+    out.mkdir(parents=True, exist_ok=True)
+    if stamped:
+        stamp(root, version)
+    made, target, files = compile_(root, release, version, arch), TARGETS[arch], []
+    if stamped and arch == host_arch():
+        for name, path in made.items():  # (a program without --version says nothing, and that is fine)
+            said = subprocess.run([str(path), "--version"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+            if said.returncode == 0 and version not in said.stdout + said.stderr:
+                raise Refused(f"`{name} --version` says {(said.stdout + said.stderr).strip()[:100]!r}, not {version}")
+    named = {k.format(arch=arch, target=target, version=version): v for k, v in release.get("files", {}).items()}
+    for name, binary in named.items():
+        if name.endswith(".sha256"):
+            continue  # of the file it is named after, below
+        to = out / name
+        if name.endswith(".tar.gz"):
+            with tarfile.open(to, "w:gz") as tar:
+                _add(tar, made[binary], binary)
+        else:
+            shutil.copyfile(made[binary], to)
+            to.chmod(0o755)
+        files.append(to)
+    if not named:
+        for binary, path in made.items():
+            folder = f"{binary}-{version}-{target}"
+            to = out / f"{folder}.tar.gz"
+            with tarfile.open(to, "w:gz") as tar:
+                _add(tar, path, f"{folder}/{binary}")
+                for extra in release.get("include", ["README.md", "LICENSE"]):
+                    _add(tar, root / extra, f"{folder}/{Path(extra).name}")
+            files.append(to)
+    for name in named:
+        if name.endswith(".sha256"):
+            of = out / name.removesuffix(".sha256")
+            (out / name).write_text(f"{digest(of)}  {of.name}\n")
+            files.append(out / name)
+    for kind in release.get("packages", []):
+        # (both read the program from where Cargo put it for the target)
+        _run(root, ["cargo", "deb", "--no-build", "--no-strip", "--target", target, "--output", f"{out}/"] if kind == "deb" else ["cargo", "generate-rpm", "--target", target, "--output", f"{out}/"])
+        files += sorted(out.glob(f"*.{kind}"))
+    return files
+
+
+def digest(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while part := f.read(1 << 20):
+            h.update(part)
+    return h.hexdigest()
+
+
+def collect(root: Path, release: dict, tag: str, out: Path) -> list[Path]:
+    """What belongs to no architecture: the installer, knowing its release, and the sums of everything."""
+    installer = release.get("installer")
+    if installer:
+        text = (root / installer).read_text()
+        if re.search(r"(?m)^VERSION=''$", text):  # an installer that has no such line asks for the latest
+            text = re.sub(r"(?m)^VERSION=''$", f"VERSION='{tag}'", text)
+        to = out / Path(installer).name
+        to.write_text(text)
+        to.chmod(0o644)
+    files = sorted(p for p in out.iterdir() if p.is_file() and p.name != "SHA256SUMS")
+    (out / "SHA256SUMS").write_text("".join(f"{digest(p)}  {p.name}\n" for p in files))
+    return [*files, out / "SHA256SUMS"]
+
+
+def like(name: str, version: str) -> str:
+    """A file's name without its version, to compare two releases' files."""
+    return name.replace(version, "<version>")
+
+
+def missing(files: list[Path], version: str, before: list[str], last_version: str) -> list[str]:
+    """The files of the last release that this one lacks: installers and updaters look for them by name."""
+    have = {like(p.name, version) for p in files}
+    return sorted(n for n in before if like(n, last_version) not in have)
+
+
+# ---- crates.io ------------------------------------------------------------------------------------
+
+INDEX = "https://index.crates.io"
+
+
+def published(crate: str, index: str = INDEX) -> list[str]:
+    """The versions crates.io has of a crate, oldest first."""
+    n = crate.lower()
+    path = f"{len(n)}/{n}" if len(n) < 3 else f"3/{n[0]}/{n}" if len(n) == 3 else f"{n[:2]}/{n[2:4]}/{n}"
+    for n_try in range(4):
+        try:
+            with urllib.request.urlopen(f"{index}/{path}", timeout=30) as r:
+                return [d["vers"] for line in r.read().decode().splitlines() if (d := json.loads(line)) and not d.get("yanked")]
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 410, 451):
+                return []
+            error = e
+        except OSError as e:
+            error = e
+        time.sleep(5 * (n_try + 1))
+    raise Refused(f"crates.io's index did not answer: {error}")
+
+
+def crates(root: Path, release: dict, version: str, index: str = INDEX) -> tuple[list[str], dict[str, str]]:
+    """The crates this release publishes, and the version each crate of the release has afterwards. One
+    whose files did not change since it was last published is not published again, unless one it needs is."""
+    ours = {p["name"]: p for p in packages(root)}
+    names, new, now = release.get("crates", []), [], {}
+    for name in names:
+        if name not in ours:
+            raise Refused(f"release.crates: no crate {name} here")
+        have = [v for v in published(name, index) if FINAL.match(f"v{v}")]
+        latest = max(have, key=numbers, default=None)
+        if version in have:
+            now[name] = version  # a release that goes on where it stopped
+            continue
+        folder = os.path.relpath(Path(ours[name]["manifest_path"]).parent, root.resolve())
+        tag = next((t for t in (f"v{latest}", f"crates-v{latest}") if latest and _git(root, "tag", "--list", t)), None)
+        needs = {d["name"] for d in ours[name]["dependencies"] if d.get("kind") in (None, "build")} & set(new)
+        same = tag and not needs and subprocess.run(["git", "diff", "--quiet", tag, "HEAD", "--", folder], cwd=root).returncode == 0
+        if same:
+            now[name] = latest
+        else:
+            new.append(name)
+            now[name] = version
+    return new, now
+
+
+def publish_crates(root: Path, release: dict, version: str) -> str:
+    """What was published, in a sentence. A pre-release and a repository without a token publish none."""
+    if not release.get("crates"):
+        return "no crates"
+    if "-" in version:
+        return "a pre-release publishes no crates"
+    if not os.environ.get("CARGO_REGISTRY_TOKEN"):
+        return "no crate was published: the repository has no secret CARGO_REGISTRY_TOKEN"
+    new, now = crates(root, release, version)
+    if not new:
+        return "no crate changed"
+    stamp(root, version, now)
+    # One command: Cargo orders them by what needs what, and waits for each to be there.
+    _run(root, ["cargo", "publish", "--locked", "--allow-dirty", *[x for n in new for x in ("-p", n)]])
+    return "published " + ", ".join(f"{n} {version}" for n in new)
+
+
+# ---- GitHub ---------------------------------------------------------------------------------------
+
+
+def _gh(*args: str, ok: bool = True) -> str:
+    for n in range(4):
+        done = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if done.returncode == 0:
+            return done.stdout.strip()
+        if not re.search(r"HTTP 5\d\d|timeout|connection|EOF", done.stderr, re.I):
+            break
+        time.sleep(5 * (n + 1))
+    if ok:
+        raise Refused(f"gh {args[0]} {args[1]}: {done.stderr.strip()}")
+    return ""
+
+
+def draft(repo: str, about: dict, files: list[Path]) -> None:
+    """The release with its files, not public yet. One that stopped here before is filled again."""
+    tag = about["tag"]
+    if about.get("last"):
+        before = json.loads(_gh("release", "view", f"v{about['last']}", "-R", repo, "--json", "assets", ok=False) or '{"assets": []}')
+        gone = missing(files, about["version"], [a["name"] for a in before["assets"]], about["last"])
+        if gone:
+            raise Refused(f"v{about['last']} had files this release lacks, and installers may look for them: {', '.join(gone)}")
+    is_draft = json.loads(_gh("release", "view", tag, "-R", repo, "--json", "isDraft", ok=False) or "{}").get("isDraft")
+    if is_draft is False:
+        raise Refused(f"{tag} is released already")
+    if is_draft is None:
+        _gh("release", "create", tag, "-R", repo, "--draft", "--target", about["commit"], "--title", tag, "--generate-notes",
+            *(["--notes-start-tag", f"v{about['last']}"] if about.get("last") else []), *(["--prerelease"] if about["pre"] else []))
+    _gh("release", "upload", tag, "-R", repo, "--clobber", *map(str, files))
+
+
+def publish(repo: str, about: dict, files: list[Path]) -> None:
+    """Public, and then looked at as a stranger sees it."""
+    tag = about["tag"]
+    _gh("release", "edit", tag, "-R", repo, "--draft=false", *(["--prerelease"] if about["pre"] else ["--latest"]))
+    with tempfile.TemporaryDirectory() as d:
+        _gh("release", "download", tag, "-R", repo, "-D", d)
+        wrong = [p.name for p in files if not (Path(d) / p.name).is_file() or digest(Path(d) / p.name) != digest(p)]
+    if wrong:
+        raise Refused(f"{tag} is public, but these files are not what was built: {', '.join(wrong)}")
+
+

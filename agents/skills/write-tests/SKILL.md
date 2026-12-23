@@ -59,11 +59,14 @@ Tests live in `tests/`; small ones of pure functions may sit beside the code whe
 | Python | `tests/test_<name>.py` | `python3 -m unittest tests.test_x.Class.test_name`, `python3 -m pytest <file>::<name>` |
 | A container image | `tests/image.toml`: what it answers, as data | `standards run image` |
 
-What a test needs besides code is **declared in `tests/ci.toml`, never set up in the test or a script** ([the format](../../../docs/v2/spec.md#3-what-a-repository-writes)):
+What a test needs besides code is **declared in `tests/ci.toml`, never set up in the test or a script** ([the format](../../../docs/ci-toml.md)):
 
-- **A database or another service**: `services = ["postgres"]` on the suite. Its address is in the environment (`DATABASE_URL`) here and in CI. Give each test its own schema or database.
-- **A virtual machine, several machines, a reboot**: a `scenario`: steps in a TOML file, each a command and what must be true afterwards. Not a shell script: a step that fails is a test that fails, with its output.
+- **A database or another service**: `services = ["postgres"]` on the suite (`mysql`, `redis`, `mongo` too), or a compose file of the repository. Its address is in the environment (`DATABASE_URL`), here and in CI. Give each test its own schema or database.
+- **A virtual machine**: `machines = true`. **Several systems**: `nightly = { systems = [...] }`, and `{system}` in `run`.
+- **What a release ships**, installed as a user would: `needs = ["release"]`, and the files are in `dist/`.
 - **Speed**: `budgets`, compared with the base commit on the same machine, so another machine's speed does not matter.
+
+**Tests that share something** (one server, a port, a terminal, the clock of the machine) must not run together. In Rust every test is a process of its own under nextest, so a `Mutex` in the program holds nothing back: put them in a group in `.config/nextest.toml` (`[test-groups]` with `max-threads = 1`, or `threads-required = "num-test-threads"` for one that needs the machine to itself). In Go, don't mark them parallel. Better still: give each its own.
 
 ## End to end
 

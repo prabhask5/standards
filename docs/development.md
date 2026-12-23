@@ -4,27 +4,33 @@
 
 ## Prerequisites
 
-Python 3.11 or newer (the scripts use only the standard library; the reconciler also needs `pynacl` to seal secrets) and [actionlint](https://github.com/rhysd/actionlint) for the workflows (`pip install actionlint-py`).
+Python 3.11 or newer; the pipeline uses only its standard library. The tests of the adapters run the real tools and skip those that are not here: Rust with cargo-nextest, Go, Node, CMake with clang, Docker. Go 1.24 and Node 22 for the dashboard.
 
 ## Setup
 
 ```bash
 git clone https://github.com/prabhask5/standards && cd standards
-git config core.hooksPath .githooks   # the pre-push checks (skip if your global git config sets it)
-pip install pynacl actionlint-py
+git config core.hooksPath .githooks     # `standards check` before every push
+ln -s "$PWD/agents/bin/standards" ~/.local/bin/standards
+pip install pynacl actionlint-py        # the reconciler seals secrets with one; the other checks workflows
 ```
 
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v                 # plan, run_stage, report, reconcile
-node --test tests/webhook.test.mjs tests/webhook-setup.test.mjs   # the webhook Worker and its setup (Node 20+)
-actionlint .github/workflows/*.yml templates/ci.yml
-python3 ci/plan.py --check --root ../some-repository     # a real repository's tests/ci.toml and sync check
-echo '{"cwd": "../some-repository", "tool_input": {"command": "scripts/ci.sh"}}' | agents/hooks/tests-stay-in-ci.py; echo $?   # the agent hook: 2 refuses
+standards check                                              # what this change can affect
+python3 -m unittest tests.test_runner.Bench                  # one class
+node --test tests/webhook.test.mjs tests/webhook-setup.test.mjs
+echo '{"cwd": ".", "tool_input": {"command": "cargo test"}}' | agents/hooks/tests-stay-in-ci.py; echo $?   # the agents' hook: 2 refuses
 ```
 
-Every test lives in `tests/`, and `tests/ci.toml` says which CI stage runs it.
+What the tests cannot show is how a change meets real repositories. These only read:
+
+```bash
+cd ../some-repository
+python3 ../standards/ci/standards.py suites                  # what is found there
+python3 ../standards/ci/standards.py plan --mode pr --out /tmp/plan.json
+```
 
 ## Trying a standard change
 
@@ -52,4 +58,8 @@ While you work on the interface, `npm run dev` in `web` serves it with the runni
 
 ## CI
 
-This repository's CI runs the pipeline from the commit under test (`.github/workflows/ci.yml`). Every repository on version 2 uses the tag `v2`, which moves to a commit of `main` only once this CI has passed on it.
+This repository's CI is the pipeline from the commit under test (`.github/workflows/ci.yml`). When it has passed on `main`, its last jobs move the tag `v2`, which every repository follows, publish the dashboard's image, and deploy the webhook. To take a bad change back at once, move the tag: the dashboard's Standards page does it, or
+
+```bash
+gh api -X PATCH repos/<owner>/standards/git/refs/tags/v2 -f sha=<an earlier commit of main> -F force=true
+```

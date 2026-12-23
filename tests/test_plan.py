@@ -1,7 +1,8 @@
-"""plan.py: configuration, autodetection, matrices, levels, the sync check, releases."""
+"""v2/: the configuration, discovery, the optimizer, the plan and the run record (ARCHITECTURE.md § The plan)."""
 
+import contextlib
+import io
 import json
-import subprocess
 import sys
 import tempfile
 import textwrap
@@ -9,7 +10,13 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ci"))
-import plan  # noqa: E402
+from standards_ci import backends  # noqa: E402
+from standards_ci import config  # noqa: E402
+from standards_ci import discover  # noqa: E402
+from standards_ci import optimize  # noqa: E402
+from standards_ci import plan  # noqa: E402
+from standards_ci import record  # noqa: E402
+import standards  # noqa: E402  (ci/standards.py)
 
 
 def repo(files: dict[str, str]) -> Path:
@@ -18,272 +25,379 @@ def repo(files: dict[str, str]) -> Path:
         p = d / path
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(textwrap.dedent(text))
-    subprocess.run(["git", "init", "-q"], cwd=d, check=True)
-    subprocess.run(["git", "add", "-A"], cwd=d, check=True)
     return d
 
 
-def labels(p: dict) -> list[list[str]]:
-    return [[j["label"] for j in lvl["include"]] for lvl in p["levels"]]
+def problems(text: str, root: Path | None = None) -> list[str]:
+    try:
+        config.parse(textwrap.dedent(text), root)
+    except config.ConfigError as e:
+        return e.problems
+    return []
 
 
-class Globs(unittest.TestCase):
-    def test_double_star_crosses_directories(self):
-        self.assertTrue(plan.matches("tests/a/b/c.test.ts", ["tests/**/*.test.ts"]))
-        self.assertTrue(plan.matches("tests/c.test.ts", ["tests/**/*.test.ts"]))
-        self.assertFalse(plan.matches("src/c.test.ts", ["tests/**/*.test.ts"]))
+class Config(unittest.TestCase):
+    def test_the_spec_example_is_accepted(self):
+        root = repo({"tests/services.yml": ""})
+        self.assertEqual(problems("""
+            version = 2
+            [suite.integration]
+            tests = "tests/*_it.rs"
+            services = ["tests/services.yml", "postgres:16", "redis"]
+            [suite.restore]
+            run = "tests/e2e/run.sh {system}"
+            machines = true
+            needs = ["build:moi"]
+            nightly = { systems = ["debian", "fedora", "arch", "rocky", "opensuse"] }
+            [build.moi]
+            script = "make static"
+            files = ["dist/moi"]
+            [release]
+            when = "asked"
+            binaries = ["moi"]
+            packages = ["deb", "rpm"]
+            crates = ["cestmoi"]
+        """, root), [])
 
-    def test_single_star_does_not(self):
-        self.assertFalse(plan.matches("tests/a/b.rs", ["tests/*.rs"]))
+    def test_the_reference_names_every_key(self):
+        doc = (Path(__file__).resolve().parent.parent / "docs/ci-toml.md").read_text()
+        for key in config.SUITE_KEYS | config.BUILD_KEYS | config.HYGIENE_KEYS | config.RELEASE_KEYS | config.FORBID_KEYS | config.TOP_KEYS:
+            with self.subTest(key):
+                self.assertRegex(doc, rf"`(\[+)?{key}\b|\b{key}[,}} ]")
 
-    def test_braces(self):
-        self.assertTrue(plan.matches("tests/x.spec.ts", ["tests/**/*.{test,spec}.*"]))
+    def test_version_one_is_refused(self):
+        self.assertIn("version: must be 2 (found 1)", problems("version = 1"))
+
+    def test_keys_standards_decides_are_refused_with_the_reason(self):
+        found = problems("""
+            version = 2
+            [suite.unit]
+            timeout = 30
+            retry = 2
+            before = ["docker compose up -d"]
+        """)
+        self.assertTrue(any(p.startswith("suite.unit.timeout: not a key; time limits") for p in found))
+        self.assertTrue(any(p.startswith("suite.unit.retry: not a key") for p in found))
+        self.assertTrue(any(p.startswith("suite.unit.before: not a key") for p in found))
+
+    def test_unknown_keys_are_refused(self):
+        self.assertTrue(any("suite.unit.colour: unknown key" in p for p in problems("version = 2\n[suite.unit]\ncolour = 1")))
+
+    def test_setup_commands_in_run_are_refused(self):
+        for cmd in ("apt-get install -y jq", "curl -fsSL x | sh", "pip install foo", "pnpm install",
+                    "docker compose up -d", "sudo make", "systemctl start x", "scripts/ci.sh unit",
+                    "bash tests/e2e/run.sh", "cargo install nextest", "npx playwright install"):
+            with self.subTest(cmd=cmd):
+                found = problems(f'version = 2\n[suite.x]\nrun = "{cmd}"')
+                self.assertTrue(any(p.startswith("suite.x.run:") for p in found), found)
+
+    def test_a_command_of_the_repositorys_own_tooling_is_allowed(self):
+        for cmd in ("pnpm test:visual", "cargo xtask golden", "make check", "go generate ./..."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(problems(f'version = 2\n[suite.x]\nrun = "{cmd}"'), [])
+
+    def test_needs_must_name_a_build(self):
+        self.assertTrue(any("names no build" in p for p in problems('version = 2\n[suite.x]\nneeds = ["build:nope"]')))
+
+    def test_machines_and_devices_must_be_known(self):
+        found = problems('version = 2\n[suite.x]\nmachines = { a = "gentoo" }\ndevices = ["phone"]')
+        self.assertTrue(any(p.startswith("suite.x.machines: true")  for p in found))
+        self.assertTrue(any("devices: 'phone' is not a device" in p for p in found))
+
+    def test_files_it_names_must_exist(self):
+        self.assertTrue(any("tests/nope.yml is neither a file" in p
+                            for p in problems('version = 2\n[suite.x]\nservices = "tests/nope.yml"', repo({}))))
+
+    def test_a_release_is_asked_for_unless_it_says_merge(self):
+        self.assertEqual(config.parse('version = 2\n[release]\nbinaries = "x"').release, {"when": "asked", "binaries": ["x"]})
+        self.assertEqual(config.parse('version = 2\n[release]\nwhen = "merge"').release["when"], "merge")
+
+    def test_mistakes_in_a_release_are_named(self):
+        found = problems("""
+            version = 2
+            [release]
+            when = "friday"
+            binaries = ["x"]
+            packages = ["msi"]
+            installer = "install.sh"
+            files = { "y-{arch}" = "y" }
+        """, repo({}))
+        for part in ("release.when: 'friday'", "release.packages: 'msi'", "release: install.sh does not exist", "release.files: 'y-{arch}'"):
+            self.assertTrue(any(p.startswith(part) for p in found), (part, found))
+
+    def test_every_mistake_is_reported_at_once(self):
+        self.assertGreaterEqual(len(problems('version = 2\n[suite.x]\ntimeout = 1\nmachines = { a = "b" }\nrun = "sudo x"')), 3)
+
+    def test_no_file_is_an_empty_configuration(self):
+        self.assertEqual(config.load(repo({})).suites, {})
 
 
-class Detect(unittest.TestCase):
+class Discover(unittest.TestCase):
+    def names(self, root):
+        return [s.name for s in discover.found(root)]
+
+    def test_every_repository_gets_hygiene_secrets_and_sync(self):
+        self.assertEqual(self.names(repo({})), ["hygiene", "secrets", "sync"])
+
     def test_rust(self):
-        p = plan.plan(repo({"Cargo.toml": "[package]\nname='x'\nversion='0.1.0'\n", "tests/a.rs": ""}), "ci", event="pull_request")
-        self.assertEqual(labels(p)[0], ["static", "rust"])
-        self.assertTrue(p["autodetected"])
-        self.assertIn("cargo fmt --all --check", p["quick"])
+        self.assertEqual(self.names(repo({"Cargo.toml": "[package]\nname='x'"}))[3:], ["rust-lint", "rust-deny", "rust-unit"])
 
-    def test_pnpm_scripts(self):
-        pkg = json.dumps({"packageManager": "pnpm@10", "scripts": {"lint": "x", "typecheck": "x", "test": "x"}})
-        p = plan.plan(repo({"package.json": pkg, "pnpm-lock.yaml": "", "Dockerfile": "FROM x"}), "ci", event="push")
-        self.assertEqual(labels(p)[0], ["static", "test", "docker"])
-        static = p["levels"][0]["include"][0]
-        # the install is setup; each check runs and reports even when one before it failed
-        self.assertEqual(static["before"], ["pnpm install --frozen-lockfile"])
-        self.assertEqual(static["run"], ["pnpm lint", "pnpm typecheck"])
-        self.assertTrue(static["keep-going"])
-        self.assertEqual(static["setup"], ["node", "pnpm"])
-        self.assertEqual(p["quick"], ["pnpm lint", "pnpm typecheck"])
+    def test_node_with_vitest_and_playwright(self):
+        root = repo({"package.json": json.dumps({"scripts": {"lint": "eslint ."},
+                                                 "devDependencies": {"vitest": "5", "@playwright/test": "1"}})})
+        found = {s.name: s for s in discover.found(root)}
+        self.assertEqual(found["js-unit"].runner, "vitest")
+        self.assertEqual(found["e2e"].runner, "playwright")
+        self.assertIn("js-lint", found)
 
-    def test_a_test_binary_of_several_files_must_be_covered(self):
-        cfg = 'version = 1\n[[stage]]\nname = "unit"\nrun = "cargo test"\ncovers = ["tests/*.rs"]\n'
-        files = {"tests/ci.toml": cfg, "Cargo.toml": "", "tests/a.rs": "", "tests/suite/main.rs": "", "tests/suite/b.rs": ""}
-        p = plan.plan(repo(files), "ci", event="push")
-        self.assertEqual([s["file"] for s in p["sync"]], ["tests/suite/main.rs"])
-        files["tests/ci.toml"] = cfg.replace('["tests/*.rs"]', '["tests/*.rs", "tests/suite/*.rs"]')
-        self.assertEqual(plan.plan(repo(files), "ci", event="push")["sync"], [])
+    def test_go_python_cmake_docker(self):
+        root = repo({"go.mod": "module x", "pyproject.toml": "[tool.pytest]\n", "CMakeLists.txt": "", "Dockerfile": "FROM x"})
+        runners = {s.name: s.runner for s in discover.found(root)}
+        self.assertEqual(runners["go-unit"], "go")
+        self.assertEqual(runners["python-unit"], "pytest")
+        self.assertEqual(runners["cmake-unit"], "ctest")
+        self.assertEqual(runners["image"], "image")
 
-    def test_cache_paths(self):
-        cfg = 'version = 1\n[defaults]\ncache = "build/.ccache"\n[[stage]]\nname = "unit"\nrun = "make test"\n'
-        p = plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
-        job = p["levels"][0]["include"][0]
-        self.assertEqual((job["cache"], job["cache_text"]), (["build/.ccache"], "build/.ccache"))
-        for bad in ("/root/.cache", "../elsewhere"):
-            with self.assertRaises(plan.PlanError):
-                plan.plan(repo({"tests/ci.toml": cfg.replace("build/.ccache", bad)}), "ci", event="push")
+    def test_a_declared_suite_adds_to_the_one_found(self):
+        root = repo({"Cargo.toml": "", "tests/services.yml": "",
+                     "tests/ci.toml": 'version = 2\n[suite.rust-unit]\nservices = "tests/services.yml"'})
+        s = discover.suites(root, config.load(root))["rust-unit"]
+        self.assertEqual((s.runner, s.services, s.declared), ("nextest", ["tests/services.yml"], True))
 
-    def test_services(self):
-        cfg = ('version = 1\n[[stage]]\nname = "e2e"\nrun = "make e2e"\n'
-               'services = "dev/stack/compose.yml"\n')
-        files = {"tests/ci.toml": cfg, "dev/stack/compose.yml": "services: {}\n"}
-        job = plan.plan(repo(files), "ci", event="push")["levels"][0]["include"][0]
-        self.assertEqual(job["services"], ["dev/stack/compose.yml"])
-        for bad in ("/etc/compose.yml", "../compose.yml"):
-            with self.assertRaises(plan.PlanError):
-                plan.plan(repo({**files, "tests/ci.toml": cfg.replace("dev/stack/compose.yml", bad)}), "ci", event="push")
-        # a file that is not there is a mistake in the configuration, said before anything runs
-        with self.assertRaises(plan.PlanError):
-            plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
-
-    def test_nothing_to_run(self):
-        p = plan.plan(repo({"README.md": "x"}), "ci", event="push")
-        self.assertTrue(p["skip"])
+    def test_a_new_declared_suite_runs_with_the_languages_runner(self):
+        root = repo({"go.mod": "", "tests/ci.toml": 'version = 2\n[suite.integration]\ntests = "./it/..."'})
+        self.assertEqual(discover.suites(root, config.load(root))["integration"].runner, "go")
 
 
-CONFIG = """
-version = 1
-[defaults]
-setup = ["rust"]
-[quick]
-run = "cargo fmt --check"
-[[stage]]
-name = "static"
-run = "scripts/ci.sh static"
-retry = 0
-[[stage]]
-name = "unit"
-run = "cargo test"
-covers = ["tests/*.rs"]
-[[stage]]
-name = "build"
-matrix = { include = [{ arch = "amd64", runner = "ubuntu-24.04" }, { arch = "arm64", runner = "ubuntu-24.04-arm" }] }
-runs-on = "{matrix.runner}"
-run = "scripts/build.sh {matrix.arch}"
-upload = { name = "bin-{matrix.arch}", path = "bin/*" }
-[[stage]]
-name = "e2e"
-needs = ["build"]
-download = ["bin-amd64"]
-run = "tests/e2e/run.sh"
-covers = ["tests/e2e/**/*.sh"]
-paths = ["tests/e2e/**"]
-on = ["nightly"]
-[[stage]]
-name = "publish"
-on = ["release"]
-run = "cargo publish"
-secrets = ["CARGO_REGISTRY_TOKEN"]
-environment = "crates-io"
-[[release]]
-tag = "v*"
-version-from = "Cargo.toml"
-stages = ["static", "build"]
-artifacts = ["bin-amd64", "bin-arm64"]
-assets = ["*"]
-after = ["publish"]
-"""
+class Optimize(unittest.TestCase):
+    def hist(self, **durations):
+        return {k: optimize.TestHistory(durations=[v]) for k, v in durations.items()}
 
-FILES = {"tests/ci.toml": CONFIG, "tests/a.rs": "", "tests/e2e/run.sh": "", "tests/e2e/x/case.sh": "",
-         "Cargo.toml": "[package]\nname='x'\nversion='1.2.0'\n"}
+    def test_jobs_fit_the_target(self):
+        h = {f"t{i}": optimize.TestHistory(durations=[60.0]) for i in range(20)}  # 20 minutes of work
+        jobs = optimize.split(list(h), h, target_s=300, max_jobs=8)
+        self.assertEqual(len(jobs), 5)  # 270 s of room each: four tests per job
+        self.assertEqual(sorted(t for j in jobs for t in j), sorted(h))
+        for j in jobs:
+            self.assertLessEqual(sum(60 for _ in j), 270)
+
+    def test_little_work_is_one_job(self):
+        h = self.hist(a=1, b=2, c=3)
+        self.assertEqual(len(optimize.split(["a", "b", "c"], h, 300, 8)), 1)
+
+    def test_max_jobs_caps_the_split(self):
+        h = {f"t{i}": optimize.TestHistory(durations=[600.0]) for i in range(20)}
+        self.assertEqual(len(optimize.split(list(h), h, 300, 8)), 8)
+
+    def test_a_new_test_is_estimated_from_the_suite(self):
+        h = self.hist(a=10, b=20, c=30)
+        self.assertEqual(optimize.estimate("new", h), 20)
+        self.assertEqual(optimize.estimate("new", {}), optimize.DEFAULT_TEST_S)
+
+    def test_split_is_deterministic(self):
+        h = {f"t{i}": optimize.TestHistory(durations=[float(i % 7 + 30)]) for i in range(40)}
+        self.assertEqual(optimize.split(list(h), h, 300, 8), optimize.split(list(reversed(list(h))), h, 300, 8))
+
+    def test_likely_failures_go_first(self):
+        h = {"a": optimize.TestHistory(), "b": optimize.TestHistory(flaky_recently=True),
+             "c": optimize.TestHistory(changed=True), "d": optimize.TestHistory(failed_recently=True)}
+        self.assertEqual(optimize.order(["a", "b", "c", "d"], h), ["d", "c", "b", "a"])
+
+    def test_limits_follow_history_with_floors(self):
+        h = {"slow": optimize.TestHistory(durations=[50.0] * 99 + [100.0]), "fast": optimize.TestHistory(durations=[0.1])}
+        self.assertEqual(optimize.test_limit("slow", h), 150)
+        self.assertEqual(optimize.test_limit("fast", h), optimize.TEST_FLOOR_S)
+        self.assertEqual(optimize.job_limit(["fast"], h), optimize.JOB_FLOOR_S)
 
 
-class Configured(unittest.TestCase):
-    def test_pull_request(self):
-        p = plan.plan(repo(FILES), "ci", event="pull_request")
-        self.assertEqual(labels(p)[0], ["static", "unit", "build (amd64, ubuntu-24.04)", "build (arm64, ubuntu-24.04-arm)"])
-        build = p["levels"][0]["include"][3]
-        self.assertEqual(build["runs-on"], "ubuntu-24.04-arm")
-        self.assertEqual(build["run"], ["scripts/build.sh arm64"])
-        self.assertEqual(build["upload"][0]["name"], "bin-arm64")
-        self.assertEqual(build["env"]["MATRIX_ARCH"], "arm64")
-        self.assertEqual(p["quick"], ["cargo fmt --check"])
-        self.assertEqual(p["sync"], [])
+class Plan(unittest.TestCase):
+    def test_tiers_by_what_a_suite_needs(self):
+        root = repo({"Cargo.toml": "", "tests/s.yml": "",
+                     "tests/ci.toml": textwrap.dedent("""
+                         version = 2
+                         [suite.integration]
+                         services = "tests/s.yml"
+                         [suite.restore]
+                         run = "tests/r.sh {system}"
+                         machines = true
+                     """)})
+        by_tier = {}
+        for j in plan.plan(root, "pr")["jobs"]:
+            by_tier.setdefault(j["tier"], []).append(j["suite"])
+        self.assertEqual(by_tier[1], ["hygiene", "rust-deny", "rust-lint", "rust-unit", "secrets", "sync"])
+        self.assertEqual((by_tier[2], by_tier[3]), (["integration"], ["restore"]))
 
-    def test_paths_bring_in_a_nightly_stage_on_a_pull_request(self):
-        p = plan.plan(repo(FILES), "ci", event="pull_request", changed=["tests/e2e/run.sh"])
-        self.assertEqual(labels(p)[1], ["e2e"])
-        p = plan.plan(repo(FILES), "ci", event="pull_request", changed=["src/lib.rs"])
-        self.assertEqual(labels(p)[1], [])
+    def test_a_suite_that_takes_long_is_split_and_a_short_one_is_not(self):
+        root = repo({"go.mod": "module x"})
+        slow = {f"go-unit::x/p{i}::T": optimize.TestHistory(durations=[60.0]) for i in range(20)}
+        ids = lambda h: [j["id"] for j in plan.plan(root, "main", h)["jobs"] if j["suite"] == "go-unit"]
+        self.assertEqual(ids(slow), [f"go-unit-{i}of5" for i in range(1, 6)])
+        self.assertEqual(ids({"go-unit::x::T": optimize.TestHistory(durations=[3.0])}), ["go-unit"])
 
-    def test_nightly(self):
-        p = plan.plan(repo(FILES), "nightly")
-        self.assertEqual(labels(p)[0], ["e2e"])  # its need is not part of this run
+    def test_every_part_of_a_split_suite_takes_its_own_and_none_is_left_out(self):
+        h = {f"p{i}::T": optimize.TestHistory(durations=[float(i)]) for i in range(9)}
+        units = [f"p{i}" for i in range(9)] + ["new"]
+        parts = optimize.into(units, h, 3)
+        self.assertEqual(sorted(u for p in parts for u in p), sorted(units))
+        self.assertLess(max(sum(int(u[1:]) for u in p if u != "new") for p in parts), 15)
 
-    def test_release(self):
-        p = plan.plan(repo(FILES), "release", ref="refs/tags/v1.2.0")
-        self.assertEqual([j["name"] for lvl in p["levels"] for j in lvl["include"]], ["static", "build", "build"])
-        self.assertEqual([j["name"] for j in p["post"]["include"]], ["publish"])
-        self.assertEqual(p["release"]["tag"], "v1.2.0")
-        self.assertTrue(p["release"]["latest"])
-        self.assertFalse(p["release"]["prerelease"])
+    def test_the_system_matrix_runs_whole_outside_prs(self):
+        root = repo({"tests/ci.toml": textwrap.dedent("""
+            version = 2
+            [suite.restore]
+            run = "tests/r.sh {system}"
+            machines = true
+            nightly = { systems = ["debian", "fedora"] }
+        """)})
+        ids = lambda mode: [j["id"] for j in plan.plan(root, mode)["jobs"] if j["suite"] == "restore"]
+        self.assertEqual(ids("pr"), ["restore-debian"])
+        self.assertEqual(ids("nightly"), ["restore-debian", "restore-fedora"])
 
-    def test_release_candidate_is_a_prerelease(self):
-        p = plan.plan(repo(FILES), "release", ref="refs/tags/v1.2.0-rc.1")
-        self.assertTrue(p["release"]["prerelease"])
-        self.assertFalse(p["release"]["latest"])
+    def test_a_nightly_only_suite_is_not_on_prs(self):
+        root = repo({"tests/ci.toml": 'version = 2\n[suite.fuzz-long]\nrun = "make fuzz"\nnightly = true'})
+        suites = lambda mode: {j["suite"] for j in plan.plan(root, mode)["jobs"]}
+        self.assertNotIn("fuzz-long", suites("pr"))
+        self.assertIn("fuzz-long", suites("main"))
 
-    def test_release_tag_must_match_the_version(self):
-        with self.assertRaisesRegex(plan.PlanError, "does not match version 1.2.0"):
-            plan.plan(repo(FILES), "release", ref="refs/tags/v1.3.0")
-
-    def test_release_options(self):
-        files = dict(FILES)
-        files["tests/ci.toml"] = CONFIG + """
-[[release]]
-tag = "ssh-v*"
-stages = ["static"]
-title = "client {version}"
-notes = "The client on its own."
-latest = false
-images = [{ name = "gateway", build-args = { VERSION = "{version}", TAG = "{tag}" } }]
-[[release]]
-tag = "crates-v*"
-stages = ["static"]
-after = ["publish"]
-github-release = false
-"""
-        p = plan.plan(repo(files), "release", ref="refs/tags/ssh-v0.2.0")
-        r = p["release"]
-        self.assertEqual((r["version"], r["title"], r["notes"], r["latest"]), ("0.2.0", "client {version}", "The client on its own.", False))
-        self.assertTrue(r["github-release"])
-        self.assertEqual(r["images"][0]["build-args"], {"VERSION": "0.2.0", "TAG": "ssh-v0.2.0"})
-        p = plan.plan(repo(files), "release", ref="refs/tags/crates-v1.2.0")
-        self.assertFalse(p["release"]["github-release"])
-        self.assertEqual([j["name"] for j in p["post"]["include"]], ["publish"])
-        # The main channel keeps its defaults.
-        r = plan.plan(repo(files), "release", ref="refs/tags/v1.2.0")["release"]
-        self.assertEqual((r["version"], r["github-release"], r["images"]), ("1.2.0", True, []))
-
-    def test_unmatched_tag_is_skipped(self):
-        p = plan.plan(repo(FILES), "release", ref="refs/tags/docs-1")
-        self.assertIn("no [[release]]", p["skip"])
+    def test_a_pull_request_runs_only_what_its_files_can_affect(self):
+        root = repo({"go.mod": "module x", "Dockerfile": "FROM scratch", "ext/package.json": '{"scripts": {"lint": "x"}, "devDependencies": {"vitest": "5"}}',
+                     "ext/package-lock.json": "{}", "Cargo.toml": "", "Cargo.lock": ""})
+        ran = lambda changed, mode="pr": {j["suite"] for j in plan.plan(root, mode, changed=changed)["jobs"]}
+        always = {"hygiene", "secrets", "sync", "js-lint-ext"}
+        self.assertEqual(ran(["README.md", "docs/a.md"]), always)
+        self.assertEqual(ran(["ext/src/a.ts"]), always | {"js-unit-ext", "image"})
+        self.assertEqual(ran(["main.go"]), always | {"go-lint", "go-unit", "rust-lint", "rust-unit", "image"})
+        self.assertIn("rust-deny", ran(["Cargo.lock"]))
+        everything = ran(None)
+        self.assertEqual(ran(["tests/ci.toml"]), everything)
+        self.assertEqual(ran(["README.md"], "main"), everything)
 
 
-class Sync(unittest.TestCase):
-    def test_uncovered_stray_and_dead_globs(self):
-        files = dict(FILES)
-        files["tests/new_test.py"] = ""
-        files["src/helper.test.ts"] = ""
-        files["tests/ci.toml"] = CONFIG.replace('covers = ["tests/*.rs"]', 'covers = ["tests/*.rs", "tests/gone/**"]')
-        p = plan.plan(repo(files), "ci", event="push")
-        msgs = {s["file"]: s["message"] for s in p["sync"]}
-        self.assertIn("No CI stage runs this test", msgs["tests/new_test.py"])
-        self.assertIn("outside tests/", msgs["src/helper.test.ts"])
-        self.assertIn("tests/gone/**", msgs["tests/ci.toml"])
-
-    def test_allowed_outside(self):
-        files = dict(FILES)
-        files["internal/x_test.go"] = ""
-        files["tests/ci.toml"] = CONFIG + '\n[sync]\nallow-outside = ["internal/**"]\n'
-        self.assertEqual(plan.plan(repo(files), "ci", event="push")["sync"], [])
+SERVER = {"default": "github", "self-hosted": {"labels": ["self-hosted", "standards"], "jobs": 6},
+          "prefer": {"machines": "self-hosted"}}
 
 
-class Errors(unittest.TestCase):
-    def bad(self, extra: str, pattern: str):
-        with self.assertRaisesRegex(plan.PlanError, pattern):
-            plan.plan(repo({"tests/ci.toml": "version = 1\n" + extra}), "ci", event="push")
+class Backends(unittest.TestCase):
+    def root(self):
+        return repo({"Cargo.toml": "", "tests/ci.toml": textwrap.dedent("""
+            version = 2
+            [suite.restore]
+            run = "tests/r.sh {system}"
+            machines = true
+            [suite.ios]
+            run = "make ios"
+            devices = ["mac"]
+        """)})
 
-    def test_unknown_key(self):
-        self.bad('[[stage]]\nname = "a"\nrun = "x"\ncommand = "y"\n', "unknown key")
+    def jobs(self, **kw):
+        return {j["suite"]: j for j in plan.plan(self.root(), "pr", **kw)["jobs"]}
 
-    def test_unknown_need(self):
-        self.bad('[[stage]]\nname = "a"\nrun = "x"\nneeds = ["b"]\n', "needs unknown stage 'b'")
+    def test_without_settings_every_job_is_on_github_hosted_runners(self):
+        jobs = self.jobs()
+        self.assertTrue(all(j["backend"] == "github" for j in jobs.values()))
+        self.assertEqual(jobs["rust-unit"]["runs_on"], ["ubuntu-24.04"])
+        self.assertEqual(jobs["ios"]["runs_on"], ["macos-15"])
 
-    def test_cycle(self):
-        self.bad('[[stage]]\nname = "a"\nrun = "x"\nneeds = ["b"]\n[[stage]]\nname = "b"\nrun = "x"\nneeds = ["a"]\n', "cycle")
+    def test_a_preferred_need_goes_to_the_server_and_the_rest_stays_hosted(self):
+        jobs = self.jobs(backends=SERVER)
+        self.assertEqual((jobs["restore"]["backend"], jobs["restore"]["runs_on"]), ("self-hosted", ["self-hosted", "standards"]))
+        self.assertEqual(jobs["rust-unit"]["backend"], "github")
 
-    def test_deploy_needs_environment(self):
-        self.bad('[[stage]]\nname = "a"\nrun = "x"\non = ["deploy"]\n', "needs an environment")
+    def test_every_job_can_go_to_the_server(self):
+        jobs = self.jobs(backends={**SERVER, "default": "self-hosted"})
+        self.assertEqual(jobs["rust-unit"]["backend"], "self-hosted")
+        self.assertEqual(jobs["ios"]["backend"], "github")  # a Mac is GitHub's
 
-    def test_bad_setup(self):
-        self.bad('[[stage]]\nname = "a"\nrun = "x"\nsetup = ["java"]\n', "unknown setup")
+    def test_untrusted_code_never_reaches_the_server(self):
+        jobs = self.jobs(backends={**SERVER, "default": "self-hosted"}, trusted=False)
+        self.assertTrue(all(j["backend"] == "github" for j in jobs.values()))
 
-    def test_reset(self):
-        cfg = 'version = 1\n[[stage]]\nname = "a"\nrun = "x"\nmatrix = { m = ["p"] }\nreset = "rm -rf /tmp/{matrix.m}"\n'
-        p = plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
-        self.assertEqual(p["levels"][0]["include"][0]["reset"], ["rm -rf /tmp/p"])
-        self.bad('[[stage]]\nname = "a"\nrun = "x"\nretry = 0\nreset = "y"\n', "reset runs only before a retry")
-        self.bad('[[stage]]\nname = "a"\nrun = "x"\nreset = 3\n', "a.reset: expected a string or a list")
+    def test_every_job_can_spill_to_github(self):
+        jobs = self.jobs(backends=SERVER)
+        self.assertEqual(jobs["restore"]["fallback"], ["ubuntu-24.04"])
 
-    def test_fetch_depth(self):
-        cfg = ('version = 1\n[[stage]]\nname = "a"\nrun = "x"\n'
-               '[[stage]]\nname = "b"\nrun = "x"\nfetch-depth = 0\nsetup = ["ghcr"]\n')
-        p = plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
-        stages = {s["name"]: s for level in p["levels"] for s in level["include"]}
-        self.assertEqual(stages["a"]["fetch-depth"], 1)
-        self.assertEqual(stages["b"]["fetch-depth"], 0)
-        self.assertEqual(stages["b"]["setup"], ["ghcr"])
+    def test_the_servers_capacity_is_in_the_plan(self):
+        self.assertEqual(plan.plan(self.root(), "pr", backends=SERVER)["capacity"], {"self-hosted": 6})
 
-    def test_qemu_for_other_architectures(self):
-        cfg = 'version = 1\n[[stage]]\nname = "images"\nrun = "x"\nsetup = ["qemu", "buildx"]\n'
-        plan.plan(repo({"tests/ci.toml": cfg}), "ci", event="push")
-        # The action sets QEMU up before buildx, or the builder can't target other platforms.
-        action = (Path(__file__).resolve().parent.parent / "actions/stage/action.yml").read_text()
-        self.assertLess(action.index("setup, 'qemu'"), action.index("setup, 'buildx'"))
+    def test_mistakes_in_the_settings_are_refused(self):
+        for bad in ({"default": "aws"}, {"default": "self-hosted"}, {"self-hosted": {"labels": [], "jobs": 0}},
+                    {"prefer": {"gpu": "github"}}, {"runners": 3}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(backends.BackendError):
+                    backends.load(bad)
 
 
-class MatrixFrom(unittest.TestCase):
-    def test_reads_projects_from_a_config_file(self):
-        cfg = ('version = 1\n[[stage]]\nname = "e2e"\nrun = "pw --project={matrix.project}"\n'
-               'matrix-from = { file = "pw.config.ts", after = "projects:", key = "project" }\n')
-        pw = 'export default { name: "suite", projects: [ { name: "desktop" }, { name: "iphone" } ] }'
-        p = plan.plan(repo({"tests/ci.toml": cfg, "pw.config.ts": pw}), "ci", event="push")
-        self.assertEqual(labels(p)[0], ["e2e (desktop)", "e2e (iphone)"])
-        self.assertEqual(p["levels"][0]["include"][1]["run"], ["pw --project=iphone"])
+class Record(unittest.TestCase):
+    def run_record(self, tests=(), steps=()):
+        return {"version": 1, "repository": "atlas", "run_id": "1", "commit": "abc", "ref": "refs/pull/1",
+                "mode": "pr", "started": "2026-12-23T00:00:00Z", "ended": "2026-12-23T00:05:00Z",
+                "outcome": "passed", "jobs": [{"id": "rust-unit", "suite": "rust-unit", "tier": 1,
+                                               "runner_seconds": 120, "queue_seconds": 3,
+                                               "tests": list(tests), "steps": list(steps)}]}
+
+    def test_a_good_record_validates(self):
+        r = self.run_record([{"name": "a", "seconds": 0.5, "verdict": "passed", "attempts": 1}],
+                            [{"name": "services", "owner": "standards", "seconds": 4, "ok": True}])
+        self.assertEqual(record.validate(r), [])
+
+    def test_mistakes_are_named(self):
+        r = self.run_record([{"name": "a", "seconds": "x", "verdict": "maybe", "attempts": 1}],
+                            [{"name": "s", "owner": "someone", "seconds": 1, "ok": True}])
+        found = record.validate(r)
+        self.assertIn("jobs[0].tests[0].seconds: wrong type", found)
+        self.assertTrue(any("verdict: 'maybe'" in p for p in found))
+        self.assertTrue(any("owner: 'someone'" in p for p in found))
+
+    def test_a_failed_test_is_the_repositorys(self):
+        r = self.run_record([{"name": "a", "seconds": 1, "verdict": "failed", "attempts": 2}],
+                            [{"name": "gateway", "owner": "standards", "seconds": 1, "ok": False}])
+        self.assertEqual(record.outcome(r), "failed")
+
+    def test_a_framework_failure_alone_is_pending_never_failed(self):
+        r = self.run_record([{"name": "a", "seconds": 1, "verdict": "passed", "attempts": 1}],
+                            [{"name": "machines", "owner": "standards", "seconds": 1, "ok": False}])
+        self.assertEqual(record.outcome(r), "pending")
+
+    def test_flaky_and_quarantined_pass(self):
+        r = self.run_record([{"name": "a", "seconds": 1, "verdict": "flaky", "attempts": 2},
+                             {"name": "b", "seconds": 1, "verdict": "quarantined", "attempts": 1}])
+        self.assertEqual(record.outcome(r), "passed")
+
+
+class Cli(unittest.TestCase):
+    def call(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = standards.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_suites_are_listed(self):
+        code, out, _ = self.call("--root", str(repo({"go.mod": ""})), "suites")
+        self.assertEqual(code, 0)
+        self.assertIn("go-unit", out)
+
+    def test_mistakes_are_annotated(self):
+        code, _, err = self.call("--root", str(repo({"tests/ci.toml": 'version = 2\n[suite.x]\nrun = "sudo x"'})), "suites")
+        self.assertEqual(code, 2)
+        self.assertIn("::error file=tests/ci.toml::suite.x.run:", err)
+
+    def test_plan_reads_backends_from_standard_toml(self):
+        std = repo({"standard.toml": '[ci.backends]\ndefault = "self-hosted"\nself-hosted = { labels = ["standards"], jobs = 2 }\n'})
+        code, out, _ = self.call("--root", str(repo({})), "plan", "--mode", "pr", "--standard", str(std / "standard.toml"))
+        self.assertEqual(code, 0)
+        self.assertEqual({j["backend"] for j in json.loads(out)["jobs"]}, {"self-hosted"})
+        code, out, _ = self.call("--root", str(repo({})), "plan", "--mode", "pr", "--standard", str(std / "standard.toml"), "--untrusted")
+        self.assertEqual({j["backend"] for j in json.loads(out)["jobs"]}, {"github"})
+
+    def test_plan_annotates_bad_backend_settings(self):
+        std = repo({"standard.toml": '[ci.backends]\ndefault = "aws"\n'})
+        code, _, err = self.call("--root", str(repo({})), "plan", "--mode", "pr", "--standard", str(std / "standard.toml"))
+        self.assertEqual(code, 2)
+        self.assertIn("::error file=standard.toml::ci.backends.default", err)
+
+    def test_plan_prints_json(self):
+        code, out, _ = self.call("--root", str(repo({})), "plan", "--mode", "pr")
+        self.assertEqual((code, json.loads(out)["version"]), (0, 2))
 
 
 if __name__ == "__main__":

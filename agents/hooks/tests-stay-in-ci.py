@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Claude Code's PreToolUse hook for Bash: refuses a command that runs a test suite or a CI stage.
+"""Claude Code's PreToolUse hook for Bash: refuses a command that runs a whole test suite.
 
 Part of the standard's agent kit. The rule is "Tests run in CI" in agents/RULES.md; instructions alone did
 not hold it. One test selected by its name is let through, and so is a command the person the agent
 works for asked for in the session, which starts with OWNER_ASKED=1. It reads the command as a shell
-would, so a suite named in a commit message or a file that is being written is no matter. The stages
-it refuses come from the repository it runs in: every script a stage of its tests/ci.toml runs (and
-`ci.sh`, the usual name for one, wherever it is). Whatever it cannot read it lets through: it is a
+would, so a suite named in a commit message or a file that is being written is no matter. The scripts
+it refuses come from the repository it runs in: every one a suite of its tests/ci.toml runs (and
+`ci.sh`, the usual name for a runner of everything, wherever it is). Whatever it cannot read it lets through: it is a
 guard against a habit, not a sandbox. Exit 2 refuses, and Claude reads the reason from stderr.
 """
 
@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-REASON = """Not run: this is a test suite or a CI stage, and the pull request runs those ("Tests run in CI" in the \
+REASON = """Not run: this is a whole test suite, and the pull request runs those ("Tests run in CI" in the \
 standard's agents/RULES.md, which wins over this repository's own files).
 Run `standards check` instead: it picks the tests your change can affect. Then push, and `standards wait`.
 To reproduce a failure CI reported, or to check a test you just wrote, run that one test by its name:
@@ -38,8 +38,8 @@ MANAGERS = {"pnpm", "npm", "yarn", "bun"}
 MANAGER_VALUES = {"-C", "--dir", "--filter", "-F", "--prefix", "-w", "--workspace", "--cwd"}
 NAME_FILTERS = ("-t", "--testNamePattern", "--test-name-pattern", "-g", "--grep")
 HARMLESS = {"--help", "-h", "--version", "--list", "--no-run", "--collect-only", "--co"}
-STAGES = {"ci.sh"}   # scripts/ci.sh <stage>: the usual name, refused wherever it is
-STAGE_PATHS = set()  # the scripts the stages of the repository's tests/ci.toml run
+RUNNERS = {"ci.sh"}   # the usual name of what runs everything, refused wherever it is
+SUITE_PATHS = set()  # the scripts the suites of the repository's tests/ci.toml run
 
 
 def is_script(word):
@@ -50,10 +50,8 @@ def is_script(word):
         part in ("node_modules", ".venv", "venv", "target", ".bin") for part in word.split("/"))
 
 
-def stage_scripts(cwd):
-    """The scripts the stages of the repository's tests/ci.toml run, as the stages write them.
-
-    A script that is also a [quick] command is left out: the pre-push hook runs those anyway."""
+def suite_scripts(cwd):
+    """The scripts the suites of the repository's tests/ci.toml run, as they are written there."""
     try:
         import tomllib
     except ImportError:
@@ -71,25 +69,18 @@ def stage_scripts(cwd):
         cfg = tomllib.loads(config.read_text())
     except (OSError, ValueError):
         return set()
-
-    def scripts(run):
-        found = set()
-        for command in [run] if isinstance(run, str) else run if isinstance(run, list) else []:
-            for words in commands(command) if isinstance(command, str) else []:
-                while words and (words[0] in KEYWORDS or re.match(r"\w+=", words[0])):
-                    words = words[1:]
-                if words and words[0] in ("bash", "sh") and len(words) > 1 and not words[1].startswith("-"):
-                    words = words[1:]
-                if words and is_script(words[0]):
-                    found.add(words[0].removeprefix("./"))
-        return found
-
-    quick = scripts((cfg.get("quick") or {}).get("run", []))
-    staged = set()
-    for stage in cfg.get("stage", []):
-        if isinstance(stage, dict):
-            staged |= scripts(stage.get("run", []))
-    return staged - quick
+    found = set()
+    suites = cfg.get("suite")
+    for suite in suites.values() if isinstance(suites, dict) else []:
+        run = suite.get("run") if isinstance(suite, dict) else None
+        for words in commands(run) if isinstance(run, str) else []:
+            while words and (words[0] in KEYWORDS or re.match(r"\w+=", words[0])):
+                words = words[1:]
+            if len(words) > 1 and words[0] in ("bash", "sh", "python3", "node") and not words[1].startswith("-"):
+                words = words[1:]
+            if words and is_script(words[0]):
+                found.add(words[0].removeprefix("./"))
+    return found
 
 
 def commands(text):
@@ -218,7 +209,7 @@ def is_suite(words):
         return False
     if harmless:
         return False
-    if program in STAGES or is_stage_script(words[0]):
+    if program in RUNNERS or is_suite_script(words[0]):
         return not by_name(args)
     if program == "standards" or program == "standards.py":  # `run <suite>` with no test named is the whole suite
         return args[:1] == ["run"] and len(positional(args[1:], {"--limit"})) < 2
@@ -246,6 +237,8 @@ def is_suite(words):
         return args[:1] not in (["list"], ["init"]) and not by_name(args)
     if program == "playwright":
         return args[:1] == ["test"] and not by_name(args)
+    if re.fullmatch(r"python[\d.]*|node", program) and args and is_suite_script(args[0]):
+        return not by_name(args[1:])
     if program == "node":
         return "--test" in args and not by_name(args)
     if re.fullmatch(r"python[\d.]*", program):
@@ -271,9 +264,9 @@ def is_suite(words):
     return False
 
 
-def is_stage_script(path):
-    """Whether this path ends in a script a stage runs (from any folder); {matrix.x} stands for any name."""
-    for script in STAGE_PATHS:
+def is_suite_script(path):
+    """Whether this path ends in a script a suite runs (from any folder); {system} stands for any name."""
+    for script in SUITE_PATHS:
         pattern = re.sub(r"\\\{[^}]*\\\}", "[^/]+", re.escape(script))
         if re.search(f"(^|/){pattern}$", path):
             return True
@@ -285,8 +278,8 @@ def main():
         call = json.load(sys.stdin)
         command = call["tool_input"]["command"]
         try:
-            STAGE_PATHS.update(stage_scripts(call.get("cwd") or os.getcwd()))
-        except Exception:   # the stages are an addition; the rest of the hook works without them
+            SUITE_PATHS.update(suite_scripts(call.get("cwd") or os.getcwd()))
+        except Exception:   # the suites are an addition; the rest of the hook works without them
             pass
         refused = any(is_suite(words) for words in commands(command))
     except Exception:   # never in the way of work it does not understand

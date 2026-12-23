@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""`standards`: the one program for CI and local runs (ARCHITECTURE.md § The system at a glance).
+
+On a developer's machine or an agent's:
+
+    standards check [--all]            before a push: format, lint and the tests the change can affect
+    standards wait [--now] [SHA]       after a push: every failure of its CI run, as each job ends
+    standards why RUN                  the failures of any run (its number or its address)
+    standards run SUITE [TEST …]       one suite, or some of its tests, as CI runs it
+    standards review                   what to give a fresh agent that reviews the change
+    standards suites                   the repository's suites, and what is wrong in tests/ci.toml
+    standards tidy [DIR]               remove build output nobody uses, below a folder
+    standards agents setup|check       tell the agents of this computer how standards works
+
+In CI, called by .github/workflows/standards.yml: `plan`, `job`, `report`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from standards_ci import agents, backends, changes, config, coverage, discover, github, history, job, release, report, review, runner, tidy, wait  # noqa: E402
+from standards_ci import plan as planner  # noqa: E402
+
+CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
+
+
+def root_of(path: str = ".") -> Path:
+    top = changes.git(Path(path), "rev-parse", "--show-toplevel").strip()
+    return Path(top or path)
+
+
+def suites_of(root: Path):
+    return discover.suites(root, config.load(root))
+
+
+# ---- local ----------------------------------------------------------------------------------------
+
+
+def cmd_suites(args) -> int:
+    for s in suites_of(root_of(args.root)).values():
+        print(f"{s.name:<24} {s.runner or '-':<16} tier {planner.tier(s)}  {'declared' if s.declared else 'found'}{'' if s.dir == '.' else '  in ' + s.dir}")
+    return 0
+
+
+def _say(record: dict, seconds: float) -> None:
+    state = job.state(record)
+    ran = [t for t in record["tests"] if t["verdict"] != "skipped"]
+    mark = {"passed": "✓", "failed": "✗", "broken": "!"}[state]
+    print(f"{mark} {record['suite']}: {len(ran)} {'check' if len(ran) == 1 else 'checks'}, {seconds:.0f} s", flush=True)
+
+
+def _finish(records: list[dict]) -> int:
+    run = {"jobs": records}
+    failed, infra = report.failures(run), report.broken(run)
+    if failed:
+        print()
+        for n, f in enumerate(failed, 1):
+            print(wait.say(f, n))
+    for s in infra:
+        print(f"! {s['name']}: not checked here ({(s.get('error') or '').strip().splitlines()[-1] if s.get('error') else 'failed'}). CI checks it.")
+    if failed:
+        print(f"{len(failed)} failed.")
+    return 1 if failed else 0
+
+
+def cmd_check(args) -> int:
+    root = root_of(args.root)
+    base = changes.base(root)
+    changed = None if args.all else changes.files(root, base)
+    if changed == []:
+        print("Nothing changed since main.")
+        return 0
+    known = suites_of(root)
+    todo = [j for j in planner.plan(root, "pr", changed=changed)["jobs"] if j["tier"] == 1]
+    out, records = job.scratch(), []
+    lines = changes.lines(root, base) if args.cover and base else None
+    os.environ.setdefault("STANDARDS_BASE", base or "")
+    for j in todo:
+        suite = known[j["suite"]]
+        needs = {"cargo-deny": "cargo-deny", "nextest": "cargo-nextest", "secrets": "go"}.get(suite.runner)
+        if needs and not shutil.which(needs):
+            print(f"- {suite.name}: skipped, {needs} is not installed here. CI runs it.")
+            continue
+        started = time.monotonic()
+        related = [f for f in changed if not planner.PROSE.search(f)] if changed is not None and suite.runner not in planner.QUICK else None
+        r = job.run(root, {**j, "shard": [1, 1]}, suite, out, install=False, limit=args.limit, related=related, changed=lines)
+        for t in r["tests"]:
+            if t["verdict"] == "timed-out" or (t.get("message") or "").startswith("the file did not run"):
+                t["message"] = f"{t.get('message') or 'ran out of time'} (`standards check` gives a suite {args.limit} s)"
+        _say(r, time.monotonic() - started)
+        records.append(r)
+    code = _finish(records)
+    shutil.rmtree(out, ignore_errors=True)
+    freed = sum(n for _, _, n in tidy.tidy(root, idle=False))
+    if freed > 50e6:
+        print(f"{tidy.human(freed)} of build output from older versions removed.")
+    if lines:
+        print("\n" + (coverage.say(coverage.merge([r["changed_lines"] for r in records if r.get("changed_lines")])).replace("**", "")
+                      or "What runs the changed lines could not be measured here."))
+    return code
+
+
+def cmd_run(args) -> int:
+    root = root_of(args.root)
+    suite = suites_of(root).get(args.suite)
+    if not suite:
+        print(f"No suite named {args.suite}. `standards suites` lists them.", file=sys.stderr)
+        return 2
+    started, out = time.monotonic(), job.scratch()
+    r = job.run(root, {"id": suite.name, "tier": planner.tier(suite)}, suite, out, install=args.install, only=args.tests or None, limit=args.limit)
+    _say(r, time.monotonic() - started)
+    code = _finish([r])
+    shutil.rmtree(out, ignore_errors=True)
+    return code or (job.FRAMEWORK if job.state(r) == "broken" else 0)
+
+
+def cmd_wait(args) -> int:
+    return wait.follow(root_of(args.root), args.sha, now=args.now)
+
+
+def cmd_why(args) -> int:
+    m = re.search(r"(?:github\.com/([^/]+/[^/]+)/actions/runs/)?(\d+)", args.run)
+    if not m:
+        print("Which run? Its number, or its address on GitHub.", file=sys.stderr)
+        return 2
+    repo = m.group(1) or github.here(root_of(args.root))
+    run = github.get(f"repos/{repo}/actions/runs/{m.group(2)}")
+    seen: set[int] = set()
+    try:
+        failed = report.failures({"jobs": wait.records(repo, run["id"], seen)})
+    except github.Error as e:
+        if e.status:
+            raise
+        failed = wait.from_comment(repo, run["head_sha"])
+    failed = failed or wait.noted(repo, run["head_sha"], set())
+    print(f"{repo} {run['head_sha'][:7]}, {run['event']}: {run['conclusion'] or run['status']}  {run['html_url']}\n")
+    for n, f in enumerate(failed, 1):
+        print(wait.say(f, n))
+    print(f"{len(failed)} failed." if failed else "Nothing of the repository's failed.")
+    return 1 if failed else 0
+
+
+def cmd_review(args) -> int:
+    root = root_of(args.root)
+    base, head = changes.base(root), changes.git(root, "rev-parse", "HEAD").strip()
+    why = review.due(root, base, head)
+    if args.check:
+        print(f"Still due: {why}." if why else "No review is due.")
+        return wait.REVIEW if why else 0
+    if not base or not why and not review.load(root):
+        print("Too small a change for a review: nothing to do.")
+        return 0
+    (root / ".qa").mkdir(exist_ok=True)
+    print(review.brief(root, base, head))
+    return 0
+
+
+def cmd_hello(args) -> int:
+    """For the start of an agent's session: what this repository tests, and how its branch stands. Says
+    nothing outside a repository of the standard, and never fails a session."""
+    try:
+        root = root_of(args.root)
+        stub = root / ".github/workflows/ci.yml"
+        if not (root / "tests/ci.toml").is_file() and not (stub.is_file() and "/standards/" in stub.read_text()):
+            return 0
+        print("This repository's tests and CI are standards': `standards check --cover` before a push, `standards review` for a fresh agent, `standards wait` after the push.")
+        print("Suites: " + ", ".join(suites_of(root)) + ".")
+        branch = changes.git(root, "branch", "--show-current").strip()
+        if branch and branch not in ("main", "master"):
+            github.TRIES = 1
+            repo = github.here(root)
+            pulls = github.get(f"repos/{repo}/pulls", head=f"{repo.split('/')[0]}:{branch}", state="open")
+            for p in pulls[:1]:
+                checks = github.get(f"repos/{repo}/commits/{p['head']['sha']}/check-runs", check_name="ci / required")["check_runs"]
+                state = (checks[0]["conclusion"] or checks[0]["status"]) if checks else "not finished"
+                more = "; `standards wait --now` lists the failures" if state == "failure" else ""
+                print(f"Branch {branch}: pull request #{p['number']} \"{p['title']}\", CI: {state}{more}.")
+    except Exception:  # noqa: BLE001 - a greeting that fails says nothing
+        pass
+    return 0
+
+
+def cmd_tidy(args) -> int:
+    done = tidy.tidy(Path(args.dir).resolve(), dry=args.dry_run)
+    for path, why, n in done:
+        print(f"{'would free' if args.dry_run else 'freed'} {tidy.human(n):>7}  {path} ({why})")
+    if not done:
+        print("Nothing to remove.")
+    return 0
+
+
+def cmd_agents(args) -> int:
+    home = Path(args.home).expanduser() if args.home else Path.home()
+    if args.what == "check":
+        gaps = agents.missing(home)
+        print("\n".join(gaps) if gaps else "The agents of this computer know how standards works.")
+        return 1 if gaps else 0
+    here = Path(args.dotfiles).expanduser() if args.dotfiles else next((d for d in (root_of(args.root),) if (d / "devbox.toml").is_file()), None)
+    done = agents.dotfiles(here) if here else agents.setup(home)
+    print("\n".join(f"+ {x}" for x in done) if done else "Already there: nothing changed.")
+    if here and done:
+        print("Commit it and open a pull request; every devbox that reads these dotfiles has it at its next sync.")
+    return 0
+
+
+# ---- CI -------------------------------------------------------------------------------------------
+
+
+def _backends(path: str | None) -> dict | None:
+    return tomllib.loads(Path(path).read_text()).get("ci", {}).get("backends") if path else None
+
+
+def cmd_release(args) -> int:
+    """`standards release minor` asks CI for one. The other words are CI's own steps."""
+    root, out = root_of(args.root) if args.what in release.KINDS else Path(args.root), Path(args.out)
+    try:
+        if args.what in release.KINDS:
+            if not config.load(root).release:
+                print("This repository releases nothing: tests/ci.toml has no [release].")
+                return 2
+            repo = github.here(root)
+            release._gh("workflow", "run", "ci.yml", "-R", repo, "-f", "mode=release", "-f", f"release={args.what}")
+            print(f"The release run starts. `gh run watch -R {repo}` follows it, and nothing is published when a check fails.")
+            return 0
+        about = json.loads(args.about)
+        cfg = config.load(root).release
+        if args.what == "build":
+            for p in release.build(root, cfg, about["version"], args.arch, out):
+                print(f"{release.digest(p)[:12]}  {p.name}")
+        elif args.what == "collect":
+            print("\n".join(p.name for p in release.collect(root, cfg, about["tag"], out)))
+        else:
+            files = sorted(p for p in out.iterdir() if p.is_file())
+            release.draft(args.repo, about, files)
+            print(release.publish_crates(root, cfg, about["version"]))
+            release.publish(args.repo, about, files)
+            print(f"{about['tag']} is out: https://github.com/{args.repo}/releases/tag/{about['tag']}")
+            github.upsert_issue(args.repo, report.ISSUE.format(mode="release"), report.TITLES["release"], None)
+    except release.Refused as e:
+        print(f"::error title=The release stopped::{e}" if os.environ.get("GITHUB_ACTIONS") else f"The release stopped: {e}")
+        if args.what == "publish":
+            mark = report.ISSUE.format(mode="release")
+            url = f"https://github.com/{args.repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
+            github.upsert_issue(args.repo, mark, report.TITLES["release"], f"{mark}\n**{json.loads(args.about)['tag']} stopped**: {e}\n\nRun its failed jobs again to go on where it stopped: [run]({url}).\n")
+        return 1
+    return 0
+
+
+def cmd_plan(args) -> int:
+    root = Path(args.root)
+    base = changes.base(root) if args.mode == "pr" else None
+    changed = changes.files(root, base) if base else None
+    past = history.load(Path(args.history) if args.history else None)
+    p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past))
+    if base:  # the jobs have only the last commit: what the change added is worked out here
+        p["changed_lines"] = {f: sorted(n) for f, n in changes.lines(root, base).items() if coverage.counts(f)}
+        p["changed"] = changed
+    cfg = config.load(root).release
+    try:
+        p["release"] = release.wanted(root, cfg, args.mode, args.release, args.ref)
+    except release.Refused as e:
+        print(f"::error::{e}")
+        return 1
+    if p["release"]:
+        print(f"Released when everything passes: {p['release']['tag']}, after {p['release']['last'] or 'nothing'}.")
+    if args.out:
+        Path(args.out).write_text(json.dumps(p))
+        with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
+            f.write(f"jobs={json.dumps(runner.matrix(root, p['jobs'], history.seconds(past)))}\n")
+            f.write(f"release={json.dumps(p['release']) if p['release'] else ''}\n")
+            f.write(f"release_tools={','.join(runner.PACKAGERS[k] for k in cfg.get('packages', []))}\n")
+            f.write(f"release_crates={'crates-io' if cfg.get('crates') and not p['release'].get('pre') else ''}\n")
+            f.write(f"release_archs={json.dumps([{'arch': a, 'runs_on': r} for a, r in release.RUNNERS.items()] if cfg.get('binaries') else [])}\n")
+        print(f"{len(p['jobs'])} jobs: " + ", ".join(j["id"] for j in p["jobs"]))
+        if p["not_touched"]:
+            print("Not affected by this change: " + ", ".join(p["not_touched"]))
+    else:
+        print(json.dumps(p, indent=2))
+    return 0
+
+
+def cmd_job(args) -> int:
+    root, plan = Path(args.root), json.loads(Path(args.plan).read_text())
+    known, records = suites_of(root), []
+    lines = {f: set(n) for f, n in plan.get("changed_lines", {}).items()} or None
+    past = history.tests(history.load(Path(args.history) if args.history else None))
+    done = {r["id"]: r for r in report.gather(Path(args.out))}
+    for id_ in args.ids:
+        if id_ in done and job.state(done[id_]) != "broken":  # this runner's try before this one had it
+            records.append(done[id_])
+            continue
+        j = next(x for x in plan["jobs"] if x["id"] == id_)
+        suite = known[j["suite"]]
+        suite.whole_history = plan["mode"] in ("nightly", "release")
+        own = {k.removeprefix(f"{suite.name}::"): v for k, v in past.items() if k.startswith(f"{suite.name}::")}
+        if len(args.ids) > 1:
+            print(f"::group::{id_}", flush=True)
+        r = job.run(root, j, suite, Path(args.out), history=own, changed=lines, files=plan.get("changed"))
+        if len(args.ids) > 1:
+            print("::endgroup::", flush=True)
+        for line in report.annotations([r]):
+            print(line)
+        _say(r, r["runner_seconds"])
+        records.append(r)
+    _finish(records)
+    states = {job.state(r) for r in records}
+    if "broken" in states:
+        with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
+            f.write("again=true\n")
+    return 1 if "failed" in states else job.FRAMEWORK if "broken" in states else 0
+
+
+def cmd_again(args) -> int:
+    """The jobs that did not finish for standards' own reason, or never reported: the matrix of the
+    second round, each on a new runner."""
+    root, plan = Path(args.root), json.loads(Path(args.plan).read_text())
+    states = {r["id"]: job.state(r) for r in report.gather(Path(args.results))}
+    again = [j for j in plan["jobs"] if states.get(j["id"], "broken") == "broken"]
+    with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
+        f.write(f"jobs={json.dumps(runner.matrix(root, again))}\nany={'true' if again else 'false'}\n")
+    print("Tried again on a new runner: " + ", ".join(j["id"] for j in again) if again else "Every job finished.")
+    return 0
+
+
+def cmd_report(args) -> int:
+    plan = json.loads(Path(args.plan).read_text())
+    past = history.load(Path(args.history) if args.history else None)
+    env = os.environ
+    about = {"repository": env.get("GITHUB_REPOSITORY", ""), "run_id": env.get("GITHUB_RUN_ID", ""), "commit": args.commit or env.get("GITHUB_SHA", ""),
+             "ref": env.get("GITHUB_REF", ""), "started": args.started or history.now(), "ended": history.now()}
+    apart = history.quarantined(past, plan.get("never_quarantine", []), history.hold(env.get("STANDARDS_QUARANTINE")))
+    run = report.assemble(plan, report.gather(Path(args.results)), about, apart)
+    run["quarantine"] = history.held(past, apart)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "record.json").write_text(json.dumps(run))
+    (out / "failures.json").write_text(json.dumps(report.failures(run), indent=2))
+    if args.new_history:
+        Path(args.new_history).write_text(json.dumps(history.update(past, run)))
+    url = f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{about['repository']}/actions/runs/{about['run_id']}"
+    text = report.comment(run, url)
+    if env.get("GITHUB_STEP_SUMMARY"):
+        with open(env["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write(text)
+    if args.pull:
+        try:
+            github.upsert_comment(about["repository"], args.pull, report.MARK, text)
+        except github.Error as e:  # a fork's token cannot write; the summary and the annotations still say it
+            print(f"The pull request's comment was not written: {e}")
+    said = report.issue(run, url) if args.issues else None
+    if said:
+        try:
+            github.upsert_issue(about["repository"], *said)
+        except github.Error as e:
+            print(f"The issue was not written: {e}")
+    for line in report.annotations(run["jobs"])[:10]:
+        print(line)
+    print(text if not args.pull else f"{run['outcome']}: {len(report.failures(run))} failed")
+    return {"passed": 0, "failed": 1, "pending": job.FRAMEWORK}[run["outcome"]]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="standards", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--root", default=".", help=argparse.SUPPRESS)
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+
+    def add(name, work, help_=argparse.SUPPRESS):
+        p = sub.add_parser(name, help=help_)
+        p.set_defaults(work=work)
+        return p
+
+    c = add("check", cmd_check, "before a push: format, lint and the affected tests")
+    c.add_argument("--all", action="store_true", help="everything of the first tier, not only what the change affects")
+    c.add_argument("--cover", action="store_true", help="also say which lines of the change no test runs")
+    c.add_argument("--limit", type=int, default=CHECK_LIMIT, help="seconds a suite may take")
+    w = add("wait", cmd_wait, "after a push: every failure of its CI run, as each job ends")
+    w.add_argument("sha", nargs="?")
+    w.add_argument("--now", action="store_true", help="say what is known now and end")
+    y = add("why", cmd_why, "the failures of any run")
+    y.add_argument("run")
+    r = add("run", cmd_run, "one suite as CI runs it")
+    r.add_argument("suite")
+    r.add_argument("tests", nargs="*")
+    r.add_argument("--install", action="store_true", help="install what it needs, as CI does")
+    r.add_argument("--limit", type=int)
+    v = add("review", cmd_review, "what to give a fresh agent that reviews the change")
+    v.add_argument("--check", action="store_true", help="only say whether a review is still due")
+    add("suites", cmd_suites, "the repository's suites")
+    add("hello", cmd_hello)
+    t = add("tidy", cmd_tidy, "remove build output nobody uses, below a folder")
+    t.add_argument("dir", nargs="?", default=".")
+    t.add_argument("--dry-run", action="store_true")
+    a = add("agents", cmd_agents, "tell the agents of this computer how standards works")
+    a.add_argument("what", choices=("setup", "check"), help="put it there, or say what is missing")
+    a.add_argument("--dotfiles", metavar="DIR", help="a devbox dotfiles repository to add it to instead")
+    a.add_argument("--home", help=argparse.SUPPRESS)
+    e = add("release", cmd_release, "release what is on the default branch, once every check passes")
+    e.add_argument("what", choices=(*release.KINDS, "build", "collect", "publish"), metavar="{patch,minor,major,pre}")
+    e.add_argument("--about", default="{}", help=argparse.SUPPRESS)
+    e.add_argument("--arch", default=release.host_arch(), help=argparse.SUPPRESS)
+    e.add_argument("--out", default="dist", help=argparse.SUPPRESS)
+    e.add_argument("--repo", default="", help=argparse.SUPPRESS)
+    p = add("plan", cmd_plan)
+    p.add_argument("--mode", required=True, choices=planner.MODES)
+    for flag in ("--history", "--standard", "--out", "--release"):
+        p.add_argument(flag)
+    p.add_argument("--ref", default="")
+    p.add_argument("--untrusted", action="store_true")
+    j = add("job", cmd_job)
+    j.add_argument("ids", nargs="+")
+    j.add_argument("--plan", required=True)
+    j.add_argument("--out", required=True)
+    j.add_argument("--history")
+    g = add("again", cmd_again)
+    g.add_argument("--plan", required=True)
+    g.add_argument("--results", required=True)
+    q = add("report", cmd_report)
+    for flag in ("--plan", "--results", "--out"):
+        q.add_argument(flag, required=True)
+    for flag in ("--history", "--new-history", "--commit", "--started"):
+        q.add_argument(flag)
+    q.add_argument("--pull", type=int)
+    q.add_argument("--issues", action="store_true", help="open, change or close the issue of a run no pull request shows")
+    args = ap.parse_args(argv)
+    try:
+        return args.work(args)
+    except (config.ConfigError, backends.BackendError) as e:
+        for problem in str(e).splitlines():
+            print(f"::error file={'tests/ci.toml' if isinstance(e, config.ConfigError) else 'standard.toml'}::{problem}", file=sys.stderr)
+        return 2
+    except github.Error as e:
+        print(f"standards: {e}", file=sys.stderr)
+        return job.FRAMEWORK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

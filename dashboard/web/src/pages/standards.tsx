@@ -25,7 +25,7 @@ export function StandardsPage() {
         <div>
           <h1>Standards</h1>
           <p>
-            {`${data.repos.v2 ?? 0} repositories run the version the tag ${c?.tag ?? "v2"} points at`}
+            {`${data.repos.standards ?? 0} repositories run the version the tag ${c?.tag ?? "v2"} points at`}
             {data.repos.v1 ? `, ${data.repos.v1} still the one before.` : "."}{" "}
             {c && (c.behind ? `Main is ${c.behind} ${c.behind === 1 ? "commit" : "commits"} ahead of it.` : "It is main's last commit.")}
           </p>
