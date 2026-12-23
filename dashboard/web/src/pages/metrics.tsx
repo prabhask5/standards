@@ -2,8 +2,9 @@ import { useMemo, useState } from "preact/hooks";
 import { type State, useData, type Week } from "../api";
 import { Card, Count, lines, Stage, ticks, type Tipped, useStage } from "../charts";
 import { go } from "../router";
-import { short, Waiting } from "../ui";
+import { short } from "../ui";
 import { RepoFilter } from "./runs";
+import { Waiting } from "../loading";
 
 interface Point {
   r: number;
@@ -65,7 +66,13 @@ export function MetricsPage() {
           </button>
         </div>
       </header>
-      {!data ? <Waiting error={error} again={again} /> : table ? <Table weeks={data.weeks} /> : <Charts n={data} key={repo} />}
+      {!data ? (
+        <Waiting like="metrics" error={error} again={again} />
+      ) : table ? (
+        <Table weeks={data.weeks} />
+      ) : (
+        <Charts n={data} key={repo} />
+      )}
     </>
   );
 }

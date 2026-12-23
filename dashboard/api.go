@@ -487,9 +487,13 @@ func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (any, error) {
 		}
 	}
 	s.watch.state.mu.RLock()
-	synced := s.watch.state.Synced
+	synced, first := s.watch.state.Synced, slices.Clone(s.watch.first)
 	s.watch.state.mu.RUnlock()
-	return map[string]any{"needs": needs, "going": going, "repos": repos, "week": metrics(runs, 2, time.Now()), "synced": synced}, nil
+	out := map[string]any{"needs": needs, "going": going, "repos": repos, "week": metrics(runs, 2, time.Now()), "synced": synced}
+	if first != nil {
+		out["first"] = map[string]any{"repos": first}
+	}
+	return out, nil
 }
 
 func repoOf(r *http.Request) string { return r.PathValue("owner") + "/" + r.PathValue("name") }

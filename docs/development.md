@@ -54,7 +54,7 @@ go test ./...                       # the server
 (cd web && npx playwright test)     # the interface, on a desktop and a phone
 ```
 
-While you work on the interface, `npm run dev` in `web` serves it with the running program behind it.
+While you work on the interface, `npm run dev` in `web` serves it with the running program behind it. With `SLOW=300ms`, the invented GitHub takes that long for every answer, to look at what is on the page meanwhile.
 
 ## CI
 

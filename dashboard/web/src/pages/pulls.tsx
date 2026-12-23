@@ -1,12 +1,13 @@
 import { useState } from "preact/hooks";
 import { type Pull, type PullPage, type Said, useData } from "../api";
 import { Diff } from "../diff";
-import { Act, Dotted, Entry, Prose, RunBody, short, Status, Time, Waiting } from "../ui";
+import { Act, Dotted, Entry, Prose, RunBody, short, Status, Time } from "../ui";
+import { Waiting } from "../loading";
 
 export function PullsPage() {
   const { data, error, again } = useData<Pull[]>("pulls");
   const [who, setWho] = useState<"all" | "people" | "bots">("all");
-  if (!data) return <Waiting error={error} again={again} />;
+  if (!data) return <Waiting like="pulls" error={error} again={again} />;
   const shown = data.filter((p) => who === "all" || p.bot === (who === "bots"));
   return (
     <>
@@ -80,7 +81,7 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
     (w) => w === `pull:${repo}#${number}` || w.startsWith(`run:${repo}/`),
   );
   const [tab, setTab] = useState<Tab>("talk");
-  if (!data) return <Waiting error={error} again={again} />;
+  if (!data) return <Waiting like="pull" error={error} again={again} />;
   const p = data.pull;
   const at = `pulls/${repo}/${number}`;
   const failed = data.run?.failures.length ?? 0;

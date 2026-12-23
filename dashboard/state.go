@@ -44,6 +44,13 @@ type Watcher struct {
 	notify   *Notifier
 	standard string // the standards repository, owner/name
 	wake     chan string
+	first    []ReadRepo // while all of it is read for the first time; guarded by state.mu
+}
+
+// ReadRepo is one repository of the first round, and whether it has been read.
+type ReadRepo struct {
+	Name string `json:"name"`
+	Read bool   `json:"read"`
 }
 
 func (w *Watcher) run(ctx context.Context) {
@@ -119,14 +126,17 @@ func (w *Watcher) everything(ctx context.Context) bool {
 	}
 	names := map[string]bool{}
 	good := true
-	for _, r := range repos {
+	w.begin(repos)
+	for i, r := range repos {
 		names[r] = true
 		if err := w.repo(ctx, r); err != nil {
 			good = false
 			slog.Warn("a repository could not be read", "repository", r, "error", err)
 		}
+		w.passed(i)
 	}
 	w.state.mu.Lock()
+	w.first = nil
 	for r := range w.state.Repos {
 		if !names[r] {
 			delete(w.state.Repos, r)
@@ -146,6 +156,30 @@ func (w *Watcher) everything(ctx context.Context) bool {
 	w.store.forget(time.Now().AddDate(0, 0, -keptDays))
 	w.hub.tell("all")
 	return good
+}
+
+// begin and passed say how far the first round is, which reads the runs of three months and takes a
+// minute or two. Later rounds are not told of: what was read before is on the page meanwhile.
+func (w *Watcher) begin(repos []string) {
+	w.state.mu.Lock()
+	defer w.state.mu.Unlock()
+	if !w.state.Synced.IsZero() {
+		return
+	}
+	w.first = make([]ReadRepo, len(repos))
+	for i, r := range repos {
+		w.first[i].Name = r
+	}
+	w.hub.tell("first")
+}
+
+func (w *Watcher) passed(i int) {
+	w.state.mu.Lock()
+	defer w.state.mu.Unlock()
+	if w.first != nil {
+		w.first[i].Read = true
+		w.hub.tell("first")
+	}
 }
 
 func (w *Watcher) keep() {

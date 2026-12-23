@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { type File, useData } from "./api";
-import { Waiting } from "./ui";
+import { Waiting } from "./loading";
 
 // Only the lines near the screen are on the page: a change of a hundred thousand lines scrolls like one
 // of a hundred. The rest is blank room of the height it had, or will have.
@@ -117,7 +117,7 @@ function OneFile({ f }: { f: File }) {
 /** What a pull request changes. It is asked for when somebody looks at it, not with the page. */
 export function Diff({ at }: { at: string }) {
   const { data, error, again } = useData<File[]>(`${at}/files`, (w) => w === `pull:${at.slice(6).replace(/\/(\d+)$/, "#$1")}`);
-  if (!data) return <Waiting error={error} again={again} />;
+  if (!data) return <Waiting like="diff" error={error} again={again} />;
   return (
     <div class="files">
       {data.map((f) => (

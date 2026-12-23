@@ -72,19 +72,6 @@ export function Time({ at }: { at: string | undefined }) {
   );
 }
 
-/** What went wrong, or that it is still coming. */
-export function Waiting({ error, again }: { error: string; again: () => void }) {
-  if (!error) return <p class="quiet">Reading…</p>;
-  return (
-    <div class="note bad">
-      <p>{error}</p>
-      <button type="button" class="button" onClick={again} style={{ marginTop: "0.75rem" }}>
-        Try again
-      </button>
-    </div>
-  );
-}
-
 let tell: (text: string) => void = () => undefined;
 export const toast = (text: string) => tell(text);
 export function Toast() {

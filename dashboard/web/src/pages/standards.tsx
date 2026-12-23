@@ -1,6 +1,7 @@
 import { type Run, useData } from "../api";
-import { Act, Dotted, Entry, Status, Time, Waiting } from "../ui";
+import { Act, Dotted, Entry, Status, Time } from "../ui";
 import { RunRow } from "./home";
+import { Waiting } from "../loading";
 
 interface Channel {
   tag: string;
@@ -17,7 +18,7 @@ interface Standards {
 
 export function StandardsPage() {
   const { data, error, again } = useData<Standards>("standards");
-  if (!data) return <Waiting error={error} again={again} />;
+  if (!data) return <Waiting like="standards" error={error} again={again} />;
   const c = data.channel;
   return (
     <>

@@ -31,6 +31,11 @@ async function enter(page: Page) {
   await expect(page.getByRole("link", { name: "atlas", exact: true })).toBeVisible();
 }
 
+const INSIDE = [
+  "/pulls/alex/atlas/212",
+  "/repos/alex/atlas",
+  `/tests/alex/atlas?test=${encodeURIComponent("unit::import::keeps_the_order")}`,
+];
 const PLACES = ["Home", "Pull requests", "Runs", "Tests", "Metrics", "Repositories", "Standards", "Settings"];
 /** Goes to a place as a person does: from the side, or on a phone from the bar and what is behind More. */
 async function to(page: Page, name: string) {
@@ -93,11 +98,57 @@ test("every page opens, fits the screen, has one heading, and nothing in it is o
     ).toBeLessThanOrEqual(0);
     expect(await offCentre(page), name).toEqual([]);
   }
-  for (const path of ["/pulls/alex/atlas/212", "/repos/alex/atlas"]) {
+  for (const path of INSIDE.slice(0, 2)) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     expect(await offCentre(page), path).toEqual([]);
   }
+});
+
+test("while it is read, every page shows its own shape, and what comes stands where that stood", async ({ page }) => {
+  let hold = true;
+  const held: (() => void)[] = [];
+  await page.route(/\/api\/v1\/(?!session|events)/, async (route) => {
+    if (hold) await new Promise<void>((go) => held.push(go));
+    await route.continue().catch(() => undefined); // (the page may have gone on)
+  });
+  for (const path of ["/", "/pulls", "/runs", "/tests", "/metrics", "/repos", "/standards", "/settings", ...INSIDE]) {
+    hold = true;
+    await page.goto(path);
+    const shape = page.locator("main .waiting");
+    await expect(shape, path).toBeVisible();
+    expect(await shape.locator(".bone").count(), path).toBeGreaterThan(5);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(0);
+    const left = () => page.evaluate(() => document.querySelector("main :is(.plate, .asked)")?.getBoundingClientRect().left);
+    const before = await left();
+    hold = false;
+    held.splice(0).forEach((go) => go());
+    await expect(shape, path).toHaveCount(0);
+    expect(await left(), path).toBe(before);
+  }
+});
+
+test("who wants less motion gets a page that stands still while it is read", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route(/\/api\/v1\/(?!session|events)/, () => undefined);
+  await page.goto("/metrics");
+  await expect(page.locator("main .waiting")).toBeVisible();
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+});
+
+test("the first reading of GitHub says how far it is, and makes way for the page", async ({ page }) => {
+  let read = 1;
+  await page.route("**/api/v1/home", async (route) => {
+    const home = await (await route.fetch()).json();
+    if (read < 3) home.first = { repos: ["alex/atlas", "alex/lantern", "alex/harbor"].map((name, i) => ({ name, read: i < read })) };
+    await route.fulfill({ json: home });
+  });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Reading GitHub");
+  await expect(page.getByText("lantern, 2 of 3.")).toBeVisible();
+  read = 3;
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Reading GitHub");
 });
 
 test("the letters stand in the middle of their line", async ({ page }) => {
