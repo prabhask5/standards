@@ -86,3 +86,32 @@ def test_limit(test: str, history: dict[str, TestHistory]) -> float:
 def job_limit(tests: list[str], history: dict[str, TestHistory]) -> float:
     """Twice the job's planned time, at least JOB_FLOOR_S."""
     return max(JOB_FLOOR_S, 2 * (STARTUP_S + sum(estimate(t, history) for t in tests)))
+
+
+def unit_cost(unit: str, history: dict[str, TestHistory]) -> float:
+    """What a unit of work takes: a test, or a file or package, as the sum of the tests in it."""
+    if unit in history:
+        return estimate(unit, history)
+    inside = [estimate(t, history) for t in history if t.startswith(unit + "::")]
+    return sum(inside) if inside else estimate(unit, {})
+
+
+def into(units: list[str], history: dict[str, TestHistory], jobs: int) -> list[list[str]]:
+    """Units into exactly `jobs` parts of about the same length, the longest placed first. Every job of
+    a suite computes this by itself from the same list and history, and takes its own part."""
+    parts: list[list[str]] = [[] for _ in range(jobs)]
+    load = [0.0] * jobs
+    cost = {u: unit_cost(u, history) for u in units}
+    for u in sorted(units, key=lambda u: (-cost[u], u)):
+        i = min(range(jobs), key=lambda i: (load[i], i))
+        parts[i].append(u)
+        load[i] += cost[u]
+    return [order(p, history) for p in parts]
+
+
+def shards(history: dict[str, TestHistory], target_s: float, max_jobs: int, fixed_s: float = STARTUP_S) -> int:
+    """How many jobs a suite needs to end within the target, by what its tests took lately. `fixed_s` is
+    what every one of them costs before its first test."""
+    total = sum(percentile(h.durations, 50) for h in history.values() if h.durations)
+    room = max(target_s - fixed_s, MIN_JOB_WORK_S)
+    return max(1, min(max_jobs, math.ceil(total / room), int(total // MIN_JOB_WORK_S) or 1))

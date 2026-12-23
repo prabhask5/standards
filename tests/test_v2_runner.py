@@ -1,0 +1,405 @@
+"""The runner of version 2 (docs/v2/spec.md § 7, § 8): every adapter against its real tool, in small
+repositories made here, and what a job makes of what it sees. A tool that is not on this machine skips
+its adapter's tests; CI has them all."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "v2"))
+from standards_v2 import builtin, changes, config, discover, history, job, record, report, runner  # noqa: E402
+from standards_v2.adapters import checks, image  # noqa: E402
+
+
+def repo(files: dict[str, str], commit: bool = True) -> Path:
+    d = Path(tempfile.mkdtemp(prefix="standards-test-"))
+    for path, text in files.items():
+        p = d / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(textwrap.dedent(text).lstrip("\n"))
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=d, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=d, check=True)
+    if commit:
+        git(d, "commit", "-qm", "first")
+    return d
+
+
+def git(d: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=d, check=True, capture_output=True, text=True).stdout
+
+
+def go(root: Path, suite: str, **kw) -> dict:
+    """Run a suite of a repository and return the job's record, by test id."""
+    s = discover.suites(root, config.load(root))[suite]
+    r = job.run(root, {"id": suite, "tier": 1, "limit_s": 300, "shard": kw.pop("shard", [1, 1])}, s, Path(tempfile.mkdtemp()), install=False, **kw)
+    assert record._check(r, record.JOB, record.OPTIONAL_JOB, "job", found := []) is None and not found, found
+    return {**r, "by": {t.get("id"): t for t in r["tests"]}, "state": job.state(r)}
+
+
+def needs(*tools):
+    return unittest.skipUnless(all(shutil.which(t) for t in tools), f"needs {', '.join(tools)}")
+
+
+# Fails the first time it runs in a checkout, passes the second.
+FLAKY_JS = """
+    import { test } from "node:test";
+    import { existsSync, writeFileSync } from "node:fs";
+    test("comes and goes", () => { if (!existsSync("seen")) { writeFileSync("seen", ""); throw new Error("not yet"); } });
+"""
+
+
+@needs("node")
+class Node(unittest.TestCase):
+    def setUp(self):
+        self.root = repo({
+            "package.json": '{"scripts": {"test": "node --test \\"tests/**/*.test.mjs\\""}}',
+            "src/sum.mjs": "export const sum = (a, b) => a + b;\n",
+            "src/other.mjs": "export const other = 1;\n",
+            "tests/sum.test.mjs": """
+                import { test, describe, it } from "node:test";
+                import assert from "node:assert";
+                import { sum } from "../src/sum.mjs";
+                test("adds", () => assert.equal(sum(1, 2), 3));
+                describe("wrong", () => { it("is told", () => assert.equal(sum(1, 1), 3)); it.skip("later", () => {}); });
+            """,
+            "tests/other.test.mjs": 'import { test } from "node:test";\nimport "../src/other.mjs";\ntest("other", () => {});\n',
+        })
+
+    def test_each_test_by_name_with_its_place_and_command(self):
+        r = go(self.root, "js-unit")
+        self.assertEqual(r["state"], "failed")
+        bad = r["by"]["tests/sum.test.mjs::is told"]
+        self.assertEqual((bad["verdict"], bad["file"], bad["line"], bad["attempts"]), ("failed", "tests/sum.test.mjs", 5, 2))
+        self.assertIn("2 == 3", bad["message"])
+        self.assertEqual(r["by"]["tests/sum.test.mjs::adds"]["verdict"], "passed")
+        self.assertEqual(r["by"]["tests/sum.test.mjs::later"]["verdict"], "skipped")
+        alone = subprocess.run(bad["command"], shell=True, cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(alone.returncode, 0)
+        self.assertNotIn("adds", alone.stdout.split("failing tests")[0].replace("# adds", ""))
+
+    def test_a_test_that_passes_the_second_time_is_flaky_and_does_not_fail(self):
+        root = repo({"package.json": '{"scripts": {"test": "node --test"}}', "tests/a.test.mjs": FLAKY_JS})
+        r = go(root, "js-unit")
+        self.assertEqual((r["state"], r["tests"][0]["verdict"], r["tests"][0]["attempts"]), ("passed", "flaky", 2))
+        self.assertIn("not yet", r["tests"][0]["message"])
+
+    def test_a_file_that_does_not_load_is_a_failure_of_that_file(self):
+        root = repo({"package.json": '{"scripts": {"test": "node --test"}}', "tests/a.test.mjs": 'import "./gone.mjs";\n',
+                     "tests/b.test.mjs": 'import { test } from "node:test";\ntest("b", () => {});\n'})
+        r = go(root, "js-unit")
+        self.assertEqual([t["verdict"] for t in r["tests"]], ["failed", "passed"])
+        self.assertIn("gone.mjs", r["tests"][0]["output"])
+
+    def test_only_the_tests_a_change_can_affect(self):
+        self.assertEqual({t["file"] for t in go(self.root, "js-unit", related=["src/other.mjs"])["tests"]}, {"tests/other.test.mjs"})
+        # A file nothing imports may be read at run time: everything runs.
+        (self.root / "src/data.json").write_text("{}")
+        self.assertEqual({t["file"] for t in go(self.root, "js-unit", related=["src/data.json"])["tests"]}, {"tests/other.test.mjs", "tests/sum.test.mjs"})
+
+    def test_the_parts_of_a_split_suite_run_everything_once(self):
+        seen = [t["id"] for i in (1, 2) for t in go(self.root, "js-unit", shard=[i, 2])["tests"]]
+        self.assertEqual(len(seen), len(set(seen)))
+        self.assertEqual({x.partition("::")[0] for x in seen}, {"tests/other.test.mjs", "tests/sum.test.mjs"})
+
+    def test_a_test_that_never_ends_is_stopped_and_said(self):
+        root = repo({"package.json": '{"scripts": {"test": "node --test"}}',
+                     "tests/a.test.mjs": 'import { test } from "node:test";\ntest("hangs", () => new Promise((r) => setInterval(() => {}, 1000)));\n'})
+        r = go(root, "js-unit", limit=2)
+        self.assertEqual(r["state"], "failed")
+        self.assertIn("did not run to its end", r["tests"][-1]["message"])
+
+
+class Python(unittest.TestCase):
+    def test_failures_subtests_skips_and_errors(self):
+        root = repo({"tests/test_a.py": """
+            import unittest
+            class A(unittest.TestCase):
+                def test_ok(self): pass
+                def test_bad(self): self.assertEqual(1, 2)
+                @unittest.skip("not here")
+                def test_skipped(self): pass
+                def test_parts(self):
+                    for i in range(3):
+                        with self.subTest(i=i): self.assertNotEqual(i, 1)
+        """})
+        r = go(root, "python-unit")
+        self.assertEqual({k: t["verdict"] for k, t in r["by"].items()},
+                         {"test_a.A.test_ok": "passed", "test_a.A.test_bad": "failed", "test_a.A.test_skipped": "skipped", "test_a.A.test_parts": "failed"})
+        bad = r["by"]["test_a.A.test_bad"]
+        self.assertEqual((bad["file"], bad["line"], bad["message"]), ("tests/test_a.py", 4, "AssertionError: 1 != 2"))
+
+    def test_a_module_that_does_not_import_is_named(self):
+        r = go(repo({"tests/test_a.py": "import nothing_like_this\n"}), "python-unit")
+        self.assertEqual(r["state"], "failed")
+        self.assertIn("nothing_like_this", r["tests"][0]["output"])
+
+    def test_only_the_modules_that_name_a_changed_one(self):
+        root = repo({"thing.py": "", "tests/test_thing.py": "import unittest, sys\nsys.path.insert(0, '.')\nimport thing\nclass T(unittest.TestCase):\n    def test_t(self): pass\n",
+                     "tests/test_x.py": "import unittest\nclass X(unittest.TestCase):\n    def test_x(self): pass\n"})
+        self.assertEqual(list(go(root, "python-unit", related=["thing.py"])["by"]), ["test_thing.T.test_t"])
+
+
+@needs("go")
+class Go(unittest.TestCase):
+    FILES = {"go.mod": "module example.com/x\n\ngo 1.21\n", "a/a.go": "package a\n\nfunc One() int { return 1 }\n",
+             "b/b.go": "package b\n\nimport \"example.com/x/a\"\n\nfunc Two() int { return a.One() * 2 }\n",
+             "b/b_test.go": 'package b\n\nimport "testing"\n\nfunc TestTwo(t *testing.T) {\n\tif Two() != 2 {\n\t\tt.Fatal("no")\n\t}\n}\n',
+             "c/c_test.go": 'package c\n\nimport "testing"\n\nfunc TestC(t *testing.T) {\n\tt.Run("inner", func(t *testing.T) { t.Errorf("wrong: %d", 3) })\n}\n'}
+
+    def test_a_subtest_is_the_failure_not_its_parent(self):
+        r = go(repo(self.FILES), "go-unit")
+        failed = [t for t in r["tests"] if t["verdict"] == "failed"]
+        self.assertEqual([t["id"] for t in failed], ["example.com/x/c::TestC/inner"])
+        self.assertEqual((failed[0]["file"], failed[0]["line"], failed[0]["message"], failed[0]["attempts"]), ("c/c_test.go", 6, "wrong: 3", 2))
+
+    def test_code_that_does_not_build_is_one_failure(self):
+        r = go(repo({**self.FILES, "a/a.go": "package a\n\nfunc One() int { return x }\n"}), "go-unit")
+        self.assertEqual((r["state"], r["tests"][0]["name"]), ("failed", "the code does not build"))
+        self.assertIn("undefined: x", r["tests"][0]["output"])
+
+    def test_a_panic_is_a_failure_with_its_words(self):
+        r = go(repo({**self.FILES, "c/c_test.go": 'package c\n\nimport "testing"\n\nfunc TestC(t *testing.T) { panic("oh no") }\n'}), "go-unit")
+        self.assertTrue(any("oh no" in (t.get("output") or "") for t in r["tests"] if t["verdict"] == "failed"))
+
+    def test_the_packages_that_depend_on_a_changed_one(self):
+        self.assertEqual(list(go(repo(self.FILES), "go-unit", related=["a/a.go"])["by"]), ["example.com/x/b::TestTwo"])
+
+    def test_the_checks_all_run_and_name_the_line(self):
+        r = go(repo({**self.FILES, "a/a.go": "package a\nfunc One() int { return 1 }\n", "c/c_test.go": 'package c\n\nimport (\n\t"fmt"\n\t"testing"\n)\n\nfunc TestC(t *testing.T) { fmt.Printf("%d", "x") }\n'}), "go-lint")
+        self.assertEqual({t["name"]: t["verdict"] for t in r["tests"]}, {"gofmt": "failed", "go vet": "failed", "go.mod is tidy": "passed"})
+        self.assertEqual(r["by"]["go vet"]["line"], 8)
+
+
+@unittest.skipUnless(shutil.which("cargo-nextest"), "needs cargo-nextest")
+class Rust(unittest.TestCase):
+    FILES = {"Cargo.toml": '[package]\nname = "x"\nversion = "0.1.0"\nedition = "2021"\n',
+             "src/lib.rs": "/// ```\n/// assert_eq!(x::two(), 2);\n/// ```\npub fn two() -> i32 { 2 }\n#[cfg(test)]\nmod t {\n    #[test]\n    fn inside() {}\n}\n",
+             "tests/it.rs": "#[test]\nfn good() {}\n#[test]\nfn bad() {\n    assert_eq!(x::two(), 3, \"two is two\");\n}\n"}
+
+    def test_names_places_and_the_documentation(self):
+        r = go(repo(self.FILES), "rust-unit")
+        self.assertEqual({k: t["verdict"] for k, t in r["by"].items()},
+                         {"x::t::inside": "passed", "x::it::good": "passed", "x::it::bad": "failed", "doc tests": "passed"})
+        bad = r["by"]["x::it::bad"]
+        self.assertEqual((bad["file"], bad["line"], bad["attempts"]), ("tests/it.rs", 5, 2))
+        self.assertIn("two is two", bad["message"])
+
+    def test_code_that_does_not_build(self):
+        r = go(repo({**self.FILES, "src/lib.rs": "pub fn two() -> i32 { nope }\n"}), "rust-unit")
+        self.assertEqual((r["state"], r["tests"][0]["name"]), ("failed", "the code does not build"))
+        self.assertIn("nope", r["tests"][0]["output"])
+
+
+class Builtin(unittest.TestCase):
+    def found(self, name, files):
+        return [(f.file, f.line) for f in builtin.HYGIENE[name](repo(files))]
+
+    def test_links(self):
+        name = "links lead somewhere"
+        self.assertEqual(self.found(name, {"a.md": "# The `x_y` part\n[ok](#the-x_y-part) [ok](b/c.md#two-1) [ok](https://x) `[no](gone)`\n[bad](gone.md)\n[bad](b/c.md#three)\n",
+                                           "b/c.md": "## Two\n## Two\n```\n# not a heading\n[x](gone)\n```\n"}), [("a.md", 3), ("a.md", 4)])
+
+    def test_actions(self):
+        self.assertEqual(self.found("Actions are pinned by commit", {".github/workflows/a.yml": f"steps:\n  - uses: x/y@v1\n  - uses: x/y@{'a' * 40} # v1\n  - uses: ./local\n"}),
+                         [(".github/workflows/a.yml", 2)])
+
+    def test_leftovers_and_conflicts(self):
+        self.assertEqual(self.found("no leftovers and no large files", {"a.orig": "", "b": ""}), [("a.orig", None)])
+        self.assertEqual(self.found("no merge conflict committed", {"a": "x\n<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\n", "b.md": "=======\n"}), [("a", 2)])
+
+    def test_forbidden_words_and_a_private_list_that_is_never_printed(self):
+        files = {"tests/ci.toml": 'version = 2\n[hygiene]\nforbid = ["FIX(ME)"]\nallow = ["ok/*"]\n', "a": "x FIXME\n", "ok/b": "FIXME"}
+        self.assertEqual(self.found("no forbidden words", files), [("a", 1)])
+        os.environ["STANDARDS_FORBID"] = "secret-host\n"
+        try:
+            got = builtin.forbidden(repo({"a": "at Secret-Host\n"}))
+        finally:
+            del os.environ["STANDARDS_FORBID"]
+        self.assertEqual(len(got), 1)
+        self.assertNotIn("host", got[0].message.lower())
+
+    def test_a_test_file_nobody_runs(self):
+        self.assertEqual([f.file for f in builtin.sync(repo({"src/a.spec.ts": "", "tests/fixtures/b.test.ts": ""}))], ["src/a.spec.ts"])
+        self.assertEqual(builtin.sync(repo({"package.json": '{"devDependencies": {"vitest": "5"}}', "src/a.spec.ts": ""})), [])
+
+
+class Places(unittest.TestCase):
+    """The line a tool's output names, for the tools whose reports are only text."""
+
+    def test_each_tool(self):
+        root = repo({"a": ""})
+        ctx = checks.Context(root=root, dir=root, out=root, suite=None)
+        for text, want in [
+            ("error[E0425]: cannot find value `nope`\n --> src/lib.rs:1:23\n", ("src/lib.rs", 1, "error[E0425]: cannot find value `nope`")),
+            ("src/a.ts(9,22): error TS2339: Property 'x' does not exist.\n", ("src/a.ts", 9, "error TS2339: Property 'x' does not exist.")),
+            (f"\n{root}/src/b.js\n  3:7  error  'x' is never used  no-unused-vars\n", ("src/b.js", 3, "'x' is never used no-unused-vars")),
+            ("Checking formatting...\n[warn] src/c.ts\n[warn] Code style issues found\n", ("src/c.ts", None, "is not formatted")),
+            ("Diff in src/lib.rs:12:\n-x\n", ("src/lib.rs", 12, "is not formatted")),
+            ("something odd\nError: it broke\nbye\n", (None, None, "Error: it broke")),
+        ]:
+            with self.subTest(text=text[:30]):
+                self.assertEqual(checks.where(ctx, text), want)
+
+
+class Images(unittest.TestCase):
+    def test_what_an_answer_has_wrong(self):
+        self.assertEqual(image.expect({"status": 200, "says": "ok", "headers": {"Cache-Control": "no-store"}, "json": {"a": 1}}, 200, {"cache-control": "no-store"}, '{"a": 1, "s": "ok"}'), [])
+        wrong = image.expect({"body": "ok", "not-says": "x", "headers": {"A": "b"}}, 503, {}, "x")
+        self.assertEqual(len(wrong), 4)
+        self.assertIn("answered 503, not 200", wrong[0])
+
+
+class Owners(unittest.TestCase):
+    """Who a failure belongs to (spec § 7.1)."""
+
+    def test_a_provider_that_fails_is_standards_and_an_unknown_runner_too(self):
+        root = repo({"tests/s.yml": "services: {x: {image: 'example.invalid/none:1'}}\n", "tests/ci.toml": 'version = 2\n[suite.python-unit]\nservices = "tests/s.yml"\n',
+                     "tests/test_a.py": "import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\n"})
+        old, job.providers.TRIES = job.providers.TRIES, 1
+        try:
+            suite = discover.suites(root, config.load(root))["python-unit"]
+            original = job.providers.Bench.step
+            job.providers.Bench.step = lambda self, name, work, tries=1, pause=0: original(self, name, work, 1, 0)
+            r = job.run(root, {"id": "u"}, suite, Path(tempfile.mkdtemp()), install=False)
+        finally:
+            job.providers.Bench.step, job.providers.TRIES = original, old
+        self.assertEqual((job.state(r), r["tests"]), ("broken", []))
+        self.assertTrue(all(s["owner"] == "standards" for s in r["steps"]))
+        self.assertEqual(job.state(job.run(root, {"id": "v"}, config.Suite(name="v", runner="nothing"), Path(tempfile.mkdtemp()), install=False)), "broken")
+
+    @needs("npm")
+    def test_a_lockfile_that_does_not_match_is_the_repositorys(self):
+        root = repo({"package.json": '{"name":"x","version":"1.0.0","scripts":{"test":"node --test"},"dependencies":{"left-pad":"1.3.0"}}',
+                     "package-lock.json": '{"name":"x","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"x","version":"1.0.0"}}}', "tests/a.test.mjs": ""})
+        r = job.run(root, {"id": "u"}, discover.suites(root, config.load(root))["js-unit"], Path(tempfile.mkdtemp()), install=True)
+        self.assertEqual(job.state(r), "failed")
+        self.assertEqual((r["tests"][0]["name"], r["tests"][0]["command"]), ("the lockfile does not match package.json", "npm install"))
+
+
+class History(unittest.TestCase):
+    def run_of(self, verdict, day, attempts=1):
+        return {"ended": f"2026-12-{day:02d}T00:00:00Z", "jobs": [{"suite": "u", "tests": [{"id": "a", "verdict": verdict, "seconds": 2, "attempts": attempts}]}]}
+
+    def test_two_flakes_in_two_weeks_quarantine_and_twenty_clean_runs_release(self):
+        h = history.load(None)
+        history.update(h, self.run_of("flaky", 1, 2))
+        self.assertEqual(history.quarantined(h), set())
+        history.update(h, self.run_of("flaky", 10, 2))
+        self.assertEqual(history.quarantined(h), {"u::a"})
+        self.assertEqual(history.quarantined(h, ["u::a"]), set())
+        for _ in range(19):
+            history.update(h, self.run_of("quarantined", 11))
+        self.assertEqual(history.quarantined(h), {"u::a"})
+        history.update(h, self.run_of("quarantined", 11))
+        self.assertEqual(history.quarantined(h), set())
+
+    def test_flakes_far_apart_do_not_quarantine(self):
+        h = history.load(None)
+        for day in (1, 17):
+            history.update(h, self.run_of("flaky", day, 2))
+        self.assertEqual(history.quarantined(h), set())
+
+
+class Runners(unittest.TestCase):
+    """Which jobs share a runner, and what each runner is prepared with."""
+
+    @staticmethod
+    def job(suite, runner_="node-test", tier=1, **more):
+        return {"id": suite, "suite": suite, "runner": runner_, "dir": ".", "tier": tier, "runs_on": "ubuntu-24.04", "machines": {}, "services": [], "shard": [1, 1], "limit_s": 300, **more}
+
+    def packs(self, jobs, seconds=None):
+        return [[j["id"] for j in p] for p in runner.together(jobs, seconds or {})]
+
+    def test_before_anything_is_known_only_what_cannot_be_long_shares(self):
+        jobs = [self.job("hygiene", "hygiene"), self.job("secrets", "secrets"), self.job("sync", "sync"), self.job("js-unit"), self.job("rust-lint", "rust-lint")]
+        self.assertEqual(self.packs(jobs), [["sync", "hygiene", "secrets"], ["js-unit"], ["rust-lint"]])
+
+    def test_a_suite_joins_once_it_has_shown_that_it_is_quick(self):
+        jobs = [self.job("hygiene", "hygiene"), self.job("js-unit"), self.job("slow"), self.job("browser", tier=2), self.job("part", shard=[1, 2])]
+        self.assertEqual(self.packs(jobs, {"js-unit": 4, "slow": 200, "browser": 3, "part": 9}), [["js-unit", "hygiene"], ["slow"], ["browser"], ["part"]])
+
+    def test_a_full_runner_is_followed_by_another_and_systems_do_not_mix(self):
+        jobs = [self.job(f"s{i}") for i in range(5)] + [self.job("mac", runs_on="macos-15")]
+        self.assertEqual(self.packs(jobs, {**{f"s{i}": 60 for i in range(5)}, "mac": 5}), [["s0", "s1"], ["s2", "s3"], ["s4"], ["mac"]])
+
+    def test_a_shared_runner_has_what_each_of_its_jobs_needs(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "package.json").write_text("{}")
+            (root / "go.mod").write_text("module x\n")
+            m = runner.matrix(root, [self.job("js-unit"), self.job("go-unit", "go"), self.job("hygiene", "hygiene")], {"js-unit": 5, "go-unit": 6})
+        self.assertEqual(len(m), 1)
+        self.assertEqual((m[0]["id"], m[0]["jobs"], m[0]["node"], m[0]["go"]), ("quick", "js-unit go-unit hygiene", "package.json", "go.mod"))
+        self.assertIn("~/go/pkg/mod", m[0]["cache_paths"])
+        self.assertIn("~/.npm", m[0]["cache_paths"])
+
+    def test_the_history_learns_what_a_suite_takes(self):
+        data = {"version": 1, "tests": {}}
+        for s in (10.0, 12.0):
+            data = history.update(data, {"ended": "2026-12-01T00:00:00Z", "jobs": [{"suite": "a", "runner_seconds": s, "steps": [], "tests": [{"id": "x", "seconds": 4, "verdict": "passed"}]}]})
+        self.assertEqual(history.seconds(data), {"a": 12.0})
+        self.assertEqual(data["suites"]["a"]["fixed"], [6.0, 8.0])
+
+
+class Report(unittest.TestCase):
+    PLAN = {"mode": "pr", "jobs": [{"id": "a", "suite": "a", "tier": 1}, {"id": "b", "suite": "b", "tier": 1}]}
+    ABOUT = {"repository": "o/r", "run_id": "1", "commit": "abcdef0", "ref": "", "started": "2026-12-23T00:00:00Z", "ended": "2026-12-23T00:01:00Z"}
+
+    def jobs(self, *tests, steps=()):
+        return [{"id": "a", "suite": "a", "tier": 1, "runner_seconds": 1, "queue_seconds": 0, "tests": list(tests), "steps": list(steps)},
+                {"id": "b", "suite": "b", "tier": 1, "runner_seconds": 1, "queue_seconds": 0, "tests": [], "steps": []}]
+
+    def test_every_failure_with_its_command_is_in_the_comment(self):
+        bad = [{"id": str(i), "name": f"test {i}", "seconds": 1, "verdict": "failed", "attempts": 2, "message": "no", "command": f"run {i}", "file": "x.py", "line": i} for i in range(1, 5)]
+        run = report.assemble(self.PLAN, self.jobs(*bad), self.ABOUT)
+        self.assertEqual((run["outcome"], record.validate(run)), ("failed", []))
+        text = report.comment(run, "https://example.com/1")
+        self.assertTrue(text.startswith(report.MARK))
+        for i in range(1, 5):
+            self.assertIn(f"`run {i}`", text)
+        self.assertEqual(len(report.failures(run)), 4)
+
+    def test_the_failures_read_back_out_of_the_comment(self):
+        bad = [{"id": "1", "name": "a › b", "seconds": 1, "verdict": "failed", "attempts": 2, "message": "two\nlines", "command": "run 'x'", "file": "x.py", "line": 7, "output": "a ``` b\nc"},
+               {"id": "2", "name": "timed", "seconds": 1, "verdict": "timed-out", "attempts": 1, "message": "slow", "command": "run `y`"}]
+        got = report.read(report.comment(report.assemble(self.PLAN, self.jobs(*bad, steps=[{"name": "s", "owner": "standards", "seconds": 1, "ok": False}]), self.ABOUT), "u"))
+        self.assertEqual([(g["name"], g["suite"], g["file"], g["line"], g["message"], g["command"], g["output"]) for g in got],
+                         [("a › b", "a", "x.py", 7, "two\nlines", "run 'x'", "a ``` b\nc"), ("timed", "a", None, None, "slow", "run `y`", None)])
+
+    def test_a_job_that_never_reported_is_waited_for_not_passed(self):
+        run = report.assemble(self.PLAN, self.jobs()[:1], self.ABOUT)
+        self.assertEqual(run["outcome"], "pending")
+        self.assertIn("Not this repository's to fix", report.comment(run))
+
+    def test_a_quarantined_test_is_said_and_does_not_block(self):
+        run = report.assemble(self.PLAN, self.jobs({"id": "t", "name": "t", "seconds": 1, "verdict": "failed", "attempts": 2}), self.ABOUT, {"a::t"})
+        self.assertEqual(run["outcome"], "passed")
+        self.assertIn("1 quarantined test", report.comment(run))
+
+    def test_a_huge_report_fits_a_comment(self):
+        bad = [{"id": str(i), "name": f"test {i}", "seconds": 1, "verdict": "failed", "attempts": 1, "message": "m" * 500, "output": "o\n" * 5000} for i in range(400)]
+        self.assertLess(len(report.comment(report.assemble(self.PLAN, self.jobs(*bad), self.ABOUT), "u")), 65_000)
+
+    def test_annotations_escape_what_github_reads(self):
+        line = report.annotations(self.jobs({"name": "a: b, c", "seconds": 1, "verdict": "failed", "attempts": 1, "message": "50%\nmore", "file": "x.py", "line": 3}))[0]
+        self.assertEqual(line, "::error file=x.py,line=3,title=a%3A b%2C c::50%25%0Amore")
+
+
+class Changes(unittest.TestCase):
+    def test_files_and_lines_since_the_branch_began(self):
+        root = repo({"a": "1\n2\n3\n", "b": "x\n"})
+        first = git(root, "rev-parse", "HEAD").strip()
+        (root / "a").write_text("1\ntwo\n3\n4\n")
+        (root / "new").write_text("n\n")
+        self.assertEqual(changes.files(root, first), ["a", "new"])
+        self.assertEqual(changes.lines(root, first), {"a": {2, 4}})
+
+
+if __name__ == "__main__":
+    unittest.main()

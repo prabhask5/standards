@@ -1,0 +1,117 @@
+"""GitHub's REST API, with the token of the run or the person's own `gh` sign-in."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+TRIES = 4
+
+
+class Error(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(f"GitHub answered {status}: {message}" if status else f"GitHub could not be reached: {message}")
+        self.status = status
+
+
+def token() -> str:
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if os.environ.get(name):
+            return os.environ[name]
+    got = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+    if got.returncode:
+        raise Error(401, "not signed in: run `gh auth login`")
+    return got.stdout.strip()
+
+
+class _Bare(urllib.request.HTTPRedirectHandler):
+    """An artifact's address redirects to a store that refuses a request carrying GitHub's token."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new and urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
+            new.headers.pop("Authorization", None)
+            new.unredirected_hdrs.pop("Authorization", None)
+        return new
+
+
+_open = urllib.request.build_opener(_Bare).open
+
+
+def call(method: str, path: str, body=None, raw: bool = False):
+    """One request; an outage or a rate limit is waited out, a refusal is raised at once."""
+    url = path if path.startswith("http") else f"{API}/{path.lstrip('/')}"
+    data = json.dumps(body).encode() if body is not None else None
+    for n in range(1, TRIES + 1):
+        req = urllib.request.Request(url, data=data, method=method, headers={
+            "Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "standards"})
+        try:
+            with _open(req, timeout=60) as r:
+                got = r.read()
+                return got if raw else json.loads(got) if got else {}
+        except urllib.error.HTTPError as e:
+            text = e.read().decode("utf-8", "replace")
+            try:
+                message = json.loads(text).get("message", text)
+            except ValueError:
+                message = text[:200]
+            wait = e.code >= 500 or e.code == 429 or (e.code == 403 and "rate limit" in message.lower())
+            if not wait or n == TRIES:
+                raise Error(e.code, message) from None
+            time.sleep(min(60, int(e.headers.get("Retry-After") or 0) or 3 * n))
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if n == TRIES:
+                raise Error(0, str(e)) from None
+            time.sleep(3 * n)
+
+
+def get(path: str, **query):
+    return call("GET", path + ("?" + urllib.parse.urlencode(query) if query else ""))
+
+
+def every(path: str, key: str | None = None, **query) -> list:
+    """Every page of a list."""
+    out, page = [], 1
+    while True:
+        got = get(path, per_page=100, page=page, **query)
+        items = got[key] if key else got
+        out += items
+        if len(items) < 100:
+            return out
+        page += 1
+
+
+def artifact(repo: str, ident: int) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(call("GET", f"repos/{repo}/actions/artifacts/{ident}/zip", raw=True))) as z:
+        return {n: z.read(n) for n in z.namelist()}
+
+
+def here(root) -> str:
+    """owner/name of a checkout."""
+    if os.environ.get("GITHUB_REPOSITORY"):
+        return os.environ["GITHUB_REPOSITORY"]
+    url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True).stdout.strip()
+    m = re.search(r"[:/]([^/:]+/[^/]+?)(\.git)?/?$", url)
+    if not m:
+        raise Error(404, "this checkout has no GitHub remote named origin")
+    return m.group(1)
+
+
+def upsert_comment(repo: str, number: int, mark: str, body: str) -> None:
+    """The one comment with this mark on a pull request: changed in place, made when there is none."""
+    for c in every(f"repos/{repo}/issues/{number}/comments"):
+        if c["body"].startswith(mark):
+            if c["body"] != body:
+                call("PATCH", f"repos/{repo}/issues/comments/{c['id']}", {"body": body})
+            return
+    call("POST", f"repos/{repo}/issues/{number}/comments", {"body": body})

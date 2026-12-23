@@ -1,0 +1,270 @@
+"""JavaScript and TypeScript: Vitest, Jest, node:test and Playwright.
+
+A project says how its tests are run in a script of its package.json (`test`, or the suite's
+`script`). The part before the runner (`svelte-kit sync && …`) is run as it is; the runner itself is
+called with the report this module reads.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import glob
+import json
+import os
+import re
+import shlex
+from pathlib import Path
+
+from .. import changes, shell
+from . import Context, Outcome, Test, junit
+
+STACK = re.compile(r"(?:file://)?((?:/|\./|\w)[^\s():]*\.[cm]?[jt]sx?):(\d+)(?::\d+)?")
+RUNNERS = {"vitest": "vitest", "jest": "jest", "playwright": "playwright", "node-test": "node"}
+
+
+def script(ctx: Context, runner: str, default: str) -> tuple[list[str], list[str]]:
+    """The project's script for this suite: (commands before the runner, the runner's own words)."""
+    try:
+        scripts = json.loads((ctx.dir / "package.json").read_text()).get("scripts", {})
+    except (OSError, ValueError):
+        scripts = {}
+    name = getattr(ctx.suite, "script", None)
+    text = scripts.get(name, "") if name else ""
+    if not name:
+        want = RUNNERS[runner]
+        for key in ("test:e2e", "e2e", "test", "test:unit") if runner == "playwright" else ("test", "test:unit", "unit"):
+            if re.search(rf"(^|\s|&){want}\b", scripts.get(key, "")):
+                text = scripts[key]
+                break
+    text = text or default
+    parts = [p.strip() for p in text.split("&&")]
+    at = next((i for i, p in enumerate(parts) if RUNNERS[runner] in shlex.split(p)), len(parts) - 1)
+    return parts[:at], shlex.split(parts[at])
+
+
+def prepare(ctx: Context, before: list[str]) -> Outcome | None:
+    """The commands a script has before its runner: the repository's own; a failure is its own."""
+    ctx.env["PATH"] = os.pathsep.join([str(ctx.dir / "node_modules" / ".bin"), str(ctx.root / "node_modules" / ".bin"),
+                                       ctx.env.get("PATH", os.environ.get("PATH", ""))])
+    for command in before:
+        done = ctx.shell(command)
+        if not done.ok:
+            return Outcome(broken=shell.tail(done.output, 80, 8000), broken_command=ctx.where() + command)
+    return None
+
+
+def place(ctx: Context, text: str, prefer: str | None = None) -> tuple[str | None, int | None]:
+    """The first line of a stack in the repository's own files (the test's own file before others)."""
+    found = []
+    for m in STACK.finditer(text):
+        rel = ctx.rel(m.group(1))
+        if rel and not rel.startswith("/") and "node_modules" not in rel:
+            found.append((rel, int(m.group(2))))
+    for rel, line in found:
+        if prefer and rel == prefer:
+            return rel, line
+    return found[0] if found else (prefer, None)
+
+
+def vitest(ctx: Context, only: list[str] | None = None) -> Outcome:
+    before, words = script(ctx, "vitest", "vitest run")
+    if "run" not in words:
+        words.insert(words.index("vitest") + 1, "run")
+    return jest_like(ctx, before, words, only, lambda report: ["--reporter=default", "--reporter=json", f"--outputFile.json={report}"],
+                     "vitest run")
+
+
+def jest(ctx: Context, only: list[str] | None = None) -> Outcome:
+    before, words = script(ctx, "jest", "jest")
+    return jest_like(ctx, before, words, only, lambda report: ["--json", f"--outputFile={report}"], "jest")
+
+
+def jest_like(ctx: Context, before, words, only, reporter, alone: str) -> Outcome:
+    bad = prepare(ctx, before)
+    if bad:
+        return bad
+    config = [w for i, w in enumerate(words) if w.startswith(("--config", "--project")) or i and words[i - 1] in ("--config", "--project")]
+    out = Outcome()
+    batches: list[list[str]] = [[]]
+    if ctx.shard[1] > 1 and only is None:
+        batches = [[f"--shard={ctx.shard[0]}/{ctx.shard[1]}"]]
+    if ctx.related is not None and only is None and alone.startswith("vitest"):
+        files = [os.path.relpath(ctx.root / f, ctx.dir) for f in ctx.related if STACK.match(f + ":1")]
+        if len(files) == len(ctx.related):  # data or configuration changed: everything may depend on it
+            at = words.index("vitest") + 1
+            words = [*words[:at], "related", *[w for w in words[at:] if w != "run"], "--run", *files]
+    if only is not None:  # one call for each test: a name is only unique inside its file
+        batches = []
+        for x in only:
+            file, _, name = x.partition("::")
+            batches.append([file, *(["-t", f"^{re.escape(name)}$"] if name else [])])
+    for i, extra in enumerate(batches):
+        report = ctx.out / f"report-{i}.json"
+        report.unlink(missing_ok=True)
+        done = ctx.shell([*words, *extra, *reporter(report)])
+        try:
+            data = json.loads(report.read_text())
+        except (OSError, ValueError):
+            return Outcome(tests=out.tests, broken=shell.tail(done.output, 80, 8000), broken_command=ctx.where() + shlex.join(words))
+        for f in data.get("testResults", []):
+            path = ctx.rel(f.get("name")) or "?"
+            inside = os.path.relpath(ctx.root / path, ctx.dir)
+            cases = f.get("assertionResults", [])
+            if not cases and f.get("status") == "failed":
+                text = shell.clean(f.get("message") or "")
+                file, line = place(ctx, text, path)
+                out.tests.append(Test(id=inside, name=path, verdict="failed", file=file, line=line, message=first(text) or "the file failed to load",
+                                      output=shell.tail(text), command=f"{ctx.where()}{shlex.join(['npx', *alone.split(), *config, inside])}"))
+            for c in cases:
+                if only is not None and c.get("status") not in ("passed", "failed"):
+                    continue  # the file's other tests, which the name left out
+                name = " ".join([*c.get("ancestorTitles", []), c.get("title", "")]).strip()
+                t = Test(id=f"{inside}::{name}", name=f"{path} › {name}", seconds=float(c.get("duration") or 0) / 1000, file=path,
+                         verdict={"passed": "passed", "failed": "failed"}.get(c.get("status"), "skipped"),
+                         command=f"{ctx.where()}{shlex.join(['npx', *alone.split(), *config, inside, '-t', name])}")
+                if t.verdict == "failed":
+                    text = shell.clean("\n".join(c.get("failureMessages") or []))
+                    t.file, t.line = place(ctx, text, path)
+                    t.message, t.output = first(text) or "failed", shell.tail(text)
+                out.tests.append(t)
+        if not done.ok and not any(t.verdict == "failed" for t in out.tests):
+            # An error outside any test (an unhandled rejection), which the runner fails for.
+            out.tests.append(Test(id="", name=f"{alone.split()[0]}: an error outside the tests", verdict="failed",
+                                  message=first(shell.tail(done.output, 12)), output=shell.tail(done.output),
+                                  command=ctx.where() + shlex.join(words)))
+    return out
+
+
+def first(text: str) -> str:
+    return next((x.strip() for x in text.splitlines() if x.strip()), "")[:300]
+
+
+def node_test(ctx: Context, only: list[str] | None = None) -> Outcome:
+    """node:test's reports do not say which file a test is in, so each file is run by itself, as
+    many at once as there are processors (node starts a process for each file anyway)."""
+    before, words = script(ctx, "node-test", 'node --test "tests/**/*.test.*js"')
+    bad = prepare(ctx, before)
+    if bad:
+        return bad
+    options = [w for w in words[1:] if w.startswith("-") and w != "--test"]
+    patterns = [w for w in words[1:] if not w.startswith("-")] or ["**/*.test.*js"]
+    files = sorted({f for p in patterns for f in glob.glob(p, root_dir=ctx.dir, recursive=True)
+                    if "node_modules" not in f and (ctx.dir / f).is_file()})
+    if ctx.related is not None:
+        files = changes.importers(ctx.root, ctx.dir, files, ctx.related)
+    jobs: list[tuple[str, list[str]]] = [(f, []) for f in (ctx.pick(files) if ctx.pick else files)]
+    if only is not None:
+        jobs = []
+        for x in only:
+            file, _, name = x.partition("::")
+            jobs.append((file, [f"--test-name-pattern=/^{re.escape(name).replace('/', chr(92) + '/')}$/"] if name else []))
+    if not jobs:
+        return Outcome()
+
+    def one(i: int, file: str, extra: list[str]) -> list[Test]:
+        report = ctx.out / f"node-{i}.xml"
+        done = ctx.shell(["node", "--test", *options, *extra, "--test-reporter=spec", "--test-reporter-destination=stdout",
+                          "--test-reporter=junit", f"--test-reporter-destination={report}", file])
+        path = ctx.rel(file) or file
+        tests: list[Test] = []
+        try:
+            found = list(junit.cases(report))
+        except (OSError, junit.ET.ParseError):
+            found = []
+        for around, case, verdict, message, detail in found:
+            name = case.get("name", "")
+            if name in (file, str(ctx.dir / file)):  # node reports a file that fails to load as a test
+                name = ""
+            if only is not None and verdict == "skipped":
+                continue
+            full = " ".join([*around, name]).strip()
+            alone = ["node", "--test", *options, *([f"--test-name-pattern={name}"] if name else []), file]
+            t = Test(id=f"{file}::{name}" if name else file, name=f"{path} › {full}" if full else path,
+                     seconds=float(case.get("time") or 0), verdict=verdict, file=path, command=ctx.where() + shlex.join(alone))
+            if verdict == "failed":
+                text = shell.clean(detail or "")
+                t.file, t.line = place(ctx, text, path)
+                t.message = first(message or "") or first(text) or "failed"
+                t.output = shell.tail(text) if name else shell.tail(done.output)
+            tests.append(t)
+        if not done.ok and not any(t.verdict == "failed" for t in tests):
+            tests.append(Test(id=file, name=path, verdict="timed-out" if done.timed_out else "failed", file=path, seconds=done.seconds,
+                              message="the file did not run to its end", output=shell.tail(done.output),
+                              command=ctx.where() + shlex.join(["node", "--test", *options, file])))
+        return tests
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 1)) as pool:
+        results = list(pool.map(lambda x: one(x[0], *x[1]), enumerate(jobs)))
+    return Outcome(tests=[t for r in results for t in r])
+
+
+def playwright(ctx: Context, only: list[str] | None = None) -> Outcome:
+    before, words = script(ctx, "playwright", "playwright test")
+    bad = prepare(ctx, before)
+    if bad:
+        return bad
+    if "test" not in words:
+        words.insert(words.index("playwright") + 1, "test")
+    report = ctx.out / "playwright.json"
+    report.unlink(missing_ok=True)
+    # Its own retries are off: a retry is this program's, and is said as one.
+    extra = ["--retries=0", "--reporter=line,json"]
+    for d in getattr(ctx.suite, "projects", []) or []:
+        extra.append(f"--project={d}")
+    if only is None and ctx.shard[1] > 1:
+        extra.append(f"--shard={ctx.shard[0]}/{ctx.shard[1]}")
+    if only is not None:
+        by_project: dict[str, list[str]] = {}
+        for x in only:
+            where, _, project = x.partition("@")
+            by_project.setdefault(project, []).append(where)
+        out = Outcome()
+        for project, places in by_project.items():
+            one = _playwright(ctx, [*words, *extra[:2], *([f"--project={project}"] if project else []), *places], report)
+            out.tests += one.tests
+            out.broken = out.broken or one.broken
+        return out
+    return _playwright(ctx, [*words, *extra], report)
+
+
+def _playwright(ctx: Context, command: list[str], report: Path) -> Outcome:
+    report.unlink(missing_ok=True)
+    done = ctx.shell(command, env={"PLAYWRIGHT_JSON_OUTPUT_NAME": str(report), "CI": "1", "FORCE_COLOR": "0"})
+    try:
+        data = json.loads(report.read_text())
+    except (OSError, ValueError):
+        return Outcome(broken=shell.tail(done.output, 80, 8000), broken_command=ctx.where() + shlex.join(command))
+    base = Path(data.get("config", {}).get("rootDir") or ctx.dir)
+    out = Outcome()
+
+    def walk(suite, around):
+        for s in suite.get("suites", []):
+            yield from walk(s, [*around, s.get("title", "")])
+        for spec in suite.get("specs", []):
+            for t in spec.get("tests", []):
+                yield around, spec, t
+
+    for top in data.get("suites", []):
+        for around, spec, t in walk(top, []):
+            file = ctx.rel(str(base / spec["file"])) or spec["file"]
+            inside = os.path.relpath(ctx.root / file, ctx.dir)
+            result = (t.get("results") or [{}])[-1]
+            status = result.get("status") or "skipped"
+            project = t.get("projectName", "")
+            name = " › ".join(x for x in [*around, spec.get("title", "")] if x)
+            expected = t.get("status") in ("expected", "flaky")
+            verdict = "skipped" if status == "skipped" else "passed" if expected else "timed-out" if status == "timedOut" else "failed"
+            test = Test(id=f"{inside}:{spec['line']}@{project}", name=f"{file} › {name}" + (f" [{project}]" if project else ""),
+                        seconds=float(result.get("duration") or 0) / 1000, verdict=verdict, file=file, line=spec.get("line"),
+                        command=f"{ctx.where()}npx playwright test {inside}:{spec['line']}" + (f" --project={shlex.quote(project)}" if project else ""))
+            if verdict in ("failed", "timed-out"):
+                errors = "\n\n".join(shell.clean(e.get("message") or e.get("value") or "") for e in result.get("errors", []))
+                at = next((e["location"] for e in result.get("errors", []) if e.get("location")), None)
+                if at:
+                    test.file, test.line = ctx.rel(at["file"]), at["line"]
+                test.message, test.output = first(errors) or status, shell.tail(errors)
+            out.tests.append(test)
+    if data.get("errors") and not out.tests:
+        out.broken = shell.tail("\n".join(shell.clean(e.get("message", "")) for e in data["errors"]), 80, 8000)
+        out.broken_command = ctx.where() + shlex.join(command)
+    return out

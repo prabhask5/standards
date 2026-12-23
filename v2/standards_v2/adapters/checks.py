@@ -1,0 +1,147 @@
+"""Checks: lint, format, types, advisories and the ones every repository gets. Each check is one
+"test" with a name, so a run reports all of them and not only the first that fails."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from .. import builtin, shell
+from . import Context, Outcome, Test
+
+SUITES = ("hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "command")
+
+
+@dataclass
+class Check:
+    name: str
+    command: str | None = None
+    function: Callable[[Path], list[builtin.Finding]] | None = None
+    empty: bool = False   # it fails when it prints something (gofmt -l)
+
+
+def metadata(ctx: Context) -> dict:
+    done = shell.run(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ctx.dir, limit=120, keep=50_000_000)
+    try:
+        return json.loads(done.output[done.output.index("{"):])
+    except ValueError:
+        return {}
+
+
+def rust(ctx: Context) -> list[Check]:
+    locked = " --locked" if (ctx.dir / "Cargo.lock").is_file() else ""
+    out = [Check("rustfmt", "cargo fmt --all -- --check"),
+           Check("clippy", f"cargo clippy --workspace --all-targets --all-features{locked} -- -D warnings")]
+    versions = {p.get("rust_version") for p in metadata(ctx).get("packages", [])} - {None}
+    if versions:
+        oldest = max(versions, key=lambda v: [int(x) for x in re.findall(r"\d+", v)])
+        # Its own target directory, so the two compilers do not rebuild each other's work.
+        out.append(Check(f"builds with Rust {oldest}, the oldest it names",
+                         f"RUSTFLAGS= CARGO_TARGET_DIR=target/oldest cargo +{oldest} check --workspace{locked}"))
+    return out
+
+
+def scripts(ctx: Context) -> list[Check]:
+    package = json.loads((ctx.dir / "package.json").read_text())
+    have = package.get("scripts", {})
+    manager = "pnpm" if (ctx.root / "pnpm-lock.yaml").is_file() else "npm"
+    out = [Check(name, f"{manager} run {name}") for name in ("format:check", "lint", "typecheck", "check", "knip", "dead-code") if name in have]
+    ran = " ".join(have.get(c.name, "") for c in out)
+    deps = {**package.get("dependencies", {}), **package.get("devDependencies", {})}
+    if "knip" in deps and "knip" not in ran:
+        out.append(Check("knip", "npx --no-install knip"))
+    # What a Dockerfile builds is built by the image suite; without one, nothing else would build it.
+    if "build" in have and not (ctx.dir / "Dockerfile").is_file():
+        out.append(Check("build", f"{manager} run build"))
+    if (ctx.dir / "wrangler.jsonc").is_file() or (ctx.dir / "wrangler.toml").is_file():
+        out.append(Check("wrangler accepts the Worker", "npx --yes wrangler@4 deploy --dry-run --outdir \"$(mktemp -d)\""))
+    return out
+
+
+def checks(ctx: Context) -> list[Check]:
+    runner = ctx.suite.runner
+    if runner == "hygiene":
+        return [Check(n, function=f) for n, f in builtin.HYGIENE.items()] + (
+            [Check("workflows are valid", "actionlint -shellcheck=")] if (ctx.root / ".github/workflows").is_dir() else [])
+    if runner == "secrets":
+        config = next((c for c in (".gitleaks.toml", ".github/gitleaks.toml") if (ctx.root / c).is_file()), None)
+        extra = f" --config {config}" if config else ""
+        whole = "" if getattr(ctx.suite, "whole_history", False) else " --log-opts=\"${STANDARDS_BASE:+$STANDARDS_BASE..}HEAD\""
+        return [Check("no secret in the commits", f"gitleaks git{extra}{whole} --redact --no-banner --verbose .")]
+    if runner == "sync":
+        return [Check("every test file is run by a suite", function=builtin.sync)]
+    if runner == "rust-lint":
+        return rust(ctx)
+    if runner == "cargo-deny":
+        return [Check("cargo deny", "cargo deny --all-features check --disable-fetch")] if (ctx.dir / "deny.toml").is_file() else \
+               [Check("no crate with a known vulnerability", "cargo deny check --disable-fetch advisories")]
+    if runner == "go-lint":
+        return [Check("gofmt", "gofmt -l $(git ls-files '*.go')", empty=True), Check("go vet", "go vet ./..."), Check("go.mod is tidy", "go mod tidy -diff")]
+    if runner == "package-scripts":
+        return scripts(ctx)
+    if runner == "ruff":
+        return [Check("ruff", "python3 -m ruff check .")]
+    if runner == "generated":
+        return [Check(f"`{c}` changes nothing", f"{c} && git diff --exit-code") for c in ctx.suite.generated]
+    return [Check(ctx.suite.run, ctx.suite.run)]
+
+
+def run(ctx: Context, only: list[str] | None = None) -> Outcome:
+    out = Outcome()
+    for c in checks(ctx):
+        if only is not None and c.name not in only:
+            continue
+        if c.function:
+            started = time.monotonic()
+            found = c.function(ctx.root)
+            if not found:
+                out.tests.append(Test(id=c.name, name=c.name, seconds=time.monotonic() - started, command="standards check"))
+            for i, f in enumerate(found):  # each finding by itself, with its place
+                out.tests.append(Test(id=c.name, name=c.name if len(found) == 1 else f"{c.name} ({i + 1} of {len(found)})", verdict="failed",
+                                      file=f.file, line=f.line, message=f.message, command="standards check"))
+            continue
+        done = ctx.shell(c.command)
+        ok = done.ok and not (c.empty and done.output.strip())
+        t = Test(id=c.name, name=c.name, seconds=done.seconds, verdict="passed" if ok else "timed-out" if done.timed_out else "failed",
+                 command=ctx.where() + c.command)
+        if not ok:
+            t.output = shell.tail(done.output, 80, 8000)
+            t.file, t.line, t.message = where(ctx, done.output)
+        out.tests.append(t)
+    return out
+
+
+PLACES = [
+    re.compile(r"^(?P<message>(?:error|warning)(?:\[\w+\])?: .+)\n\s*--> (?P<file>[^\s:]+):(?P<line>\d+)", re.M),      # rustc, clippy
+    re.compile(r"^(?P<file>[\w./@-]+\.\w+):(?P<line>\d+)(?::\d+)?:? (?P<message>.+)$", re.M),                             # go vet, actionlint
+    re.compile(r"^(?P<file>[\w./@-]+\.\w+)\((?P<line>\d+),\d+\): (?P<message>error .+)$", re.M),                          # tsc
+    re.compile(r"^(?P<file>/?[\w./@-]+\.\w+)\n\s+(?P<line>\d+):\d+\s+error\s+(?P<message>.+)$", re.M),                   # eslint
+    re.compile(r"^\[warn\] (?P<file>[\w./@-]+\.\w+)$", re.M),                                                              # prettier
+    re.compile(r"^Diff in (?P<file>[^\s:]+):(?P<line>\d+)", re.M),                                                         # rustfmt
+]
+
+
+def where(ctx: Context, output: str) -> tuple[str | None, int | None, str]:
+    """The first place an output names, so the failure can stand on its line."""
+    text = shell.clean(output)
+    for pattern in PLACES:
+        m = pattern.search(text)
+        if m:
+            g = m.groupdict()
+            message = re.sub(r"\s{2,}", " ", g.get("message") or "is not formatted").strip()
+            return ctx.rel(g["file"]), int(g["line"]) if g.get("line") else None, message[:300]
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    said = next((x for x in lines if re.search(r"\berror\b", x, re.I)), lines[-1] if lines else "failed")
+    return None, None, said[:300]
+
+
+def deny_table(root: Path) -> dict:
+    try:
+        return tomllib.loads((root / "tests" / "ci.toml").read_text()).get("hygiene", {})
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}

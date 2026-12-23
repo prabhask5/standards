@@ -19,12 +19,19 @@ permissions:
   id-token: write
   attestations: write
   deployments: write
-  pull-requests: read
+  pull-requests: write # version 2's comment
   actions: read
 
 jobs:
   ci:
     uses: ./.github/workflows/pipeline.yml
+    secrets: inherit
+    with:
+      standards-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  # Version 2, from the commit under test, beside version 1 until every repository has moved.
+  v2:
+    uses: ./.github/workflows/v2.yml
     secrets: inherit
     with:
       standards-ref: ${{ github.event.pull_request.head.sha || github.sha }}

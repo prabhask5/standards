@@ -1,0 +1,111 @@
+name: Run one job of a version 2 plan
+description: >-
+  Toolchains and caches for one job, then `standards job`, then its record as an artifact. Used by
+  .github/workflows/v2.yml from the standards checkout itself, so it is always the version the
+  workflow runs. Not meant to be used directly.
+inputs:
+  job:
+    description: The job's entry of the matrix (JSON)
+    required: true
+  patience:
+    description: How often a job that fails for standards' own reason is tried again on this runner
+    default: "0"
+outputs:
+  again:
+    description: "true when a suite could not finish for standards' own reason"
+    value: ${{ steps.run.outputs.again }}
+runs:
+  using: composite
+  steps:
+    # What a runner brings that has failed jobs before: apt's Microsoft sources (403s), and a mirror
+    # that stalls. Docker Hub's images come through Google's copy first; a daemon that does not come
+    # back is put back as it was.
+    - if: runner.os == 'Linux'
+      shell: bash
+      env:
+        JOB: ${{ inputs.job }}
+      run: |
+        printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/99-standards >/dev/null
+        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
+        # A machine's or a container's download is not reset when a packet comes late (nf_conntrack).
+        sudo modprobe nf_conntrack 2>/dev/null; sudo sysctl -qw net.netfilter.nf_conntrack_tcp_be_liberal=1 2>/dev/null || true
+        if jq -e '.docker' <<<"$JOB" >/dev/null; then
+          f=/etc/docker/daemon.json old=$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')
+          jq '.["registry-mirrors"] = ["https://mirror.gcr.io"]' <<<"$old" | sudo tee $f >/dev/null
+          sudo systemctl restart docker && timeout 60 bash -c 'until docker info >/dev/null 2>&1; do sleep 1; done' \
+            || { echo "$old" | sudo tee $f >/dev/null; sudo systemctl restart docker; sleep 5; }
+        fi
+    - id: node
+      if: fromJSON(inputs.job).node != ''
+      continue-on-error: true
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: ${{ fromJSON(inputs.job).node }}
+    - if: steps.node.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: ${{ fromJSON(inputs.job).node }}
+    - id: go
+      if: fromJSON(inputs.job).go != ''
+      continue-on-error: true
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ fromJSON(inputs.job).go }}
+        cache: false
+    # Packages and build output, by lockfile. Read everywhere, written from the default branch only: a
+    # pull request starts from main's and leaves nothing behind. A cache never fails a job.
+    - id: cache
+      if: fromJSON(inputs.job).cache != ''
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ fromJSON(inputs.job).cache_paths }}
+        key: standards-${{ runner.os }}-${{ runner.arch }}-${{ fromJSON(inputs.job).id }}-${{ fromJSON(inputs.job).cache }}
+        restore-keys: standards-${{ runner.os }}-${{ runner.arch }}-${{ fromJSON(inputs.job).id }}-
+    - id: tools
+      if: fromJSON(inputs.job).tools != ''
+      continue-on-error: true
+      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      with:
+        tool: ${{ fromJSON(inputs.job).tools }}
+    - if: steps.tools.outcome == 'failure'
+      continue-on-error: true
+      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      with:
+        tool: ${{ fromJSON(inputs.job).tools }}
+    - id: run
+      shell: bash
+      env:
+        IDS: ${{ fromJSON(inputs.job).jobs }}
+        PATIENCE: ${{ inputs.patience }}
+        STANDARDS_FORBID: ${{ env.STANDARDS_FORBID }}
+      run: |
+        [[ " $IDS " = *" hygiene "* ]] && { python3 -m pip install --quiet --user --break-system-packages actionlint-py==1.7.12.24 || true; echo "$HOME/.local/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.local/bin:$PATH"; }
+        set +e
+        for wait in 0 $(seq -s ' ' 1 "$PATIENCE"); do
+          [ "$wait" = 0 ] || { echo "standards: trying again in $((wait * 5)) minutes"; sleep $((wait * 300)); }
+          python3 "$RUNNER_TEMP/standards/v2/standards.py" job $IDS --plan "$RUNNER_TEMP/plan/plan.json" --history "$RUNNER_TEMP/plan/history.json" --out "$RUNNER_TEMP/results"
+          code=$?
+          [ "$code" = 3 ] || break
+        done
+        # Standards' own failure is not a red job: the job is tried again on a new runner.
+        [ "$code" = 3 ] && { echo "::warning::This job could not finish for standards' own reason; it is tried again."; exit 0; }
+        exit "$code"
+    - if: always()
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: standards-job-${{ fromJSON(inputs.job).id }}
+        path: |
+          ${{ runner.temp }}/results/*.json
+          ${{ runner.temp }}/results/*/services.log
+        overwrite: true
+        retention-days: 30
+        if-no-files-found: ignore
+    - if: always() && steps.run.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && fromJSON(inputs.job).cache != '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ fromJSON(inputs.job).cache_paths }}
+        key: standards-${{ runner.os }}-${{ runner.arch }}-${{ fromJSON(inputs.job).id }}-${{ fromJSON(inputs.job).cache }}

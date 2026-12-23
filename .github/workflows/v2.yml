@@ -1,0 +1,233 @@
+name: standards v2
+
+# The version 2 pipeline for every repository that calls it (docs/v2/spec.md). A repository's
+# .github/workflows/ci.yml calls this file; its suites are found from its manifests and tests/ci.toml.
+#
+#   plan ─▶ every job, tier 1 first ─▶ again (what failed for standards' own reason) ─▶ required
+#
+# `required` is the check the branch ruleset requires ("ci / required"). While `again` waits for an
+# outage to end the run goes on, so the gate is pending and never red for it.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: pr, main, nightly, release, or auto (from the event)
+        type: string
+        default: auto
+      standards-ref:
+        description: Ref of prabhask5/standards whose code to use (keep equal to the @ref the caller uses)
+        type: string
+        default: v2
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      started: ${{ steps.mode.outputs.started }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: prabhask5/standards
+          ref: ${{ inputs.standards-ref }}
+          path: .standards
+      - run: mv .standards "$RUNNER_TEMP/standards" && mkdir -p "$RUNNER_TEMP/plan"
+      - id: mode
+        env:
+          MODE: ${{ inputs.mode }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$MODE" = auto ]; then
+            case "$EVENT:$REF" in
+              pull_request:*) MODE=pr ;;
+              schedule:*) MODE=nightly ;;
+              *:refs/tags/*) MODE=release ;;
+              *) MODE=main ;;
+            esac
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "started=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
+      # What each test did lately, from main's last run.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: history.json
+          key: standards-history-none
+          restore-keys: standards-history-
+      - id: plan
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          [ -f history.json ] && mv history.json "$RUNNER_TEMP/plan/history.json" || echo '{"version": 1, "tests": {}}' > "$RUNNER_TEMP/plan/history.json"
+          # A pull request is checked as it would be merged: its changes are what differs from the base.
+          [ -z "$BASE" ] || export STANDARDS_BASE=$(git merge-base "$BASE" HEAD || echo "$BASE")
+          echo "${STANDARDS_BASE:-}" > "$RUNNER_TEMP/plan/base"
+          python3 "$RUNNER_TEMP/standards/v2/standards.py" plan --mode "$MODE" --history "$RUNNER_TEMP/plan/history.json" \
+            --standard "$RUNNER_TEMP/standards/standard.toml" --out "$RUNNER_TEMP/plan/plan.json" $([ "$TRUSTED" = true ] || echo --untrusted)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standards-plan
+          path: ${{ runner.temp }}/plan
+          retention-days: 30
+
+  run:
+    name: ${{ matrix.job.id }}
+    needs: plan
+    if: needs.plan.outputs.jobs != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    runs-on: ${{ matrix.job.runs_on }}
+    timeout-minutes: ${{ matrix.job.minutes }}
+    outputs:
+      again: ${{ steps.job.outputs.again }} # set by a job that needs it, and by no other
+    env:
+      STANDARDS_FORBID: ${{ secrets.PERSONAL_DENYLIST }}
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ contains(format(' {0} ', matrix.job.jobs), ' secrets ') && 0 || 1 }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: prabhask5/standards
+          ref: ${{ inputs.standards-ref }}
+          path: .standards
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: standards-plan
+          path: ${{ runner.temp }}/plan
+      - run: |
+          mv .standards "$RUNNER_TEMP/standards"
+          echo "STANDARDS_BASE=$(cat "$RUNNER_TEMP/plan/base")" >> "$GITHUB_ENV"
+      - id: job
+        uses: ./../../_temp/standards/actions/job
+        with:
+          job: ${{ toJSON(matrix.job) }}
+          patience: ${{ github.job == 'again' && '4' || '0' }}
+
+  # Only when a job failed or was lost: a green run goes from its last job straight to the gate, with no wait for
+  # another runner.
+  collect:
+    name: collect
+    needs: [plan, run]
+    if: ${{ !cancelled() && (needs.run.result == 'failure' || needs.run.outputs.again == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.again.outputs.jobs }}
+      any: ${{ steps.again.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: prabhask5/standards
+          ref: ${{ inputs.standards-ref }}
+          path: .standards
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: standards-plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: standards-job-*
+          path: ${{ runner.temp }}/results
+      - id: again
+        run: |
+          mv .standards "$RUNNER_TEMP/standards"; mkdir -p "$RUNNER_TEMP/results"
+          python3 "$RUNNER_TEMP/standards/v2/standards.py" again --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results"
+
+  # A job that could not finish for standards' own reason (an outage, a lost runner) starts over on a
+  # new runner, and waits there for the outage to end: 5, 10, 15 and 20 minutes between its tries.
+  again:
+    name: again
+    needs: [plan, collect]
+    if: ${{ !cancelled() && needs.collect.outputs.any == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.collect.outputs.jobs) }}
+    runs-on: ${{ matrix.job.runs_on }}
+    timeout-minutes: 350
+    env:
+      STANDARDS_FORBID: ${{ secrets.PERSONAL_DENYLIST }}
+    steps: *steps
+
+  # Runs only when the run was cancelled, so that the gate can tell: cancelled() is only allowed in
+  # an `if`, and a job that runs after a cancel is not itself cancelled.
+  cancelled:
+    name: if cancelled
+    needs: [plan, run, again]
+    if: cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "A newer push replaced this run, or somebody stopped it."
+
+  required:
+    name: required
+    needs: [plan, run, collect, again, cancelled]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write # its one comment
+    env:
+      CANCELLED: ${{ needs.cancelled.result == 'success' }}
+    steps:
+      - if: env.CANCELLED == 'true' || needs.plan.result != 'success'
+        run: |
+          [ "$CANCELLED" = true ] && echo "Cancelled: a newer push replaced this run, or somebody stopped it." || echo "The plan failed: tests/ci.toml has a mistake, named in the plan job."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: prabhask5/standards
+          ref: ${{ inputs.standards-ref }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: standards-plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: standards-job-*
+          path: ${{ runner.temp }}/results
+      - id: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          STARTED: ${{ needs.plan.outputs.started }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          python3 v2/standards.py report --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results" --out "$RUNNER_TEMP/report" \
+            --history "$RUNNER_TEMP/plan/history.json" --new-history history.json --commit "$COMMIT" --started "$STARTED" ${PULL:+--pull "$PULL"}
+      - if: always() && steps.report.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standards-record
+          path: ${{ runner.temp }}/report
+          retention-days: 90
+      - if: always() && steps.report.outcome != 'skipped' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: history.json
+          key: standards-history-${{ github.run_id }}-${{ github.run_attempt }}
