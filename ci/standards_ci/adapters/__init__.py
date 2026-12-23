@@ -58,6 +58,10 @@ class Context:
     base: str | None = None      # the commit the change starts from
     lines: coverage.Lines = field(default_factory=coverage.Lines)
     container: str | None = None  # the image every command of the suite runs in
+    system: str | None = None     # which of the suite's systems this job is for
+    bench: object = None          # providers.Bench: where an adapter's own steps are recorded
+    live: object = None           # live.Live, for a run the dashboard follows
+    host: object = None           # machines.Host, for a scenario
     whole: bool = False           # a nightly run or a release: what is bounded by time gets more of it
 
     def measures(self, *endings: str) -> bool:
@@ -70,6 +74,8 @@ class Context:
 
     def shell(self, command, **kw) -> shell.Done:
         kw.setdefault("limit", self.limit)
+        if self.live:
+            kw.setdefault("heard", self.live.line)
         cwd, env = kw.pop("cwd", self.dir), {**self.env, **kw.pop("env", {})}
         if not self.container:
             return shell.run(command, cwd=cwd, env=env, log=self.log, **kw)
@@ -104,13 +110,13 @@ class Context:
 
 def get(name: str):
     """The adapter of a runner, or None. Imported here so that a missing one is a plain answer."""
-    from . import bench, checks, cmake, gotest, image, javascript, nextest, python
+    from . import bench, checks, cmake, gotest, image, javascript, nextest, python, scenario
     return {
         "nextest": nextest.run, "go": gotest.run,
         "vitest": javascript.vitest, "jest": javascript.jest, "node-test": javascript.node_test,
         "playwright": javascript.playwright,
         "pytest": python.pytest, "unittest": python.unittest,
         "ctest": cmake.ctest, "fuzz": cmake.fuzz, "go-fuzz": gotest.fuzz,
-        "image": image.run, "bench": bench.run,
+        "image": image.run, "bench": bench.run, "scenario": scenario.run,
         **{c: checks.run for c in checks.SUITES},
     }.get(name)

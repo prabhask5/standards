@@ -44,7 +44,7 @@ A suite with the name of a found one adds to it: `[suite.rust-unit] services = [
 |---|---|
 | `tests` | Which tests: files or patterns the runner takes. Words that start with `-` go to the runner (`"--run-ignored=only"` for nextest, `"-tags=container"` for Go) |
 | `services` | What runs beside the tests: [services](#services) |
-| `machines` | `true` for tests that make virtual machines: they get a runner with KVM |
+| `machines` | The file of a [scenario](#scenarios): an end-to-end test on virtual machines. (`true` for a program of yours that makes virtual machines itself, which then are yours to keep working) |
 | `devices` | `"mac"` (runs on a Mac), `"android"` (the emulator's hardware acceleration), `"browser:chromium"`, `"browser:firefox"`, `"browser:webkit"` |
 | `needs` | `"build:<name>"` for a [`[build]`](#buildname), `"release"` for the files a [release](#release) of this commit would have, in `dist/` |
 | `nightly` | When it runs: [below](#when-a-suite-runs) |
@@ -105,6 +105,58 @@ Something a suite needs built or fetched first, named in its `needs`.
 | `fetch` | A command that downloads something. It is tried again, and never the repository's failure |
 | `files` | What must be there afterwards |
 
+## Scenarios
+
+An end-to-end test on whole systems is a file of steps. standards makes the machines, each as its distribution's installer leaves it (firewall and SELinux on where they are on), carries files, waits, reboots, keeps logs and takes everything away again. What fails around the steps is standards' failure; what a step does is yours.
+
+```toml
+[suite.restore]
+machines = "tests/e2e/restore.toml"
+needs = "release"
+nightly = { systems = ["ubuntu", "fedora", "ubuntu-to-fedora"], first = "main" }
+```
+
+```toml
+# tests/e2e/restore.toml
+install = "mytool"                 # a program of [release], in /usr/local/bin of every machine
+files = ["lib.sh", "fakes/*.py"]   # from beside this file, in /root of every machine
+
+[[step]]
+on = "old"                         # a machine is made when the first step names it
+run = "make-server.sh --with-data" # a script beside this file, or any command
+
+[[step]]
+on = "new"
+copy = "/srv/backup"               # a file or folder, from one machine to the same place in another
+from = "old"
+
+[[step]]
+on = "old"
+remove = true
+
+[[step]]
+on = "new"
+run = "restore.sh"
+
+[[step]]
+on = "new"
+reboot = true                      # and comes back
+
+[[step]]
+on = "new"
+until = "mytool status --ok"       # asked again until it succeeds
+within = 300                       # seconds; 180 without it
+only = ["ubuntu", "debian"]        # left out on other systems
+```
+
+Each step is a test of its own in the report, and the first one that fails ends the run: the ones after it stand on it. It is then run once more from the start, on new machines. A `name` says a step better than its command does.
+
+The systems are `ubuntu`, `debian`, `fedora`, `rocky`, `arch` and `opensuse`, `ubuntu` when nothing is said. `ubuntu-to-fedora` gives the first machine one and the ones after it the other.
+
+A script runs as root in `/root`. It may source `/root/standards.sh`, which has `native` (install packages, whatever the system), `thrice` (try something outside again), `firewall_here`, `selinux_here` and `versions`; `$SYSTEMS` names the machines' systems and `$OUTSIDE` is a page beyond the machine, to test a way out with without needing the internet.
+
+`standards run restore --on ci --system fedora` runs one from your checkout.
+
 ## Images
 
 Every `Dockerfile` at the root, in a folder that is a project, or beside an `image.toml` is built as it ships and started with nothing but its defaults. It must come up, and turn healthy if it has a `HEALTHCHECK`. `tests/image.toml` (or `image.toml` beside the Dockerfile) says what else it must do:
@@ -158,7 +210,7 @@ A `[[check]]` has a `name`, one of `path`, `exec` and `run`, and what must be tr
 
 ## `[hygiene]`
 
-Every repository is checked for leftovers of tools, files over 2 MB, merge conflicts, work marked as left to do, skipped tests without a reason, unpinned Actions, links and headings that lead nowhere, sections of a guide the code cites that are not there (`ARCHITECTURE.md § Name`), invalid workflows and shell scripts.
+Every repository is checked for leftovers of tools, files over 2 MB, merge conflicts, work marked as left to do, skipped tests without a reason, unpinned Actions, links and headings that lead nowhere, sections of a guide the code cites that are not there (`ARCHITECTURE.md § Name`, in the file itself or in one of `docs/architecture/`), invalid workflows and shell scripts.
 
 | Key | What it says |
 |---|---|

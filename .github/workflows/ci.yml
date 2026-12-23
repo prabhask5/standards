@@ -76,6 +76,55 @@ jobs:
           done
           exit 1
 
+  # What tests download, kept every night in a store of our own (ARCHITECTURE.md, The supply).
+  supply-images:
+    if: github.event_name == 'schedule' || inputs.mode == 'nightly'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }} # reads the records of every repository
+          PUSH: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: nothing to read what tests ask for with."; exit 0; }
+          echo "$PUSH" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 ci/supply.py images --store "ghcr.io/${OWNER,,}/standards-supply"
+
+  supply-machines:
+    if: github.event_name == 'schedule' || inputs.mode == 'nightly'
+    name: supply-${{ matrix.system }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu, debian, fedora, rocky, arch, opensuse]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          PUSH: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          echo "$PUSH" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for try in 1 2 3; do
+            python3 ci/supply.py machine --system "$SYSTEM" --store "ghcr.io/${OWNER,,}/standards-supply" --source "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" && exit 0
+            sleep $((try * 60))
+          done
+          exit 1
+
   # This version on the repositories that call the pipeline, beside the one they call now: what it would
   # turn red there is found here, before the tag moves.
   neighbours:
@@ -96,10 +145,30 @@ jobs:
           git archive v2 2>/dev/null | tar -x -C "$RUNNER_TEMP/now" || echo "No tag yet: there is nothing to compare with."
           python3 ci/neighbours.py "$RUNNER_TEMP/now"
 
+  # Their own tests, private repositories' too, each in its own repository from a branch that calls this
+  # commit. What fails there and not on their main keeps the tag where it is.
+  canary:
+    needs: [ci, neighbours]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: only the checks above were tried."; exit 0; }
+          python3 ci/canary.py --sha "$GITHUB_SHA"
+
   # Repositories call the pipeline at the tag `v2`. It moves to a commit of main once everything above
   # passed on it, and only forward.
   channel:
-    needs: [ci, neighbours]
+    needs: [ci, neighbours, canary]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -30,6 +30,7 @@ type Settings struct {
 	App      *App              `json:"app,omitempty"`
 	Notify   Notify            `json:"notify"`
 	SetupKey string            `json:"setup_key,omitempty"` // shown in the log until the passcode is set
+	RunKey   string            `json:"run_key,omitempty"`   // signs the word a run sends its tests with
 	// AutoPatch merges Dependabot's patch bumps by themselves once everything passed.
 	AutoPatch bool `json:"auto_patch"`
 }

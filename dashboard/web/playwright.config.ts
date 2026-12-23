@@ -11,7 +11,13 @@ export default defineConfig({
     { name: "phone", use: { ...devices["Pixel 7"] } },
   ],
   webServer: [
-    { command: "go run ./fakegithub/serve", cwd: "..", env: { PORT: "8093" }, port: 8093, timeout: 180_000 },
+    {
+      command: "go run ./fakegithub/serve",
+      cwd: "..",
+      env: { PORT: "8093", DASHBOARD: "http://localhost:8092" },
+      port: 8093,
+      timeout: 180_000,
+    },
     {
       command: `rm -rf ${data} && npm --prefix web run build && go run .`,
       cwd: "..",

@@ -13,24 +13,26 @@ type suite struct {
 	tier  int
 	secs  float64
 	tests []string
+	night []string // only at night, on each of these systems
 }
 
 var suites = map[string][]suite{
 	"atlas": {
-		{"static", 0, 34, []string{"cargo fmt", "cargo clippy", "no leftovers", "no secrets"}},
-		{"unit", 1, 96, []string{"route::finds_the_shortest_way", "route::a_closed_road_is_avoided", "tiles::a_tile_is_read_once", "tiles::the_cache_gives_up_the_oldest", "import::keeps_the_order", "import::a_broken_file_is_named"}},
-		{"image", 2, 141, []string{"it starts with nothing configured", "GET /health", "GET /tiles/0/0/0"}},
-		{"e2e", 2, 260, []string{"search > finds a street", "search > says when nothing is found", "map > zooms where the pointer is", "map > keeps its place after a reload"}},
-		{"fuzz", 3, 600, []string{"tile_decode", "import"}},
+		{"static", 0, 34, []string{"cargo fmt", "cargo clippy", "no leftovers", "no secrets"}, nil},
+		{"unit", 1, 96, []string{"route::finds_the_shortest_way", "route::a_closed_road_is_avoided", "tiles::a_tile_is_read_once", "tiles::the_cache_gives_up_the_oldest", "import::keeps_the_order", "import::a_broken_file_is_named"}, nil},
+		{"image", 2, 141, []string{"it starts with nothing configured", "GET /health", "GET /tiles/0/0/0"}, nil},
+		{"e2e", 2, 260, []string{"search > finds a street", "search > says when nothing is found", "map > zooms where the pointer is", "map > keeps its place after a reload"}, nil},
+		{"fuzz", 3, 600, []string{"tile_decode", "import"}, nil},
+		{"restore", 3, 540, []string{"old: a server is built", "new: it is rebuilt", "new: reboots and comes back", "new: everything is as it was"}, []string{"ubuntu", "fedora", "arch"}},
 	},
 	"lantern": {
-		{"static", 0, 21, []string{"prettier", "eslint", "tsc", "no leftovers"}},
-		{"unit", 1, 18, []string{"lists sort by date", "a draft is kept offline", "times are in the reader's zone"}},
-		{"e2e", 2, 188, []string{"sign in > a wrong passcode says so", "reading > the place is kept", "reading > goes on offline"}},
+		{"static", 0, 21, []string{"prettier", "eslint", "tsc", "no leftovers"}, nil},
+		{"unit", 1, 18, []string{"lists sort by date", "a draft is kept offline", "times are in the reader's zone"}, nil},
+		{"e2e", 2, 188, []string{"sign in > a wrong passcode says so", "reading > the place is kept", "reading > goes on offline"}, nil},
 	},
 	"harbor": {
-		{"static", 0, 12, []string{"gofmt", "go vet"}},
-		{"unit", 1, 25, []string{"TestQueueKeepsOrder", "TestRetryBacksOff", "TestStopWaitsForWork"}},
+		{"static", 0, 12, []string{"gofmt", "go vet"}, nil},
+		{"unit", 1, 25, []string{"TestQueueKeepsOrder", "TestRetryBacksOff", "TestStopWaitsForWork"}, nil},
 	},
 }
 
@@ -70,9 +72,22 @@ func (g *GitHub) add(r run) (int64, string) {
 	end := r.at
 	jobs, recs := []M{}, []M{}
 	checks := []M{}
-	for i, s := range suites[r.repo] {
-		if s.tier == 3 && r.mode == "pr" {
-			continue
+	todo := []suite{}
+	for _, s := range suites[r.repo] {
+		switch {
+		case s.night == nil && !(s.tier == 3 && r.mode == "pr"):
+			todo = append(todo, s)
+		case s.night != nil && r.mode == "nightly":
+			for _, system := range s.night {
+				s.night = []string{system}
+				todo = append(todo, s)
+			}
+		}
+	}
+	for i, s := range todo {
+		ident := s.name
+		if len(s.night) == 1 {
+			ident += "-" + s.night[0]
 		}
 		secs := s.secs * (0.85 + g.rnd.Float64()*0.35)
 		queued := r.at.Add(time.Duration(10+3*i) * time.Second)
@@ -103,9 +118,9 @@ func (g *GitHub) add(r run) (int64, string) {
 		if g.rnd.IntN(8) == 0 {
 			hit = 0
 		}
-		rec := M{"id": s.name, "suite": s.name, "tier": max(1, s.tier), "runner_seconds": secs, "tests": tests, "steps": steps,
+		rec := M{"id": ident, "suite": s.name, "tier": max(1, s.tier), "runner_seconds": secs, "tests": tests, "steps": steps,
 			"queue_seconds": started.Sub(queued).Seconds(), "ended_seconds": done.Sub(r.at).Seconds(), "cache_hits": hit, "cache_misses": 1 - hit}
-		job := M{"id": g.id() + 90000, "name": "ci / " + s.name, "status": "completed", "conclusion": state, "created_at": queued, "started_at": started, "completed_at": done,
+		job := M{"id": g.id() + 90000, "name": "ci / " + ident, "status": "completed", "conclusion": state, "created_at": queued, "started_at": started, "completed_at": done,
 			"runner_name": "GitHub Actions 4", "runner_group_name": "GitHub Actions", "html_url": "https://github.com/" + name}
 		if r.going && done.After(g.Now) {
 			job["conclusion"], job["completed_at"] = nil, nil
@@ -116,7 +131,7 @@ func (g *GitHub) add(r run) (int64, string) {
 		} else {
 			recs = append(recs, rec)
 			if r.going {
-				g.artifact(id, "standards-job-"+s.name, rec)
+				g.artifact(id, "standards-job-"+ident, rec)
 			}
 		}
 		jobs = append(jobs, job)
@@ -240,8 +255,9 @@ func New(now time.Time) *GitHub {
 	g.open("harbor", 41, "Retries wait longer each time", "alex", "backoff", ready, "clean", ago(12*time.Minute))
 	_, held := g.add(run{repo: "atlas", title: "Bump serde from 1.0.219 to 1.0.221", branch: "dependabot/cargo/serde-1.0.221", event: "pull_request", mode: "pr", pull: 211, outcome: "pending", at: ago(3 * time.Hour), broken: "download base images"})
 	g.open("atlas", 211, "Bump serde from 1.0.219 to 1.0.221", "dependabot[bot]", "dependabot/cargo/serde-1.0.221", held, "blocked", ago(170*time.Minute))
-	_, going := g.add(run{repo: "atlas", title: "A legend for the map", branch: "legend", event: "pull_request", mode: "pr", pull: 213, at: ago(150 * time.Second), going: true})
+	id, going := g.add(run{repo: "atlas", title: "A legend for the map", branch: "legend", event: "pull_request", mode: "pr", pull: 213, at: ago(150 * time.Second), going: true})
 	g.open("atlas", 213, "A legend for the map", "alex", "legend", going, "blocked", ago(2*time.Minute))
+	g.Going = id
 	g.review[ready], g.review[failed] = "success", "pending"
 
 	at := Owner + "/atlas#212"
@@ -253,6 +269,7 @@ func New(now time.Time) *GitHub {
 	for i, t := range []string{"Retries read the registry's own wait", "Suites share a runner when they are quick", "One issue for each kind of run", "The first version 2"} {
 		g.commits = append(g.commits, M{"sha": g.sha(), "commit": M{"message": t + "\n\nMore.", "committer": M{"date": ago(time.Duration(i*20+3) * time.Hour)}}})
 	}
+	g.variables[Owner+"/atlas/STANDARD_CHECKLIST"] = `[{"name":"How pull requests are merged","ok":true,"says":""},{"name":"Alerts and secret scanning","ok":true,"says":""},{"name":"What the default branch takes","ok":true,"says":""},{"name":"The files every repository has","ok":false,"says":".githooks/pre-push: pull request #209 brings it"},{"name":"README.md","ok":true,"says":""},{"name":"LICENSE","ok":true,"says":""},{"name":"SECURITY.md","ok":false,"says":"missing"},{"name":"ARCHITECTURE.md","ok":true,"says":""},{"name":"tests/ci.toml","ok":true,"says":""}]`
 	g.Channel = g.commits[1]["sha"].(string)
 	return g
 }

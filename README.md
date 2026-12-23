@@ -136,7 +136,7 @@ An agent reads the same comment and the same `standards wait` as you. What makes
 
 - **The rules** ([`agents/RULES.md`](agents/RULES.md)): the loop from the first test to a green pull request, and what never to add to a repository.
 - **Skills**: [`write-tests`](agents/skills/write-tests/SKILL.md) (which tests a change needs, how to prove that a test works, where it goes) and [`repo-standards`](agents/skills/repo-standards/SKILL.md) (bring a repository to the standard).
-- **A hook** for Claude Code that refuses whole test suites on the agent's machine, since `standards check` runs what matters and CI runs the rest.
+- **A hook** for Claude Code, Codex and OpenCode that refuses whole test suites on the agent's machine, since `standards check` runs what matters and CI runs the rest.
 - **A review by a fresh agent.** `standards review` says what to give an agent that did not write the change; `standards wait` puts what it found on the pull request and says when it is missing.
 
 ```bash
@@ -157,9 +157,11 @@ To hold all *your* repositories to your own standard:
 1. **Fork or copy** this repository into your account. Make it public, so that private repositories can call it too.
 2. **Adopt it**: `scripts/adopt.sh <you>/<repository> "Your Name"` points everything at your copy. Review the diff and commit. The first run on `main` that passes makes the tag `v2`.
 3. **Edit [`standard.toml`](standard.toml)**: the settings, the ruleset, the files every repository must have, and exceptions.
-4. **Create a fine-grained personal access token** over *All repositories*, with read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues. Store it as the secret `STANDARDS_TOKEN` of your copy.
+4. **Create a fine-grained personal access token** over *All repositories*, with read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues, and read on Actions. Store it as the secret `STANDARDS_TOKEN` of your copy.
 5. **Look before it acts**: *Actions → Reconcile → Run workflow*, with *dry run*, prints every change it would make. Then let its schedule apply them.
 6. Optional: `node webhook/setup.mjs` ([below](#set-up-new-repositories-at-once)).
+
+After the first night, make the package `standards-supply` public (your GitHub profile, Packages, the package, Package settings, Change visibility): it holds copies of the public images your tests use and prepared virtual machines, and every repository's runs may then start from them. Until you do, they fetch everything from where it comes from.
 
 What the reconciler does to each repository you own (not forks, not archived), every six hours and whenever the standard changes:
 

@@ -229,7 +229,7 @@ def playwright(ctx: Context, only: list[str] | None = None) -> Outcome:
     report = ctx.out / "playwright.json"
     report.unlink(missing_ok=True)
     # Its own retries are off: a retry is this program's, and is said as one.
-    extra = ["--retries=0", "--reporter=line,json"]
+    extra = ["--retries=0", "--reporter=list,json"]
     if shutil.which("xvfb-run") and not os.environ.get("DISPLAY"):  # headless Firefox on Linux has no WebGL
         words = ["xvfb-run", "-a", *words]
     for d in getattr(ctx.suite, "projects", []) or []:

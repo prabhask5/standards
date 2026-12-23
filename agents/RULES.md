@@ -16,7 +16,7 @@ These rules come with the repository standard ([the standards repository](../REA
 
 ## The loop
 
-1. **Read** the repository's `CLAUDE.md` / `AGENTS.md`, and the parts of its `ARCHITECTURE.md` you will touch.
+1. **Read** the repository's `CLAUDE.md` / `AGENTS.md`, and the parts of its `ARCHITECTURE.md` you will touch (a large one is an index, with a file for each area in `docs/architecture/`).
 2. **Write the test with the change**, by the [`write-tests`](skills/write-tests/SKILL.md) skill: what to test, how to prove that a test works. New behaviour without a test that fails without it is not done.
 3. **Use what you built** as its user will, and look at it, before anyone else has to.
 4. **`standards check --cover`.** Fix what it says. Cover the lines it lists, or say in the pull request why not.

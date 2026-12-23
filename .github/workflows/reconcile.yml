@@ -53,6 +53,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          STANDARDS_DASHBOARD: ${{ secrets.STANDARDS_DASHBOARD }} # copied: standard.toml, [secrets]
           REPO: ${{ inputs.repo }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |

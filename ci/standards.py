@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, history, job, release, remote, report, review, runner, tidy, wait  # noqa: E402
+from standards_ci import agents, backends, changes, config, coverage, discover, github, history, job, live, release, remote, report, review, runner, tidy, wait  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -292,6 +292,7 @@ def cmd_plan(args) -> int:
         print(f"Released when everything passes: {p['release']['tag']}, after {p['release']['last'] or 'nothing'}.")
     if args.out:
         Path(args.out).write_text(json.dumps(p))
+        live.begin(Path(args.out).parent / "live.json")
         with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
             f.write(f"jobs={json.dumps(runner.matrix(root, p['jobs'], history.seconds(past)))}\n")
             f.write(f"release={json.dumps(p['release']) if p['release'] else ''}\n")
@@ -322,7 +323,7 @@ def cmd_job(args) -> int:
         own = {k.removeprefix(f"{suite.name}::"): v for k, v in past.items() if k.startswith(f"{suite.name}::")}
         if len(args.ids) > 1:
             print(f"::group::{id_}", flush=True)
-        r = job.run(root, j, suite, Path(args.out), only=j.get("only"), history=own, changed=lines, files=plan.get("changed"))
+        r = job.run(root, j, suite, Path(args.out), only=j.get("only"), history=own, changed=lines, files=plan.get("changed"), plan_file=Path(args.plan))
         if len(args.ids) > 1:
             print("::endgroup::", flush=True)
         for line in report.annotations([r]):
@@ -356,7 +357,12 @@ def cmd_report(args) -> int:
     about = {"repository": env.get("GITHUB_REPOSITORY", ""), "run_id": env.get("GITHUB_RUN_ID", ""), "commit": args.commit or env.get("GITHUB_SHA", ""),
              "ref": env.get("GITHUB_REF", ""), "started": args.started or history.now(), "ended": history.now()}
     apart = history.quarantined(past, plan.get("never_quarantine", []), history.hold(env.get("STANDARDS_QUARANTINE")))
-    run = report.assemble(plan, report.gather(Path(args.results)), about, apart)
+    jobs = report.gather(Path(args.results))
+    try:
+        report.times(jobs, github.every(f"repos/{about['repository']}/actions/runs/{about['run_id']}/jobs", "jobs"), about["started"])
+    except (github.Error, KeyError, ValueError) as e:  # numbers for the dashboard: a report is whole without them
+        print(f"How long jobs waited is not known: {e}")
+    run = report.assemble(plan, jobs, about, apart)
     run["quarantine"] = history.held(past, apart)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

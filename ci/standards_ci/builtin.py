@@ -260,7 +260,8 @@ CITED = re.compile(r"(?<![\w/])([A-Z]\w*\.md) § ([^\n]{1,120})")
 
 def cited(root: Path) -> list[Finding]:
     """`ARCHITECTURE.md § Name`, in code or prose, names a heading of that file at the repository's root (its
-    number will do) or a lead-in in bold there, and `§ Name (Topic)` a section with that lead-in."""
+    number will do) or a lead-in in bold there, and `§ Name (Topic)` a section with that lead-in. A guide that
+    is split has its other files in `docs/<its name>/`, and is cited the same."""
     rules, guides, out = settings(root), {}, []
     for f, text in texts(root):
         if allowed(f, rules) or "/fixtures/" in f"/{f}" or f.startswith("reference/") or " § " not in text:
@@ -268,7 +269,7 @@ def cited(root: Path) -> list[Finding]:
         for n, line in enumerate(text.splitlines(), 1):
             for guide, said in CITED.findall(line) if not ALLOW.search(line) else ():
                 if guide not in guides:
-                    guides[guide] = _parts((root / guide).read_text(errors="replace")) if (root / guide).is_file() else None
+                    guides[guide] = _guide(root, guide)
                 parts = guides[guide]
                 if parts is None or re.match(r"Name\b|<", said):
                     continue
@@ -285,10 +286,20 @@ def cited(root: Path) -> list[Finding]:
     return out
 
 
-def _parts(text: str) -> dict[str, str]:
+def _guide(root: Path, name: str) -> dict[str, str] | None:
+    if not (root / name).is_file():
+        return None
+    out = _parts((root / name).read_text(errors="replace"))
+    for part in sorted((root / "docs" / name.removesuffix(".md").lower()).glob("*.md")):
+        for title, body in _parts(part.read_text(errors="replace"), 1).items():
+            out.setdefault(title, body)
+    return out
+
+
+def _parts(text: str, top: int = 2) -> dict[str, str]:
     """A guide's sections by title, and by number where they have one, with everything below them."""
     out: dict[str, str] = {}
-    heads = list(re.finditer(r"(?m)^(#{2,6}) (.+?)\s*$", text))
+    heads = list(re.finditer(rf"(?m)^(#{{{top},6}}) (.+?)\s*$", text))
     for i, h in enumerate(heads):
         end = next((x.start() for x in heads[i + 1:] if len(x[1]) <= len(h[1])), len(text))
         title = re.sub(r"[`*]", "", h[2])

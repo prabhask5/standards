@@ -13,7 +13,7 @@ import traceback
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from . import adapters, optimize, plan, providers, shell
+from . import adapters, live, optimize, plan, providers, shell
 from .config import Suite
 
 AGAIN = 10     # more failed tests than this is broken code, not chance: none is run again
@@ -26,7 +26,7 @@ def slug(text: str) -> str:
 
 def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, history: dict | None = None,
         only: list[str] | None = None, limit: float | None = None, related: list[str] | None = None,
-        changed: dict[str, set[int]] | None = None, files: list[str] | None = None) -> dict:
+        changed: dict[str, set[int]] | None = None, files: list[str] | None = None, plan_file: Path | None = None) -> dict:
     """Run the job and return its record (record.JOB), also written to out/<id>.json."""
     out = out.resolve() / slug(job["id"])
     out.mkdir(parents=True, exist_ok=True)
@@ -34,7 +34,7 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
     if job.get("system") and suite.run:
         suite = replace(suite, run=suite.run.replace("{system}", job["system"]))
     ctx = adapters.Context(root=root.resolve(), dir=(root / suite.dir).resolve(), out=out, suite=suite,
-                           limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related, changed=changed, files=files, base=os.environ.get("STANDARDS_BASE") or None, container=suite.container or None, whole=suite.whole_history)
+                           limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related, changed=changed, files=files, base=os.environ.get("STANDARDS_BASE") or None, container=suite.container or None, whole=suite.whole_history, system=job.get("system"))
     if ctx.shard[1] > 1:
         ctx.pick = lambda ids: optimize.into(ids, history or {}, ctx.shard[1])[ctx.shard[0] - 1]
     ctx.env.update({"CI": "true", "STANDARDS": "2"} if install else {"STANDARDS": "2"})
@@ -44,7 +44,9 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
         # No debug information and nothing incremental: a test build of a third of the size, and a
         # cache that fits. A panic still names its line.
         ctx.env.update({"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "line-tables-only", "CARGO_PROFILE_TEST_DEBUG": "line-tables-only", "CARGO_TERM_COLOR": "never"})
-    bench = providers.Bench()
+    bench = ctx.bench = providers.Bench()
+    ctx.live = live.follow(plan_file, job, suite.runner or "")
+    ctx.env[live.ADDRESS] = ""  # not for the tests
     tests: list[dict] = []
     adapter = adapters.get(suite.runner or "")
     try:
@@ -67,15 +69,39 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
         bench.steps.append(providers.Step(f"the {suite.runner} adapter", 0, False, error=shell.tail(traceback.format_exc(), 20, 3000)))
     finally:
         bench.close()
+        if ctx.live:
+            ctx.live.close()
     if adapter is None:
         bench.steps.append(providers.Step("adapter", 0, False, error=f"no adapter for {suite.runner!r}"))
     record = {"id": job["id"], "suite": suite.name, "tier": job.get("tier", 1), "runner_seconds": round(time.monotonic() - started, 1),
               "queue_seconds": 0, "tests": tests, "steps": [s.record() for s in bench.steps]}
+    record.update(_supplied())
     ran = ctx.lines.of(changed) if changed else {}
     if ran:
         record["changed_lines"] = ran
     (out.parent / f"{slug(job['id'])}.json").write_text(json.dumps(record))
     return record
+
+
+def _supplied() -> dict:
+    """What this runner was given and by whom, for the numbers and for the supply (ARCHITECTURE.md § The supply):
+    its name, whether its packages were in the cache, and the images of Docker Hub's its tests asked for."""
+    out: dict = {k: v for k, v in (("runner", os.environ.get("STANDARDS_RUNNER")),) if v}
+    cache = os.environ.get("STANDARDS_CACHE", "")
+    if cache:
+        out.update(cache_hits=int(cache == "hit"), cache_misses=int(cache != "hit"))
+    images: dict[str, str] = {}
+    for file in ("docker.json", "machines.json"):
+        try:
+            images.update(json.loads((Path(os.environ["STANDARDS_GATEWAY"]) / file).read_text()).get("images", {}))
+        except (KeyError, OSError, ValueError, AttributeError):
+            continue
+    if images:
+        out["images"] = sorted(k for k, v in images.items() if v != "nobody")
+        misses = sorted(k for k, v in images.items() if v != "hub")
+        if misses:
+            out["gateway_misses"] = misses
+    return out
 
 
 def _broken(message: str, output: str, command: str | None) -> dict:

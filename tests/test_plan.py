@@ -101,7 +101,7 @@ class Config(unittest.TestCase):
 
     def test_machines_and_devices_must_be_known(self):
         found = problems('version = 2\n[suite.x]\nmachines = { a = "gentoo" }\ndevices = ["phone"]')
-        self.assertTrue(any(p.startswith("suite.x.machines: true")  for p in found))
+        self.assertTrue(any(p.startswith("suite.x.machines: the file of a scenario, or true")  for p in found))
         self.assertTrue(any("devices: 'phone' is not a device" in p for p in found))
 
     def test_files_it_names_must_exist(self):

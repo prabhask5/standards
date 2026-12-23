@@ -2,5 +2,10 @@
 # and Go tests, the dashboard's interface and its image.
 version = 2
 
+# Virtual machines of every system, made and used as a repository's scenario is.
+[suite.machines]
+machines = "tests/machines/two.toml"
+nightly = { systems = ["ubuntu", "debian", "fedora", "rocky", "arch", "opensuse", "debian-to-fedora"], first = "main" }
+
 [suite.workflows]
 run = "pipx run --spec actionlint-py==1.7.12.24 actionlint -shellcheck= .github/workflows/*.yml templates/*.yml"

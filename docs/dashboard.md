@@ -48,6 +48,8 @@ health: /health
 3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**.
 4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it, if the branch rule lets its App through. Copy the App's number from Settings into `standard.toml` of your standards repository, `[ruleset] bypass_apps = [123456]`; the reconciler does the rest. Without it GitHub refuses the merge and the dashboard says so.
 
+5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
+
 For trying it, or where no App can be made, `GITHUB_TOKEN` (a fine-grained token over your repositories) works instead of an App. There are no webhooks then: everything is up to five minutes old.
 
 ## What it needs
@@ -68,6 +70,7 @@ Back up `/data`. Everything in it but `settings.json` can be read from GitHub ag
 | `/health` | `ok`, or 503 with one line: `the data directory cannot be written`, `the settings cannot be read`, `GitHub has not been read for 15 minutes`. For an uptime monitor. |
 | `/health/live` | `ok` while the process runs. For the container's own health check. |
 | `/hooks/github` | GitHub's webhooks. Each is checked against the App's secret, so it needs no sign-in in front of it. |
+| `/hooks/run`, `/hooks/progress` | What the tests of a running CI run did so far. Each run shows a token GitHub signed for it. |
 
 On a phone, add the page to the Home Screen: it opens like an app, and the bar at the bottom has everything.
 
@@ -79,10 +82,10 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 |---|---|---|
 | Home | What waits for you: ready pull requests, a red main, a failed nightly or release, what standards held up | Merge |
 | Pull requests | Every open one, in every repository. One of them: its description as GitHub shows it, its conversation with the agent's review among it, its CI, its changes | Merge, merge anyway, update the branch, run failed jobs again, close, reopen, revert, delete the branch |
-| Runs | Every run, live. One of them: its jobs over time, each failure with its place and the command that runs it alone, logs | Run again, cancel |
+| Runs | Every run, live. One of them: its jobs over time, each test as it ends, each failure with its place and the command that runs it alone, logs | Run again, cancel |
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let it decide again |
 | Metrics | Twelve weeks: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
-| Repositories | Each repository: main, nightly, latest release, suites | Release, withdraw a release, run the nightly, check its settings |
+| Repositories | Each repository: main, nightly, latest release, suites, and what the standard asks of it that is not so yet | Release, withdraw a release, run the nightly, run one suite on a branch, check its settings |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
 | Settings | GitHub, pushes, whether patch updates merge by themselves, and the log of everything done here | |
 

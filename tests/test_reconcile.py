@@ -4,6 +4,7 @@ import base64
 import os
 import contextlib
 import io
+import json
 import sys
 import tomllib
 import unittest
@@ -250,6 +251,26 @@ class Files(unittest.TestCase):
         reconcile.step_files(gh, repo(), STD)
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [
             ("PATCH", "/repos/prabhask5/x/pulls/9"), ("DELETE", "/repos/prabhask5/x/git/refs/heads/standard/files")])
+
+
+class Checklist(unittest.TestCase):
+    def test_what_is_there_and_what_is_not_is_kept_for_the_dashboard(self):
+        gh = FakeGitHub({"/repos/prabhask5/x/git/trees/main": {"tree": [{"path": "README.md"}]}, "/repos/prabhask5/x/issues": []})
+        reconcile.step_audit(gh, repo(), STD)
+        gh.note(reconcile.NAMES["files"], False, "ci.yml: pull request #4 brings it")
+        reconcile.keep_checklist(gh, repo())
+        method, path, body = gh.sent[-1]
+        self.assertEqual((method, path), ("POST", "/repos/prabhask5/x/actions/variables"))
+        said = {x["name"]: (x["ok"], x["says"]) for x in json.loads(body["value"])}
+        self.assertEqual((said["README.md"], said["ARCHITECTURE.md"]), ((True, ""), (False, "missing")))
+        self.assertEqual(said[reconcile.NAMES["files"]], (False, "ci.yml: pull request #4 brings it"))
+        self.assertEqual(gh.changes, 1)  # the audit's issue; the note is none
+
+    def test_the_same_is_not_written_again(self):
+        gh = FakeGitHub({"/repos/prabhask5/x/actions/variables/STANDARD_CHECKLIST": {"value": '[{"name":"a","ok":true,"says":""}]'}})
+        gh.note("a", True)
+        reconcile.keep_checklist(gh, repo())
+        self.assertEqual(gh.sent, [])
 
 
 class Leftovers(unittest.TestCase):

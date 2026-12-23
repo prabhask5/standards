@@ -113,6 +113,35 @@ Whatever a step starts it also registers the end of; the end runs whatever happe
 
 The repository's own part of the preparation is told apart: code that does not compile, or a lockfile that does not match its manifest, is raised as `Theirs` and reported like a failed test.
 
+### Virtual machines
+
+`machines.py` makes the machines of a [scenario](docs/ci-toml.md#scenarios) with Incus and KVM, from each distribution's own cloud image. `ci/machine/prepare.sh` then makes the image what the distribution's installer leaves: sshd and the usual tools, firewalld running and SELinux enforcing on Fedora, Rocky and openSUSE, Arch brought up to date. It ends with 100 to be run again after a reboot. *An image is not a server: tests that ran on bare images missed what a firewall and SELinux do to a program.*
+
+- **A machine is reached through Incus's agent, never over the network**, so a test may do to the network what it wants. Under SELinux the agent runs from a labelled copy; nothing of the policy is loosened.
+- **The bridge is always `standards0`, 10.87.0.1**: a machine keeps what it is told of it, and a server rebuilt from another's backup finds the same.
+- **A machine starts from last night's** when the [supply](#the-supply) has one for its system: already prepared, so in about a minute instead of four or five, and with nothing asked of a distribution's mirrors. It is given a machine-id and host keys of its own and restarted, because two copies in one network must not be taken for each other. Without one, or when it does not start, one is prepared on the spot.
+- **Making and preparing are a provider's steps**, each tried again on a new machine; what a script of the scenario does is the repository's. When a step fails, what the machines say of themselves (failed units, warnings, memory, disk) is kept beside the report.
+- **A failed scenario runs once more from the start**, since a step alone has nothing to stand on.
+
+### The gateway
+
+`ci/gateway.py` is a small server on the runner that Docker, package managers and virtual machines ask first:
+
+- **Docker Hub's images** from Google's copy, else Docker Hub, else `standards-supply`, the store the [nightly supply](#the-supply) fills. Docker itself falls back to the internet when the gateway has nothing.
+- **Packages over plain HTTP** (Ubuntu, Debian, openSUSE) from the distribution's mirrors in turn. What has a version or digest in its name is fetched once; indexes are asked for each time, and when no mirror answers, the last one that was good is served with the packages it names. They are kept for the next run in the Actions cache, 600 MB for each job at most. HTTPS goes through as it is, with the connection tried again.
+- **`/outside`**, a page that stands for the internet when a test asks whether a machine gets out. *A real site tested that and the site.*
+
+Nothing has to trust it: package managers check signatures and Docker checks digests, so a wrong answer is refused by who asked. When it does not start, everything goes to the internet as before.
+
+### The supply
+
+`ci/supply.py`, every night in this repository's own run, keeps what tests download in one package of GitHub's registry, `standards-supply`, with a tag for each thing:
+
+- **Every image of Docker Hub that a test asked for lately.** Each job's record names the images its runner's gateway was asked for (`images`), so the list makes itself, whatever the image is written in: a compose file, a Dockerfile, a script. Only what is new or has changed is copied.
+- **A prepared virtual machine for each system**, named by what prepares it: a change to `ci/machine/` is another tag, so an old machine is never taken for a new one. One older than three days is not used, because a rolling system's mirrors no longer have the packages it knows of.
+
+Nothing waits for the store: it is asked last for images, and a machine it does not have is prepared as before. *A registry that cannot be reached is then a slower run, not a failed one.* The package has to be public once, by hand, for the other repositories to read it (GitHub has no API for that); until then they do without.
+
 ## Adapters
 
 One for each runner, with one task: run these tests and say what became of each, from the runner's own report (JUnit, JSON, `go test -json`, TAP), never from its log. A result has the test's name, file, line, message, output, and the command that runs it alone. An adapter can also run a chosen few tests, which is what a second look at a failure needs.
@@ -161,6 +190,14 @@ A run in which nothing of the repository's failed and something of standards' di
 - **One comment** on the pull request, changed in place: each failure with its place, message, output and command, then flaky and quarantined tests, what standards could not finish, and the lines of the change no test runs.
 - **Annotations**, which are all there is for a reader who cannot fetch artifacts.
 - **An issue**, for runs no pull request shows: one for `main`, one for the nights, one for releases, closed when that kind of run passes again.
+
+### Live results
+
+A run's report comes when a job ends. Until then a job tells the dashboard, and nobody else, what each test did as it ended (`live.py`): it reads its test program's output line by line, knows how each program says that a test has ended, and posts the names and verdicts every two seconds.
+
+- **It decides nothing.** What became of a test is read from the program's own report afterwards. A line that is not understood is left out, a dashboard that does not answer three times is not asked again, and without one nothing is sent.
+- **Who may send.** The plan, the one job in which nothing of a repository runs, shows the dashboard a word GitHub signed for it (an OpenID token, whose `job_workflow_ref` has to be standards' own workflow). The dashboard gives back a token for that run alone, an HMAC over its number, which the jobs find beside the plan. *The jobs do not get GitHub's word: it would let a repository's code sign as the repository anywhere.* Somebody who reads that token can at most show made-up test names beside one run for as long as it goes on.
+- **Its address** is the secret `STANDARDS_DASHBOARD`, set once in this repository and copied by the reconciler. *An address is no secret, but a variable is printed in every public log.*
 
 ### The run record
 
@@ -278,7 +315,12 @@ A personal account has no webhook of its own that fires when a repository is cre
 
 **`templates/ci.yml`** is identical in every repository, which is what lets the reconciler manage it: pull requests, pushes to `main`, tags, a nightly cron, and *Run workflow* with a mode. It calls the workflow at the tag `v2` with `secrets: inherit`, and grants the most any job of it may ask for, because GitHub refuses a nested job that asks for more than its caller has. A newer push replaces the run of a pull request; runs of `main` and of tags always finish.
 
-**The tag `v2`** is moved by the `channel` job of this repository's own CI, forward only, once everything passed on a commit of `main` and **`ci/neighbours.py`** found nothing worse in the repositories that call it: each public one is cloned, planned and given the checks every repository gets, by the version it calls now and by the new one, and what passes with the old and fails with the new holds the tag back. A pull request here says the same before it merges. *A tag instead of `main`: a mistake here would otherwise stop every repository the moment it is merged.*
+**The tag `v2`** is moved by the `channel` job of this repository's own CI, forward only, once everything passed on a commit of `main` and two looks at the repositories that call it found nothing worse:
+
+- **`ci/neighbours.py`**, on a pull request here too: each public one is cloned, planned and given the checks every repository gets, by the version it calls now and by the new one. What passes with the old and fails with the new holds the tag back.
+- **`ci/canary.py`**, on `main`, when what runs in a repository changed: every repository, private ones too, gets a branch `standards/run-canary-…` with a `ci.yml` that calls this commit, and GitHub runs there what a push to its `main` would run (`mode: canary`: no release, no issue, no history). What fails and does not fail on its `main` holds the tag back. *The repository's own run, rather than one here with its code: it has its own secrets, services and artifacts there, and no code of a repository meets this repository's token.* Private repositories are not named in the log, which is public.
+
+*A tag instead of `main`: a mistake here would otherwise stop every repository the moment it is merged.*
 
 **`templates/pre-push`** runs `standards check`. It lets a push through that only deletes, and does nothing on a machine without the command. The reconciler keeps its executable bit (`mode_of()`), which is why files are committed through git's data API.
 
@@ -291,7 +333,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 - **The rules** are the loop: read, write the test, use what was built, `standards check --cover`, a review by a fresh agent, push, `standards wait`.
 - **`write-tests`** says which tests a change needs, how to prove that a test works, and how to declare what it needs.
 - **`repo-standards`** audits a repository and brings it to the standard. Its links are relative, so an agent reads the standard of the kit it loaded, and it names no account: owner and license holder come from `standard.toml`.
-- **The hook** `agents/hooks/tests-stay-in-ci.py` is Claude Code's `PreToolUse` hook for Bash. It splits the command as a shell would (quotes, here-documents, redirections, `&&`, `bash -c`, wrappers such as `timeout`) and refuses one that runs a whole suite: `cargo test` without `--exact`, `go test` without `-run`, `pytest` without `::` or `-k`, a script a suite of the repository's `tests/ci.toml` runs. `OWNER_ASKED=1` in front lets a command through. Exit 2 refuses, with the form that runs one test. *Anything it cannot parse it lets through: it is a guard against a habit, not a sandbox.*
+- **The hook** `agents/hooks/tests-stay-in-ci.py` runs before a shell command of Claude Code and Codex (`PreToolUse`) and of OpenCode (a plugin on `tool.execute.before`, since it has no hooks). It splits the command as a shell would (quotes, here-documents, redirections, `&&`, `bash -c`, wrappers such as `timeout`) and refuses one that runs a whole suite: `cargo test` without `--exact`, `go test` without `-run`, `pytest` without `::` or `-k`, a script a suite of the repository's `tests/ci.toml` runs. `OWNER_ASKED=1` in front lets a command through. Exit 2 refuses, with the form that runs one test. *Anything it cannot parse it lets through: it is a guard against a habit, not a sandbox.*
 
 `tests/test_agent_kit.py` keeps the kit honest: every link leads to a file and heading here, every key of `tests/ci.toml` it writes exists, and nothing in it names the owner.
 
@@ -306,6 +348,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `state.go` | The watcher: reads every repository every five minutes, and one pull request or repository again when a webhook names it. Holds all of it in memory and in `cache.json`, so a restart shows what was known |
 | `github.go` | The GitHub client: App tokens, conditional requests (an unchanged answer costs no quota), artifacts, webhook signatures, the manifest that makes the App |
 | `api.go`, `actions.go` | What the page asks for, and what it can do. Every action reads its pull request again first, and is written into `audit.jsonl` with who asked and how it ended |
+| `progress.go` | What the tests of a run that goes on have done so far ([Live results](#live-results)): in memory, for the last 60 runs, and checked against GitHub's keys |
 | `numbers.go` | Tests and metrics, worked out from the records. An index of every test's runs is kept in memory and follows the records, so a search over many thousands of tests is one pass over names, and a page of them is all that leaves |
 | `notify.go` | Pushes through ntfy: three kinds, each at once, collected or never, with quiet hours |
 | `hub.go` | One event stream for each open page. It carries names ("this pull request changed"), not data: the page reads again what it shows |
@@ -324,6 +367,10 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 
 **A run held up by standards is not red.** Its record says `pending`; the pull request then reads "Held up by standards", and "Merge anyway" merges it through the App's bypass of the ruleset, which reaches pull requests only and never a push. The dashboard refuses it when any job of the change itself failed.
 
+**One suite on a branch** is `ci.yml` started with `suite`, as `standards run --on ci` does, on the default branch or one with an open pull request. Such a run (`mode: one`) says nothing of the others, so it is in no metric and changes no repository's state. The runs of a version that is tried (`standards/run-canary-…`) are not shown at all.
+
+**What the standard asks of a repository** is on its page from the variable `STANDARD_CHECKLIST`, which the reconciler writes when what it found changes.
+
 **Quarantine by hand** is the repository variable `STANDARDS_QUARANTINE` (`{"add": [...], "release": [...]}`), which the dashboard writes and every run reads next to the history (`ci/standards_ci/history.py`). A test a repository marks `never-quarantine` decides whatever the variable says.
 
 **Security.** The first visit needs a key from the container's log. A session is a random token in an `HttpOnly`, `SameSite` cookie, and a request that changes something must come from the dashboard's own page. Webhooks count only with GitHub's signature. The App's key stays in `DATA_DIR`. The image is the program alone, without a shell, as a user without rights.
@@ -331,7 +378,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 ## Security model
 
 - **Pull requests come from collaborators only** (the reconciler's setting), and their jobs have read-only tokens. Only `required` may write a comment or an issue, and only `publish` a release; neither runs the repository's code.
-- **Secrets.** The only secret a test job sees is the list of private words. `CARGO_REGISTRY_TOKEN` reaches the `publish` job alone, best through an environment that has to be approved.
+- **Secrets.** A test job sees two secrets, the list of private words and the dashboard's address, and neither opens anything. `CARGO_REGISTRY_TOKEN` reaches the `publish` job alone, best through an environment that has to be approved.
 - **Pinned.** Every third-party action is pinned by commit. The Python has no dependencies.
 - **Releases** have checksums and build provenance attestations.
 - **The reconciler's token** is the most powerful credential involved: administration of every repository. It lives only as a secret of this repository and is used only by `reconcile.yml`. A failed scheduled run notifies, so an expired token is noticed.
@@ -344,10 +391,15 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 |---|---|
 | `tests/test_plan.py` | the configuration and every mistake in it, what is found in repositories of each kind, splitting, selection, tiers, systems, backends, the record's schema, the command line |
 | `tests/test_runner.py` | every adapter against its real tool, in small repositories made for the purpose; the providers; the built-in checks; coverage; budgets against real commits; images in real containers (in CI) |
+| `tests/test_scenario.py`, `tests/machines/` | scenarios with stand-ins, and on real machines of every system |
+| `tests/test_gateway.py` | the gateway between a client and upstreams that fail |
 | `tests/test_agents.py` | `wait`, `why` and the review against a stand-in for GitHub; `agents setup`; `tidy` |
 | `tests/test_release.py` | versions, stamping, files, the order of publishing and going on after a stop, against stand-ins for GitHub and crates.io |
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |
 | `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
+| `tests/test_canary.py` | their own tests under a new version: what is new, what failed before, and that a private one is not named |
+| `tests/test_live.py` | how each test program says that a test ended, and that a dashboard which is away changes nothing |
+| `tests/test_supply.py` | what the supply keeps, a machine started from last night's or prepared anew |
 | `tests/test_neighbours.py` | what of a new version would turn other repositories red, and what was red before |
 | `tests/test_install.py` | `install.sh` as a pipe into `sh` runs it: a first install, an update, what is somebody else's or changed stays, an old Python, a download cut short |
 | `tests/test_adopt.py` | `scripts/adopt.sh` repoints a copy to another account (pipeline, templates, the hook, `standard.toml`), keeps only its own and the `.github` per-repository entries (renamed to the copy), and keeps the license |
@@ -355,7 +407,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `tests/webhook-setup.test.mjs` | `setup.mjs` end to end against stand-ins (GitHub's and Cloudflare's APIs, the Worker's status, `wrangler`, `gh`, a browser): an App that lacks something replaced (with the old one's page to delete it), one that has everything kept; deploy with the account and both `--var`s, the manifest and its forged-state refusal, the App's secrets (key as PKCS#8), waiting for the installation with the App's JWT, the checked Cloudflare token stored with `gh`; remote parsing, account ids, the token page |
 | `dashboard/dashboard_test.go`, `dashboard/web/tests/` | the dashboard against an invented GitHub with twelve weeks of runs; its interface on a desktop and a phone |
 
-This repository's CI is the pipeline **from the commit under test** (`uses: ./.github/workflows/standards.yml`), so a change to it is exercised by itself before it merges. What only other repositories can show is looked for by `ci/neighbours.py` before the tag moves, and for the rest (their real tests on the new version) the tag can be moved back.
+This repository's CI is the pipeline **from the commit under test** (`uses: ./.github/workflows/standards.yml`), so a change to it is exercised by itself before it merges. What only other repositories can show is looked for by `ci/neighbours.py` and `ci/canary.py` before the tag moves, and the tag can be moved back.
 
 ## Limits
 

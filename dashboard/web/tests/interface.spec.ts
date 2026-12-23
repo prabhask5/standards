@@ -148,6 +148,29 @@ test("a failure is shown with where it is and how to run it", async ({ page }) =
   await expect(page.getByRole("button", { name: "Merge", exact: true })).toBeDisabled();
 });
 
+test("a run shows its tests as they end", async ({ page }) => {
+  await page.goto("/runs");
+  await page.getByRole("link", { name: "A legend for the map" }).click();
+  await expect(page.getByRole("heading", { name: "One test has failed so far" })).toBeVisible();
+  await expect(page.getByText("legend::the_scale_is_round").first()).toBeVisible();
+  const suite = page.getByRole("group").filter({ hasText: "e2e" }).last();
+  const count = async () => Number((await suite.locator("summary").innerText()).match(/(\d+) tests so far/)?.[1]);
+  const before = await count();
+  await expect.poll(count, "more of them have ended").toBeGreaterThan(before);
+  await suite.locator("summary").click();
+  await expect(page.getByRole("list", { name: "The newest tests" }).getByText("Passed").first()).toBeVisible();
+});
+
+test("a repository says what is missing, and runs one suite where it is asked to", async ({ page }) => {
+  await page.goto("/repos/alex/atlas");
+  await expect(page.getByText("7 of 9 are as the standard asks.")).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "SECURITY.md" })).toContainText("Missing");
+  await page.getByLabel("Which suite").selectOption({ label: "restore on fedora" });
+  await page.getByLabel("On which branch").selectOption({ label: "#212 Import rows on every core" });
+  await page.getByRole("button", { name: "Run it" }).click();
+  await expect(page.getByRole("status")).toContainText("restore starts.");
+});
+
 test("a test is quarantined after a question", async ({ page }) => {
   await page.goto(`/tests/alex/atlas?test=${encodeURIComponent("unit::import::keeps_the_order")}`);
   await page.getByRole("button", { name: "Quarantine" }).click();

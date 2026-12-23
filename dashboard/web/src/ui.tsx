@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Link } from "./router";
-import { call, type Detail, type Failure, type Job, type State } from "./api";
+import { call, type Detail, type Failure, type Going, type Job, type State, useData } from "./api";
 
 export const short = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
 
@@ -402,13 +402,29 @@ export function Failures({ list }: { list: Failure[] }) {
 }
 
 /** What a run did, for its own page and for a pull request's. */
+const NOTHING: Going[] = [];
 export function RunBody({ run }: { run: Detail }) {
   const live = run.state === "running" || run.state === "queued";
+  const at = `${run.repo}/${run.id}`;
+  const now = useData<Going[]>(`runs/${at}/live`, (w) => live && w === `live:${at}`).data ?? NOTHING;
+  const known = new Set(run.failures.map((f) => f.name));
+  const early = live ? now.flatMap((g) => g.broken.map((b) => ({ ...b, suite: g.suite }))).filter((b) => !known.has(b.name)) : [];
   return (
     <>
       <div class="plate pad">
         <Line jobs={run.jobs} live={live} tall />
       </div>
+      {early.length > 0 && (
+        <section>
+          <h2>{early.length === 1 ? "One test has failed so far" : `${early.length} tests have failed so far`}</h2>
+          <ul class="plate entries">
+            {early.map((b, i) => (
+              <Entry key={i} title={b.name} lines={[b.suite, lasted(b.seconds)]} state={<Status of="failed" />} />
+            ))}
+          </ul>
+          <p class="small quiet found-out">Each runs once more by itself before it counts. What it said is here when its suite ends.</p>
+        </section>
+      )}
       {run.failures.length > 0 && (
         <section>
           <h2>{run.failures.length === 1 ? "One failure" : `${run.failures.length} failures`}</h2>
@@ -436,13 +452,36 @@ export function RunBody({ run }: { run: Detail }) {
       )}
       <section>
         <h2>Suites</h2>
-        <Suites run={run} />
+        <Suites run={run} now={now} />
       </section>
     </>
   );
 }
 
-function Suites({ run }: { run: Detail }) {
+/** A suite that runs: how many of its tests have ended, and the newest of them. */
+function Moving({ job, now }: { job: Job; now: Going }) {
+  const ran = now.passed + now.failed;
+  return (
+    <details class="file">
+      <summary class="suite">
+        <span class="title">{jobName(job.name)}</span>
+        <span class="quiet small">{ran ? `${ran.toLocaleString()} ${ran === 1 ? "test" : "tests"} so far` : "Getting ready"}</span>
+        <Status of={now.failed ? "failed" : "running"} text={now.failed ? `${now.failed} failed` : undefined} />
+      </summary>
+      <ul class="newest" aria-label="The newest tests">
+        {now.last.map((t, i) => (
+          <li key={`${ran + now.skipped - i}`} class={i === 0 ? "arrives" : ""}>
+            <Status of={t.verdict} text={t.verdict === "skipped" ? "Skipped" : undefined} />
+            <span class="name">{t.name}</span>
+            <span class="num small quiet">{lasted(t.seconds)}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function Suites({ run, now }: { run: Detail; now: Going[] }) {
   const all = run.jobs.flatMap((j) => (j.suites ?? []).map((s) => ({ ...s, job: j })));
   const shown = run.jobs.filter((j) => !j.suites?.length);
   return (
@@ -476,19 +515,26 @@ function Suites({ run }: { run: Detail }) {
           </details>
         );
       })}
-      {shown.map((j) => (
-        <details key={j.id} class="file">
-          <summary class="suite">
-            <span class="title">{jobName(j.name)}</span>
-            <span class="quiet small">{j.started && j.ended ? lasted((+new Date(j.ended) - +new Date(j.started)) / 1000) : ""}</span>
-            <Status of={j.state} />
-          </summary>
-          <p class="pad">
-            <Log repo={run.repo} run={run.id} job={j} />
-          </p>
-        </details>
-      ))}
+      {shown.map((j) => {
+        const going = !j.ended && now.find((g) => g.job === jobName(j.name));
+        return going ? <Moving key={j.id} job={j} now={going} /> : <Quiet key={j.id} run={run} job={j} />;
+      })}
     </div>
+  );
+}
+
+function Quiet({ run, job: j }: { run: Detail; job: Job }) {
+  return (
+    <details class="file">
+      <summary class="suite">
+        <span class="title">{jobName(j.name)}</span>
+        <span class="quiet small">{j.started && j.ended ? lasted((+new Date(j.ended) - +new Date(j.started)) / 1000) : ""}</span>
+        <Status of={j.state} />
+      </summary>
+      <p class="pad">
+        <Log repo={run.repo} run={run.id} job={j} />
+      </p>
+    </details>
   );
 }
 

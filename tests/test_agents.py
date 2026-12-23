@@ -246,6 +246,30 @@ class Setup(Folder):
         with mock.patch.dict(os.environ, {"PATH": f"{self.root / '.local/bin'}:{os.environ['PATH']}"}):
             self.assertEqual(agents.missing(self.root), [])
 
+    def test_every_agent_is_kept_from_whole_suites(self):
+        for folder in (".codex", ".config/opencode"):
+            (self.root / folder).mkdir(parents=True)
+        self.assertTrue(any("/hooks in Codex" in x for x in agents.setup(self.root)))
+        self.assertEqual(agents.setup(self.root), [])
+        hook = json.loads((self.root / ".codex/hooks.json").read_text())["hooks"]["PreToolUse"][0]
+        self.assertEqual(hook["matcher"], "Bash")
+        asked = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "cargo test"}, "cwd": str(self.root)})
+        done = subprocess.run(["bash", "-c", hook["hooks"][0]["command"]], input=asked, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("standards check", done.stderr)
+        # OpenCode's plugin, called as OpenCode calls it
+        plugin = self.root / ".config/opencode/plugins/standards.js"
+        script = f"""
+            const { "{" } Standards { "}" } = await import({json.dumps(plugin.as_uri())});
+            const before = (await Standards({ "{" } directory: {json.dumps(str(self.root))} { "}" }))["tool.execute.before"];
+            const said = async (tool, args) => before({ "{" } tool { "}" }, { "{" } args { "}" }).then(() => "runs", (e) => e.message);
+            console.log(JSON.stringify([await said("bash", { "{" } command: "go test ./..." { "}" }), await said("bash", { "{" } command: "ls" { "}" }), await said("read", { "{" } filePath: "go test ./..." { "}" })]));"""
+        out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        refused, *let = json.loads(out.stdout)
+        self.assertIn("this is a whole test suite", refused)
+        self.assertEqual(let, ["runs", "runs"])
+
     def test_a_dotfiles_repository_gets_one_line(self):
         for before in ("version = 1\n", 'version = 1\n\n[kits]\nother = "github:a/b"\n'):
             with self.subTest(before=before):

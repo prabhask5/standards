@@ -1,0 +1,40 @@
+# Two real machines, on every system standards knows: what a scenario promises, tried by a scenario.
+files = ["here.sh"]
+
+[[step]]
+on = "one"
+run = "as-installed.sh"
+
+[[step]]
+on = "one"
+run = "here.sh write 'two words'"
+
+[[step]]
+on = "two"
+copy = "/srv/kept"
+from = "one"
+
+[[step]]
+on = "one"
+remove = true
+
+[[step]]
+on = "two"
+run = "/root/here.sh read 'two words'"
+
+[[step]]
+on = "two"
+run = "docker.sh"
+
+[[step]]
+on = "two"
+reboot = true
+
+[[step]]
+on = "two"
+until = "docker inspect -f '{{.State.Running}}' stays | grep true"
+
+[[step]]
+on = "two"
+run = "echo only where SELinux is; . /root/standards.sh; [ \"$(selinux_here)\" = enforcing ]"
+only = ["fedora", "rocky"]

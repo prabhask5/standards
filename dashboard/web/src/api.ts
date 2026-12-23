@@ -11,7 +11,7 @@ export interface Run {
   branch: string;
   commit: string;
   event: string;
-  mode: "pr" | "main" | "nightly" | "release";
+  mode: "pr" | "main" | "nightly" | "release" | "one";
   state: State;
   created: string;
   started: string;
@@ -61,6 +61,17 @@ export interface Job {
   runner?: string;
   url: string;
   suites?: Suite[];
+}
+/** What the tests of a job that runs have done so far. */
+export interface Going {
+  job: string;
+  suite: string;
+  passed: number;
+  failed: number;
+  skipped: number;
+  ended: boolean;
+  last: { name: string; verdict: string; seconds: number }[];
+  broken: { name: string; verdict: string; seconds: number }[];
 }
 export interface Failure extends Test {
   suite: string;
@@ -137,7 +148,8 @@ export interface Repo {
   release?: Release;
   since: number;
   issues: { repo: string; number: number; title: string; url: string; created: string }[];
-  suites: { name: string; tier: number; tests: number; seconds: number }[];
+  suites: { name: string; tier: number; tests: number; seconds: number; systems?: string[] }[];
+  standard: { name: string; ok: boolean; says?: string }[];
   releases: boolean;
   open_pulls: number;
 }
@@ -254,7 +266,7 @@ const known = new Map<string, unknown>();
 /** What an address answers, shown at once as it was last seen, and read again when a name it
  *  depends on is told. With `keep`, what is there stays until the answer to another question comes: for a
  *  list that is searched or grows. */
-export function useData<T>(path: string, on: (what: string) => boolean = () => true, keep = false) {
+export function useData<T>(path: string, on: (what: string) => boolean = (what) => !what.startsWith("live:"), keep = false) {
   const [data, setData] = useState<T | undefined>(known.get(path) as T | undefined);
   const [error, setError] = useState("");
   const latest = useRef(path);

@@ -19,7 +19,7 @@ def pytest(ctx: Context, only: list[str] | None = None) -> Outcome:
     report = ctx.out / "pytest.xml"
     report.unlink(missing_ok=True)
     python = "python3" if ctx.container else sys.executable
-    command = [python, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={report}", "-o", "junit_family=xunit1", *(only if only is not None else ctx.suite.tests)]
+    command = [python, "-B", "-m", "pytest", "-v", "-p", "no:cacheprovider", f"--junitxml={report}", "-o", "junit_family=xunit1", *(only if only is not None else ctx.suite.tests)]
     measure = only is None and ctx.measures(".py")
     done = ctx.shell(command, env=coverage.python_env(ctx) if measure else {})
     if measure:

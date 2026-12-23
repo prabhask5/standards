@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { type Repo, type Run, useData } from "../api";
+import { type Pull, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
 import { Act, Entry, lasted, short, Status, Time, Waiting } from "../ui";
 import { RunRow } from "./home";
@@ -154,6 +154,7 @@ export function RepoPage({ repo }: { repo: string }) {
       {r.suites.length > 0 && (
         <section>
           <h2>Suites</h2>
+          <OneSuite repo={r} after={runs.again} />
           <div class="plate">
             <table class="list">
               <thead>
@@ -178,6 +179,7 @@ export function RepoPage({ repo }: { repo: string }) {
           </div>
         </section>
       )}
+      {r.standard?.length > 0 && <Standard repo={r} />}
       <section>
         <h2>Its last runs</h2>
         <ul class="plate entries">
@@ -187,5 +189,71 @@ export function RepoPage({ repo }: { repo: string }) {
         </ul>
       </section>
     </>
+  );
+}
+
+/** One suite by itself, on the default branch or on a pull request's. */
+function OneSuite({ repo, after }: { repo: Repo; after: () => void }) {
+  const pulls = (useData<Pull[]>("pulls").data ?? []).filter((p) => p.repo === repo.name && p.state === "open");
+  const [what, setWhat] = useState("");
+  const [ref, setRef] = useState("");
+  const all = repo.suites.flatMap((s) => (s.systems?.length ? s.systems.map((x) => [s.name, x] as const) : [[s.name, ""] as const]));
+  const [suite, system] = all.find((x) => x.join("@") === what) ?? all[0]!;
+  return (
+    <div class="plate pad one-suite">
+      <label class="field">
+        Run one suite
+        <select aria-label="Which suite" value={`${suite}@${system}`} onChange={(e) => setWhat(e.currentTarget.value)}>
+          {all.map(([s, x]) => (
+            <option key={s + x} value={`${s}@${x}`}>
+              {x ? `${s} on ${x}` : s}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label class="field">
+        On the branch
+        <select aria-label="On which branch" value={ref} onChange={(e) => setRef(e.currentTarget.value)}>
+          <option value="">{repo.default}</option>
+          {pulls.map((p) => (
+            <option key={p.number} value={p.branch}>{`#${p.number} ${p.title}`}</option>
+          ))}
+        </select>
+      </label>
+      <Act
+        path={`repos/${repo.name}/suite`}
+        body={{ suite, system, ref }}
+        done={`${suite} starts. It is among the runs in a moment.`}
+        after={() => window.setTimeout(after, 4000)}
+        kind="main"
+      >
+        Run it
+      </Act>
+    </div>
+  );
+}
+
+/** What the standard asks of a repository, and whether it is so. */
+function Standard({ repo }: { repo: Repo }) {
+  const good = repo.standard.filter((x) => x.ok).length;
+  return (
+    <section>
+      <h2>Its settings and files</h2>
+      <p class="quiet lead">
+        {good === repo.standard.length
+          ? "Everything is as the standard asks."
+          : `${good} of ${repo.standard.length} are as the standard asks. Standards puts settings right by itself; a file comes with a pull request.`}
+      </p>
+      <ul class="plate asked">
+        {repo.standard
+          .toSorted((a, b) => Number(a.ok) - Number(b.ok))
+          .map((x) => (
+            <li key={x.name}>
+              <Status of={x.ok ? "passed" : "failed"} text={x.name} />
+              {x.says && <p class="small quiet">{x.says[0]!.toUpperCase() + x.says.slice(1)}</p>}
+            </li>
+          ))}
+      </ul>
+    </section>
   );
 }

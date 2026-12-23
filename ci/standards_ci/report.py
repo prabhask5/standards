@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 
 from . import coverage, history, record
@@ -45,6 +46,24 @@ def assemble(plan: dict, jobs: list[dict], about: dict, held: set[str] = frozens
     out = {"version": record.RECORD_VERSION, **about, "mode": plan["mode"], "outcome": "passed", "jobs": sorted(jobs, key=lambda j: (j["tier"], j["id"]))}
     out["outcome"] = record.outcome(out)
     return out
+
+
+def times(jobs: list[dict], ran: list[dict], started: str) -> None:
+    """How long each job waited for its machine, and when it had answered, from GitHub's own list of the
+    run's jobs. A job run again counts as it ended last."""
+    def at(text: str) -> datetime:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+    by = {}
+    for g in ran:
+        m = re.search(r"(?:^| / )(?:again \()?([^/()]+?)\)?$", g.get("name") or "")
+        if m and g.get("started_at") and g.get("completed_at"):
+            by[m[1]] = g
+    for j in jobs:
+        g = by.get(j.get("runner") or j["id"])
+        if g:
+            j["queue_seconds"] = max(0, round((at(g["started_at"]) - at(g.get("created_at") or g["started_at"])).total_seconds()))
+            j["ended_seconds"] = max(0, round((at(g["completed_at"]) - at(started)).total_seconds()))
 
 
 ISSUE = "<!-- standards:issue {mode} -->"

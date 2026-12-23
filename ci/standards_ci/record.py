@@ -18,7 +18,8 @@ JOB = {"id": str, "suite": str, "tier": int, "runner_seconds": (int, float), "qu
        "tests": list, "steps": list}
 TEST = {"name": str, "seconds": (int, float), "verdict": str, "attempts": int}
 STEP = {"name": str, "owner": str, "seconds": (int, float), "ok": bool}
-OPTIONAL_JOB = {"cache_hits": int, "cache_misses": int, "gateway_misses": list, "changed_lines": dict}
+OPTIONAL_JOB = {"cache_hits": int, "cache_misses": int, "gateway_misses": list, "changed_lines": dict,
+                "runner": str, "ended_seconds": (int, float), "images": list}
 OPTIONAL_TEST = {"file": str, "line": int, "message": str, "output": str, "command": str}
 OPTIONAL_STEP = {"attempts": int, "error": str}
 

@@ -26,11 +26,13 @@ Each hook:
 
 | Key | Required | Meaning |
 |---|---|---|
-| `agent` | yes | The agent it is for. Version 1 knows `claude` (Claude Code). A loader skips hooks for an agent it does not set up |
+| `agent` | yes | The agent it is for: `claude` (Claude Code), `codex` or `opencode`. A loader skips hooks for an agent it does not set up |
 | `event` | yes | The agent's hook event, as the agent names it (`PreToolUse`, `PostToolUse`, …) |
 | `matcher` | no | The agent's matcher for that event (for `PreToolUse`, the tool name, such as `Bash`). Without it, every call |
 | `command` | yes | The command the agent runs, with `{kit}` replaced first |
 | `timeout` | no | Seconds before the agent gives up on the command. Without it, the agent's default |
+
+Claude Code and Codex have hooks of one shape: the loader adds each to `~/.claude/settings.json` or `~/.codex/hooks.json`, and tells the user that Codex runs a new one only once it was trusted in `/hooks`. OpenCode has plugins and no hooks, so for `event = "tool.execute.before"` the loader writes a plugin that runs `command` before a tool named `matcher`, gives it what the others do on standard input (`{"tool_name", "tool_input", "cwd"}`), and refuses the call, with what it wrote to standard error, when it ends with 2.
 
 **Paths.** `instructions`, `skills`, `commands` and every path a file of the kit names are relative to the kit's root, and stay inside it: no absolute paths, no `..` out of the kit, no symbolic links that lead out. Files link to each other with relative links (the skill here links to `../../../README.md`), so the loader keeps the kit's tree as it is and never copies single files away from it.
 

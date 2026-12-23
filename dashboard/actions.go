@@ -123,6 +123,8 @@ func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args ma
 	switch what {
 	case "nightly":
 		return s.dispatch(ctx, repo.Name, "ci.yml", repo.Default, map[string]string{"mode": "nightly"})
+	case "suite":
+		return s.oneSuite(ctx, repo, args["suite"], args["system"], args["ref"])
 	case "reconcile":
 		return s.dispatch(ctx, s.watch.standard, "reconcile.yml", "main", map[string]string{"repo": short(repo.Name)})
 	case "release":
@@ -141,6 +143,38 @@ func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args ma
 		return s.gh.Send(ctx, http.MethodPatch, "repos/"+repo.Name+"/releases/"+itoa(repo.Release.ID), map[string]bool{"draft": true}, nil)
 	}
 	return errNotThere
+}
+
+// oneSuite runs a suite by itself on the default branch or on a pull request's.
+func (s *Server) oneSuite(ctx context.Context, repo Repo, suite, system, ref string) error {
+	at := slices.IndexFunc(repo.Suites, func(x Suite) bool { return x.Name == suite })
+	if at < 0 {
+		return errors.New("this repository has no suite of that name")
+	}
+	if system != "" {
+		if !slices.Contains(repo.Suites[at].Systems, system) {
+			return errors.New(suite + " does not run on " + system)
+		}
+		suite += "@" + system
+	}
+	if ref == "" {
+		ref = repo.Default
+	}
+	s.watch.state.mu.RLock()
+	known := ref == repo.Default
+	for _, p := range s.watch.state.Pulls {
+		known = known || p.Repo == repo.Name && p.State == "open" && p.Branch == ref
+	}
+	s.watch.state.mu.RUnlock()
+	if !known {
+		return errors.New("that branch has no open pull request")
+	}
+	err := s.dispatch(ctx, repo.Name, "ci.yml", ref, map[string]string{"suite": suite})
+	var no *Refusal
+	if errors.As(err, &no) && no.Status == 422 {
+		return errors.New("that branch has a ci.yml that cannot run one suite yet: merge " + repo.Default + " into it")
+	}
+	return err
 }
 
 // Hold is what the owner says about quarantine, kept as a variable of the repository, where every run

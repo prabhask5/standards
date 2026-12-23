@@ -41,7 +41,9 @@ remove_branch_protection = true
 [secrets]
 # Copied from this repository's secrets into every repository. The pipeline needs none of them; a
 # token that several repositories use (CARGO_REGISTRY_TOKEN, say) can be kept in one place this way.
-copy = []
+# STANDARDS_DASHBOARD is the address of the dashboard, for the results of tests as they end. A secret
+# only so that no public log names it; one that is not set here is not copied.
+copy = ["STANDARDS_DASHBOARD"]
 
 [files]
 # Kept identical in every repository, by pull request (never pushed to the default branch).
