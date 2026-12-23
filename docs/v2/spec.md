@@ -499,15 +499,50 @@ The app is in this repository (`dashboard/`): a Go server with SQLite and a Prea
 
 ## 14. Migration
 
-Each repository moves on its own, in one pull request that deletes its CI code:
+Every repository moves, in one pull request of its own that deletes its CI machinery. Afterwards a repository holds its code, its tests (fakes and fixtures included), a short `tests/ci.toml` v2, and the files the reconciler keeps (the stub, the pre-push hook). Its developer tools (generators, `stack:up` for local work, asset bakers) stay: they are the repository's own, and CI only names them where it checks their output.
 
-| Repository | Deleted | Becomes |
+### 14.1 What each kind of machinery becomes
+
+The audit of every repository's `main` (2026-12-23), by kind:
+
+| Machinery a repository owns today | Repositories | Becomes in standards |
 |---|---|---|
-| get, static, dotfiles, shortless-yt, compiler-ui, dokploy-bridge | most of `tests/ci.toml` | found from manifests |
-| feed, stellar | `before` lists, stack scripts | `services`, Playwright adapter |
-| distributed-stock-exchange | `scripts/ci.sh` (273 lines) | suites; the toolchain image as a provider image |
-| devbox | `scripts/ci.sh` (158 lines) | suites; the Mac and Android leases as devices |
-| moi | `tests/e2e/{vm,lib,prepare,run,whole}.sh`, `scripts/it-services.sh` (~820 lines); `.github/workflows/nightly-issue.yml` | scenarios and `services`; the issues of § 7.4 |
+| Stage wrappers (`scripts/ci.sh <stage>`, `scripts/lib.sh`) | devbox, distributed-stock-exchange, moi | suites, and `standards run` locally (§ 11) |
+| Hygiene, links, secrets, personal words, tests-location checks (`scripts/check-*`), with tests of those scripts | moi, devbox, distributed-stock-exchange, feed, stellar, dokploy-bridge | the built-in `hygiene`, `links`, `secrets` and `sync` suites; a repository's own forbidden words become a `[hygiene]` list in `tests/ci.toml`, its deny lists stay secrets |
+| Budget scripts (`scripts/budgets.sh`, `check-budgets.*`, `bench.sh`) | moi, devbox, distributed-stock-exchange, feed, stellar | the bench provider (§ 8.4): the repository keeps its benches and its budgets file, standards runs and compares them |
+| Services set up by script or `before` (`it-services.sh`, `pnpm stack:up`, `stack-ports.sh`, log dumps `on-failure`) | moi, feed, stellar | `services` from the repository's compose files, with free ports and kept logs (§ 8.2) |
+| A VM harness (`tests/e2e/{vm,lib,prepare,run,whole,whole-lib}.sh`, the KVM `udev` line) | moi | machines and scenarios (§ 3.2, § 8.1); the steps of `old-server.sh`, `whole-server.sh` and the like become scenario files |
+| Image tests (`tests/image.test.sh`, `tests/image/smoke.sh`, `check-image.sh`) | compiler-ui, dokploy-bridge, shortless-yt, static, stellar, feed, distributed-stock-exchange | the `image` suite: built for each architecture, started with an empty volume, its `HEALTHCHECK` and declared probes (`[image] probes = ["/health 200"]`) |
+| Browser installs (`playwright install`, `playwright-browser.mjs`, `xvfb-run`) | feed, stellar, devbox | the Playwright adapter and the browser images in the supply |
+| A toolchain image (`toolchain.yml`, `build-toolchain.sh`, `pin-images.sh`) | distributed-stock-exchange | `[build.toolchain] dockerfile = "deploy/toolchain.Dockerfile"`: built by the supply job, pinned by standards |
+| Releases (`package.sh`, `verify-release.sh`, `package-release.sh`, `publish-crates.sh`, `next-release.sh`, `release-on-merge.yml`) | moi, devbox | the release provider: `[release]` names binaries, packages (`deb`, `rpm`), crates and automatic minor releases; installs are verified on machines |
+| A nightly-issue workflow (`nightly-issue.yml`) | moi | the issues of § 7.4 |
+| Fuzzing scripts (`fuzz.sh`, the `fuzz` stages) | devbox, distributed-stock-exchange | the fuzz adapter (Go's fuzzing, libFuzzer) with a time budget per tier |
+| Checks that generated files are current (`git diff --exit-code` after `pnpm tokens`, `check-generated.sh`) | feed, distributed-stock-exchange | `[generated] run = "pnpm tokens"`: standards runs the generator and fails on a diff |
+| Tool installs in `tests/ci.toml` (`setup`, `tools`, `apt`, `rustup target add`, MSRV by `sed`) | all but static and get | toolchains from the repository's own files; the MSRV from `rust-version`; tools in the supply |
+| Device runs (`tests/mac/bridge.sh`, `tests/agents/live/*.sh`, `chmod /dev/kvm`) | devbox | devices (§ 8.3): their scripts' steps become scenarios on `mac` and `android` |
+| Secret scans of the whole history (`readiness`, `release-check`) | moi, devbox | the `secrets` suite, whole history nightly and on a tag |
+
+### 14.2 Each repository
+
+Lines are of machinery only, on `main` on 2026-12-23; tests and developer tools are not counted.
+
+| Repository | Machinery today | Its `tests/ci.toml` after | Ready after phase |
+|---|---|---|---|
+| get | none beyond `tests/ci.toml` (20 lines) | nothing: found from `package.json` | 1 |
+| static | `tests/image.test.sh` (34) | `[image] probes` | 2 |
+| shortless-yt | `tests/image.test.sh` (16) | `[image] probes` | 2 |
+| compiler-ui | `tests/image.test.sh` (29) | `[suite.compiler-corpus]`, `[suite.interpreter-corpus]`, `[build.wasm]` (its `build-wasm.sh` stays, as a developer tool) | 2 |
+| dokploy-bridge | `check-links.mjs`, `tests/image.test.sh` (80) | `[image] probes` | 2 |
+| dotfiles | none: it has no CI, by choice | none; if it is given the stub, it gets `hygiene` and `secrets` with nothing written | 1 |
+| stellar | budgets, links, browser and port scripts, the image test (245) | `services` for `db`, `e2e` and `extension-firefox`; the budgets file | 3 |
+| feed | budgets, hygiene, links, browser scripts, the image smoke test (427) | `services`; the `layers` as suites; `[generated]`; the budgets file | 3 |
+| distributed-stock-exchange | `ci.sh` (267), the toolchain workflow and its scripts, hygiene, links, budgets, image checks and the tests of those scripts (about 1,400) | suites for unit, sanitizers, fuzz, integration, compat, fix, e2e; `[build.toolchain]`; benches; `[generated]` | 4 |
+| devbox | `ci.sh` (158) and 13 other scripts, `release-on-merge.yml` (about 770) | suites; devices `mac` and `android`; `[release]` with automatic minors and crates; fuzz | 4 |
+| moi | the e2e harness (about 570), `it-services.sh` (306), nine other scripts, `nightly-issue.yml` (about 1,330) | scenarios for restore, whole and systems on the system matrix; `services`; `[release]` with packages and crates | 3 |
+| standards | itself | the first to move: it runs v2 on itself before any other repository | 1 |
+
+The order is by what each needs: the small repositories first, as soon as the runner and the image suite exist; moi once machines and scenarios exist (phase 3), because its VM tests are where most of the outside failures were; distributed-stock-exchange and devbox last, because they need the most providers.
 
 v1 is removed when no repository calls it.
 
