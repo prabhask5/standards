@@ -322,6 +322,28 @@ def crates(root: Path, release: dict, version: str, index: str = INDEX) -> tuple
     return new, now
 
 
+REHEARSED = "9999.0.0"  # newer than anything on crates.io
+
+
+def rehearse(root: Path, release: dict) -> None:
+    """Publishes the crates as far as it goes without publishing: packed, and each built from its pack.
+    In a copy of the checkout, with a version nobody published: with the one in the manifests, a crate
+    is built against the last published version of another, which lacks what this change adds to it."""
+    names = release.get("crates", [])
+    if not names:
+        return
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root, capture_output=True, text=True, check=True).stdout
+    with tempfile.TemporaryDirectory(prefix="standards-crates-") as d:
+        copy = Path(d)
+        for name in filter(None, listed.split("\0")):
+            if (root / name).is_file():
+                (copy / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(root / name, copy / name)
+        stamp(copy, REHEARSED)
+        locked = ["--locked"] if (copy / "Cargo.lock").is_file() else []
+        _run(copy, ["cargo", "publish", "--dry-run", "--allow-dirty", *locked, "--target-dir", str(root / "target/crates"), *[x for n in names for x in ("-p", n)]])
+
+
 def publish_crates(root: Path, release: dict, version: str) -> str:
     """What was published, in a sentence. A pre-release and a repository without a token publish none."""
     if not release.get("crates"):

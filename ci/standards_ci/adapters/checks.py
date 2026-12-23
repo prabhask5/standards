@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import tomllib
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from typing import Callable
 from .. import builtin, shell
 from . import Context, Outcome, Test, cmake
 
+CLI = Path(__file__).resolve().parents[2] / "standards.py"
 SUITES = ("hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "command", "cmake-lint", "go-vuln")
 
 
@@ -50,9 +52,8 @@ def rust(ctx: Context) -> list[Check]:
         out.append(Check(f"builds with Rust {oldest}, the oldest it names",
                          f"RUSTFLAGS= CARGO_TARGET_DIR=target/oldest cargo +{oldest} check {some}{locked}"))
     out.append(Check("no unused dependency", "cargo machete --with-metadata"))  # the names of a crate that is not called like its library
-    crates = _released_crates(ctx)
-    if crates:
-        out.append(Check("the crates can be published", f"cargo publish --dry-run --allow-dirty{locked} {' '.join(f'-p {c}' for c in crates)}"))
+    if _released_crates(ctx):
+        out.append(Check("the crates can be published", "standards release rehearse"))
     return out
 
 
@@ -154,7 +155,8 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
                 out.tests.append(Test(id=c.name, name=c.name if len(found) == 1 else f"{c.name} ({i + 1} of {len(found)})", verdict="failed",
                                       file=f.file, line=f.line, message=f.message, command="standards check"))
             continue
-        done = ctx.shell(c.command)
+        # (standards' own words are not on a runner's PATH)
+        done = ctx.shell(re.sub(r"^standards ", f"{sys.executable} {CLI} ", c.command))
         ok = done.ok and not (c.empty and done.output.strip())
         t = Test(id=c.name, name=c.name, seconds=done.seconds, verdict="passed" if ok else "timed-out" if done.timed_out else "failed",
                  command=ctx.where() + c.command)

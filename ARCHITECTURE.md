@@ -178,6 +178,12 @@ A change of more than ten lines wants a second reader. `standards review` prints
 
 `standards check` is the same plan and the same adapters, in the checkout, without installing toolchains. It takes the suites of tier 1 that the change can affect and prints failures as CI does.
 
+### One suite
+
+`standards run <suite> --on ci` (`remote.py`) runs one suite on GitHub's machines from the checkout as it is. It makes a commit of the working tree with an index of its own, so branch, index and files stay as they are, pushes that as `standards/run-<random>`, starts `ci.yml` there with the inputs `suite` and `tests`, follows it as `wait` does, and removes the branch. The reconciler removes one that was left behind after a day. The dashboard starts the same run on any branch.
+
+Such a run has the mode `one`: the suite runs whatever its `nightly` says, on its first system or the one named. *Its gate is called `one suite` and never `required`: a run of one suite would otherwise turn the required check of that commit green.* It writes no history and opens no issue.
+
 ### Small builds
 
 Build output is what fills a development machine. CI builds Rust with line tables only and nothing incremental; the rules tell repositories to do the same and to keep one test binary (seventy of them were 13 GB). `standards check` removes output that older versions of a toolchain or of dependencies left, and `standards tidy <folder>` what nobody has built for two weeks.

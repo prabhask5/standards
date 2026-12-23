@@ -68,7 +68,7 @@ def noted(repo: str, sha: str, seen: set[int], new: bool = False) -> list[dict]:
     be fetched, and of another pipeline's runs."""
     out = []
     for c in github.every(f"repos/{repo}/commits/{sha}/check-runs", "check_runs"):
-        if c["id"] in seen or c["status"] != "completed" or c["conclusion"] not in ("failure", "timed_out") or c["name"].endswith("/ required"):
+        if c["id"] in seen or c["status"] != "completed" or c["conclusion"] not in ("failure", "timed_out") or c["name"].endswith(("/ required", "/ one suite")):
             continue
         seen.add(c["id"])
         for a in github.every(f"repos/{repo}/check-runs/{c['id']}/annotations"):

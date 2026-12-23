@@ -153,6 +153,62 @@ class Follow(Folder):
         self.assertEqual(self.follow(run={"conclusion": "cancelled"})[0], wait.STANDARDS)
 
 
+class OnCi(Folder):
+    """`standards run SUITE --on ci`, with a real repository and a GitHub that only listens."""
+
+    def setUp(self):
+        super().setUp()
+        self.origin = self.root / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True)
+        self.here = self.root / "here"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(self.here)], check=True, capture_output=True)
+        (self.here / "tests").mkdir()
+        (self.here / "tests/ci.toml").write_text('version = 2\n[suite.whole]\nrun = "tests/whole.py {system}"\nnightly = { systems = ["ubuntu", "fedora"] }\n')
+        (self.here / "a.txt").write_text("committed\n")
+        git(self.here, "add", "-A")
+        git(self.here, "commit", "-qm", "c")
+        (self.here / "a.txt").write_text("changed\n")
+        (self.here / "new.txt").write_text("new\n")
+        self.asked = []
+
+    def run_there(self, *args, refuse=None):
+        def call(method, path, body=None, raw=False):
+            self.asked.append((method, path, body))
+            if refuse and method == "POST":
+                raise github.Error(refuse, "Unexpected inputs provided")
+            return {}
+        self.followed = []
+        with mock.patch.object(github, "here", return_value="o/r"), mock.patch.object(github, "call", side_effect=call), \
+                mock.patch.object(wait, "runs", return_value=[{"id": 1}]), \
+                mock.patch.object(wait, "follow", side_effect=lambda root, sha, out: self.followed.append(sha) or 1):
+            return command("--root", self.here, "run", *args, "--on", "ci")[0]
+
+    def test_what_is_in_the_checkout_runs_there_and_nothing_here_changes(self):
+        before = git(self.here, "status", "--porcelain"), git(self.here, "rev-parse", "HEAD")
+        self.assertEqual(self.run_there("whole", "one test", "--system", "fedora"), 1)
+        self.assertEqual((git(self.here, "status", "--porcelain"), git(self.here, "rev-parse", "HEAD")), before)
+        (_, path, body), (method, gone, _) = self.asked
+        self.assertEqual(path, "repos/o/r/actions/workflows/ci.yml/dispatches")
+        self.assertEqual(body["inputs"], {"suite": "whole@fedora", "tests": "one test"})
+        self.assertEqual((method, gone), ("DELETE", f"repos/o/r/git/refs/heads/{body['ref']}"))
+        self.assertEqual(git(self.origin, "show", f"{body['ref']}:a.txt"), "changed")
+        self.assertEqual(git(self.origin, "show", f"{body['ref']}:new.txt"), "new")
+        self.assertEqual(self.followed, [git(self.origin, "rev-parse", body["ref"])])
+
+    def test_a_mistake_is_said_before_anything_is_pushed(self):
+        for args in (("nothing",), ("whole", "--system", "arch")):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(self.run_there(*args), 2)
+        self.assertEqual((self.asked, git(self.origin, "branch")), ([], ""))
+
+    def test_a_workflow_that_knows_no_suites_is_said_and_the_branch_goes(self):
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.assertEqual(self.run_there("whole", refuse=422), 2)
+        self.assertIn("take the standard's newest one", said.getvalue())
+        self.assertEqual(self.asked[-1][0], "DELETE")
+
+
 class Setup(Folder):
     def test_the_command_picks_the_dotfiles_it_stands_in(self):
         (self.root / "devbox.toml").write_text("version = 1\n")

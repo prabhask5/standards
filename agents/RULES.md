@@ -10,6 +10,7 @@ These rules come with the repository standard ([the standards repository](../REA
 | `standards wait` | after a push: every failure of CI, each as soon as it is known, with the command that runs it alone |
 | `standards review` | what to give a fresh agent that reviews your change |
 | `standards run <suite> <test>` | one test as CI runs it, with the services it needs |
+| `standards run <suite> --on ci` | one suite on GitHub's machines, from the checkout as it is: for a suite this computer cannot run (virtual machines, a browser), without a commit or a pull request |
 | `standards why <run>` | the failures of any run; `standards suites` lists what is tested |
 | `standards release <kind>` | makes a release, when the person you work for asks for one |
 

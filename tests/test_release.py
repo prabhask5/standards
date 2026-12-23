@@ -174,6 +174,16 @@ class TheFiles(Repo):
             have["core-lib"].append("1.1.0")  # it stopped after the first: it goes on with the second
             self.assertEqual(release.crates(self.root, conf, "1.1.0"), (["tool-cli"], {"core-lib": "1.1.0", "tool-cli": "1.1.0"}))
 
+    def test_a_crate_that_needs_what_this_change_adds_to_another_can_be_published(self):
+        # With the version of the manifests cargo builds it against what crates.io has of the other.
+        self.commit(crates__core__lib_rs="pub fn a() {}\npub fn new_here() {}\n", crates__tool__main_rs="fn main() { core_lib::new_here() }\n")
+        before = (self.root / "Cargo.lock").read_text() if (self.root / "Cargo.lock").exists() else ""
+        release.rehearse(self.root, {"crates": ["core-lib", "tool-cli"]})
+        self.assertEqual((self.root / "Cargo.lock").read_text(), before, "the checkout stays as it is")
+        self.commit(crates__tool__main_rs="fn main() { core_lib::nowhere() }\n")
+        with self.assertRaises(release.Refused):
+            release.rehearse(self.root, {"crates": ["core-lib", "tool-cli"]})
+
     def test_no_crate_goes_out_for_a_pre_release_or_without_a_token(self):
         with mock.patch.object(release, "_run", side_effect=AssertionError("it published")), mock.patch.dict(os.environ, {"CARGO_REGISTRY_TOKEN": ""}):
             self.assertIn("no secret CARGO_REGISTRY_TOKEN", release.publish_crates(self.root, {"crates": ["core-lib"]}, "1.1.0"))
