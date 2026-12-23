@@ -7,7 +7,7 @@ case $manager in
   apt) native docker.io ;;
   dnf)
     if [ "$ID" = rocky ]; then
-      thrice dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo
+      thrice curl -fsSL -m 60 https://download.docker.com/linux/rhel/docker-ce.repo -o /etc/yum.repos.d/docker-ce.repo
       native docker-ce
     else
       native moby-engine
