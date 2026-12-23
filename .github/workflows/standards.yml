@@ -201,6 +201,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write # its one comment
+      issues: write # the one issue of a failure on main, at night or in a release
     env:
       CANCELLED: ${{ needs.cancelled.result == 'success' }}
     steps:
@@ -227,10 +228,11 @@ jobs:
           PULL: ${{ github.event.pull_request.number }}
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           STARTED: ${{ needs.plan.outputs.started }}
+          ISSUES: ${{ !inputs.repository && '--issues' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/results"
           python3 v2/standards.py report --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results" --out "$RUNNER_TEMP/report" \
-            --history "$RUNNER_TEMP/plan/history.json" --new-history history.json --commit "$COMMIT" --started "$STARTED" ${PULL:+--pull "$PULL"}
+            --history "$RUNNER_TEMP/plan/history.json" --new-history history.json --commit "$COMMIT" --started "$STARTED" ${PULL:+--pull "$PULL"} $ISSUES
       - if: always() && steps.report.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -15,9 +15,10 @@ from pathlib import Path
 VERSION = 2
 
 SUITE_KEYS = {"tests", "services", "machines", "devices", "scenario", "needs", "nightly", "budgets", "run", "never-quarantine", "runner", "script", "projects", "dir"}
-BUILD_KEYS = {"targets", "kind", "dockerfile", "script", "files"}
+BUILD_KEYS = {"targets", "kind", "dockerfile", "script", "fetch", "files"}
 TOP_KEYS = {"version", "suite", "build", "release", "deploy", "hygiene", "generated"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
+FORBID_KEYS = {"match", "why", "in", "not-in", "unless"}
 RELEASE_KEYS = {"when", "crates", "binaries", "packages", "images", "npm", "installer", "files"}
 RELEASE_WHEN = ("asked", "merge")
 PACKAGES = ("deb", "rpm")
@@ -83,6 +84,7 @@ class Suite:
     projects: list[str] = field(default_factory=list)  # Playwright's or Vitest's, all of them when empty
     dir: str = "."               # the project it belongs to, from the repository's root
     generated: list[str] = field(default_factory=list)  # the commands of [generated], for that suite
+    builds: dict[str, dict] = field(default_factory=dict)  # what `needs` names, from [build]
     whole_history: bool = False  # the secret scan of a nightly run and of a release
     runner: str | None = None  # set by discovery: nextest, go, playwright, vitest, jest, pytest, ctest, …
     declared: bool = True  # written in tests/ci.toml, rather than found
@@ -122,6 +124,24 @@ def _unknown(table: dict, allowed: set[str], where: str, problems: list[str]) ->
             problems.append(f"{where}.{key}: not a key in version 2; {DECIDED[key]}")
         else:
             problems.append(f"{where}.{key}: unknown key (allowed: {', '.join(sorted(allowed))})")
+
+
+def _forbid(value, problems: list[str]) -> None:
+    """[hygiene] forbid: expressions, or tables that say where one counts, why, and what makes a line fine."""
+    for i, w in enumerate(value if isinstance(value, list) else [value], 1):
+        where = f"hygiene.forbid[{i}]"
+        if isinstance(w, dict):
+            _unknown(w, FORBID_KEYS, where, problems)
+            if not isinstance(w.get("match"), str) or not isinstance(w.get("why"), str):
+                problems.append(f"{where}: needs `match`, an expression, and `why`, what is said about a line that has it")
+            for key in ("in", "not-in"):
+                if key in w:
+                    _strings(w[key], f"{where}.{key}", problems)
+        for text in ([w.get("match"), w.get("unless")] if isinstance(w, dict) else [w]):
+            try:
+                re.compile(text or "")
+            except (re.error, TypeError) as e:
+                problems.append(f"{where}: {text!r} is not a regular expression: {e}")
 
 
 def _release(table: dict, problems: list[str], root: Path | None) -> dict:
@@ -243,12 +263,10 @@ def parse(text: str, root: Path | None = None) -> Config:
     if isinstance(hygiene, dict):
         _unknown(hygiene, HYGIENE_KEYS, "hygiene", problems)
         for key in HYGIENE_KEYS & set(hygiene):
-            for word in _strings(hygiene[key], f"hygiene.{key}", problems):
-                if key == "forbid":
-                    try:
-                        re.compile(word)
-                    except re.error as e:
-                        problems.append(f"hygiene.forbid: {word!r} is not a regular expression: {e}")
+            if key == "forbid":
+                _forbid(hygiene[key], problems)
+            else:
+                _strings(hygiene[key], f"hygiene.{key}", problems)
     else:
         problems.append("hygiene: must be a table")
 

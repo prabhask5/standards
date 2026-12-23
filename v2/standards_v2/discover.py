@@ -90,7 +90,7 @@ def found(root: Path) -> list[Suite]:
             elif "node --test" in tests:
                 add("js-unit", "node-test", folder)
             if "@playwright/test" in deps or any((at / n).is_file() for n in ("playwright.config.ts", "playwright.config.js", "tests/playwright.config.ts")):
-                add("e2e", "playwright", folder, devices=["browser:chromium"])
+                add("e2e", "playwright", folder)
         elif manifest == "pyproject.toml":
             add("python-lint", "ruff", folder)
             text = (at / "pyproject.toml").read_text()
@@ -119,7 +119,7 @@ def suites(root: Path, cfg: Config) -> dict[str, Suite]:
     for name, declared in cfg.suites.items():
         base = result.get(name)
         if base is None:
-            runner = declared.runner or ("scenario" if declared.scenario else "command" if declared.run else _runner_for(root, declared, result))
+            runner = declared.runner or ("scenario" if declared.scenario else "bench" if declared.budgets else "command" if declared.run else _runner_for(root, declared, result))
             result[name] = replace(declared, runner=runner)
             continue
         merged = replace(base, declared=True)
@@ -132,6 +132,8 @@ def suites(root: Path, cfg: Config) -> dict[str, Suite]:
         if declared.nightly:
             merged.nightly = declared.nightly
         result[name] = merged
+    for s in result.values():
+        s.builds = {n.removeprefix("build:"): cfg.builds[n.removeprefix("build:")] for n in s.needs}
     return result
 
 

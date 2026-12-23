@@ -32,7 +32,7 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
     out.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     ctx = adapters.Context(root=root.resolve(), dir=(root / suite.dir).resolve(), out=out, suite=suite,
-                           limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related, changed=changed)
+                           limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related, changed=changed, base=os.environ.get("STANDARDS_BASE") or None)
     if ctx.shard[1] > 1:
         ctx.pick = lambda ids: optimize.into(ids, history or {}, ctx.shard[1])[ctx.shard[0] - 1]
     ctx.env.update({"CI": "true", "STANDARDS": "2"} if install else {"STANDARDS": "2"})
@@ -82,7 +82,7 @@ def _verdicts(ctx: adapters.Context, adapter, first: adapters.Outcome) -> list[d
     """The tests' records, each failed one run once more by itself: one that passes then is flaky."""
     tests = {i: _record(t) for i, t in enumerate(first.tests)}
     failed = [(i, t) for i, t in enumerate(first.tests) if t.verdict in ("failed", "timed-out")]
-    checks = ctx.suite.runner in plan.QUICK or ctx.suite.runner == "command"  # the same input gives the same answer
+    checks = ctx.suite.runner in plan.QUICK or ctx.suite.runner in ("command", "bench")  # the same input gives the same answer
     if failed and len(failed) <= AGAIN and not checks and all(t.id for _, t in failed):
         print(f"standards: {len(failed)} failed; each runs once more by itself", flush=True)
         second = adapter(ctx, [t.id for _, t in failed])

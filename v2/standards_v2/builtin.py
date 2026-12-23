@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 BIG = 2_000_000  # bytes
@@ -84,19 +84,60 @@ def forbidden(root: Path) -> list[Finding]:
     """The words of [hygiene] forbid, and of the STANDARDS_FORBID secret, one a line, which are not
     repeated in what is said: a denied name must not reach a public log."""
     rules = settings(root)
-    words = [(re.compile(w), w) for w in rules.get("forbid", [])]
-    words += [(re.compile(re.escape(w), re.I), None) for w in os.environ.get("STANDARDS_FORBID", "").splitlines() if w.strip()]
-    if not words:
-        return []
+    own = [Words(re.compile(w), f"holds {w!r}, which [hygiene] forbids") if isinstance(w, str) else
+           Words(re.compile(w["match"]), w["why"], _some(w.get("in", "*")), _some(w.get("not-in", [])), re.compile(w["unless"]) if "unless" in w else None)
+           for w in rules.get("forbid", [])]
+    own += [Words(re.compile(re.escape(w.strip()), re.I), "holds a word of the private deny list")
+            for w in re.split(r"[\n,]", os.environ.get("STANDARDS_FORBID", "")) if w.strip()]
+    return search(root, own, rules) if own else []
+
+
+def _some(v) -> list[str]:
+    return [v] if isinstance(v, str) else v
+
+
+@dataclass
+class Words:
+    """Something no line may hold: where it counts, and what makes a line fine all the same."""
+    match: re.Pattern
+    why: str
+    within: list[str] = field(default_factory=lambda: ["*"])
+    without: list[str] = field(default_factory=list)
+    unless: re.Pattern | None = None
+
+
+ALLOW = re.compile(r"hygiene: allow \([^)]+\)")  # on the line itself, with the reason
+
+
+def search(root: Path, words: list[Words], rules: dict) -> list[Finding]:
     out = []
     for f, text in texts(root):
         if f == "tests/ci.toml" or allowed(f, rules):
             continue
+        here = [w for w in words if any(fnmatch.fnmatch(f, g) for g in w.within) and not any(fnmatch.fnmatch(f, g) for g in w.without)]
+        if not here or not any(w.match.search(text) for w in here):
+            continue
         for n, line in enumerate(text.splitlines(), 1):
-            for pattern, word in words:
-                if pattern.search(line):
-                    out.append(Finding(f"holds {word!r}, which [hygiene] forbids" if word else "holds a word of the private deny list", f, n))
+            for w in here:
+                if w.match.search(line) and not (w.unless and w.unless.search(line)) and not ALLOW.search(line):
+                    out.append(Finding(w.why, f, n))
     return out
+
+
+NOT_CODE = ["*/fixtures/*", "*/testdata/*", "*.md", "*.lock", "*pnpm-lock.yaml", "*package-lock.json", "reference/*", "*/generated/*"]
+UNFINISHED = [
+    Words(re.compile(r"(#|//|/\*|--|<!--|\*)\s*.*\b(TODO|FIXME|XXX|HACK)\b"), "work left to do: open an issue instead", without=NOT_CODE),  # hygiene: allow (the rule itself)
+    Words(re.compile(r"\b(dbg|todo|unimplemented)!\("), "a placeholder or debug output", ["*.rs"], NOT_CODE),
+    Words(re.compile(r"^\s*debugger;?\s*$"), "a breakpoint", ["*.ts", "*.tsx", "*.js", "*.mjs", "*.svelte"], NOT_CODE),
+    Words(re.compile(r"\b(test|it|describe|suite)\.only\("), "`.only` leaves every other test out", ["*.ts", "*.tsx", "*.js", "*.mjs"], NOT_CODE),
+    Words(re.compile(r"#\[ignore\]"), "an ignored test says why: #[ignore = \"…\"]", ["*.rs"], NOT_CODE),
+    Words(re.compile(r"\bt\.Skip\(\)|\bt\.SkipNow\(\)"), "a skipped test says why: t.Skip(\"…\")", ["*.go"], NOT_CODE),
+    Words(re.compile(r"@(unittest|pytest\.mark)\.skip\s*$"), "a skipped test says why", ["*.py"], NOT_CODE),
+]
+
+
+def unfinished(root: Path) -> list[Finding]:
+    return search(root, UNFINISHED, settings(root))
 
 
 ACTION = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^\s'\"#]+)")
@@ -189,7 +230,7 @@ def links(root: Path) -> list[Finding]:
     return out
 
 
-HYGIENE = {"no leftovers and no large files": leftovers, "no merge conflict committed": conflicts, "no forbidden words": forbidden,
+HYGIENE = {"no leftovers and no large files": leftovers, "no merge conflict committed": conflicts, "nothing unfinished": unfinished, "no forbidden words": forbidden,
            "Actions are pinned by commit": pinned, "links lead somewhere": links}
 
 

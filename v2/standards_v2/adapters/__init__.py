@@ -48,6 +48,7 @@ class Context:
     related: list[str] | None = None  # only the tests a change to these files can affect; None for all
 
     changed: dict | None = None  # the lines a change added, by file, when what runs them is to be measured
+    base: str | None = None      # the commit the change starts from
     lines: coverage.Lines = field(default_factory=coverage.Lines)
 
     def measures(self, *endings: str) -> bool:
@@ -82,12 +83,12 @@ class Context:
 
 def get(name: str):
     """The adapter of a runner, or None. Imported here so that a missing one is a plain answer."""
-    from . import checks, gotest, image, javascript, nextest, python
+    from . import bench, checks, gotest, image, javascript, nextest, python
     return {
         "nextest": nextest.run, "go": gotest.run,
         "vitest": javascript.vitest, "jest": javascript.jest, "node-test": javascript.node_test,
         "playwright": javascript.playwright,
         "pytest": python.pytest, "unittest": python.unittest,
-        "image": image.run,
+        "image": image.run, "bench": bench.run,
         **{c: checks.run for c in checks.SUITES},
     }.get(name)

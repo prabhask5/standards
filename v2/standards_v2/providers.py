@@ -12,7 +12,7 @@ import shutil
 import socket
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import shell
@@ -93,13 +93,13 @@ def must(ctx: Context, command, limit: float = 900, **kw) -> shell.Done:
 def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
     """Everything the suite needs. `install` is false on a developer's machine: what is there is used."""
     runner = ctx.suite.runner
-    if runner in NODE or (runner in ("generated", "command") and (ctx.dir / "package.json").is_file()):
+    if runner in NODE or (runner in ("generated", "command", "bench") and (ctx.dir / "package.json").is_file()):
         node(ctx, bench, install)
     if runner == "secrets":
         bench.step("gitleaks", lambda: gitleaks(ctx))
     if runner in ("go", "go-lint"):
         bench.step("Go modules", lambda: modules(ctx))
-    if runner in RUST or (runner in ("generated", "command") and (ctx.dir / "Cargo.toml").is_file()):
+    if runner in RUST or (runner in ("generated", "command", "bench") and (ctx.dir / "Cargo.toml").is_file()):
         if install:
             bench.step("Rust toolchain", lambda: rust(ctx))
         bench.step("crates", lambda: crates(ctx))
@@ -109,8 +109,40 @@ def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
         bench.step("Python packages", lambda: python(ctx))
     if runner == "playwright":
         browsers(ctx, bench, install)
+    for name, b in ctx.suite.builds.items():
+        build(ctx, bench, name, b, install)
     if ctx.suite.services:
         services(ctx, bench)
+
+
+def cargo_project(root: Path, script: str) -> Path | None:
+    """The folder of the Cargo project a build's command builds, or None when it is not Cargo's."""
+    m = re.search(r"\bcargo\b.*?--manifest-path[ =](\S+)", script)
+    folder = root / (Path(m.group(1)).parent if m else ".")
+    return folder if re.search(r"\bcargo\b", script) and (folder / "Cargo.toml").is_file() else None
+
+
+def build(ctx: Context, bench: Bench, name: str, b: dict, install: bool) -> None:
+    """[build.<name>]: what it downloads is standards' to get; that it compiles is the repository's."""
+    if b.get("fetch"):  # a download the repository declares: tried again, and never its failure
+        if not install and b.get("files") and all((ctx.root / f).exists() for f in b["files"]):
+            return
+        bench.step(f"download of {name}", lambda: must(ctx, b["fetch"], cwd=ctx.root))
+    script = b.get("script", "")
+    if not script:
+        return
+    cargo = cargo_project(ctx.root, script)
+    if cargo:
+        there = replace(ctx, dir=cargo)
+        if install:
+            bench.step("Rust toolchain", lambda: rust(there))
+        bench.step("crates", lambda: crates(there))
+    done = ctx.shell(script, cwd=ctx.root)
+    if not done.ok:
+        raise Theirs(f"{name} does not build", shell.tail(done.output, 80, 8000), script)
+    for f in b.get("files", []):
+        if not (ctx.root / f).exists():
+            raise Theirs(f"the build of {name} did not make {f}", shell.tail(done.output), script)
 
 
 # ---- Node -----------------------------------------------------------------------------------------
@@ -130,7 +162,10 @@ def node(ctx: Context, bench: Bench, install: bool) -> None:
         bin_ = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / f"pnpm-{wanted}"
         if not (bin_ / "node_modules/.bin/pnpm").exists():
             bench.step(f"pnpm {wanted}", lambda: must(ctx, f"npm install --silent --no-audit --no-fund --prefix {bin_} pnpm@{wanted}", cwd=ctx.root))
-        ctx.env["PATH"] = f"{bin_ / 'node_modules/.bin'}{os.pathsep}{ctx.env['PATH']}"
+        # pnpm 12's own `pnpm` is a script without a first line until its install step puts the program in
+        # its place: a shell runs it, and a program that starts it (turbo) cannot. The program itself first.
+        real = [p.parent for p in sorted((bin_ / "node_modules/@pnpm").glob("exe.*/pnpm")) if os.access(p, os.X_OK) and shell.run([str(p), "--version"], ctx.root, limit=30).ok]
+        ctx.env["PATH"] = os.pathsep.join([*map(str, real[:1]), str(bin_ / "node_modules/.bin"), ctx.env["PATH"]])
     if not install and (home / "node_modules").is_dir():
         return
     if not (home / "package-lock.json").is_file() and not pnpm:
@@ -152,9 +187,19 @@ def node(ctx: Context, bench: Bench, install: bool) -> None:
         bench.step("wrangler", lambda: must(ctx, "npx --yes wrangler@4 --version", limit=300))
 
 
+def engines(ctx: Context) -> list[str]:
+    """The browsers a Playwright suite uses: the ones it names, else the ones its configuration does."""
+    named = sorted({d.partition(":")[2] for d in ctx.suite.devices if d.startswith("browser:")})
+    if named:
+        return named
+    text = "".join(p.read_text(errors="replace") for p in {*ctx.dir.glob("playwright*.config.*"), *ctx.dir.glob("tests/*.config.*")})
+    used = {"webkit": r"webkit|Safari|iPhone|iPad", "firefox": r"firefox|Firefox", "chromium": r"chromium|Chrome|Edge|Pixel|Galaxy"}
+    return sorted(n for n, words in used.items() if re.search(words, text)) or ["chromium"]
+
+
 def browsers(ctx: Context, bench: Bench, install: bool) -> None:
     if install:
-        names = sorted({d.partition(":")[2] for d in ctx.suite.devices if d.startswith("browser:")}) or ["chromium"]
+        names = engines(ctx)
         bench.step(f"browsers ({', '.join(names)})", lambda: must(ctx, f"npx playwright install --with-deps {' '.join(names)}", limit=900))
 
 
@@ -234,6 +279,10 @@ def services(ctx: Context, bench: Bench) -> None:
         for name in re.findall(r"""["'\s-](?:127\.0\.0\.1:)?\$\{([A-Z][A-Z0-9_]*)(?::?-\d+)?\}:\d+""", (ctx.root / f).read_text()):
             if name not in ctx.env and name not in os.environ:
                 ctx.env[name] = str(free_port())
+    fixed = [p for f in ctx.suite.services for p in re.findall(r"""["'\s-](?:[\d.]+:)?(\d{4,5}):\d+["'\s\]]""", (ctx.root / f).read_text())]
+    if fixed and os.environ.get("GITHUB_ACTIONS") and sys.platform == "linux":
+        # A port the file fixes may lie in the range the kernel gives to outgoing connections.
+        ctx.shell(f"sudo sysctl -qw net.ipv4.ip_local_reserved_ports={','.join(sorted(set(fixed)))}", limit=20)
     compose = f"docker compose -p {project} {files}"
     down = f"{compose} down -v --remove-orphans --timeout 5"
     bench.undo.append(lambda: ctx.shell(down, cwd=ctx.root, limit=120))

@@ -11,9 +11,10 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "v2"))
-from standards_v2 import builtin, changes, config, coverage, discover, history, job, record, report, runner  # noqa: E402
+from standards_v2 import builtin, changes, config, coverage, discover, github, history, job, record, report, runner  # noqa: E402
 from standards_v2.adapters import checks, image  # noqa: E402
 
 
@@ -214,7 +215,7 @@ class Builtin(unittest.TestCase):
         self.assertEqual(self.found("no merge conflict committed", {"a": "x\n<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\n", "b.md": "=======\n"}), [("a", 2)])
 
     def test_forbidden_words_and_a_private_list_that_is_never_printed(self):
-        files = {"tests/ci.toml": 'version = 2\n[hygiene]\nforbid = ["FIX(ME)"]\nallow = ["ok/*"]\n', "a": "x FIXME\n", "ok/b": "FIXME"}
+        files = {"tests/ci.toml": 'version = 2\n[hygiene]\nforbid = ["FIX(ME)"]\nallow = ["ok/*"]\n', "a": "x FIXME\n", "ok/b": "FIXME"}  # hygiene: allow (a test of the rule)
         self.assertEqual(self.found("no forbidden words", files), [("a", 1)])
         os.environ["STANDARDS_FORBID"] = "secret-host\n"
         try:
@@ -367,6 +368,179 @@ class Coverage(unittest.TestCase):
                          ["src/a.ts", "a.go", "crates/x/src/lib.rs"])
 
 
+class Builds(unittest.TestCase):
+    """[build.<name>] with a suite that needs it."""
+
+    def run_with(self, script, files=()):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "tests").mkdir()
+            (root / "tests/ci.toml").write_text(f"version = 2\n[build.tool]\nscript = {json.dumps(script)}\nfiles = {json.dumps(list(files))}\n[suite.python-unit]\nneeds = \"build:tool\"\n")
+            (root / "tests/test_a.py").write_text("import unittest\nfrom pathlib import Path\nclass A(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(Path('made').read_text(), 'x')\n")
+            suite = discover.suites(root, config.load(root))["python-unit"]
+            return job.run(root, {"id": "python-unit", "tier": 1}, suite, root / "out", install=False)
+
+    def test_it_is_built_before_the_tests(self):
+        self.assertEqual(job.state(self.run_with("printf x > made", ["made"])), "passed")
+
+    def test_one_that_fails_is_the_repositorys(self):
+        for script, files, said in (("echo boom; exit 3", [], "tool does not build"), ("true", ["made"], "did not make made")):
+            with self.subTest(script=script):
+                r = self.run_with(script, files)
+                self.assertEqual(job.state(r), "failed")
+                self.assertIn(said, r["tests"][0]["message"])
+
+
+DOCKER = shutil.which("docker") and subprocess.run(["docker", "info"], capture_output=True).returncode == 0 and os.environ.get("CI")
+
+
+@unittest.skipUnless(DOCKER, "needs Docker and an image from the internet: CI runs it")
+class Image(unittest.TestCase):
+    """The image adapter against real containers: a web server of a few lines, with a second target."""
+
+    DOCKERFILE = """\
+        FROM mirror.gcr.io/library/busybox:1.37 AS small
+        RUN mkdir /www /data && echo hello > /www/index.html && echo '<a href="/a-1.js">' > /www/page && echo js > /www/a-1.js
+        ENV GREETING=nobody
+        EXPOSE 8080
+        VOLUME /data
+        CMD ["sh", "-c", "echo $GREETING > /www/who; date +%s%N >> /data/starts; exec httpd -f -p 8080 -h /www"]
+        FROM small AS large
+        USER 1000
+        CMD ["sh", "-c", "exec httpd -f -p 8080 -h /www"]
+        """
+
+    def outcome(self, toml):
+        root = repo({"Dockerfile": textwrap.dedent(self.DOCKERFILE), "tests/image.toml": textwrap.dedent(toml)})
+        record = job.run(root, {"id": "image", "tier": 2}, config.Suite("image", runner="image"), Path(tempfile.mkdtemp()), install=False)
+        return {t["name"]: (t["verdict"], t.get("message")) for t in record["tests"]}, record
+
+    def test_each_kind_of_check_against_both_targets(self):
+        got, record = self.outcome("""\
+            targets = ["small", "large"]
+            health = "/index.html"
+            [[check]]
+            name = "says hello"
+            path = "/index.html"
+            body = "hello"
+            [[check]]
+            name = "the page's script"
+            path = "/page"
+            follow = '/a-\\d\\.js'
+            body = "js"
+            [[check]]
+            name = "started with a name"
+            target = "small"
+            path = "/who"
+            env = { GREETING = "you" }
+            body = "you"
+            [[check]]
+            name = "remembers its first start"
+            target = "small"
+            restart = true
+            exec = "sh -c 'wc -l < /data/starts'"
+            body = "2"
+            [[check]]
+            name = "runs alone, without a network"
+            run = "sh -c 'echo $GREETING; exit 3'"
+            network = "none"
+            says = "nobody"
+            exit = 3
+            [[check]]
+            name = "is not there"
+            path = "/none"
+            status = 404
+            """)
+        self.assertEqual({n: m for n, (v, m) in got.items() if v != "passed"}, {}, record)
+        self.assertEqual(len(got), 15)
+
+    def test_what_is_wrong_is_said_and_only_that_runs_again(self):
+        got, record = self.outcome("""\
+            health = "/index.html"
+            [config]
+            user = "node"
+            [[check]]
+            name = "says goodbye"
+            path = "/index.html"
+            body = "goodbye"
+            """)
+        self.assertEqual(got["says goodbye"], ("failed", "said 'hello', not 'goodbye'"))
+        self.assertEqual(got["the image's user"], ("failed", "is '1000', not 'node'"))
+        self.assertEqual(got["the image starts with nothing configured"][0], "passed")
+
+    def test_a_dockerfile_that_does_not_build_is_the_repositorys(self):
+        root = repo({"Dockerfile": "FROM mirror.gcr.io/library/busybox:1.37\nRUN exit 4\n"})
+        record = job.run(root, {"id": "image", "tier": 2}, config.Suite("image", runner="image"), Path(tempfile.mkdtemp()), install=False)
+        self.assertEqual(job.state(record), "failed")
+
+
+class Unfinished(unittest.TestCase):
+    """What every repository is held to, and the rules one adds."""
+
+    def test_what_is_not_finished_and_what_a_line_says_about_itself(self):
+        root = repo({"a.rs": "fn a() { dbg!(1); }\n// about todo lists\n#[ignore]\n#[ignore = \"needs a server\"]\n",
+                     "a.py": "x = 1  # " + "TO" + "DO: later\ny = 2  # " + "FIX" + "ME hygiene: allow (its name)\n", "docs/a.md": "TO" + "DO\n",
+                     "tests/a.test.ts": "it.only('x', f)\n", "tests/fixtures/b.rs": "dbg!(1)\n"})
+        self.assertEqual({(f.file, f.line) for f in builtin.unfinished(root)}, {("a.rs", 1), ("a.rs", 3), ("a.py", 1), ("tests/a.test.ts", 1)})
+
+    def test_a_repositorys_own_words_say_where_and_why(self):
+        root = repo({"tests/ci.toml": """\
+            version = 2
+            [[hygiene.forbid]]
+            match = '\\b[Mm]ilestone\\b'
+            why = "how it was built is not said"
+            in = "docs/*"
+            not-in = "docs/plan.md"
+            unless = "Bay"
+            """, "docs/a.md": "A milestone\nMilestone Bay\n", "docs/plan.md": "milestone\n", "README.md": "milestone\n"})
+        config.load(root)
+        self.assertEqual([(f.file, f.line, f.message) for f in builtin.forbidden(root)], [("docs/a.md", 1, "how it was built is not said")])
+
+    def test_a_mistake_in_one_is_said(self):
+        root = repo({"tests/ci.toml": "version = 2\n[hygiene]\nforbid = ['(', { match = 'x' }]\n"})
+        with self.assertRaises(config.ConfigError) as e:
+            config.load(root)
+        self.assertEqual(len(e.exception.problems), 2)
+
+
+class Bench(unittest.TestCase):
+    """A budget against real commits: `speed` holds what the program 'measures', times the machine."""
+
+    def measure(self, base, head, machine="1", budgets="[[budget]]\nname = 'p99'\nmax = 100\n[[budget]]\nname = 'rate'\nmin = 50\n", pull=True):
+        root = repo({"speed": base, "budgets.toml": budgets, "bench.py": """\
+            import os, pathlib
+            p99, rate = map(float, pathlib.Path("speed").read_text().split())
+            slow = float(os.environ["MACHINE"])
+            print(f"warming up\\np99 {p99 * slow} ns\\nrate    {int(rate / slow):,} ops/s")
+            """})
+        first = git(root, "rev-parse", "HEAD").strip()
+        (root / "speed").write_text(head)
+        git(root, "commit", "-qam", "second", "--allow-empty")
+        suite = config.Suite("speed", runner="bench", run="python3 bench.py", budgets="budgets.toml")
+        with mock.patch.dict(os.environ, {"MACHINE": machine, "STANDARDS_BASE": first if pull else ""}):
+            r = job.run(root, {"id": "speed", "tier": 2}, suite, Path(tempfile.mkdtemp()), install=False)
+        self.assertEqual(git(root, "worktree", "list").strip().count("\n"), 0)
+        return {t["name"].split(":")[0]: (t["verdict"], t.get("message")) for t in r["tests"]}
+
+    def test_within_budget(self):
+        self.assertEqual(self.measure("90 60", "95 55"), {"p99": ("passed", None), "rate": ("passed", None)})
+
+    def test_a_slow_machine_is_not_the_changes_fault(self):
+        self.assertEqual(self.measure("90 60", "91 60", machine="3"), {"p99": ("passed", None), "rate": ("passed", None)})
+
+    def test_a_change_that_is_worse_than_its_base_and_over_fails(self):
+        got = self.measure("90 60", "150 40")
+        self.assertEqual(got["p99"], ("failed", "150 ns, over its budget; the base commit has 90 on the same machine"))
+        self.assertEqual(got["rate"][0], "failed")
+
+    def test_without_a_base_there_is_room_for_the_machine(self):
+        self.assertEqual(self.measure("1 1", "140 40", pull=False)["p99"][0], "passed")
+        self.assertEqual(self.measure("1 1", "160 40", pull=False)["p99"][0], "failed")
+
+    def test_a_budget_nothing_measures_fails(self):
+        self.assertIn("measured nothing named size", self.measure("1 60", "1 60", budgets="size = 3\np99 = 5\n")["size"][1])
+
+
 class Runners(unittest.TestCase):
     """Which jobs share a runner, and what each runner is prepared with."""
 
@@ -442,6 +616,28 @@ class Report(unittest.TestCase):
         run = report.assemble(self.PLAN, self.jobs({"id": "t", "name": "t", "seconds": 1, "verdict": "failed", "attempts": 2}), self.ABOUT, {"a::t"})
         self.assertEqual(run["outcome"], "passed")
         self.assertIn("1 quarantined test", report.comment(run))
+
+    def test_a_failure_no_pull_request_shows_is_one_issue_that_closes_by_itself(self):
+        bad = {"id": "t", "name": "t", "seconds": 1, "verdict": "failed", "attempts": 2, "message": "no"}
+        red = {**report.assemble(self.PLAN, self.jobs(bad), self.ABOUT), "mode": "main"}
+        green = {**report.assemble(self.PLAN, self.jobs(), self.ABOUT), "mode": "main"}
+        self.assertIsNone(report.issue({**red, "mode": "pr"}, "u"))
+        self.assertIsNone(report.issue({**red, "outcome": "pending"}, "u"))
+        issues, sent = [{"number": 1, "body": "someone's"}], []
+
+        def call(method, path, body=None, **_):
+            sent.append((method, path))
+            if method == "POST" and path.endswith("/issues"):
+                issues.append({"number": 2, **body})
+            elif method == "PATCH" and body.get("state") == "closed":
+                issues.pop()
+        with mock.patch.object(github, "every", side_effect=lambda *a, **k: list(issues)), mock.patch.object(github, "call", side_effect=call):
+            github.upsert_issue("o/r", *report.issue(green, "u"))
+            self.assertEqual(sent, [])
+            for _ in range(2):
+                github.upsert_issue("o/r", *report.issue(red, "u"))
+            github.upsert_issue("o/r", *report.issue(green, "u"))
+        self.assertEqual(sent, [("POST", "repos/o/r/issues"), ("PATCH", "repos/o/r/issues/2"), ("POST", "repos/o/r/issues/2/comments"), ("PATCH", "repos/o/r/issues/2")])
 
     def test_a_huge_report_fits_a_comment(self):
         bad = [{"id": str(i), "name": f"test {i}", "seconds": 1, "verdict": "failed", "attempts": 1, "message": "m" * 500, "output": "o\n" * 5000} for i in range(400)]

@@ -11,6 +11,7 @@ run. The plan is JSON, read by the workflow's matrix and by `standards run`.
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 from . import backends as backends_
@@ -55,6 +56,25 @@ def systems(s: Suite, mode: str) -> list[str | None]:
     return [None]
 
 
+def platforms(root: Path, s: Suite, mode: str) -> list[str | None]:
+    """The architectures an image is tested on: the runner's own, and outside pull requests the others
+    that tests/image.toml names."""
+    try:
+        more = tomllib.loads((root / s.dir / "tests/image.toml").read_text()).get("platforms", [])
+    except (OSError, tomllib.TOMLDecodeError):
+        more = []
+    return [None, *(["arm64"] if "arm64" in more and mode != "pr" else [])]
+
+
+def first_guess(root: Path, s: Suite) -> int:
+    """How many jobs a browser suite gets before it has a history: one for each project of its
+    configuration, since each runs every spec again."""
+    if s.runner != "playwright":
+        return 1
+    words = "".join(p.read_text(errors="replace") for p in (root / s.dir).glob("**/playwright.config.*") if "node_modules" not in p.parts)
+    return min(MAX_JOBS_PER_SUITE, max(1, len(s.projects) or len(re.findall(r"^\s+name: ", words, re.M))))
+
+
 def touched(s: Suite, changed: list[str] | None, folders: set[str]) -> bool:
     """Whether a change can matter to a suite. Doubt runs it: only what is certain is left out."""
     if changed is None or any(EVERYTHING.search(f) for f in changed):
@@ -95,14 +115,16 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
         own = {k.removeprefix(f"{name}::"): v for k, v in history.items() if k.startswith(f"{name}::")}
         n = optimize.shards(own, TIERS[t], MAX_JOBS_PER_SUITE) if s.runner in SHARDED else 1
         known = sum(optimize.percentile(h.durations, 90) for h in own.values() if h.durations)
-        for system in systems(s, mode):
+        if s.runner in SHARDED and not known:
+            n = first_guess(root, s)
+        for system in systems(s, mode) if s.runner != "image" else platforms(root, s, mode):
             for i in range(1, n + 1):
                 job = {
                     "id": name + (f"-{system}" if system else "") + (f"-{i}of{n}" if n > 1 else ""),
                     "suite": name, "runner": s.runner, "dir": s.dir, "tier": t, "system": system, "shard": [i, n],
                     "limit_s": round(max(optimize.JOB_FLOOR_S * t, 3 * known / n)) if known else UNKNOWN_LIMIT_S[t],
                     "needs": s.needs, "services": s.services, "machines": s.machines, "devices": s.devices,
-                    "scenario": s.scenario, "run": s.run,
+                    "scenario": s.scenario, "run": s.run, "builds": [b.get("script", "") for b in s.builds.values()],
                 }
                 job["backend"] = backends_.choose(job, where, trusted)
                 job["runs_on"] = backends_.runs_on(job, job["backend"], where)

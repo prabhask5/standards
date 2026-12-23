@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 
 BACKENDS = ("github", "self-hosted")
 HOSTED_LABEL = "ubuntu-24.04"
+HOSTED_ARM_LABEL = "ubuntu-24.04-arm"
+HOSTED_BROWSER_LABEL = "ubuntu-26.04"
 HOSTED_MAC_LABEL = "macos-15"
 NEEDS = ("machines", "services", "devices", "any")  # what a `prefer` key may name
 
@@ -83,9 +85,14 @@ def runs_on(job: dict, backend: str, b: Backends) -> list[str]:
     """The runner labels the scheduler asks for."""
     if backend == "self-hosted" and b.self_hosted:
         return list(b.self_hosted.labels)
-    return [HOSTED_MAC_LABEL if "mac" in job.get("devices", []) else HOSTED_LABEL]
+    return fallback(job)
 
 
 def fallback(job: dict) -> list[str]:
     """Where a job spills when the server is full or down: always a GitHub-hosted runner."""
-    return [HOSTED_MAC_LABEL if "mac" in job.get("devices", []) else HOSTED_LABEL]
+    if "mac" in job.get("devices", []):
+        return [HOSTED_MAC_LABEL]
+    if job.get("runner") == "image" and job.get("system") == "arm64":
+        return [HOSTED_ARM_LABEL]
+    # Playwright's WebKit is built for each Ubuntu, and the newest has the fewest quirks.
+    return [HOSTED_BROWSER_LABEL if job.get("runner") == "playwright" else HOSTED_LABEL]

@@ -47,6 +47,22 @@ def assemble(plan: dict, jobs: list[dict], about: dict, held: set[str] = frozens
     return out
 
 
+ISSUE = "<!-- standards:issue {mode} -->"
+TITLES = {"main": "CI fails on the default branch", "nightly": "The nightly CI run fails", "release": "A release failed"}
+
+
+def issue(run: dict, url: str) -> tuple[str, str, str | None] | None:
+    """For a run no pull request shows: (the mark of its issue, its title, its text), with None for the
+    text when what failed before passes again. One issue for each kind of run, changed in place. None
+    for a run that says nothing: a pull request's, and one that waits for standards."""
+    if run["mode"] not in TITLES or run["outcome"] == "pending":
+        return None
+    mark = ISSUE.format(mode=run["mode"])
+    if run["outcome"] == "passed":
+        return mark, TITLES[run["mode"]], None
+    return mark, TITLES[run["mode"]], f"{mark}\n" + comment(run, url).removeprefix(MARK + "\n") + "\n<sub>Closed by itself when the next run of this kind passes.</sub>"
+
+
 def failures(run: dict) -> list[dict]:
     return [{"suite": j["suite"], "job": j["id"], **{k: t.get(k) for k in ("name", "id", "file", "line", "message", "output", "command", "verdict")}}
             for j in run["jobs"] for t in j["tests"] if t["verdict"] in ("failed", "timed-out")]
