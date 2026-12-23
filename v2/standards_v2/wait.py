@@ -53,8 +53,19 @@ def records(repo: str, run_id: int, seen: set[int]) -> list[dict]:
     return out
 
 
-def old_failures(repo: str, sha: str, seen: set[int]) -> list[dict]:
-    """Version 1's: the annotations of each check that failed since the last look."""
+def from_comment(repo: str, sha: str) -> list[dict]:
+    """The failures as the pull request's comment has them, for a place that cannot reach the store
+    GitHub keeps artifacts in: the comment comes from GitHub's own API."""
+    for p in github.get(f"repos/{repo}/commits/{sha}/pulls"):
+        for c in github.every(f"repos/{repo}/issues/{p['number']}/comments"):
+            if c["body"].startswith(report.MARK) and sha[:7] in c["body"]:
+                return report.read(c["body"])
+    return []
+
+
+def noted(repo: str, sha: str, seen: set[int], new: bool = False) -> list[dict]:
+    """The annotations of each check that failed since the last look: all there is of version 1's runs,
+    and of version 2's where artifacts cannot be fetched."""
     out = []
     for c in github.every(f"repos/{repo}/commits/{sha}/check-runs", "check_runs"):
         if c["id"] in seen or c["status"] != "completed" or c["conclusion"] not in ("failure", "timed_out") or c["name"].endswith("/ required"):
@@ -63,7 +74,8 @@ def old_failures(repo: str, sha: str, seen: set[int]) -> list[dict]:
         for a in github.every(f"repos/{repo}/check-runs/{c['id']}/annotations"):
             if a["annotation_level"] == "failure" and not re.match(r"Process completed with exit code", a["message"]):
                 real = not a["path"].startswith(".github")
-                out.append({"suite": c["name"].removeprefix("ci / "), "name": a.get("title") or c["name"], "message": a["message"],
+                message, _, command = a["message"].rpartition("\n") if c["app"]["slug"] == "github-actions" and "\n" in a["message"] and new else (a["message"], "", "")
+                out.append({"suite": c["name"].rpartition(" / ")[2], "name": a.get("title") or c["name"], "message": message, "command": command or None,
                             "file": a["path"] if real else None, "line": a["start_line"] if real else None})
     return out
 
@@ -83,11 +95,22 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
             return USAGE
         time.sleep(EVERY)
     out(f"{repo} {sha[:7]}: {run['html_url']}")
+    fetches, two, jobs, checks = True, False, [], set()
     while True:
         run = github.get(f"repos/{repo}/actions/runs/{run['id']}")
         done = run["status"] == "completed"
-        jobs = records(repo, run["id"], seen)
-        fresh = [f for j in jobs for f in report.failures({"jobs": [j]})] or (old_failures(repo, sha, seen) if not jobs else [])
+        if fetches:
+            try:
+                jobs = records(repo, run["id"], seen)
+            except github.Error as e:
+                if e.status:
+                    raise
+                fetches = False
+        two = two or run["path"] and any(a["name"] == "standards-plan" for a in github.get(f"repos/{repo}/actions/runs/{run['id']}/artifacts")["artifacts"])
+        if fetches and two:
+            fresh = [f for j in jobs for f in report.failures({"jobs": [j]})]
+        else:
+            fresh = noted(repo, sha, checks, new=bool(two))
         for f in fresh:
             failed += 1
             out(say(f, failed))
@@ -98,6 +121,13 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
             out("Still running after 90 minutes; `standards wait` again goes on from here.")
             return STANDARDS
         time.sleep(EVERY)
+    if done and two and not fetches:
+        whole = from_comment(repo, sha)
+        if len(whole) > failed:  # GitHub shows ten annotations of a job; the comment has them all
+            out("The whole report:\n")
+            for n, f in enumerate(whole, 1):
+                out(say(f, n))
+            failed = len(whole)
     if failed:
         out(f"{failed} failed. Fix all of them, then push once.")
         return RED

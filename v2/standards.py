@@ -124,7 +124,13 @@ def cmd_why(args) -> int:
     repo = m.group(1) or github.here(root_of(args.root))
     run = github.get(f"repos/{repo}/actions/runs/{m.group(2)}")
     seen: set[int] = set()
-    failed = report.failures({"jobs": wait.records(repo, run["id"], seen)}) or wait.old_failures(repo, run["head_sha"], seen)
+    try:
+        failed = report.failures({"jobs": wait.records(repo, run["id"], seen)})
+    except github.Error as e:
+        if e.status:
+            raise
+        failed = wait.from_comment(repo, run["head_sha"])
+    failed = failed or wait.noted(repo, run["head_sha"], set())
     print(f"{repo} {run['head_sha'][:7]}, {run['event']}: {run['conclusion'] or run['status']}  {run['html_url']}\n")
     for n, f in enumerate(failed, 1):
         print(wait.say(f, n))

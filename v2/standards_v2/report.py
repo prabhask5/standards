@@ -5,6 +5,7 @@ annotations and the gate's answer."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from . import history, record
@@ -108,6 +109,22 @@ def comment(run: dict, url: str = "", since: dict | None = None, coverage: str =
     out.append(f"<sub>{run['commit'][:7]}{f' · [run]({url})' if url else ''} · `standards wait` prints this as it happens</sub>")
     text = "\n".join(out)
     return text if len(text) <= COMMENT else text[: COMMENT - 200] + f"\n\n…cut: the whole report is `failures.json` on the [run]({url})."
+
+
+ITEM = re.compile(r"^\*\*\d+\. (?P<name>.+?)\*\*(?: ran out of time)? · (?P<suite>[^·\n]+?)(?: · `(?P<file>[^`:]+)(?::(?P<line>\d+))?`)?\n(?P<rest>.*?)(?=^\*\*\d+\. |^…and |^Since the last|^<sub>|^<details><summary>(?:⚠️|\d)|\Z)", re.M | re.S)
+
+
+def read(text: str) -> list[dict]:
+    """The failures back out of a comment `comment` wrote."""
+    out = []
+    for m in ITEM.finditer(text):
+        rest = m.group("rest")
+        said = "\n".join(x[2:] for x in rest.splitlines() if x.startswith("> "))
+        alone = re.search(r"^Run it alone: `([^\n]+)`$|^Run it alone:\n`{3,}\n(.+?)\n`{3,}", rest, re.M | re.S)
+        output = re.search(r"<summary>Output</summary>\n\n(`{3,})\n(.*?)\n\1", rest, re.S)
+        out.append({"name": m.group("name"), "suite": m.group("suite").strip(), "file": m.group("file"), "line": int(m.group("line")) if m.group("line") else None,
+                    "message": said or None, "command": (alone.group(1) or alone.group(2)) if alone else None, "output": output.group(2) if output else None})
+    return out
 
 
 def _plural(n: int, what: str) -> str:

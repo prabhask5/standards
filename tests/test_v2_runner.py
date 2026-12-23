@@ -324,6 +324,13 @@ class Report(unittest.TestCase):
             self.assertIn(f"`run {i}`", text)
         self.assertEqual(len(report.failures(run)), 4)
 
+    def test_the_failures_read_back_out_of_the_comment(self):
+        bad = [{"id": "1", "name": "a › b", "seconds": 1, "verdict": "failed", "attempts": 2, "message": "two\nlines", "command": "run 'x'", "file": "x.py", "line": 7, "output": "a ``` b\nc"},
+               {"id": "2", "name": "timed", "seconds": 1, "verdict": "timed-out", "attempts": 1, "message": "slow", "command": "run `y`"}]
+        got = report.read(report.comment(report.assemble(self.PLAN, self.jobs(*bad, steps=[{"name": "s", "owner": "standards", "seconds": 1, "ok": False}]), self.ABOUT), "u"))
+        self.assertEqual([(g["name"], g["suite"], g["file"], g["line"], g["message"], g["command"], g["output"]) for g in got],
+                         [("a › b", "a", "x.py", 7, "two\nlines", "run 'x'", "a ``` b\nc"), ("timed", "a", None, None, "slow", "run `y`", None)])
+
     def test_a_job_that_never_reported_is_waited_for_not_passed(self):
         run = report.assemble(self.PLAN, self.jobs()[:1], self.ABOUT)
         self.assertEqual(run["outcome"], "pending")
