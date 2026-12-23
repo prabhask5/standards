@@ -307,6 +307,12 @@ def cmd_report(args) -> int:
             github.upsert_comment(about["repository"], args.pull, report.MARK, text)
         except github.Error as e:  # a fork's token cannot write; the summary and the annotations still say it
             print(f"The pull request's comment was not written: {e}")
+    said = report.issue(run, url) if args.issues else None
+    if said:
+        try:
+            github.upsert_issue(about["repository"], *said)
+        except github.Error as e:
+            print(f"The issue was not written: {e}")
     for line in report.annotations(run["jobs"])[:10]:
         print(line)
     print(text if not args.pull else f"{run['outcome']}: {len(report.failures(run))} failed")
@@ -367,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
     for flag in ("--history", "--new-history", "--commit", "--started"):
         q.add_argument(flag)
     q.add_argument("--pull", type=int)
+    q.add_argument("--issues", action="store_true", help="open, change or close the issue of a run no pull request shows")
     args = ap.parse_args(argv)
     try:
         return args.work(args)

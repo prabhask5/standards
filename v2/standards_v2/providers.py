@@ -12,7 +12,7 @@ import shutil
 import socket
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import shell
@@ -109,8 +109,36 @@ def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
         bench.step("Python packages", lambda: python(ctx))
     if runner == "playwright":
         browsers(ctx, bench, install)
+    for name, b in ctx.suite.builds.items():
+        build(ctx, bench, name, b, install)
     if ctx.suite.services:
         services(ctx, bench)
+
+
+def cargo_project(root: Path, script: str) -> Path | None:
+    """The folder of the Cargo project a build's command builds, or None when it is not Cargo's."""
+    m = re.search(r"\bcargo\b.*?--manifest-path[ =](\S+)", script)
+    folder = root / (Path(m.group(1)).parent if m else ".")
+    return folder if re.search(r"\bcargo\b", script) and (folder / "Cargo.toml").is_file() else None
+
+
+def build(ctx: Context, bench: Bench, name: str, b: dict, install: bool) -> None:
+    """[build.<name>]: what it downloads is standards' to get; that it compiles is the repository's."""
+    script = b.get("script", "")
+    if not script:
+        return
+    cargo = cargo_project(ctx.root, script)
+    if cargo:
+        there = replace(ctx, dir=cargo)
+        if install:
+            bench.step("Rust toolchain", lambda: rust(there))
+        bench.step("crates", lambda: crates(there))
+    done = ctx.shell(script, cwd=ctx.root)
+    if not done.ok:
+        raise Theirs(f"{name} does not build", shell.tail(done.output, 80, 8000), script)
+    for f in b.get("files", []):
+        if not (ctx.root / f).exists():
+            raise Theirs(f"the build of {name} did not make {f}", shell.tail(done.output), script)
 
 
 # ---- Node -----------------------------------------------------------------------------------------

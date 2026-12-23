@@ -132,6 +132,8 @@ def suites(root: Path, cfg: Config) -> dict[str, Suite]:
         if declared.nightly:
             merged.nightly = declared.nightly
         result[name] = merged
+    for s in result.values():
+        s.builds = {n.removeprefix("build:"): cfg.builds[n.removeprefix("build:")] for n in s.needs}
     return result
 
 

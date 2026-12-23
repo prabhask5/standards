@@ -102,7 +102,7 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
                     "suite": name, "runner": s.runner, "dir": s.dir, "tier": t, "system": system, "shard": [i, n],
                     "limit_s": round(max(optimize.JOB_FLOOR_S * t, 3 * known / n)) if known else UNKNOWN_LIMIT_S[t],
                     "needs": s.needs, "services": s.services, "machines": s.machines, "devices": s.devices,
-                    "scenario": s.scenario, "run": s.run,
+                    "scenario": s.scenario, "run": s.run, "builds": [b.get("script", "") for b in s.builds.values()],
                 }
                 job["backend"] = backends_.choose(job, where, trusted)
                 job["runs_on"] = backends_.runs_on(job, job["backend"], where)

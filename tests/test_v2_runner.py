@@ -11,9 +11,10 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "v2"))
-from standards_v2 import builtin, changes, config, coverage, discover, history, job, record, report, runner  # noqa: E402
+from standards_v2 import builtin, changes, config, coverage, discover, github, history, job, record, report, runner  # noqa: E402
 from standards_v2.adapters import checks, image  # noqa: E402
 
 
@@ -367,6 +368,29 @@ class Coverage(unittest.TestCase):
                          ["src/a.ts", "a.go", "crates/x/src/lib.rs"])
 
 
+class Builds(unittest.TestCase):
+    """[build.<name>] with a suite that needs it."""
+
+    def run_with(self, script, files=()):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "tests").mkdir()
+            (root / "tests/ci.toml").write_text(f"version = 2\n[build.tool]\nscript = {json.dumps(script)}\nfiles = {json.dumps(list(files))}\n[suite.python-unit]\nneeds = \"build:tool\"\n")
+            (root / "tests/test_a.py").write_text("import unittest\nfrom pathlib import Path\nclass A(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(Path('made').read_text(), 'x')\n")
+            suite = discover.suites(root, config.load(root))["python-unit"]
+            return job.run(root, {"id": "python-unit", "tier": 1}, suite, root / "out", install=False)
+
+    def test_it_is_built_before_the_tests(self):
+        self.assertEqual(job.state(self.run_with("printf x > made", ["made"])), "passed")
+
+    def test_one_that_fails_is_the_repositorys(self):
+        for script, files, said in (("echo boom; exit 3", [], "tool does not build"), ("true", ["made"], "did not make made")):
+            with self.subTest(script=script):
+                r = self.run_with(script, files)
+                self.assertEqual(job.state(r), "failed")
+                self.assertIn(said, r["tests"][0]["message"])
+
+
 class Runners(unittest.TestCase):
     """Which jobs share a runner, and what each runner is prepared with."""
 
@@ -442,6 +466,28 @@ class Report(unittest.TestCase):
         run = report.assemble(self.PLAN, self.jobs({"id": "t", "name": "t", "seconds": 1, "verdict": "failed", "attempts": 2}), self.ABOUT, {"a::t"})
         self.assertEqual(run["outcome"], "passed")
         self.assertIn("1 quarantined test", report.comment(run))
+
+    def test_a_failure_no_pull_request_shows_is_one_issue_that_closes_by_itself(self):
+        bad = {"id": "t", "name": "t", "seconds": 1, "verdict": "failed", "attempts": 2, "message": "no"}
+        red = {**report.assemble(self.PLAN, self.jobs(bad), self.ABOUT), "mode": "main"}
+        green = {**report.assemble(self.PLAN, self.jobs(), self.ABOUT), "mode": "main"}
+        self.assertIsNone(report.issue({**red, "mode": "pr"}, "u"))
+        self.assertIsNone(report.issue({**red, "outcome": "pending"}, "u"))
+        issues, sent = [{"number": 1, "body": "someone's"}], []
+
+        def call(method, path, body=None, **_):
+            sent.append((method, path))
+            if method == "POST" and path.endswith("/issues"):
+                issues.append({"number": 2, **body})
+            elif method == "PATCH" and body.get("state") == "closed":
+                issues.pop()
+        with mock.patch.object(github, "every", side_effect=lambda *a, **k: list(issues)), mock.patch.object(github, "call", side_effect=call):
+            github.upsert_issue("o/r", *report.issue(green, "u"))
+            self.assertEqual(sent, [])
+            for _ in range(2):
+                github.upsert_issue("o/r", *report.issue(red, "u"))
+            github.upsert_issue("o/r", *report.issue(green, "u"))
+        self.assertEqual(sent, [("POST", "repos/o/r/issues"), ("PATCH", "repos/o/r/issues/2"), ("POST", "repos/o/r/issues/2/comments"), ("PATCH", "repos/o/r/issues/2")])
 
     def test_a_huge_report_fits_a_comment(self):
         bad = [{"id": str(i), "name": f"test {i}", "seconds": 1, "verdict": "failed", "attempts": 1, "message": "m" * 500, "output": "o\n" * 5000} for i in range(400)]

@@ -71,6 +71,22 @@ leave = ["allow_auto_merge"]
 # repositories use it through GitHub, and what it deploys is the webhook Worker (wrangler.jsonc).
 skip = ["files"]
 audit_exempt = ["Dockerfile | install.sh | deploy | */Dockerfile | wrangler.jsonc | wrangler.toml"]
+# On version 2 (docs/v2/spec.md): the stub and the hook are version 2's, and most need no tests/ci.toml.
+[repos.get]
+files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
+audit_exempt = ["tests/ci.toml"]
+[repos.static]
+files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
+audit_exempt = ["tests/ci.toml"]
+[repos.shortless-yt]
+files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
+audit_exempt = ["tests/ci.toml"]
+[repos.dokploy-bridge]
+files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
+audit_exempt = ["tests/ci.toml"]
+[repos.compiler-ui]
+files = { "templates/ci-v2.yml" = ".github/workflows/ci.yml", "templates/pre-push-v2" = ".githooks/pre-push" }
+audit_exempt = ["tests/ci.toml"]
 [repos.".github"]
 # If prabhask5/.github exists, GitHub shows these default community files in every repository
 # that has none of its own.

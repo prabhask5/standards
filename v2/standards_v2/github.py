@@ -107,6 +107,19 @@ def here(root) -> str:
     return m.group(1)
 
 
+def upsert_issue(repo: str, mark: str, title: str, body: str | None) -> None:
+    """The one open issue with this mark: made, changed in place, or closed when `body` is None."""
+    mine = next((i for i in every(f"repos/{repo}/issues", state="open") if "pull_request" not in i and (i.get("body") or "").startswith(mark)), None)
+    if body is None:
+        if mine:
+            call("POST", f"repos/{repo}/issues/{mine['number']}/comments", {"body": "It passes again."})
+            call("PATCH", f"repos/{repo}/issues/{mine['number']}", {"state": "closed"})
+    elif mine:
+        call("PATCH", f"repos/{repo}/issues/{mine['number']}", {"body": body})
+    else:
+        call("POST", f"repos/{repo}/issues", {"title": title, "body": body})
+
+
 def upsert_comment(repo: str, number: int, mark: str, body: str) -> None:
     """The one comment with this mark on a pull request: changed in place, made when there is none."""
     for c in every(f"repos/{repo}/issues/{number}/comments"):

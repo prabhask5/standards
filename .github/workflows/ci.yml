@@ -20,6 +20,7 @@ permissions:
   attestations: write
   deployments: write
   pull-requests: write # version 2's comment
+  issues: write # and its issue for a failure on main
   actions: read
 
 jobs:

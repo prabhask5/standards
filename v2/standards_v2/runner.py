@@ -9,7 +9,7 @@ import json
 from datetime import date
 from pathlib import Path
 
-from .providers import GO, NODE, RUST
+from .providers import GO, NODE, RUST, cargo_project
 
 SHORT_S = 60    # a suite that takes no longer shares a runner
 PACK_S = 150.0  # and the ones that share take no longer together
@@ -97,7 +97,12 @@ def entry(root: Path, job: dict, today: date | None = None) -> dict:
         paths.append("~/.cache/ms-playwright")
     if job["runner"] == "secrets":
         paths = PATHS["go"]
+    builds = [p for b in job.get("builds", []) if (p := cargo_project(root, b))]
+    for project in builds:
+        paths += [x for x in (*PATHS["rust"], str(project.relative_to(root) / "target").removeprefix("./")) if x not in paths]
     h = hashlib.sha256()
+    for project in builds:
+        h.update((project / "Cargo.lock").read_bytes() if (project / "Cargo.lock").is_file() else b"-")
     for n in LOCKS.get(lang, ()):
         f = root / folder / n
         h.update(f.read_bytes() if f.is_file() else b"-")

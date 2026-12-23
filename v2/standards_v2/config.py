@@ -83,6 +83,7 @@ class Suite:
     projects: list[str] = field(default_factory=list)  # Playwright's or Vitest's, all of them when empty
     dir: str = "."               # the project it belongs to, from the repository's root
     generated: list[str] = field(default_factory=list)  # the commands of [generated], for that suite
+    builds: dict[str, dict] = field(default_factory=dict)  # what `needs` names, from [build]
     whole_history: bool = False  # the secret scan of a nightly run and of a release
     runner: str | None = None  # set by discovery: nextest, go, playwright, vitest, jest, pytest, ctest, …
     declared: bool = True  # written in tests/ci.toml, rather than found
