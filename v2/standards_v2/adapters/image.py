@@ -13,10 +13,8 @@ import urllib.error
 import urllib.request
 
 from .. import shell
+from ..discover import image_file
 from . import Context, Outcome, Test
-
-FILE = "tests/image.toml"
-
 
 class Straight(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k):
@@ -75,8 +73,8 @@ def _list(v) -> list[str]:
 
 
 def run(ctx: Context, only: list[str] | None = None) -> Outcome:
-    path = ctx.dir / FILE
-    conf = tomllib.loads(path.read_text()) if path.is_file() else {}
+    file = image_file(ctx.dir)
+    conf = tomllib.loads((ctx.dir / file).read_text()) if file else {}
     out = Outcome()
     targets = _list(conf.get("targets")) or [conf.get("target")]
     for target in targets:
@@ -91,18 +89,19 @@ def _image(ctx: Context, conf: dict, target: str | None, several: bool, only: li
     tag = f"standards-image-{ctx.out.name.lower()}" + (f"-{target.lower()}" if target else "")
     of = f"{target}: " if several else ""
     names: list[str] = []
-    option = f" --target {shlex.quote(target)}" if target else ""
-    built = ctx.shell(f"docker build -t {tag}{option} .")
+    context = conf.get("context", ".")  # from the Dockerfile's folder: ".." for one that needs the whole repository
+    option = (f" --target {shlex.quote(target)}" if target else "") + (f" -f Dockerfile {shlex.quote(context)}" if context != "." else " .")
+    built = ctx.shell(f"docker build -t {tag}{option}")
     if not built.ok:
-        return Outcome(broken=shell.tail(built.output, 80, 8000), broken_command=f"{ctx.where()}docker build{option} .")
-    out = Outcome(tests=[Test(id=f"{of}builds", name=f"{of}the image builds", seconds=built.seconds, command=f"{ctx.where()}docker build{option} .")])
+        return Outcome(broken=shell.tail(built.output, 80, 8000), broken_command=f"{ctx.where()}docker build{option}")
+    out = Outcome(tests=[Test(id=f"{of}builds", name=f"{of}the image builds", seconds=built.seconds, command=f"{ctx.where()}docker build{option}")])
 
     def add(name: str, wrong: list[str], started: float, output: str | None = None) -> None:
         name = of + name
         if only is None or name in only:
             out.tests.append(Test(id=name, name=name, seconds=time.monotonic() - started, verdict="failed" if wrong else "passed",
-                                  message="; ".join(wrong)[:600] or None, output=output if wrong else None, file=FILE if conf else "Dockerfile",
-                                  command="standards run image"))
+                                  message="; ".join(wrong)[:600] or None, output=output if wrong else None, file=("" if ctx.suite.dir == "." else ctx.suite.dir + "/") + (image_file(ctx.dir) or "Dockerfile"),
+                                  command=f"standards run {ctx.suite.name}"))
 
     try:
         about = json.loads(shell.run(["docker", "image", "inspect", tag], ctx.dir, limit=60).output)[0]["Config"]

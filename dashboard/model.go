@@ -1,0 +1,175 @@
+package main
+
+import "time"
+
+// Record is what standards writes at the end of a run (v2/standards_v2/record.py). Only what is shown
+// is read; the format grows and never changes a meaning.
+type Record struct {
+	Repository string    `json:"repository"`
+	RunID      string    `json:"run_id"`
+	Commit     string    `json:"commit"`
+	Mode       string    `json:"mode"`
+	Outcome    string    `json:"outcome"`
+	Started    time.Time `json:"started"`
+	Ended      time.Time `json:"ended"`
+	Jobs       []JobRec  `json:"jobs"`
+	Quarantine []Held    `json:"quarantine,omitempty"`
+}
+
+type JobRec struct {
+	ID      string  `json:"id"`
+	Suite   string  `json:"suite"`
+	Tier    int     `json:"tier"`
+	Seconds float64 `json:"runner_seconds"`
+	Tests   []Test  `json:"tests"`
+	Steps   []Step  `json:"steps"`
+}
+
+type Test struct {
+	ID       string  `json:"id,omitempty"`
+	Name     string  `json:"name"`
+	Seconds  float64 `json:"seconds"`
+	Verdict  string  `json:"verdict"`
+	Attempts int     `json:"attempts"`
+	File     string  `json:"file,omitempty"`
+	Line     int     `json:"line,omitempty"`
+	Message  string  `json:"message,omitempty"`
+	Output   string  `json:"output,omitempty"`
+	Command  string  `json:"command,omitempty"`
+}
+
+type Step struct {
+	Name    string  `json:"name"`
+	Seconds float64 `json:"seconds"`
+	OK      bool    `json:"ok"`
+	Tries   int     `json:"tries,omitempty"`
+	Error   string  `json:"error,omitempty"`
+}
+
+// Held is a quarantined test: since when, and how many clean runs it has had of the ones it needs.
+type Held struct {
+	Test  string `json:"test"`
+	Since string `json:"since"`
+	Clean int    `json:"clean"`
+	Needs int    `json:"needs"`
+}
+
+// Failure is a failed test with the suite it belongs to.
+type Failure struct {
+	Suite string `json:"suite"`
+	Test
+}
+
+// Run is one CI run of a repository.
+type Run struct {
+	Repo     string    `json:"repo"`
+	ID       int64     `json:"id"`
+	Attempt  int       `json:"attempt"`
+	Title    string    `json:"title"`
+	Branch   string    `json:"branch"`
+	Commit   string    `json:"commit"`
+	Event    string    `json:"event"`
+	Mode     string    `json:"mode"`  // pr, main, nightly, release
+	State    string    `json:"state"` // queued, running, passed, failed, standards, cancelled
+	Created  time.Time `json:"created"`
+	Started  time.Time `json:"started"`
+	Ended    time.Time `json:"ended,omitzero"`
+	URL      string    `json:"url"`
+	Pull     int       `json:"pull,omitempty"`
+	Recorded bool      `json:"recorded"` // the run's record is here
+	// From the record: what the lists and the numbers need, without opening it.
+	Tests     int      `json:"tests,omitempty"`
+	Failed    int      `json:"failed,omitempty"`
+	Flaky     int      `json:"flaky,omitempty"`
+	Minutes   float64  `json:"minutes,omitempty"`
+	Incidents []string `json:"incidents,omitempty"`  // standards' own steps that failed
+	FirstFail float64  `json:"first_fail,omitempty"` // minutes to the first failed job
+}
+
+// Job is one of a run's, live.
+type Job struct {
+	ID      int64     `json:"id"`
+	Name    string    `json:"name"`
+	State   string    `json:"state"`
+	Queued  time.Time `json:"queued"`
+	Started time.Time `json:"started,omitzero"`
+	Ended   time.Time `json:"ended,omitzero"`
+	Runner  string    `json:"runner,omitempty"`
+	URL     string    `json:"url"`
+	Suites  []JobRec  `json:"suites,omitempty"`
+}
+
+// Pull is an open pull request, or one that was looked at.
+type Pull struct {
+	Repo      string    `json:"repo"`
+	Number    int       `json:"number"`
+	Title     string    `json:"title"`
+	Author    string    `json:"author"`
+	Bot       bool      `json:"bot"`
+	Draft     bool      `json:"draft"`
+	State     string    `json:"state"` // open, closed, merged
+	Branch    string    `json:"branch"`
+	Base      string    `json:"base"`
+	Commit    string    `json:"commit"`
+	Created   time.Time `json:"created"`
+	Updated   time.Time `json:"updated"`
+	Added     int       `json:"added"`
+	Removed   int       `json:"removed"`
+	Files     int       `json:"files"`
+	URL       string    `json:"url"`
+	Merge     string    `json:"merge"`  // ready, conflicts, behind, waiting, failing, standards, draft
+	CI        string    `json:"ci"`     // none, running, passed, failed, standards
+	Review    string    `json:"review"` // reviewed, due, none
+	Checks    []Check   `json:"checks,omitempty"`
+	MergeInto string    `json:"-"`
+}
+
+type Check struct {
+	Name  string    `json:"name"`
+	State string    `json:"state"`
+	URL   string    `json:"url,omitempty"`
+	Ended time.Time `json:"ended,omitzero"`
+}
+
+// Repo is a repository standards manages.
+type Repo struct {
+	Name      string    `json:"name"`
+	Private   bool      `json:"private"`
+	Default   string    `json:"default"`
+	Pushed    time.Time `json:"pushed"`
+	Pipeline  string    `json:"pipeline"` // v2, v1, none
+	Main      string    `json:"main"`     // the state of the default branch's last run
+	MainRun   int64     `json:"main_run,omitempty"`
+	Nightly   string    `json:"nightly,omitempty"`
+	NightRun  int64     `json:"night_run,omitempty"`
+	Release   *Release  `json:"release,omitempty"`
+	Since     int       `json:"since"` // commits on the default branch after the release
+	Issues    []Issue   `json:"issues"`
+	Suites    []Suite   `json:"suites"`
+	Releases  bool      `json:"releases"` // it says how it is released, so the dashboard can ask for one
+	OpenPulls int       `json:"open_pulls"`
+}
+
+type Suite struct {
+	Name    string  `json:"name"`
+	Tier    int     `json:"tier"`
+	Tests   int     `json:"tests"`
+	Seconds float64 `json:"seconds"`
+}
+
+type Release struct {
+	ID        int64     `json:"id"`
+	Tag       string    `json:"tag"`
+	Published time.Time `json:"published"`
+	URL       string    `json:"url"`
+	Draft     bool      `json:"draft"`
+	Pre       bool      `json:"pre"`
+}
+
+type Issue struct {
+	Repo    string    `json:"repo"`
+	Number  int       `json:"number"`
+	Title   string    `json:"title"`
+	URL     string    `json:"url"`
+	Created time.Time `json:"created"`
+}

@@ -1,0 +1,9 @@
+{
+  "name": "standards dashboard",
+  "short_name": "standards",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#e9edeb",
+  "theme_color": "#143a34",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

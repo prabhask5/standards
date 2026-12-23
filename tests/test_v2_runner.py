@@ -287,6 +287,17 @@ class History(unittest.TestCase):
     def run_of(self, verdict, day, attempts=1):
         return {"ended": f"2026-12-{day:02d}T00:00:00Z", "jobs": [{"suite": "u", "tests": [{"id": "a", "verdict": verdict, "seconds": 2, "attempts": attempts}]}]}
 
+    def test_the_owner_puts_a_test_in_quarantine_and_lets_one_out(self):
+        h = history.load(None)
+        for _ in range(2):
+            history.update(h, self.run_of("flaky", 1))
+        said = history.hold('{"add": ["u::b"], "release": ["u::a"]}')
+        self.assertEqual(history.quarantined(h, [], said), {"u::b"})
+        self.assertEqual(history.quarantined(h, ["u::b"], said), set())  # a test the repository says must always decide
+        self.assertEqual(history.held(h, {"u::b"}), [{"test": "u::b", "since": "", "clean": 0, "needs": 20}])
+        for text in (None, "", "not json", "[]", '{"add": 1}'):
+            self.assertEqual(history.hold(text), {"add": [], "release": []}, text)
+
     def test_two_flakes_in_two_weeks_quarantine_and_twenty_clean_runs_release(self):
         h = history.load(None)
         history.update(h, self.run_of("flaky", 1, 2))
@@ -389,6 +400,21 @@ class Builds(unittest.TestCase):
                 r = self.run_with(script, files)
                 self.assertEqual(job.state(r), "failed")
                 self.assertIn(said, r["tests"][0]["message"])
+
+
+class Advisories(unittest.TestCase):
+    def test_a_finding_names_its_crate_and_what_helps(self):
+        said = """error[vulnerability]: Deserializing RawValue from Map skips JSON validation
+   ┌─ /work/Cargo.lock:75:1
+   │
+75 │ serde_json 1.0.154 registry+https://github.com/rust-lang/crates.io-index
+   │ ------------- security vulnerability detected
+   ├ Solution: Upgrade to >=1.0.156 (try `cargo update -p serde_json`)
+
+advisories FAILED
+"""
+        self.assertEqual(checks.advisories(said), "Deserializing RawValue from Map skips JSON validation (serde_json 1.0.154). Upgrade to >=1.0.156 (try `cargo update -p serde_json`)")
+        self.assertEqual(checks.advisories("error: something else"), "")
 
 
 class Ports(unittest.TestCase):

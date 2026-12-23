@@ -1,41 +1,6 @@
-# This repository's own stages. The pipeline it defines runs them too, but from its own
-# working tree (.github/workflows/self.yml), so a change is tested before it is tagged.
-version = 1
+# What standards cannot see for itself in this repository. Everything else is found: the Python, Node
+# and Go tests, the dashboard's interface and its image.
+version = 2
 
-[quick]
-run = ["python3 -m py_compile ci/*.py reconcile/*.py agents/hooks/*.py v2/*.py v2/standards_v2/*.py v2/standards_v2/adapters/*.py", "actionlint -shellcheck= .github/workflows/*.yml", "node --test tests/webhook.test.mjs tests/webhook-setup.test.mjs"]
-
-[[stage]]
-name = "static"
-retry = 0
-setup = ["python"]
-before = ["python3 -m pip install --quiet --user --break-system-packages actionlint-py==1.7.12.24"]
-run = [
-  "python3 -m py_compile ci/*.py reconcile/*.py agents/hooks/*.py v2/*.py v2/standards_v2/*.py v2/standards_v2/adapters/*.py",
-  "~/.local/bin/actionlint -shellcheck= .github/workflows/*.yml templates/*.yml",
-  "bash -n templates/pre-push",
-]
-
-[[stage]]
-name = "unit"
-setup = ["python"]
-tools = ["cargo-nextest"]  # the runner's tests run every adapter against its real tool
-run = "python3 -m unittest discover -s tests -p 'test_*.py' -v"
-covers = ["tests/test_*.py"]
-
-# The webhook Worker (webhook/), in Node with GitHub's API stubbed.
-[[stage]]
-name = "webhook"
-run = ["node --check webhook/setup.mjs", "node --test tests/webhook.test.mjs tests/webhook-setup.test.mjs"]
-covers = ["tests/webhook.test.mjs", "tests/webhook-setup.test.mjs"]
-
-# After CI passes on main: the webhook Worker, with the Cloudflare token `node webhook/setup.mjs`
-# stored. Without one (the webhook isn't set up in this copy) there is nothing to deploy.
-[[stage]]
-name = "webhook-deploy"
-on = ["deploy"]
-environment = "webhook"
-working-directory = "webhook"
-secrets = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]
-run = 'if [[ -z ${CLOUDFLARE_API_TOKEN:-} ]]; then echo "No CLOUDFLARE_API_TOKEN: the webhook is not set up here, nothing to deploy."; exit 0; fi; npx --yes wrangler@4 deploy --var "OWNER:${GITHUB_REPOSITORY_OWNER}" --var "STANDARDS_REPO:${GITHUB_REPOSITORY#*/}"'
-
+[suite.workflows]
+run = "pipx run --spec actionlint-py==1.7.12.24 actionlint -shellcheck= .github/workflows/*.yml templates/*.yml"

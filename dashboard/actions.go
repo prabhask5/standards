@@ -1,0 +1,267 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// What the owner can do. Each is one or two calls to GitHub, is written into the audit log, and is
+// followed by reading again what it changed.
+
+var errNotThere = errors.New("there is nothing like that here")
+
+type pullAction func(ctx context.Context, s *Server, p *Pull) error
+
+func pullPath(p *Pull) string { return "repos/" + p.Repo + "/pulls/" + itoa(int64(p.Number)) }
+
+func branchPath(p *Pull) string { return "repos/" + p.Repo + "/git/refs/heads/" + p.Branch }
+
+var pullActions = map[string]pullAction{
+	"merge": func(ctx context.Context, s *Server, p *Pull) error {
+		if p.Merge != "ready" {
+			return fmt.Errorf("it cannot merge now: %s", why(p.Merge))
+		}
+		return s.merge(ctx, p)
+	},
+	// Only where nothing of the change failed and standards or GitHub could not finish. The ruleset lets
+	// the dashboard's App through (standard.toml, [ruleset] bypass_apps).
+	"merge-anyway": func(ctx context.Context, s *Server, p *Pull) error {
+		if p.CI != "standards" && p.CI != "running" {
+			return fmt.Errorf("only a pull request that waits for standards can be merged anyway: this one's CI is %s", p.CI)
+		}
+		for _, c := range p.Checks {
+			if c.State == "failed" && !strings.HasSuffix(c.Name, "/ required") {
+				return fmt.Errorf("%s failed: that is the change's own", c.Name)
+			}
+		}
+		return s.merge(ctx, p)
+	},
+	"update": func(ctx context.Context, s *Server, p *Pull) error {
+		return s.gh.Send(ctx, http.MethodPut, pullPath(p)+"/update-branch", map[string]string{"expected_head_sha": p.Commit}, nil)
+	},
+	"close": func(ctx context.Context, s *Server, p *Pull) error {
+		return s.gh.Send(ctx, http.MethodPatch, pullPath(p), map[string]string{"state": "closed"}, nil)
+	},
+	"reopen": func(ctx context.Context, s *Server, p *Pull) error {
+		return s.gh.Send(ctx, http.MethodPatch, pullPath(p), map[string]string{"state": "open"}, nil)
+	},
+	"delete-branch": func(ctx context.Context, s *Server, p *Pull) error {
+		if p.State == "open" {
+			return errors.New("the pull request is open: its branch is still needed")
+		}
+		return s.gh.Send(ctx, http.MethodDelete, branchPath(p), nil, nil)
+	},
+	"revert": func(ctx context.Context, s *Server, p *Pull) error {
+		if p.State != "merged" {
+			return errors.New("only a merged pull request can be reverted")
+		}
+		var node struct {
+			ID string `json:"node_id"`
+		}
+		if err := s.gh.Get(ctx, pullPath(p), &node); err != nil {
+			return err
+		}
+		var said struct {
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
+		}
+		err := s.gh.Send(ctx, http.MethodPost, "graphql", map[string]any{
+			"query":     `mutation($id: ID!) { revertPullRequest(input: {pullRequestId: $id}) { revertPullRequest { number } } }`,
+			"variables": map[string]string{"id": node.ID}}, &said)
+		if err == nil && len(said.Errors) > 0 {
+			err = errors.New("GitHub: " + said.Errors[0].Message)
+		}
+		return err
+	},
+	"rerun": func(ctx context.Context, s *Server, p *Pull) error {
+		for _, r := range s.watch.runsOf(p.Repo) {
+			if r.Commit == p.Commit {
+				return s.runAction(ctx, p.Repo, r.ID, "rerun-failed")
+			}
+		}
+		return errNotThere
+	},
+}
+
+func why(word string) string {
+	return map[string]string{"conflicts": "it conflicts with its base", "failing": "its CI failed", "standards": "its CI waits for standards", "behind": "it is behind its base",
+		"draft": "it is a draft", "waiting": "its CI is not done"}[word]
+}
+
+func (s *Server) merge(ctx context.Context, p *Pull) error {
+	return s.gh.Send(ctx, http.MethodPut, pullPath(p)+"/merge", map[string]string{"merge_method": "squash", "sha": p.Commit}, nil)
+}
+
+func (w *Watcher) runsOf(repo string) []Run {
+	w.state.mu.RLock()
+	defer w.state.mu.RUnlock()
+	return slices.Clone(w.state.Runs[repo])
+}
+
+func (s *Server) runAction(ctx context.Context, repo string, id int64, what string) error {
+	path := map[string]string{"rerun": "rerun", "rerun-failed": "rerun-failed-jobs", "cancel": "cancel"}[what]
+	if path == "" {
+		return errNotThere
+	}
+	return s.gh.Send(ctx, http.MethodPost, "repos/"+repo+"/actions/runs/"+itoa(id)+"/"+path, nil, nil)
+}
+
+func (s *Server) dispatch(ctx context.Context, repo, workflow, branch string, inputs map[string]string) error {
+	return s.gh.Send(ctx, http.MethodPost, "repos/"+repo+"/actions/workflows/"+workflow+"/dispatches", map[string]any{"ref": branch, "inputs": inputs}, nil)
+}
+
+var releaseKinds = []string{"patch", "minor", "major", "pre"}
+
+func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args map[string]string) error {
+	switch what {
+	case "nightly":
+		return s.dispatch(ctx, repo.Name, "ci.yml", repo.Default, map[string]string{"mode": "nightly"})
+	case "reconcile":
+		return s.dispatch(ctx, s.watch.standard, "reconcile.yml", "main", map[string]string{"repo": short(repo.Name)})
+	case "release":
+		if !slices.Contains(releaseKinds, args["kind"]) {
+			return errors.New("a release is a patch, a minor, a major or a pre-release")
+		}
+		if !repo.Releases {
+			return errors.New("this repository does not say how it is released ([release] in tests/ci.toml)")
+		}
+		return s.dispatch(ctx, repo.Name, "ci.yml", repo.Default, map[string]string{"mode": "release", "release": args["kind"]})
+	case "withdraw":
+		// Installers and updaters no longer see it, and "latest" is the one before.
+		if repo.Release == nil || args["tag"] != repo.Release.Tag {
+			return errors.New("that is not the latest release any more")
+		}
+		return s.gh.Send(ctx, http.MethodPatch, "repos/"+repo.Name+"/releases/"+itoa(repo.Release.ID), map[string]bool{"draft": true}, nil)
+	}
+	return errNotThere
+}
+
+// Hold is what the owner says about quarantine, kept as a variable of the repository, where every run
+// reads it: tests put there by hand, and tests let out though standards would keep them.
+type Hold struct {
+	Add     []string `json:"add"`
+	Release []string `json:"release"`
+}
+
+const holdVariable = "STANDARDS_QUARANTINE"
+
+func (s *Server) quarantine(ctx context.Context, repo, test string, in bool) error {
+	var v struct {
+		Value string `json:"value"`
+	}
+	path := "repos/" + repo + "/actions/variables"
+	err := s.gh.Get(ctx, path+"/"+holdVariable, &v)
+	if err != nil && !missing(err) {
+		return err
+	}
+	fresh := err != nil
+	h := Hold{Add: []string{}, Release: []string{}}
+	if v.Value != "" {
+		if err := json.Unmarshal([]byte(v.Value), &h); err != nil {
+			return fmt.Errorf("the variable %s of %s is not JSON: %w", holdVariable, repo, err)
+		}
+	}
+	out := func(l []string) []string {
+		return slices.DeleteFunc(slices.Clone(l), func(x string) bool { return x == test })
+	}
+	h.Add, h.Release = out(h.Add), out(h.Release)
+	if in {
+		h.Add = append(h.Add, test)
+	} else {
+		h.Release = append(h.Release, test)
+	}
+	value, err := json.Marshal(h)
+	if err != nil {
+		return err
+	}
+	body := map[string]string{"name": holdVariable, "value": string(value)}
+	if fresh {
+		return s.gh.Send(ctx, http.MethodPost, path, body, nil)
+	}
+	return s.gh.Send(ctx, http.MethodPatch, path+"/"+holdVariable, body, nil)
+}
+
+// Channel is the tag every repository calls standards at.
+type Channel struct {
+	Tag    string   `json:"tag"`
+	Commit string   `json:"commit"`
+	Behind int      `json:"behind"` // commits of main it has not taken
+	Past   []Commit `json:"past"`   // main's last commits, where it can be moved back to
+}
+
+type Commit struct {
+	SHA     string `json:"sha"`
+	Title   string `json:"title"`
+	At      string `json:"at"`
+	Current bool   `json:"current"`
+	Newer   bool   `json:"newer"`
+}
+
+func (s *Server) channel(ctx context.Context) (*Channel, error) {
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	c := &Channel{Tag: "v2", Past: []Commit{}}
+	if err := s.gh.Get(ctx, "repos/"+s.watch.standard+"/git/ref/tags/v2", &ref); err != nil {
+		return nil, err
+	}
+	c.Commit = ref.Object.SHA
+	var list []struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message   string `json:"message"`
+			Committer struct {
+				Date string `json:"date"`
+			} `json:"committer"`
+		} `json:"commit"`
+	}
+	if err := s.gh.Get(ctx, "repos/"+s.watch.standard+"/commits?per_page=30", &list); err != nil {
+		return nil, err
+	}
+	newer := true
+	for _, g := range list {
+		if g.SHA == c.Commit {
+			newer = false
+		}
+		if newer {
+			c.Behind++
+		}
+		title, _, _ := strings.Cut(g.Commit.Message, "\n")
+		c.Past = append(c.Past, Commit{g.SHA, title, g.Commit.Committer.Date, g.SHA == c.Commit, newer})
+	}
+	return c, nil
+}
+
+var sha = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// moveChannel puts the tag on another commit of main: back when a change of standards did harm.
+func (s *Server) moveChannel(ctx context.Context, to string) error {
+	c, err := s.channel(ctx)
+	if err != nil {
+		return err
+	}
+	if !sha.MatchString(to) || !slices.ContainsFunc(c.Past, func(x Commit) bool { return x.SHA == to }) {
+		return errors.New("that is not one of the last commits of standards' main")
+	}
+	return s.gh.Send(ctx, http.MethodPatch, "repos/"+s.watch.standard+"/git/refs/tags/v2", map[string]any{"sha": to, "force": true}, nil)
+}
+
+var bump = regexp.MustCompile(`(?i)\bfrom v?(\d+)\.(\d+)\.(\d+)\S* to v?(\d+)\.(\d+)\.(\d+)\b`)
+
+// patchBump says whether a Dependabot pull request only raises patch versions.
+func patchBump(p *Pull) bool {
+	if p.Author != "dependabot[bot]" {
+		return false
+	}
+	m := bump.FindStringSubmatch(p.Title)
+	return m != nil && m[1] == m[4] && m[2] == m[5]
+}

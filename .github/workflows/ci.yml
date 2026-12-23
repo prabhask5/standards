@@ -1,46 +1,77 @@
 name: CI
 
-# This repository tests the pipeline with the pipeline, from the commit under test. (The stage action
-# is taken from main, since a reusable workflow cannot use an action from its own ref.)
+# This repository tests the pipeline with the pipeline, from the commit under test.
 on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "23 7 * * *"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: What to run
+        type: choice
+        options: [main, nightly]
+        default: main
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || 'run' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# What the pipeline's jobs may ask for (a nested job cannot get more than its caller grants).
+# The most a job of standards may ask for; each asks for its own.
 permissions:
   contents: write
   packages: write
   id-token: write
   attestations: write
-  deployments: write
-  pull-requests: write # version 2's comment
-  issues: write # and its issue for a failure on main
+  pull-requests: write
+  issues: write
+  statuses: write
   actions: read
 
 jobs:
   ci:
-    uses: ./.github/workflows/pipeline.yml
-    secrets: inherit
-    with:
-      standards-ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-  # Version 2, from the commit under test, beside version 1 until every repository has moved.
-  v2:
     uses: ./.github/workflows/standards.yml
     secrets: inherit
     with:
+      mode: ${{ inputs.mode || 'auto' }}
       standards-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  # The dashboard's image (docs/dashboard.md), for whoever does not build it: on GitHub's registry, from
+  # what passed above.
+  dashboard-image:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          image="ghcr.io/${OWNER,,}/${GITHUB_REPOSITORY#*/}-dashboard"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if git diff --quiet "$BEFORE" HEAD -- dashboard && docker manifest inspect "$image:latest" >/dev/null 2>&1; then echo "The dashboard did not change."; exit 0; fi
+          docker buildx create --use >/dev/null
+          for try in 1 2 3; do
+            docker buildx build --platform linux/amd64,linux/arm64 --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              -t "$image:latest" -t "$image:$GITHUB_SHA" --push dashboard && exit 0
+            sleep $((try * 30))
+          done
+          exit 1
 
   # Repositories call version 2 at the tag `v2`. It moves to a commit of main once everything above
   # passed on it, and only forward.
   channel:
-    needs: [ci, v2]
+    needs: ci
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -56,3 +87,27 @@ jobs:
           ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq .status)
           [ "$ahead" = ahead ] || { echo "v2 is at $now, which is not behind this commit ($ahead): left there"; exit 0; }
           gh api -X PATCH "$ref/tags/v2" -f sha="$GITHUB_SHA" -F force=true --jq .ref
+
+  # The webhook Worker (webhook/), with the Cloudflare token `node webhook/setup.mjs` stored. Without
+  # one the webhook is not set up in this copy, and there is nothing to deploy.
+  webhook:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: webhook
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - working-directory: webhook
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "No CLOUDFLARE_API_TOKEN: nothing to deploy."; exit 0; }
+          for try in 1 2 3; do
+            npx --yes wrangler@4 deploy --var "OWNER:$GITHUB_REPOSITORY_OWNER" --var "STANDARDS_REPO:${GITHUB_REPOSITORY#*/}" && exit 0
+            sleep $((try * 20))
+          done
+          exit 1
