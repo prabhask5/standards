@@ -6,6 +6,10 @@ package fakegithub
 import (
 	"archive/zip"
 	"bytes"
+	"crypto"
+	crand "crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -39,6 +43,7 @@ type GitHub struct {
 	review    map[string]string
 	release   map[string]M
 	variables map[string]string
+	Going     int64 // the run that is going on
 	commits   []M
 	Channel   string
 	Calls     []string // every change that was asked for: "PUT repos/…/merge"
@@ -66,6 +71,10 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(w, 502, M{"message": "Server Error"})
 		return
 	}
+	if r.URL.Path == "/_services/token/.well-known/jwks" {
+		answer(w, 200, M{"keys": []M{{"kid": "k1", "kty": "RSA", "alg": "RS256", "n": base64.RawURLEncoding.EncodeToString(signer.N.Bytes()), "e": "AQAB"}}})
+		return
+	}
 	if r.Header.Get("Authorization") == "" && !strings.HasPrefix(r.URL.Path, "/app-manifests/") {
 		answer(w, 401, M{"message": "Requires authentication"})
 		return
@@ -74,6 +83,20 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.Calls = append(g.Calls, r.Method+" "+r.URL.Path[1:])
 	}
 	g.mux.ServeHTTP(w, r)
+}
+
+var signer, _ = rsa.GenerateKey(crand.Reader, 2048)
+
+// Sign makes the word GitHub signs for a job of a run, for whoever `claims` says.
+func Sign(claims M) string {
+	part := func(v M) string {
+		raw, _ := json.Marshal(v)
+		return base64.RawURLEncoding.EncodeToString(raw)
+	}
+	said := part(M{"alg": "RS256", "kid": "k1"}) + "." + part(claims)
+	sum := sha256.Sum256([]byte(said))
+	sig, _ := rsa.SignPKCS1v15(crand.Reader, signer, crypto.SHA256, sum[:])
+	return said + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
 func answer(w http.ResponseWriter, status int, v any) {

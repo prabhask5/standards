@@ -72,6 +72,8 @@ def run(ctx: Context, only: list[str] | None = None, host: machines.Host | None 
         t = Test(id=step.name, name=step.name, seconds=time.monotonic() - started, command=again,
                  verdict="passed" if done.ok else "timed-out" if done.timed_out else "failed")
         out.tests.append(t)
+        if ctx.live:
+            ctx.live.test(t.name, t.verdict, t.seconds)
         if done.ok:
             continue
         file = scenario.script(plan.file.parent, step.what) if step.action == "run" else None

@@ -43,7 +43,7 @@ func (s *Server) tests(repo, only string) []TestLine {
 	n := 0
 	var held []Held
 	for _, r := range runs {
-		if !r.Recorded {
+		if !r.Recorded || r.Mode == "one" { // a suite somebody asked for says nothing of how the others go
 			continue
 		}
 		if n++; n > looked {
@@ -148,7 +148,7 @@ func metrics(runs []Run, weeks int, now time.Time) []Week {
 	}
 	for _, r := range runs {
 		i := int(r.Created.Sub(start).Hours() / (7 * 24))
-		if r.Created.Before(start) || i >= weeks || r.Ended.IsZero() || r.State == "cancelled" {
+		if r.Created.Before(start) || i >= weeks || r.Ended.IsZero() || r.State == "cancelled" || r.Mode == "one" {
 			continue
 		}
 		w, s := &out[i], &all[i]
@@ -266,7 +266,7 @@ func numbers(runs []Run, weeks int, now time.Time) *Numbers {
 	from := out.Weeks[0].Start
 	place, again, suites, tiers := map[string]int{}, map[string]float64{}, map[[2]string]float64{}, map[int][]float64{}
 	for _, r := range runs {
-		if r.Created.Before(from) || r.Ended.IsZero() || r.State == "cancelled" {
+		if r.Created.Before(from) || r.Ended.IsZero() || r.State == "cancelled" || r.Mode == "one" {
 			continue
 		}
 		at, known := place[r.Repo]

@@ -191,6 +191,14 @@ A run in which nothing of the repository's failed and something of standards' di
 - **Annotations**, which are all there is for a reader who cannot fetch artifacts.
 - **An issue**, for runs no pull request shows: one for `main`, one for the nights, one for releases, closed when that kind of run passes again.
 
+### Live results
+
+A run's report comes when a job ends. Until then a job tells the dashboard, and nobody else, what each test did as it ended (`live.py`): it reads its test program's output line by line, knows how each program says that a test has ended, and posts the names and verdicts every two seconds.
+
+- **It decides nothing.** What became of a test is read from the program's own report afterwards. A line that is not understood is left out, a dashboard that does not answer three times is not asked again, and without one nothing is sent.
+- **Who may send.** The plan, the one job in which nothing of a repository runs, shows the dashboard a word GitHub signed for it (an OpenID token, whose `job_workflow_ref` has to be standards' own workflow). The dashboard gives back a token for that run alone, an HMAC over its number, which the jobs find beside the plan. *The jobs do not get GitHub's word: it would let a repository's code sign as the repository anywhere.* Somebody who reads that token can at most show made-up test names beside one run for as long as it goes on.
+- **Its address** is the secret `STANDARDS_DASHBOARD`, set once in this repository and copied by the reconciler. *An address is no secret, but a variable is printed in every public log.*
+
 ### The run record
 
 `record.json` in the artifact `standards-record`, kept 90 days: every job, test and step with its time and verdict. Its schema (`record.py`) only grows. The dashboard and `standards why` read it.
@@ -340,6 +348,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `state.go` | The watcher: reads every repository every five minutes, and one pull request or repository again when a webhook names it. Holds all of it in memory and in `cache.json`, so a restart shows what was known |
 | `github.go` | The GitHub client: App tokens, conditional requests (an unchanged answer costs no quota), artifacts, webhook signatures, the manifest that makes the App |
 | `api.go`, `actions.go` | What the page asks for, and what it can do. Every action reads its pull request again first, and is written into `audit.jsonl` with who asked and how it ended |
+| `progress.go` | What the tests of a run that goes on have done so far ([Live results](#live-results)): in memory, for the last 60 runs, and checked against GitHub's keys |
 | `numbers.go` | Tests and metrics, worked out from the records. An index of every test's runs is kept in memory and follows the records, so a search over many thousands of tests is one pass over names, and a page of them is all that leaves |
 | `notify.go` | Pushes through ntfy: three kinds, each at once, collected or never, with quiet hours |
 | `hub.go` | One event stream for each open page. It carries names ("this pull request changed"), not data: the page reads again what it shows |
@@ -358,6 +367,10 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 
 **A run held up by standards is not red.** Its record says `pending`; the pull request then reads "Held up by standards", and "Merge anyway" merges it through the App's bypass of the ruleset, which reaches pull requests only and never a push. The dashboard refuses it when any job of the change itself failed.
 
+**One suite on a branch** is `ci.yml` started with `suite`, as `standards run --on ci` does, on the default branch or one with an open pull request. Such a run (`mode: one`) says nothing of the others, so it is in no metric and changes no repository's state. The runs of a version that is tried (`standards/run-canary-…`) are not shown at all.
+
+**What the standard asks of a repository** is on its page from the variable `STANDARD_CHECKLIST`, which the reconciler writes when what it found changes.
+
 **Quarantine by hand** is the repository variable `STANDARDS_QUARANTINE` (`{"add": [...], "release": [...]}`), which the dashboard writes and every run reads next to the history (`ci/standards_ci/history.py`). A test a repository marks `never-quarantine` decides whatever the variable says.
 
 **Security.** The first visit needs a key from the container's log. A session is a random token in an `HttpOnly`, `SameSite` cookie, and a request that changes something must come from the dashboard's own page. Webhooks count only with GitHub's signature. The App's key stays in `DATA_DIR`. The image is the program alone, without a shell, as a user without rights.
@@ -365,7 +378,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 ## Security model
 
 - **Pull requests come from collaborators only** (the reconciler's setting), and their jobs have read-only tokens. Only `required` may write a comment or an issue, and only `publish` a release; neither runs the repository's code.
-- **Secrets.** The only secret a test job sees is the list of private words. `CARGO_REGISTRY_TOKEN` reaches the `publish` job alone, best through an environment that has to be approved.
+- **Secrets.** A test job sees two secrets, the list of private words and the dashboard's address, and neither opens anything. `CARGO_REGISTRY_TOKEN` reaches the `publish` job alone, best through an environment that has to be approved.
 - **Pinned.** Every third-party action is pinned by commit. The Python has no dependencies.
 - **Releases** have checksums and build provenance attestations.
 - **The reconciler's token** is the most powerful credential involved: administration of every repository. It lives only as a secret of this repository and is used only by `reconcile.yml`. A failed scheduled run notifies, so an expired token is noticed.
@@ -385,6 +398,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |
 | `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
 | `tests/test_canary.py` | their own tests under a new version: what is new, what failed before, and that a private one is not named |
+| `tests/test_live.py` | how each test program says that a test ended, and that a dashboard which is away changes nothing |
 | `tests/test_supply.py` | what the supply keeps, a machine started from last night's or prepared anew |
 | `tests/test_neighbours.py` | what of a new version would turn other repositories red, and what was red before |
 | `tests/test_install.py` | `install.sh` as a pipe into `sh` runs it: a first install, an update, what is somebody else's or changed stays, an old Python, a download cut short |

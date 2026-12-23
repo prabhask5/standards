@@ -242,13 +242,34 @@ func (w *Watcher) repo(ctx context.Context, name string) error {
 			next.Nightly, next.NightRun = r.State, r.ID
 		}
 	}
-	for _, r := range runs { // the suites, as the last whole run had them
-		if r.Recorded && r.Mode != "pr" {
-			if rec := w.store.Record(name, r.ID); rec != nil {
-				next.Suites = suitesOf(rec)
-				break
+	whole := func(mode ...string) *Record { // the last run of a kind that ran everything it has
+		for _, r := range runs {
+			if r.Recorded && slices.Contains(mode, r.Mode) {
+				if rec := w.store.Record(name, r.ID); rec != nil {
+					return rec
+				}
 			}
 		}
+		return nil
+	}
+	if rec := whole("main", "nightly", "release"); rec != nil {
+		next.Suites = suitesOf(rec)
+	}
+	if rec := whole("nightly"); rec != nil {
+		for _, s := range suitesOf(rec) { // what runs only at night, and on which systems
+			if at := slices.IndexFunc(next.Suites, func(x Suite) bool { return x.Name == s.Name }); at < 0 {
+				next.Suites = append(next.Suites, s)
+			} else {
+				next.Suites[at].Systems = s.Systems
+			}
+		}
+	}
+	next.Standard = []Asked{}
+	var kept struct {
+		Value string `json:"value"`
+	}
+	if w.gh.Get(ctx, "repos/"+name+"/actions/variables/STANDARD_CHECKLIST", &kept) == nil {
+		_ = json.Unmarshal([]byte(kept.Value), &next.Standard)
 	}
 
 	if err := w.pulls(ctx, name); err != nil {
@@ -351,6 +372,9 @@ func (w *Watcher) runs(ctx context.Context, repo, branch string) ([]Run, error) 
 	w.state.mu.RUnlock()
 	fresh := []Run{}
 	for _, g := range got.Runs {
+		if strings.HasPrefix(g.Branch, "standards/run-canary-") {
+			continue // a new version of standards is tried: nothing of the repository's
+		}
 		r := runOf(repo, branch, g)
 		was, known := before[r.ID]
 		if known && was.Attempt == r.Attempt && was.Recorded {
@@ -381,6 +405,8 @@ func (w *Watcher) runs(ctx context.Context, repo, branch string) ([]Run, error) 
 func runOf(repo, branch string, g ghRun) Run {
 	r := Run{Repo: repo, ID: g.ID, Attempt: g.Attempt, Title: g.Title, Branch: g.Branch, Commit: g.Commit, Event: g.Event, Created: g.Created, Started: g.Started, URL: g.URL}
 	switch {
+	case strings.HasPrefix(g.Title, "One suite, ") || strings.HasPrefix(g.Branch, "standards/run-"):
+		r.Mode = "one"
 	case g.Event == "pull_request":
 		r.Mode = "pr"
 	case g.Event == "schedule":
@@ -563,6 +589,9 @@ func (w *Watcher) jobs(ctx context.Context, repo string, run int64) ([]Job, erro
 	return out, nil
 }
 
+// A job's id is its suite's, with the system it is for, or a number where a suite is split.
+var onSystem = regexp.MustCompile(`^(ubuntu|debian|fedora|rocky|arch|opensuse)`)
+
 func suitesOf(rec *Record) []Suite {
 	by := map[string]*Suite{}
 	order := []string{}
@@ -574,6 +603,9 @@ func suitesOf(rec *Record) []Suite {
 			order = append(order, j.Suite)
 		}
 		s.Seconds += j.Seconds
+		if system, ok := strings.CutPrefix(j.ID, j.Suite+"-"); ok && onSystem.MatchString(system) {
+			s.Systems = append(s.Systems, system)
+		}
 		for _, t := range j.Tests {
 			if t.Verdict != "skipped" {
 				s.Tests++

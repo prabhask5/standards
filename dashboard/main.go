@@ -100,7 +100,7 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, guard: &Guard{now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}, nil
+	return &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), guard: &Guard{now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}, nil
 }
 
 // first says in the log how to set a passcode, until there is one.

@@ -870,6 +870,62 @@ table.list {
   border-radius: 2px;
 }
 
+/* The newest tests of a suite that runs, the last one on top. */
+.newest {
+  max-height: 22rem;
+  overflow: hidden;
+  border-top: 1px solid var(--rule);
+  mask-image: linear-gradient(#000 80%, transparent);
+}
+.newest li {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.3125rem 1.125rem;
+  font-size: 0.875rem;
+}
+.newest .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.newest .arrives {
+  animation: arrives 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes arrives {
+  from {
+    opacity: 0;
+    margin-top: -2rem;
+  }
+}
+.found-out {
+  margin-top: 0.75rem;
+}
+.one-suite {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 0.75rem 1rem;
+  align-items: end;
+  margin-bottom: 1rem;
+}
+.one-suite .button {
+  min-height: var(--tap);
+  padding-inline: 1.5rem;
+}
+.asked {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+}
+.plate.asked > li {
+  padding: 0.625rem 1.125rem;
+  border: 0;
+}
+.asked p {
+  margin-left: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
@@ -1479,6 +1535,16 @@ dialog .acts {
   }
   .head .acts .button {
     width: 100%;
+  }
+  .one-suite {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .newest li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .newest .state {
+    grid-column: 1;
+    grid-row: 2;
   }
   .row .acts {
     display: grid;

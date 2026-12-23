@@ -44,6 +44,9 @@ jobs:
     name: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # shows the dashboard which run this is; nothing of the repository's runs in this job
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       started: ${{ steps.mode.outputs.started }}
@@ -92,6 +95,7 @@ jobs:
           restore-keys: standards-history-
       - id: plan
         env:
+          STANDARDS_DASHBOARD: ${{ secrets.STANDARDS_DASHBOARD }}
           MODE: ${{ steps.mode.outputs.mode }}
           RELEASE: ${{ inputs.release }}
           SUITE: ${{ inputs.suite }}
@@ -126,6 +130,7 @@ jobs:
       again: ${{ steps.job.outputs.again }} # set by a job that needs it, and by no other
     env:
       STANDARDS_FORBID: ${{ secrets.PERSONAL_DENYLIST }}
+      STANDARDS_DASHBOARD: ${{ secrets.STANDARDS_DASHBOARD }} # its address: where what each test did goes as it ends
       STANDARDS_PUSHED: ${{ github.event.before }} # what main was before a push
     steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -200,6 +205,7 @@ jobs:
     timeout-minutes: 350
     env:
       STANDARDS_FORBID: ${{ secrets.PERSONAL_DENYLIST }}
+      STANDARDS_DASHBOARD: ${{ secrets.STANDARDS_DASHBOARD }} # its address: where what each test did goes as it ends
       STANDARDS_PUSHED: ${{ github.event.before }}
     steps: *steps
 

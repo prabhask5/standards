@@ -22,15 +22,16 @@ import (
 
 // Server answers the browser, GitHub's webhooks and the uptime monitor.
 type Server struct {
-	store   *Store
-	gh      *GitHub
-	watch   *Watcher
-	hub     *Hub
-	notify  *Notifier
-	guard   *Guard
-	address string // where people reach it, without a slash at the end
-	web     http.Handler
-	started time.Time
+	store    *Store
+	gh       *GitHub
+	watch    *Watcher
+	hub      *Hub
+	notify   *Notifier
+	progress *Progress
+	guard    *Guard
+	address  string // where people reach it, without a slash at the end
+	web      http.Handler
+	started  time.Time
 
 	tested  sync.Mutex // indexes
 	indexes map[string]*index
@@ -51,6 +52,8 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /health", s.health)
 	m.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) { plain(w, 200, "ok") })
 	m.HandleFunc("POST /hooks/github", s.hook)
+	m.HandleFunc("POST /hooks/run", s.hookRun)
+	m.HandleFunc("POST /hooks/progress", s.hookProgress)
 
 	open := func(pattern string, h handler) { m.Handle(pattern, s.json(h, false)) }
 	mine := func(pattern string, h handler) { m.Handle(pattern, s.json(h, true)) }
@@ -76,6 +79,7 @@ func (s *Server) routes() http.Handler {
 	mine("POST /api/v1/pulls/{owner}/{name}/{number}/{action}", s.pullDo)
 	mine("GET /api/v1/runs", s.runList)
 	mine("GET /api/v1/runs/{owner}/{name}/{id}", s.run)
+	mine("GET /api/v1/runs/{owner}/{name}/{id}/live", s.runLive)
 	mine("GET /api/v1/runs/{owner}/{name}/{id}/jobs/{job}/log", s.log)
 	mine("POST /api/v1/runs/{owner}/{name}/{id}/{action}", s.runDo)
 	mine("GET /api/v1/tests", s.testList)
@@ -950,7 +954,7 @@ func (s *Server) repoDo(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 	}
 	err = s.repoAction(r.Context(), repo, r.PathValue("action"), args)
-	s.done(r, r.PathValue("action"), strings.TrimSpace(repo.Name+" "+args["kind"]+args["tag"]), err)
+	s.done(r, r.PathValue("action"), strings.TrimSpace(repo.Name+" "+args["kind"]+args["tag"]+args["suite"]), err)
 	if err != nil {
 		return nil, refused(err)
 	}

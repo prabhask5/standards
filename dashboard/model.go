@@ -73,7 +73,7 @@ type Run struct {
 	Branch   string    `json:"branch"`
 	Commit   string    `json:"commit"`
 	Event    string    `json:"event"`
-	Mode     string    `json:"mode"`  // pr, main, nightly, release
+	Mode     string    `json:"mode"`  // pr, main, nightly, release, one
 	State    string    `json:"state"` // queued, running, passed, failed, standards, cancelled
 	Created  time.Time `json:"created"`
 	Started  time.Time `json:"started"`
@@ -163,13 +163,22 @@ type Repo struct {
 	Suites    []Suite   `json:"suites"`
 	Releases  bool      `json:"releases"` // it says how it is released, so the dashboard can ask for one
 	OpenPulls int       `json:"open_pulls"`
+	Standard  []Asked   `json:"standard"` // what of it is as the standard has it, as the reconciler last found it
 }
 
 type Suite struct {
-	Name    string  `json:"name"`
-	Tier    int     `json:"tier"`
-	Tests   int     `json:"tests"`
-	Seconds float64 `json:"seconds"`
+	Systems []string `json:"systems,omitempty"` // those it runs on by night, where it is asked for each
+	Name    string   `json:"name"`
+	Tier    int      `json:"tier"`
+	Tests   int      `json:"tests"`
+	Seconds float64  `json:"seconds"`
+}
+
+// Asked is one thing the standard asks of a repository.
+type Asked struct {
+	Name string `json:"name"`
+	OK   bool   `json:"ok"`
+	Says string `json:"says,omitempty"`
 }
 
 type Release struct {

@@ -35,6 +35,9 @@ API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 STEPS = ("settings", "security", "ruleset", "secrets", "files", "leftovers", "audit")
 ISSUE_TITLE = "Repository standards"
 BRANCH = "standard/files"
+CHECKLIST = "STANDARD_CHECKLIST"
+NAMES = {"settings": "How pull requests are merged", "security": "Alerts and secret scanning", "ruleset": "What the default branch takes",
+         "secrets": "The secrets every repository has", "files": "The files every repository has"}
 
 
 class GitHubError(Exception):
@@ -46,6 +49,10 @@ class GitHubError(Exception):
 class GitHub:
     def __init__(self, token: str, apply: bool):
         self.token, self.apply, self.changes = token, apply, 0
+        self.said: list[dict] = []  # what of the repository at hand is as the standard has it, and what is not
+
+    def note(self, name: str, ok: bool, says: str = "") -> None:
+        self.said.append({"name": name, "ok": ok, "says": says})
 
     def call(self, method: str, path: str, body=None, ok404: bool = False):
         url = path if path.startswith("http") else API + path
@@ -199,6 +206,7 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
     ready, why = pipeline_ready(gh, repo)
     if not ready:
         print(f"    ! ruleset: waiting: {why}")
+        gh.note(NAMES["ruleset"], False, why)
         return
     if why:
         print(f"    ruleset: {why}")
@@ -242,8 +250,7 @@ def step_secrets(gh: GitHub, repo: dict, std: dict) -> None:
     name = repo["full_name"]
     values = {k: os.environ[k] for k in std["secrets"]["copy"] if os.environ.get(k)}
     if not values:
-        print("    ! secrets: none of " + ", ".join(std["secrets"]["copy"]) + " is set here; nothing to copy")
-        return
+        return  # none of them is set here
     digest = hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:16]
     var = gh.get(f"/repos/{name}/actions/variables/STANDARD_SECRETS", ok404=True)
     if var and var.get("value") == digest:
@@ -328,7 +335,7 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
                      f"files: branch {BRANCH}")
     if not prs:
         dests = [d for d, _, _ in stale]
-        gh.write("POST", f"/repos/{name}/pulls", {
+        made = gh.write("POST", f"/repos/{name}/pulls", {
             "title": "Use the shared pipeline" if ".github/workflows/ci.yml" in dests else "Keep the standard's files up to date",
             "head": BRANCH, "base": base,
             "body": ("Brings the files the repository standard keeps identical everywhere up to date: "
@@ -337,6 +344,12 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
                      "repository's tests by itself, and what it cannot see goes in `tests/ci.toml`. "
                      "`.githooks/pre-push` runs `standards check` before a push.\n\n"
                      "Opened by the standards reconciler.")}, "files: open pull request")
+    files_note(gh, stale, prs, (made or {}).get("number") if not prs else None)
+
+
+def files_note(gh: GitHub, stale: list, prs: list, number: int | None) -> None:
+    n = prs[0]["number"] if prs else number
+    gh.note(NAMES["files"], False, f"{', '.join(d for d, _, _ in stale)}: " + (f"pull request #{n} brings {'it' if len(stale) == 1 else 'them'}" if n else "a pull request brings them"))
 
 
 def step_leftovers(gh: GitHub, repo: dict, now: float | None = None) -> None:
@@ -359,12 +372,15 @@ def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
         if entry in exempt:
             continue
         options = [o.strip() for o in entry.split("|")]
-        if not any(any(fnmatch.fnmatchcase(p, o) for p in paths) for o in options):
+        there = any(any(fnmatch.fnmatchcase(p, o) for p in paths) for o in options)
+        gh.note(entry.replace(" | ", " or "), there, "" if there else "missing")
+        if not there:
             missing.append(entry.replace(" | ", " or "))
     if "LICENSE" in paths:
         text, _ = content_of(gh, name, "LICENSE", repo["default_branch"])
         if text and (aud["license_kind"] not in text or aud["license_holder"] not in text):
             missing.append(f"LICENSE as {aud['license_kind']}, copyright {aud['license_holder']}")
+            gh.note("The licence", False, f"it is not the {aud['license_kind']} of {aud['license_holder']}")
     issues = gh.get(f"/repos/{name}/issues?state=open&creator={repo['owner']['login']}&per_page=100")
     issue = next((i for i in issues if i["title"] == ISSUE_TITLE and "pull_request" not in i), None)
     if not missing:
@@ -382,6 +398,20 @@ def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
     elif issue["body"] != body:
         gh.write("PATCH", f"/repos/{name}/issues/{issue['number']}", {"body": body},
                  f"audit: update issue ({len(missing)} missing)")
+
+
+def keep_checklist(gh: GitHub, repo: dict) -> None:
+    """What was found, as a variable of the repository, for the dashboard's page of it."""
+    path, value = f"/repos/{repo['full_name']}/actions/variables", json.dumps(gh.said, separators=(",", ":"))
+    have = gh.get(f"{path}/{CHECKLIST}", ok404=True)
+    if have and have.get("value") == value:
+        return
+    changes = gh.changes  # a note about the repository is no change to it
+    if have:
+        gh.write("PATCH", f"{path}/{CHECKLIST}", {"name": CHECKLIST, "value": value}, "checklist: update")
+    else:
+        gh.write("POST", path, {"name": CHECKLIST, "value": value}, "checklist: write")
+    gh.changes = changes
 
 
 # ---------------------------------------------------------------------------------------------
@@ -413,6 +443,7 @@ def main(argv: list[str] | None = None) -> int:
     for repo in repos:
         skip = set(std.get("repos", {}).get(repo["name"], {}).get("skip", []))
         print(f"{repo['full_name']} ({'private' if repo['private'] else 'public'})")
+        gh.said = []
         for step in steps:
             if step in skip:
                 continue
@@ -424,9 +455,17 @@ def main(argv: list[str] | None = None) -> int:
                  "files": lambda: step_files(gh, repo, std),
                  "leftovers": lambda: step_leftovers(gh, repo),
                  "audit": lambda: step_audit(gh, repo, std)}[step]()
+                if step in NAMES and not any(x["name"] == NAMES[step] for x in gh.said):
+                    gh.note(NAMES[step], True)
             except GitHubError as e:
                 failures += 1
+                gh.note(NAMES.get(step, step), False, str(e))
                 print(f"::error title={repo['name']}: {step}::{e}")
+        if steps == list(STEPS):
+            try:
+                keep_checklist(gh, repo)
+            except GitHubError as e:
+                print(f"    ! checklist: {e}")
     print(f"\n{gh.changes} change(s) {'made' if args.apply else 'to make'}, {failures} failure(s), {len(repos)} repositories.")
     return 1 if failures else 0
 

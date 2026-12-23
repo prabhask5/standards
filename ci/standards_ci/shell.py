@@ -40,9 +40,9 @@ def tail(text: str, lines: int = 40, chars: int = 4000) -> str:
 
 
 def run(command: str | list[str], cwd: Path, env: dict[str, str] | None = None, limit: float | None = None,
-        log: Path | None = None, echo: bool = False, keep: int = KEEP) -> Done:
+        log: Path | None = None, echo: bool = False, keep: int = KEEP, heard=None) -> Done:
     """Run a command (a string goes through bash) in a process group of its own, which is ended whole
-    when the time limit passes: a test's server does not outlive it."""
+    when the time limit passes: a test's server does not outlive it. `heard` is given each line as it comes."""
     started = time.monotonic()
     argv = ["bash", "-o", "pipefail", "-c", command] if isinstance(command, str) else command
     sink = log.open("a", encoding="utf-8", errors="replace") if log else None
@@ -83,6 +83,8 @@ def run(command: str | list[str], cwd: Path, env: dict[str, str] | None = None, 
             size -= len(kept.pop(0))
         if sink:
             sink.write(line)
+        if heard:
+            heard(clean(line))
         if echo:
             print(line, end="", flush=True)
     p.stdout.close()

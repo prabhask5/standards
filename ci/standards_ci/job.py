@@ -13,7 +13,7 @@ import traceback
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from . import adapters, optimize, plan, providers, shell
+from . import adapters, live, optimize, plan, providers, shell
 from .config import Suite
 
 AGAIN = 10     # more failed tests than this is broken code, not chance: none is run again
@@ -26,7 +26,7 @@ def slug(text: str) -> str:
 
 def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, history: dict | None = None,
         only: list[str] | None = None, limit: float | None = None, related: list[str] | None = None,
-        changed: dict[str, set[int]] | None = None, files: list[str] | None = None) -> dict:
+        changed: dict[str, set[int]] | None = None, files: list[str] | None = None, plan_file: Path | None = None) -> dict:
     """Run the job and return its record (record.JOB), also written to out/<id>.json."""
     out = out.resolve() / slug(job["id"])
     out.mkdir(parents=True, exist_ok=True)
@@ -45,6 +45,8 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
         # cache that fits. A panic still names its line.
         ctx.env.update({"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "line-tables-only", "CARGO_PROFILE_TEST_DEBUG": "line-tables-only", "CARGO_TERM_COLOR": "never"})
     bench = ctx.bench = providers.Bench()
+    ctx.live = live.follow(plan_file, job, suite.runner or "")
+    ctx.env[live.ADDRESS] = ""  # not for the tests
     tests: list[dict] = []
     adapter = adapters.get(suite.runner or "")
     try:
@@ -67,6 +69,8 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
         bench.steps.append(providers.Step(f"the {suite.runner} adapter", 0, False, error=shell.tail(traceback.format_exc(), 20, 3000)))
     finally:
         bench.close()
+        if ctx.live:
+            ctx.live.close()
     if adapter is None:
         bench.steps.append(providers.Step("adapter", 0, False, error=f"no adapter for {suite.runner!r}"))
     record = {"id": job["id"], "suite": suite.name, "tier": job.get("tier", 1), "runner_seconds": round(time.monotonic() - started, 1),

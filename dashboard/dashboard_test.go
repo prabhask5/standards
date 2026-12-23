@@ -579,3 +579,118 @@ func TestARestartKeepsEverything(t *testing.T) {
 	w.c = &http.Client{Jar: jar}
 	w.must(200, "POST", "session", map[string]string{"passcode": "482615"}, "true")
 }
+
+// letterOf posts to one of the open hooks and answers with the status and the body.
+func letterOf(t *testing.T, w *world, path, token string, body any) (int, string) {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", w.web.URL+path, bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	said, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(said)
+}
+
+func TestARunSendsItsTestsAsTheyEnd(t *testing.T) {
+	w := signedIn(t)
+	repo := fakegithub.Owner + "/atlas"
+	claims := func(change fakegithub.M) string {
+		c := fakegithub.M{"iss": w.s.gh.api + "/_services/token", "aud": "standards-dashboard", "exp": time.Now().Add(time.Hour).Unix(), "repository": repo,
+			"run_id": "7", "job_workflow_ref": fakegithub.Owner + "/standards/.github/workflows/standards.yml@refs/tags/v2"}
+		for k, v := range change {
+			c[k] = v
+		}
+		return fakegithub.Sign(c)
+	}
+	good := claims(nil)
+	for why, word := range map[string]string{
+		"nothing": "", "a word that was changed": good[:len(good)-8] + "AAAAAAAA", "another audience": claims(fakegithub.M{"aud": "sigstore"}),
+		"an old word": claims(fakegithub.M{"exp": time.Now().Add(-time.Minute).Unix()}), "another issuer": claims(fakegithub.M{"iss": "https://example.com"}),
+	} {
+		if code, _ := letterOf(t, w, "/hooks/run", word, nil); code != 401 {
+			t.Errorf("%s was answered %d", why, code)
+		}
+	}
+	for why, word := range map[string]string{"a repository nobody watches": claims(fakegithub.M{"repository": "mallory/x"}),
+		"a workflow that is not standards'": claims(fakegithub.M{"job_workflow_ref": repo + "/.github/workflows/mine.yml@refs/heads/main"})} {
+		if code, _ := letterOf(t, w, "/hooks/run", word, nil); code != 403 {
+			t.Errorf("%s was answered %d", why, code)
+		}
+	}
+	code, said := letterOf(t, w, "/hooks/run", good, nil)
+	var got struct{ Token string }
+	if code != 200 || json.Unmarshal([]byte(said), &got) != nil || got.Token == "" {
+		t.Fatalf("a run of standards was answered %d %s", code, said)
+	}
+	letter := func(run int, ended bool, tests ...[]any) map[string]any {
+		return map[string]any{"repository": repo, "run_id": run, "job": "unit", "suite": "unit", "tests": tests, "ended": ended}
+	}
+	if code, _ := letterOf(t, w, "/hooks/progress", got.Token, letter(8, false)); code != 401 {
+		t.Errorf("a token of another run was answered %d", code)
+	}
+	letterOf(t, w, "/hooks/progress", got.Token, letter(7, false, []any{"a", "passed", 0.1}, []any{"b", "failed", 2}))
+	letterOf(t, w, "/hooks/progress", got.Token, letter(7, false, []any{"c", "skipped", 0}, []any{"not a test"}))
+	var live []Tests
+	w.ask("GET", "runs/"+repo+"/7/live", nil, &live)
+	if len(live) != 1 || live[0].Passed != 1 || live[0].Failed != 1 || live[0].Skipped != 1 || live[0].Last[0].Name != "c" || live[0].Broken[0].Name != "b" {
+		t.Errorf("the run's tests are %+v", live)
+	}
+	letterOf(t, w, "/hooks/progress", got.Token, letter(7, true))
+	letterOf(t, w, "/hooks/progress", got.Token, letter(7, false, []any{"a", "passed", 0.1}))
+	if w.ask("GET", "runs/"+repo+"/7/live", nil, &live); live[0].Passed != 1 || live[0].Failed != 0 || live[0].Ended {
+		t.Errorf("a job that is tried again starts from nothing: %+v", live)
+	}
+}
+
+func TestOneSuiteOnABranch(t *testing.T) {
+	w := signedIn(t)
+	at := "repos/" + fakegithub.Owner + "/atlas/suite"
+	for why, body := range map[string]map[string]string{"a suite there is not": {"suite": "none"}, "a system it does not run on": {"suite": "restore", "system": "debian"},
+		"a branch without a pull request": {"suite": "unit", "ref": "somewhere"}} {
+		if code, _ := w.ask("POST", at, body, nil); code < 400 {
+			t.Errorf("%s was answered %d", why, code)
+		}
+	}
+	for _, body := range []map[string]string{{"suite": "restore", "system": "fedora"}, {"suite": "unit", "ref": "faster-import"}} {
+		if code, _ := w.ask("POST", at, body, nil); code != 200 {
+			t.Errorf("%v was answered %d", body, code)
+		}
+	}
+	if !w.fake.Did("POST repos/" + fakegithub.Owner + "/atlas/actions/workflows/ci.yml/dispatches") {
+		t.Error("no run was started")
+	}
+}
+
+func TestARepositorysChecklistAndSystems(t *testing.T) {
+	w := signedIn(t)
+	var repos []Repo
+	w.ask("GET", "repos", nil, &repos)
+	r := repos[slices.IndexFunc(repos, func(r Repo) bool { return short(r.Name) == "atlas" })]
+	if len(r.Standard) != 9 || r.Standard[3].OK || !r.Standard[0].OK {
+		t.Errorf("the checklist is %+v", r.Standard)
+	}
+	at := slices.IndexFunc(r.Suites, func(s Suite) bool { return s.Name == "restore" })
+	if at < 0 || !slices.Equal(r.Suites[at].Systems, []string{"ubuntu", "fedora", "arch"}) {
+		t.Errorf("the suites are %+v", r.Suites)
+	}
+}
+
+func TestWhatKindOfRunItIs(t *testing.T) {
+	for _, c := range []struct {
+		g    ghRun
+		mode string
+	}{
+		{ghRun{Event: "workflow_dispatch", Branch: "main", Title: "One suite, restore@fedora"}, "one"},
+		{ghRun{Event: "workflow_dispatch", Branch: "standards/run-1a2b", Title: "CI"}, "one"},
+		{ghRun{Event: "workflow_dispatch", Branch: "main", Title: "CI"}, "main"},
+		{ghRun{Event: "push", Branch: "v1.2.0"}, "release"},
+	} {
+		if got := runOf("o/r", "main", c.g).Mode; got != c.mode {
+			t.Errorf("%+v is %q, want %q", c.g, got, c.mode)
+		}
+	}
+}
