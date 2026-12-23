@@ -212,8 +212,8 @@ class Builtin(unittest.TestCase):
 
     def test_cited_sections(self):
         guide = "# X\n## The parts\n**A lead-in** (`x`). Words.\n### 2.1 Speed, as measured\n- **Another**: y\n"
-        code = ("// ARCHITECTURE.md § The parts (A lead-in): ok\n// ARCHITECTURE.md § Speed.\n// (ARCHITECTURE.md § 2.1) ok\n"
-                "// ARCHITECTURE.md § Another\n// ARCHITECTURE.md § Gone, and more\n// ARCHITECTURE.md § The parts (Nothing)\n// tests/README.md § Else\n")
+        code = ("// ARCHITECTURE.md § The parts (A lead-in): ok\n// ARCHITECTURE.md § Speed.\n// (ARCHITECTURE.md § 2.1) ok\n"  # hygiene: allow (made up)
+                "// ARCHITECTURE.md § Another\n// ARCHITECTURE.md § Gone, and more\n// ARCHITECTURE.md § The parts (Nothing)\n// tests/README.md § Else\n")  # hygiene: allow (made up)
         self.assertEqual(self.found("cited sections are there", {"ARCHITECTURE.md": guide, "README.md": "# R\n", "a.rs": code}), [("a.rs", 5), ("a.rs", 6)])
 
     def test_actions(self):
@@ -606,6 +606,17 @@ class ServicesOfAProgram(unittest.TestCase):
             bench.close()
         self.assertEqual((root / "log").read_text().split(), ["up", "down", "up", "env", "down"])  # the first `up` failed: from nothing again
         self.assertEqual((ctx.env["A"], ctx.env["URL"]), ("1", "http://x:1/?a=b"))
+
+
+class FirstError(unittest.TestCase):
+    def test_what_stopped_a_build(self):
+        for text, want in [
+            ("   Compiling a v1\nerror[E0425]: cannot find value `nope`\n --> src/lib.rs:3:5\nerror: could not compile `a`\n", ("src/lib.rs", 3, "cannot find value `nope`")),
+            ("error: package `x v2` cannot be built because it requires rustc 1.90\n", (None, None, "package `x v2` cannot be built because it requires rustc 1.90")),
+            ("# a/b\n./x.go:7:2: undefined: y\n", ("./x.go", 7, "undefined: y")),
+            ("src/a.cpp:12:9: error: no member\n", ("src/a.cpp", 12, "error: no member")),
+            ("nothing we know\n", (None, None, None))]:
+            self.assertEqual(job.first_error(text), want)
 
 
 class Workspaces(unittest.TestCase):

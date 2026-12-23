@@ -19,8 +19,9 @@ PANIC = re.compile(r"panicked at ([^\s:]+):(\d+):\d+:\n?(.*)")
 
 
 def flags(ctx: Context) -> str:
-    """The features to test with: all of them, unless the crate says otherwise by having none."""
-    return "--workspace --all-features --locked" if (ctx.dir / "Cargo.lock").is_file() else "--workspace --all-features"
+    """The features to test with: all of them, unless `tests` of the suite says which."""
+    features = "" if any("features" in w for w in ctx.suite.tests) else " --all-features"
+    return f"--workspace{features}{' --locked' if (ctx.dir / 'Cargo.lock').is_file() else ''}"
 
 
 def run(ctx: Context, only: list[str] | None = None) -> Outcome:
@@ -51,7 +52,7 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
         # 100 is "tests failed"; anything else without a report is code that does not build.
         if not report.is_file() and not done.ok and "no tests to run" not in done.output:
             return Outcome(broken=shell.tail(done.output, 80, 8000), broken_command=f"{ctx.where()}cargo test --no-run")
-    if (only is None and ctx.shard[0] == 1 and ctx.related is None and not words) or (only is not None and doc):
+    if (only is None and ctx.shard[0] == 1 and ctx.related is None and not any("ignored" in w for w in words)) or (only is not None and doc):
         out.tests += documentation(ctx)
     return out
 
@@ -94,7 +95,7 @@ def documentation(ctx: Context) -> list[Test]:
     from .checks import metadata
     if not any("lib" in t["kind"] or "proc-macro" in t["kind"] for p in metadata(ctx).get("packages", []) for t in p["targets"]):
         return []
-    command = f"cargo test --doc {flags(ctx)}"
+    command = f"cargo test --doc {flags(ctx)}{''.join(' ' + w for w in ctx.suite.tests if 'features' in w)}"
     done = ctx.shell(command)
     return [Test(id="doc tests", name="documentation examples", seconds=done.seconds,
                  verdict="passed" if done.ok else "failed", message=None if done.ok else "an example in the documentation fails",

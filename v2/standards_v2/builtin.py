@@ -266,7 +266,7 @@ def cited(root: Path) -> list[Finding]:
         if allowed(f, rules) or "/fixtures/" in f"/{f}" or f.startswith("reference/") or " § " not in text:
             continue
         for n, line in enumerate(text.splitlines(), 1):
-            for guide, said in CITED.findall(line):
+            for guide, said in CITED.findall(line) if not ALLOW.search(line) else ():
                 if guide not in guides:
                     guides[guide] = _parts((root / guide).read_text(errors="replace")) if (root / guide).is_file() else None
                 parts = guides[guide]

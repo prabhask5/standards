@@ -77,7 +77,28 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
 
 
 def _broken(message: str, output: str, command: str | None) -> dict:
-    return {"name": message, "seconds": 0, "verdict": "failed", "attempts": 1, "message": message, "output": output, **({"command": command} if command else {})}
+    file, line, said = first_error(output)
+    return {"name": message, "seconds": 0, "verdict": "failed", "attempts": 1, "message": said or message, "output": output, **({"file": file, "line": line} if file else {}), **({"command": command} if command else {})}
+
+
+FIRST = [
+    # rustc: the error, and where it is on the next line
+    re.compile(r"^error(?:\[E\d+\])?: (?P<said>(?!could not compile|aborting).+)\n(?:\s+--> (?P<file>[^\s:]+):(?P<line>\d+))?", re.M),
+    # gcc, clang, tsc, go: file:line:column: words
+    re.compile(r"^(?P<file>[\w@./+-]+\.\w+)[:(](?P<line>\d+)(?:[:,]\d+)?\)?: (?P<said>(?:fatal )?error:? .+|error TS\d+: .+)$", re.M),
+    re.compile(r"^(?P<file>[\w@./+-]+\.go):(?P<line>\d+)(?::\d+)?: (?P<said>.+)$", re.M),
+]
+
+
+def first_error(output: str) -> tuple[str | None, int | None, str | None]:
+    """Where a build stopped first and why: what is said of code that does not build."""
+    text = shell.clean(output)
+    for pattern in FIRST:
+        m = pattern.search(text)
+        if m:
+            file = m["file"] if m["file"] and not m["file"].startswith("/") else None
+            return file, int(m["line"]) if file and m["line"] else None, m["said"].strip()[:300]
+    return None, None, None
 
 
 def _verdicts(ctx: adapters.Context, adapter, first: adapters.Outcome) -> list[dict]:

@@ -73,6 +73,8 @@ def noted(repo: str, sha: str, seen: set[int], new: bool = False) -> list[dict]:
         seen.add(c["id"])
         for a in github.every(f"repos/{repo}/check-runs/{c['id']}/annotations"):
             if a["annotation_level"] == "failure" and not re.match(r"Process completed with exit code", a["message"]):
+                if new and not a.get("title"):
+                    continue  # a problem matcher of an action read the log: standards says the same, with a title
                 real = not a["path"].startswith(".github")
                 message, _, command = a["message"].rpartition("\n") if c["app"]["slug"] == "github-actions" and "\n" in a["message"] and new else (a["message"], "", "")
                 out.append({"suite": c["name"].rpartition(" / ")[2], "name": a.get("title") or c["name"], "message": message, "command": command or None,
