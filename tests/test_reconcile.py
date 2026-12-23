@@ -221,6 +221,19 @@ class Files(unittest.TestCase):
             ("POST", "/repos/prabhask5/x/git/trees"), ("POST", "/repos/prabhask5/x/git/commits"),
             ("PATCH", "/repos/prabhask5/x/git/refs/heads/standard/files")])
 
+    def test_a_pull_request_that_conflicts_starts_again_from_the_default_branch(self):
+        data = self.main_with(hook_mode="100644")
+        data["/repos/prabhask5/x/pulls"] = [{"number": 9}]
+        data["/repos/prabhask5/x/pulls/9"] = {"number": 9, "mergeable": False}
+        data["/repos/prabhask5/x/git/ref/heads/standard/files"] = {"object": {"sha": "b1"}}
+        data["/repos/prabhask5/x/git/ref/heads/main"] = {"object": {"sha": "abc"}}
+        data["/repos/prabhask5/x/git/commits/abc"] = {"tree": {"sha": "t0"}}
+        gh = FakeGitHub(data)
+        reconcile.step_files(gh, repo(), STD)
+        self.assertEqual(gh.sent[1][2]["parents"], ["abc"])
+        self.assertEqual((gh.sent[2][1], gh.sent[2][2]["force"]), ("/repos/prabhask5/x/git/refs/heads/standard/files", True))
+        self.assertEqual(len(gh.sent), 3)
+
     def test_moot_pull_request_is_closed(self):
         gh = FakeGitHub(self.main_with(prs=[{"number": 9}]))
         reconcile.step_files(gh, repo(), STD)
