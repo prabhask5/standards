@@ -878,7 +878,7 @@ class Bench(unittest.TestCase):
         self.assertEqual(self.measure("90 60", "95 55"), {"p99": ("passed", None), "rate": ("passed", None)})
 
     def test_a_slow_machine_is_not_the_changes_fault(self):
-        self.assertEqual(self.measure("90 60", "91 60", machine="3"), {"p99": ("passed", None), "rate": ("passed", None)})
+        self.assertEqual(self.measure("90 60", "91 60", machine="3")["p99"], ("passed", "273 ns, over its budget, and so is the base commit with 270: this machine cannot tell"))
 
     def test_a_change_that_is_worse_than_its_base_and_over_fails(self):
         got = self.measure("90 60", "150 40")
@@ -911,9 +911,13 @@ class Bench(unittest.TestCase):
             return bench.run(ctx).tests[0].verdict, n - len(head)
 
     def test_a_number_that_comes_and_goes_is_measured_until_it_is_clear(self):
-        self.assertEqual(self.measured([140, 150, 130], [110, 104]), ("failed", 3))
-        self.assertEqual(self.measured([140, 150, 130, 135, 128, 125], [110, 180, 112, 111, 115]), ("passed", 6), "the base is as bad now and then")
-        self.assertEqual(self.measured([140, 150, 130, 105], [110, 180, 112]), ("passed", 4), "not worse after all")
+        self.assertEqual(self.measured([140, 150, 130], [99, 96]), ("failed", 3))
+        self.assertEqual(self.measured([140, 150, 130, 135, 128, 125], [96, 180, 98, 97, 99]), ("passed", 6), "the base is as bad now and then")
+        self.assertEqual(self.measured([140, 150, 130, 105], [97, 180, 98]), ("passed", 4), "not worse after all")
+
+    def test_a_machine_that_cannot_hold_the_budget_only_tells_what_is_twice_as_bad(self):
+        self.assertEqual(self.measured([347, 350], [311]), ("passed", 2))
+        self.assertEqual(self.measured([900, 950, 910], [311, 305]), ("failed", 3))
 
     def test_with_nothing_to_compare_time_never_fails_and_a_size_does(self):
         root = repo({"budgets.toml": "p99_ms = 100\nsize_mb = 10\n", "bench.py": "print('p99_ms 900\\nsize_mb 30')"})
