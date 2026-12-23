@@ -8,7 +8,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from .. import shell
+from .. import coverage, shell
 from . import Context, Outcome, Test, junit
 
 RUNNER = Path(__file__).resolve().parent / "unittest_runner.py"
@@ -19,7 +19,10 @@ def pytest(ctx: Context, only: list[str] | None = None) -> Outcome:
     report = ctx.out / "pytest.xml"
     report.unlink(missing_ok=True)
     command = [sys.executable, "-m", "pytest", "-q", f"--junitxml={report}", "-o", "junit_family=xunit1", *(only or [])]
-    done = ctx.shell(command)
+    measure = only is None and ctx.measures(".py")
+    done = ctx.shell(command, env=coverage.python_env(ctx) if measure else {})
+    if measure:
+        coverage.python(ctx)
     if done.code == 5:  # no tests
         return Outcome()
     try:
@@ -53,11 +56,14 @@ def affected(ctx: Context) -> list[str]:
 def unittest(ctx: Context, only: list[str] | None = None) -> Outcome:
     report = ctx.out / "unittest.json"
     report.unlink(missing_ok=True)
+    measure = only is None and ctx.measures(".py")
     if only is None and ctx.related is not None:
         only = affected(ctx)
         if not only:
             return Outcome()
-    done = ctx.shell([sys.executable, str(RUNNER), str(report), *(only or [])])
+    done = ctx.shell([sys.executable, str(RUNNER), str(report), *(only or [])], env=coverage.python_env(ctx) if measure else {})
+    if measure:
+        coverage.python(ctx)
     try:
         data = json.loads(report.read_text())
     except (OSError, ValueError):

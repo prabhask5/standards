@@ -45,6 +45,12 @@ def lines(root: Path, since: str) -> dict[str, set[int]]:
         if m and file:
             start, n = int(m.group(1)), int(m.group(2) or 1)
             out.setdefault(file, set()).update(range(start, start + n))
+    for name in git(root, "ls-files", "--others", "--exclude-standard").split("\n"):  # not committed yet: all of it is new
+        if name:
+            try:
+                out[name] = set(range(1, len((root / name).read_text().splitlines()) + 1))
+            except (OSError, UnicodeDecodeError):
+                continue
     return out
 
 

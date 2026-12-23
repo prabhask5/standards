@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "v2"))
-from standards_v2 import builtin, changes, config, discover, history, job, record, report, runner  # noqa: E402
+from standards_v2 import builtin, changes, config, coverage, discover, history, job, record, report, runner  # noqa: E402
 from standards_v2.adapters import checks, image  # noqa: E402
 
 
@@ -306,6 +306,67 @@ class History(unittest.TestCase):
         self.assertEqual(history.quarantined(h), set())
 
 
+class Coverage(unittest.TestCase):
+    """Which lines of a change no test runs, from the real runners."""
+
+    def measure(self, suite, files, changed):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(textwrap.dedent(text))
+            record = job.run(root, {"id": suite.name, "tier": 1}, suite, root / "out", install=False, changed={f: set(n) for f, n in changed.items()})
+        self.assertEqual(job.state(record), "passed", record)
+        return record.get("changed_lines")
+
+    @unittest.skipUnless(sys.version_info >= (3, 12), "sys.monitoring came with Python 3.12")
+    def test_python_counts_a_script_a_test_starts(self):
+        got = self.measure(config.Suite("u", runner="unittest"), {
+            "lib.py": "def used():\n    return 1\n\ndef unused():\n    return 2\n",
+            "tool.py": "import sys\nif len(sys.argv) > 1:\n    print('no test does this')\nprint('ran')\n",
+            "tests/test_a.py": """\
+                import subprocess, sys, unittest
+                from pathlib import Path
+                ROOT = Path(__file__).resolve().parent.parent
+                sys.path.insert(0, str(ROOT))
+                import lib
+                class A(unittest.TestCase):
+                    def test_a(self):
+                        self.assertEqual(lib.used(), 1)
+                        subprocess.run([sys.executable, str(ROOT / "tool.py")], check=True)
+                """}, {"lib.py": range(1, 6), "tool.py": range(1, 5), "tests/test_a.py": range(1, 9)})
+        self.assertEqual(got, {"lib.py": {"ran": [1, 2, 4], "not": [5]}, "tool.py": {"ran": [1, 2, 4], "not": [3]}})
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_node_leaves_blank_lines_and_comments_out(self):
+        got = self.measure(config.Suite("n", runner="node-test"), {
+            "lib.mjs": "export function used() {\n  return 1;\n}\n\n// about unused\nexport function unused() {\n  return 2;\n}\n",
+            "tests/a.test.mjs": "import test from 'node:test';\nimport assert from 'node:assert';\nimport { used } from '../lib.mjs';\ntest('a', () => assert.equal(used(), 1));\n"},
+            {"lib.mjs": range(1, 9)})
+        self.assertEqual(got, {"lib.mjs": {"ran": [1, 2, 6], "not": [7]}})
+
+    @unittest.skipUnless(shutil.which("go"), "go is not installed")
+    def test_go_counts_what_another_packages_test_runs(self):
+        version = ".".join(subprocess.run(["go", "env", "GOVERSION"], capture_output=True, text=True).stdout.strip().removeprefix("go").split(".")[:2])
+        got = self.measure(config.Suite("g", runner="go"), {
+            "go.mod": f"module example.com/m\n\ngo {version}\n",
+            "lib/lib.go": "package lib\n\nfunc Used() int {\n\treturn 1\n}\n\nfunc Unused() int {\n\treturn 2\n}\n",
+            "tests/lib_test.go": "package tests\n\nimport (\n\t\"testing\"\n\n\t\"example.com/m/lib\"\n)\n\nfunc TestUsed(t *testing.T) {\n\tif lib.Used() != 1 {\n\t\tt.Fatal()\n\t}\n}\n"},
+            {"lib/lib.go": range(1, 10)})
+        self.assertEqual(got, {"lib/lib.go": {"ran": [3, 4], "not": [7, 8]}})
+
+    def test_a_line_that_ran_in_any_job_ran_and_the_comment_says_the_rest(self):
+        found = coverage.merge([{"a.go": {"ran": [1], "not": [2, 3, 4, 9]}}, {"a.go": {"ran": [2], "not": [1, 3, 4, 9]}}])
+        self.assertEqual(found, {"a.go": {"ran": [1, 2], "not": [3, 4, 9]}})
+        self.assertEqual(coverage.say(found), "**3 of the 5 lines this change adds are run by no test:**\n\n- `a.go`: 3-4, 9")
+        self.assertEqual(coverage.say({"a.go": {"ran": [1], "not": []}}), "Every line this change adds is run by a test (1).")
+        self.assertEqual(coverage.say({}), "")
+
+    def test_tests_fixtures_and_configuration_are_not_code_to_cover(self):
+        self.assertEqual([f for f in ("src/a.ts", "tests/a.ts", "a_test.go", "a.go", "vite.config.ts", "x/test_a.py", "docs/a.md", "src/a.test.ts", "crates/x/src/lib.rs") if coverage.counts(f)],
+                         ["src/a.ts", "a.go", "crates/x/src/lib.rs"])
+
+
 class Runners(unittest.TestCase):
     """Which jobs share a runner, and what each runner is prepared with."""
 
@@ -398,7 +459,7 @@ class Changes(unittest.TestCase):
         (root / "a").write_text("1\ntwo\n3\n4\n")
         (root / "new").write_text("n\n")
         self.assertEqual(changes.files(root, first), ["a", "new"])
-        self.assertEqual(changes.lines(root, first), {"a": {2, 4}})
+        self.assertEqual(changes.lines(root, first), {"a": {2, 4}, "new": {1}})
 
 
 if __name__ == "__main__":

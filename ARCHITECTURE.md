@@ -26,7 +26,7 @@ The constraints that shaped both:
 - [The agent kit](#the-agent-kit)
 - [Security model](#security-model)
 - [Testing and CI](#testing-and-ci)
-- [Version 2 (in progress)](#version-2-in-progress)
+- [Version 2](#version-2)
 - [Limits and future work](#limits-and-future-work)
 - [Glossary](#glossary)
 
@@ -369,21 +369,20 @@ The standard is also a set of habits for whoever changes a repository, and codin
 
 This repository's own `.github/workflows/ci.yml` runs the pipeline **from the commit under test** (`uses: ./.github/workflows/pipeline.yml`, `standards-ref` = the PR head), so a change to the engine is exercised by the engine before it merges. The stages: `static` (byte-compiling, the agent hook included, actionlint, `bash -n` on the pre-push hook), `unit` and `webhook`; after CI on `main`, `webhook-deploy`.
 
-## Version 2 (in progress)
+## Version 2
 
-[docs/v2/spec.md](docs/v2/spec.md) is the design of the next pipeline: repositories declare suites and what they need, and standards provisions, runs, splits, retries and owns every failure that is not the code's. Nothing of it runs in a repository's CI yet; v1 above is unchanged.
+The pipeline that replaces everything above, one repository at a time: a repository writes its tests and next to nothing else. Its contract is [docs/v2/spec.md](docs/v2/spec.md); this is how it is built. The code is `v2/standards_v2/` (standard library only), one program for CI and for a computer: `v2/standards.py`, on an agent's `PATH` as `standards`.
 
-What exists is Phase 0, in `v2/`, standard-library Python like `ci/`:
+- **A run** (`.github/workflows/standards.yml`): `plan` → `run`, one job for each runner → `collect` and `again`, only when a job failed or was lost → `required`, the check the ruleset asks for. The plan resolves the `v2` tag to a commit once and every job uses that one. A job for one runner may hold several suites (`runner.together`): the quick ones share, by what each took lately, because a runner takes longer to come than they take to run.
+- **Who owns a failure** follows from where it happened (`job.py`): in a provider's step (a download, a toolchain, a service's start) it is standards', and the job is tried again on a new runner; in a test, or in building the code, it is the repository's. Each failed test runs once more by itself: one that passes then is flaky and does not fail the run.
+- **Adapters** (`adapters/`) read each runner's own report, never its log, and give every test its name, file, line, message and the command that runs it alone.
+- **History** (`history.py`) is one JSON file in the Actions cache, written by `main`: what each test and suite took, flakes, quarantine. *Chose the cache over a branch or a store because it needs no permission and no upkeep, at the cost of a repository that is quiet for a week starting without one: its first run is then planned like a new repository's.*
+- **The report** (`report.py`) is one comment, changed in place, plus annotations and `failures.json`. **Changed lines no test runs** (`coverage.py`) come from what each runner can say by itself: Go's profile, node's lcov, Vitest's coverage where the project has it, and for Python `sys.monitoring` in the test's process and every Python it starts. It informs and never fails a run.
+- **For agents**: `wait.py` follows a run and prints each failure once, from the jobs' records, or from the annotations and the comment where the store of artifacts cannot be reached; `review.py` says what to give a fresh agent and posts what it wrote with the status `standards/review`; `agents.py` puts the kit where agents read it; `tidy.py` removes build output of older versions, and of checkouts nobody builds.
+- **The channel**: repositories call the tag `v2`. The `channel` job of this repository's CI moves it, forward only, once everything passed on a commit of `main`.
+- **The parts before a run**: `config.py` reads `tests/ci.toml` version 2 and refuses what a repository may not say (setup, scripts, retries), all mistakes at once; `discover.py` finds suites from the manifests, tracked files only, named by language (`rust-unit`, `js-lint`); `optimize.py` splits a suite by its tests' times into the fewest jobs that meet the tier's target; `plan.py` leaves out what a change cannot affect, and runs a suite in doubt; `backends.py` says where each job runs (GitHub's runners, or the owner's server by `standard.toml`'s `[ci.backends]`; a fork's pull request never leaves GitHub's); `record.py` is the run record's schema.
 
-- `standards_v2/config.py` reads `tests/ci.toml` version 2 and refuses what a repository may not say: unknown keys, the v1 keys standards now decides (each with the reason), and `run` commands that install, start or download something. Every mistake is reported in one pass.
-- `standards_v2/discover.py` finds suites from the manifests, named by language (`rust-unit`, `js-lint`); a declared suite of the same name adds to the found one.
-- `standards_v2/optimize.py` turns per-test history into jobs. It packs the longest tests first into the least loaded job, using the fewest jobs that meet the tier's target, and never starts a job for under 90 s of work. Within a job, the likely failures run first. Each test's time limit is 3 × its p99.
-- `standards_v2/plan.py` puts suites in tiers by what they need and expands a system matrix outside PRs. It writes the plan as JSON.
-- `standards_v2/backends.py` says where each job runs. GitHub-hosted runners are the default. The owner's server is a backend, chosen in `standard.toml`'s `[ci.backends]` overall or per need (`prefer = { machines = "self-hosted" }`). A fork's or a stranger's pull request and a Mac job always stay on GitHub, and every job carries a hosted fallback for when the server is full or down. The core never asks where it runs, so self-hosting needs no change in any repository (spec § 4.1).
-- `standards_v2/record.py` holds the run record's schema, and the rule that only the repository's own failures make a run red: a standards failure alone is pending.
-- `standards.py` is the command line (`check-config`, `plan`, `record`).
-
-The modules are a package (`standards_v2`) so that their names don't collide with `ci/`'s in one test process. Tests: `tests/test_v2.py`.
+The modules are a package (`standards_v2`) so that their names don't collide with `ci/`'s in one test process.
 
 ## Limits and future work
 

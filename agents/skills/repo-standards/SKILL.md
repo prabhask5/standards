@@ -79,7 +79,7 @@ Print this table before fixing anything, with one row per item: ✓ / ✗ / ⚠ 
 
 ## 4. Verify, then open the pull request
 
-- Run `plan.py --check` and `bash -n .githooks/pre-push`; the hook runs the `[quick]` commands on push. Don't run the test suite or any CI stage locally: the pull request runs them (["Tests and CI" in the rules](../../../agents/RULES.md#tests-and-ci)).
+- Run `plan.py --check` and `bash -n .githooks/pre-push`; the hook runs the `[quick]` commands on push. Don't run the test suite or any CI stage locally: the pull request runs them (["Tests run in CI" in the rules](../../../agents/RULES.md#tests-run-in-ci)).
 - Commit, push, then open the pull request:
   - title "Meet the repository standard"
   - body: the audit table (before → after), what was removed, anything not migrated, and anything left for the repository's owner (secrets to add, rulesets to wait for)

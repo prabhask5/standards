@@ -15,10 +15,11 @@ import re
 import shlex
 from pathlib import Path
 
-from .. import changes, shell
+from .. import changes, coverage, shell
 from . import Context, Outcome, Test, junit
 
 STACK = re.compile(r"(?:file://)?((?:/|\./|\w)[^\s():]*\.[cm]?[jt]sx?):(\d+)(?::\d+)?")
+CODE = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".svelte")
 RUNNERS = {"vitest": "vitest", "jest": "jest", "playwright": "playwright", "node-test": "node"}
 
 
@@ -98,6 +99,12 @@ def jest_like(ctx: Context, before, words, only, reporter, alone: str) -> Outcom
         for x in only:
             file, _, name = x.partition("::")
             batches.append([file, *(["-t", f"^{re.escape(name)}$"] if name else [])])
+    # Vitest measures through a package a project may not have; none is installed for it.
+    measure = only is None and alone.startswith("vitest") and ctx.measures(*CODE) and any(
+        (d / "node_modules/@vitest" / p).exists() for d in (ctx.dir, ctx.root) for p in ("coverage-v8", "coverage-istanbul"))
+    if measure:
+        words = [*words, "--coverage.enabled", "--coverage.reporter=json", f"--coverage.reportsDirectory={ctx.out / 'cover'}",
+                 *(f"--coverage.thresholds.{x}=0" for x in ("lines", "functions", "branches", "statements"))]
     for i, extra in enumerate(batches):
         report = ctx.out / f"report-{i}.json"
         report.unlink(missing_ok=True)
@@ -132,6 +139,8 @@ def jest_like(ctx: Context, before, words, only, reporter, alone: str) -> Outcom
             out.tests.append(Test(id="", name=f"{alone.split()[0]}: an error outside the tests", verdict="failed",
                                   message=first(shell.tail(done.output, 12)), output=shell.tail(done.output),
                                   command=ctx.where() + shlex.join(words)))
+    if measure:
+        coverage.istanbul(ctx, ctx.out / "cover" / "coverage-final.json")
     return out
 
 
@@ -161,8 +170,12 @@ def node_test(ctx: Context, only: list[str] | None = None) -> Outcome:
     if not jobs:
         return Outcome()
 
+    measure = only is None and ctx.measures(*CODE)
+
     def one(i: int, file: str, extra: list[str]) -> list[Test]:
         report = ctx.out / f"node-{i}.xml"
+        if measure:
+            extra = [*extra, "--experimental-test-coverage", "--test-reporter=lcov", f"--test-reporter-destination={ctx.out / f'node-{i}.lcov'}"]
         done = ctx.shell(["node", "--test", *options, *extra, "--test-reporter=spec", "--test-reporter-destination=stdout",
                           "--test-reporter=junit", f"--test-reporter-destination={report}", file])
         path = ctx.rel(file) or file
@@ -195,6 +208,9 @@ def node_test(ctx: Context, only: list[str] | None = None) -> Outcome:
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 1)) as pool:
         results = list(pool.map(lambda x: one(x[0], *x[1]), enumerate(jobs)))
+    if measure:
+        for p in sorted(ctx.out.glob("node-*.lcov")):
+            coverage.lcov(ctx, p)
     return Outcome(tests=[t for r in results for t in r])
 
 

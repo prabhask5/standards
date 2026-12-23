@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claude Code's PreToolUse hook for Bash: refuses a command that runs a test suite or a CI stage.
 
-Part of the standard's agent kit. The rule is "Tests and CI" in agents/RULES.md; instructions alone did
+Part of the standard's agent kit. The rule is "Tests run in CI" in agents/RULES.md; instructions alone did
 not hold it. One test selected by its name is let through, and so is a command the person the agent
 works for asked for in the session, which starts with OWNER_ASKED=1. It reads the command as a shell
 would, so a suite named in a commit message or a file that is being written is no matter. The stages
@@ -16,9 +16,9 @@ import re
 import sys
 from pathlib import Path
 
-REASON = """Not run: this is a test suite or a CI stage, and the pull request runs those ("Tests and CI" in the \
+REASON = """Not run: this is a test suite or a CI stage, and the pull request runs those ("Tests run in CI" in the \
 standard's agents/RULES.md, which wins over this repository's own files).
-Commit and push instead; then `gh pr checks --watch`.
+Run `standards check` instead: it picks the tests your change can affect. Then push, and `standards wait`.
 To reproduce a failure CI reported, or to check a test you just wrote, run that one test by its name:
   cargo test -p <crate> --test <file> <name> -- --exact
   go test ./<package> -run '^TestName$'
@@ -220,6 +220,8 @@ def is_suite(words):
         return False
     if program in STAGES or is_stage_script(words[0]):
         return not by_name(args)
+    if program == "standards" or program == "standards.py":  # `run <suite>` with no test named is the whole suite
+        return args[:1] == ["run"] and len(positional(args[1:], {"--limit"})) < 2
     if program == "cargo":
         args = [arg for arg in args if not arg.startswith("+")]
         kind = (positional(args, {"--manifest-path", "--config", "-C"}) or [""])[0]

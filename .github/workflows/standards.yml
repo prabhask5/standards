@@ -1,4 +1,4 @@
-name: standards v2
+name: standards
 
 # The version 2 pipeline for every repository that calls it (docs/v2/spec.md). A repository's
 # .github/workflows/ci.yml calls this file; its suites are found from its manifests and tests/ci.toml.
@@ -19,6 +19,10 @@ on:
         description: Ref of prabhask5/standards whose code to use (keep equal to the @ref the caller uses)
         type: string
         default: v2
+      repository:
+        description: Another repository to run, instead of the caller's (standards' own canary)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -31,9 +35,11 @@ jobs:
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       started: ${{ steps.mode.outputs.started }}
+      standards: ${{ steps.standards.outputs.sha }} # the whole run uses one commit, though the tag may move
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: ${{ inputs.repository || github.repository }}
           fetch-depth: 0
           filter: blob:none
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,7 +47,10 @@ jobs:
           repository: prabhask5/standards
           ref: ${{ inputs.standards-ref }}
           path: .standards
-      - run: mv .standards "$RUNNER_TEMP/standards" && mkdir -p "$RUNNER_TEMP/plan"
+      - id: standards
+        run: |
+          echo "sha=$(git -C .standards rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          mv .standards "$RUNNER_TEMP/standards" && mkdir -p "$RUNNER_TEMP/plan"
       - id: mode
         env:
           MODE: ${{ inputs.mode }}
@@ -100,12 +109,13 @@ jobs:
     steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: ${{ inputs.repository || github.repository }}
           fetch-depth: ${{ contains(format(' {0} ', matrix.job.jobs), ' secrets ') && 0 || 1 }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: prabhask5/standards
-          ref: ${{ inputs.standards-ref }}
+          ref: ${{ needs.plan.outputs.standards }}
           path: .standards
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -134,10 +144,12 @@ jobs:
       any: ${{ steps.again.outputs.any }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository || github.repository }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: prabhask5/standards
-          ref: ${{ inputs.standards-ref }}
+          ref: ${{ needs.plan.outputs.standards }}
           path: .standards
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -199,7 +211,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: prabhask5/standards
-          ref: ${{ inputs.standards-ref }}
+          ref: ${{ needs.plan.outputs.standards }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: standards-plan

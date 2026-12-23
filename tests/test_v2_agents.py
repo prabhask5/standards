@@ -1,0 +1,267 @@
+"""What agents use besides the checks: the review, the setup of the kit, and keeping build output small."""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "v2"))
+from standards_v2 import agents, github, review, tidy, wait  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("standards_cli", ROOT / "v2/standards.py")
+cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cli)
+
+
+def command(*args):
+    """(exit code, what it printed) of `standards …`."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = cli.main([str(a) for a in args])
+    return code, out.getvalue()
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-c", "user.name=dev", "-c", "user.email=dev@example.com", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+        self.root = Path(self.d.name).resolve()
+
+
+class Review(Folder):
+    def setUp(self):
+        super().setUp()
+        git(self.root, "init", "-q", "-b", "main")
+        (self.root / ".gitignore").write_text(".qa/\n")
+        (self.root / "a.py").write_text("x = 1\n")
+        self.base = self.commit()
+
+    def commit(self, lines=0, name="b.py"):
+        if lines:
+            (self.root / name).write_text("".join(f"y{i} = {i}\n" for i in range(lines)))
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "c", "--allow-empty")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def write(self, commit, *findings, **more):
+        (self.root / ".qa").mkdir(exist_ok=True)
+        (self.root / review.FILE).write_text(json.dumps({"commit": commit, "agent": "claude", "summary": "Fine.", "findings": list(findings), **more}))
+
+    def due(self, head):
+        return review.due(self.root, self.base, head)
+
+    def test_a_small_change_and_prose_need_none(self):
+        self.assertIsNone(self.due(self.commit(10)))
+        self.assertIsNone(self.due(self.commit(500, "notes.md")))
+
+    def test_a_change_is_held_until_its_review_is_done_and_dealt_with(self):
+        head = self.commit(40)
+        self.assertIn("no fresh agent", self.due(head))
+        self.write(head, {"text": "wrong", "state": "open"})
+        self.assertIn("1 findings of the review are open", self.due(head))
+        self.write(head, {"text": "wrong", "state": "left"})
+        self.assertIn("without a `why`", self.due(head))
+        self.write(head, {"text": "wrong", "state": "left", "why": "it is not"}, {"text": "b", "state": "fixed"})
+        self.assertIsNone(self.due(head))
+
+    def test_a_small_fix_keeps_the_review_and_a_large_one_asks_for_the_rest(self):
+        head = self.commit(40)
+        self.write(head)
+        self.assertIsNone(self.due(self.commit(43)))
+        later = self.commit(90)
+        self.assertIn("more than 10 lines changed since", self.due(later))
+        self.assertIn(f"git diff {head[:12]}..{later}", review.brief(self.root, self.base, later))
+
+    def test_what_is_posted(self):
+        head = self.commit(40)
+        self.write(head, {"text": "loses the last row", "file": "b.py", "line": 3, "severity": "must", "state": "fixed"})
+        sent = []
+        with mock.patch.object(review.github, "get", return_value=[{"number": 7, "state": "open"}]), \
+                mock.patch.object(review.github, "upsert_comment", side_effect=lambda *a: sent.append(a)), \
+                mock.patch.object(review.github, "call", side_effect=lambda *a: sent.append(a)):
+            self.assertIsNone(review.post(self.root, "o/r", self.base, head))
+        self.assertEqual(sent[0][:3], ("o/r", 7, review.MARK))
+        self.assertIn("✅ fixed · must · `b.py:3` loses the last row", sent[0][3])
+        self.assertEqual((sent[1][1], sent[1][2]["context"], sent[1][2]["state"]), (f"repos/o/r/statuses/{head}", "standards/review", "success"))
+
+    def test_wait_does_not_post_another_commits_review(self):
+        self.commit(40)
+        with mock.patch.object(review, "post", side_effect=AssertionError("posted")):
+            self.assertIsNone(wait.reviewed(self.root, "o/r", self.base, print))
+
+
+    def test_the_command_says_what_to_give_the_reviewer_and_whether_one_is_due(self):
+        git(self.root, "update-ref", "refs/remotes/origin/main", self.base)
+        self.assertEqual(command("--root", self.root, "review"), (0, "Too small a change for a review: nothing to do.\n"))
+        head = self.commit(40)
+        code, said = command("--root", self.root, "review", "--check")
+        self.assertEqual((code, said), (wait.REVIEW, "Still due: no fresh agent has reviewed this change.\n"))
+        self.assertIn(f'"commit": "{head}"', command("--root", self.root, "review")[1])
+        self.write(head)
+        self.assertEqual(command("--root", self.root, "review", "--check"), (0, "No review is due.\n"))
+
+
+class Follow(Folder):
+    """`standards wait`, against a GitHub that answers from a table."""
+
+    RUN = {"id": 9, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "html_url": "https://example.com/9"}
+
+    def follow(self, due=None, run=None, checks=(), notes=(), artifacts=None):
+        def get(path, **_):
+            if path.endswith("/artifacts"):
+                return {"artifacts": artifacts or []}
+            return {"workflow_runs": [{**self.RUN, **(run or {})}]} if path.endswith("/runs") else {**self.RUN, **(run or {})}
+
+        def every(path, key=None, **_):
+            return list(notes) if path.endswith("/annotations") else list(checks) if key == "check_runs" else artifacts or []
+
+        said = []
+        with mock.patch.object(github, "here", return_value="o/r"), mock.patch.object(github, "get", side_effect=get), \
+                mock.patch.object(github, "every", side_effect=every), mock.patch.object(wait, "reviewed", return_value=due):
+            return wait.follow(self.root, "a" * 40, out=said.append), "\n".join(said)
+
+    def test_green_and_green_without_a_review(self):
+        self.assertEqual(self.follow()[0], wait.GREEN)
+        code, said = self.follow(due="no fresh agent has reviewed this change")
+        self.assertEqual(code, wait.REVIEW)
+        self.assertIn("`standards review` says what to give a fresh agent", said)
+
+    def test_a_failure_is_said_with_the_command_that_runs_it(self):
+        check = {"id": 1, "status": "completed", "conclusion": "failure", "name": "ci / unit", "app": {"slug": "github-actions"}}
+        note = {"annotation_level": "failure", "path": "tests/a.py", "start_line": 3, "title": "a.b", "message": "1 != 2\npython3 -m unittest a.b"}
+        code, said = self.follow(run={"conclusion": "failure"}, checks=[check], notes=[note], artifacts=[{"name": "standards-plan", "id": 5, "expired": False}])
+        # version 2's plan is there and no job left a record: nothing of the change failed
+        self.assertEqual(code, wait.STANDARDS)
+        code, said = self.follow(run={"conclusion": "failure"}, checks=[check], notes=[note])
+        self.assertEqual(code, wait.RED)
+        self.assertIn("tests/a.py:3", said)
+
+    def test_a_cancelled_run_is_nobodys_failure(self):
+        self.assertEqual(self.follow(run={"conclusion": "cancelled"})[0], wait.STANDARDS)
+
+
+class Setup(Folder):
+    def test_the_command_picks_the_dotfiles_it_stands_in(self):
+        (self.root / "devbox.toml").write_text("version = 1\n")
+        code, said = command("--root", self.root, "agents", "setup")
+        self.assertEqual(code, 0)
+        self.assertIn("[kits] standards", said)
+        self.assertEqual(command("--root", self.root, "agents", "setup")[1], "Already there: nothing changed.\n")
+        home = self.root / "home"
+        home.mkdir()
+        self.assertEqual(command("agents", "check", "--home", home)[0], 1)
+
+    def test_the_greeting_is_silent_outside_the_standard(self):
+        self.assertEqual(command("--root", self.root, "hello"), (0, ""))
+        self.assertIn("Suites: hygiene", command("--root", ROOT, "hello")[1])
+
+    def test_a_computer_gets_the_kit_once_and_keeps_its_own(self):
+        (self.root / ".claude").mkdir()
+        (self.root / ".codex").mkdir()
+        (self.root / ".claude/CLAUDE.md").write_text("Mine.\n")
+        mine = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]}]}, "theme": "dark"}
+        (self.root / ".claude/settings.json").write_text(json.dumps(mine))
+        self.assertTrue(agents.setup(self.root))
+        self.assertEqual(agents.setup(self.root), [])
+        text = (self.root / ".claude/CLAUDE.md").read_text()
+        self.assertTrue(text.startswith("Mine.\n") and f"@{ROOT / 'agents/RULES.md'}" in text)
+        self.assertIn("standards check", (self.root / ".codex/AGENTS.md").read_text())
+        settings = json.loads((self.root / ".claude/settings.json").read_text())
+        self.assertEqual(settings["theme"], "dark")
+        commands = [h["command"] for e in settings["hooks"]["PreToolUse"] for h in e["hooks"]]
+        self.assertEqual(commands[0], "mine")
+        self.assertTrue(all("{kit}" not in c for c in commands) and len(commands) > 1)
+        self.assertTrue((self.root / ".claude/skills/write-tests/SKILL.md").is_file())
+        done = subprocess.run([str(self.root / ".local/bin/standards"), "suites"], cwd=ROOT, capture_output=True, text=True)
+        self.assertIn("python-unit", done.stdout)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.root / '.local/bin'}:{os.environ['PATH']}"}):
+            self.assertEqual(agents.missing(self.root), [])
+
+    def test_a_dotfiles_repository_gets_one_line(self):
+        for before in ("version = 1\n", 'version = 1\n\n[kits]\nother = "github:a/b"\n'):
+            with self.subTest(before=before):
+                (self.root / "devbox.toml").write_text(before)
+                self.assertTrue(agents.dotfiles(self.root))
+                self.assertIn('/standards"', (self.root / "devbox.toml").read_text())
+                self.assertEqual(agents.dotfiles(self.root), [])
+
+
+class Tidy(Folder):
+    def target(self, repo, **ages):
+        """A Cargo target/ with files of these ages in days."""
+        t = self.root / repo / "target"
+        (t / "debug/deps").mkdir(parents=True)
+        (t / "debug/.fingerprint").mkdir()
+        (t / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55")
+        for name, days in ages.items():
+            p = t / "debug/deps" / name.replace("__", "-").replace("_rlib", ".rlib")
+            p.write_bytes(b"x" * 5000)
+            self.age(p, days)
+        return t
+
+    def age(self, path, days):
+        when = time.time() - days * 86400
+        os.utime(path, (when, when))
+
+    def names(self, t):
+        return sorted(p.name for p in (t / "debug/deps").iterdir())
+
+    def test_an_older_version_goes_and_two_in_use_stay(self):
+        new, old, a, b = "a" * 16, "b" * 16, "c" * 16, "d" * 16
+        t = self.target("x", **{f"libmoi__{new}_rlib": 1, f"libmoi__{old}_rlib": 9, f"libsyn__{a}_rlib": 20, f"libsyn__{b}_rlib": 20.5})
+        for p in (t, t / "debug/deps", t / "debug/.fingerprint"):
+            self.age(p, 1)
+        tidy.tidy(self.root, dry=True)
+        self.assertEqual(len(self.names(t)), 4)
+        self.assertEqual([w for _, w, _ in tidy.tidy(self.root)], ["left by older versions"])
+        self.assertEqual(self.names(t), [f"libmoi-{new}.rlib", f"libsyn-{a}.rlib", f"libsyn-{b}.rlib"])
+
+    def test_output_nobody_builds_goes_whole_and_a_build_at_work_is_left(self):
+        idle, busy = self.target("idle"), self.target("busy", **{f"liba__{'a' * 16}_rlib": 0, f"liba__{'b' * 16}_rlib": 30})
+        for p in (idle, idle / "debug/deps", idle / "debug/.fingerprint"):
+            self.age(p, 20)
+        tidy.tidy(self.root)
+        self.assertFalse(idle.exists())
+        self.assertEqual(len(self.names(busy)), 2)
+
+    def test_the_command_says_what_it_would_free(self):
+        t = self.target("idle")
+        for p in (t, t / "debug/deps", t / "debug/.fingerprint"):
+            self.age(p, 20)
+        self.assertIn("nothing built there for 20 days", command("tidy", self.root, "--dry-run")[1])
+        self.assertTrue(t.exists())
+        self.assertIn("freed", command("tidy", self.root)[1])
+        self.assertEqual(command("tidy", self.root)[1], "Nothing to remove.\n")
+
+    def test_a_cmake_build_counts_when_git_ignores_it(self):
+        git(self.root, "init", "-q")
+        for name in ("build", "kept"):
+            (self.root / name).mkdir()
+            (self.root / name / "CMakeCache.txt").write_text("")
+            self.age(self.root / name, 20)
+        (self.root / ".gitignore").write_text("build/\n")
+        tidy.tidy(self.root)
+        self.assertEqual([(self.root / n).exists() for n in ("build", "kept")], [False, True])
+
+    def test_a_folder_that_only_has_the_name_is_not_touched(self):
+        (self.root / "target").mkdir()
+        (self.root / "target/precious").write_text("x")
+        self.age(self.root / "target", 400)
+        self.assertEqual(tidy.tidy(self.root), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

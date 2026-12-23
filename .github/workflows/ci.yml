@@ -31,7 +31,27 @@ jobs:
 
   # Version 2, from the commit under test, beside version 1 until every repository has moved.
   v2:
-    uses: ./.github/workflows/v2.yml
+    uses: ./.github/workflows/standards.yml
     secrets: inherit
     with:
       standards-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  # Repositories call version 2 at the tag `v2`. It moves to a commit of main once everything above
+  # passed on it, and only forward.
+  channel:
+    needs: [ci, v2]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref="repos/$GITHUB_REPOSITORY/git/refs"
+          now=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v2" --jq .object.sha 2>/dev/null || true)
+          if [ -z "$now" ]; then gh api "$ref" -f ref=refs/tags/v2 -f sha="$GITHUB_SHA" --jq .ref; exit; fi
+          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq .status)
+          [ "$ahead" = ahead ] || { echo "v2 is at $now, which is not behind this commit ($ahead): left there"; exit 0; }
+          gh api -X PATCH "$ref/tags/v2" -f sha="$GITHUB_SHA" -F force=true --jq .ref

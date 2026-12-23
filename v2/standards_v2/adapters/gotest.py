@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from .. import shell
+from .. import coverage, shell
 from . import Context, Outcome, Test
 
 AT = re.compile(r"^\s*([\w./-]+_test\.go):(\d+): (.*)$", re.M)
@@ -22,7 +22,14 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
             found = affected(ctx, found)
         if ctx.pick:
             found = ctx.pick(found)
-        return events(ctx, f"go test -json {' '.join(found)}") if found else Outcome()
+        if not found:
+            return Outcome()
+        profile = ctx.out / "cover.out"
+        measure = f"-coverpkg=./... -coverprofile={profile} " if ctx.measures(".go") else ""
+        out = events(ctx, f"go test -json {measure}{' '.join(found)}")
+        if measure:
+            coverage.go(ctx, profile, _module(ctx))
+        return out
     out = Outcome()
     for package in sorted({x.partition("::")[0] for x in only}):
         names = sorted({x.partition("::")[2].split("/")[0] for x in only if x.startswith(package + "::")} - {""})

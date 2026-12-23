@@ -15,12 +15,12 @@ Other people's repositories call this pipeline at `@main`, so a merged change re
 | `ci/run_stage.py` | One stage: commands, retry from a clean slate, error lines, flaky detection, result JSON |
 | `ci/report.py` | The verdict, the run summary and the ntfy notification |
 | `reconcile/reconcile.py`, `standard.toml` | Repository settings, ruleset, secrets, stub files, audit issue |
-| `templates/` | Files kept identical in every repository by the reconciler (`ci.yml`, and `pre-push`, which stays executable) |
+| `templates/` | Files kept identical in every repository by the reconciler (`ci.yml`, and `pre-push`, which stays executable; `ci-v2.yml` and `pre-push-v2` for a repository that has moved to version 2) |
 | `examples/` | Example `tests/ci.toml` files, each tested (`tests/test_examples.py`) |
 | `scripts/adopt.sh` | Repoints a fork at its new owner (`tests/test_adopt.py`) |
-| `agent-kit.toml`, `agents/` | The agent kit (format: `docs/agent-kit.md`): the rules for agents (`agents/RULES.md`), the `repo-standards` skill with its templates, and the hook that keeps suites in CI (`tests/test_agent_hook.py`) |
+| `agent-kit.toml`, `agents/` | The agent kit (format: `docs/agent-kit.md`): the rules for agents (`agents/RULES.md`), the skills (`repo-standards` with its templates, `write-tests`), the command (`agents/bin/standards`) and the hook that keeps suites in CI (`tests/test_agent_hook.py`) |
 | `webhook/` | Optional Cloudflare Worker: a GitHub App's `repository` and `push` events → a reconcile dispatch for that repository, and the schedules GitHub's cron doesn't keep (the reconciler's six-hourly sweep, nightly CI) on Cloudflare's cron; `setup.mjs` deploys it, creates and installs the App and stores the deploy token in one run; CI's `webhook-deploy` stage deploys it on every merge (`tests/webhook.test.mjs`, `tests/webhook-setup.test.mjs`) |
-| `v2/`, `docs/v2/spec.md` | The next pipeline, in progress: its design, and Phase 0 (the v2 configuration, suite discovery, the optimizer, the plan, the run record; `tests/test_v2.py`). Not called by any repository yet |
+| `v2/`, `.github/workflows/standards.yml`, `actions/job/`, `docs/v2/spec.md` | Version 2: the `standards` command and the workflow that runs it, called at the tag `v2` (ARCHITECTURE.md § Version 2). `tests/test_v2*.py` run every adapter against its real tool |
 | `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test |
 | `tests/` | Unit tests (stdlib `unittest`, no dependencies except PyNaCl for sealing secrets) |
 
