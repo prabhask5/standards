@@ -210,7 +210,7 @@ A `[[check]]` has a `name`, one of `path`, `exec` and `run`, and what must be tr
 
 ## `[hygiene]`
 
-Every repository is checked for leftovers of tools, files over 2 MB, merge conflicts, work marked as left to do, skipped tests without a reason, unpinned Actions, links and headings that lead nowhere, sections of a guide the code cites that are not there (`ARCHITECTURE.md § Name`), invalid workflows and shell scripts.
+Every repository is checked for leftovers of tools, files over 2 MB, merge conflicts, work marked as left to do, skipped tests without a reason, unpinned Actions, links and headings that lead nowhere, sections of a guide the code cites that are not there (`ARCHITECTURE.md § Name`, in the file itself or in one of `docs/architecture/`), invalid workflows and shell scripts.
 
 | Key | What it says |
 |---|---|

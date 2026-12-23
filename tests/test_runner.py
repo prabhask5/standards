@@ -214,6 +214,11 @@ class Builtin(unittest.TestCase):
         found = builtin.undeclared(repo({"tests/suite/main.rs": "mod a;\n#[path = \"b.rs\"]\nmod other;\n", "tests/suite/a.rs": "mod d;", "tests/suite/b.rs": "", "tests/suite/c.rs": "", "tests/suite/d.rs": ""}))
         self.assertEqual([f.file for f in found], ["tests/suite/c.rs"])
 
+    def test_a_guide_that_is_split_is_cited_as_one(self):
+        files = {"ARCHITECTURE.md": "# A\n## Limits\n", "docs/architecture/sync.md": "# Sync\n**Order.** x\n## Retries\n",
+                 "a.rs": "// ARCHITECTURE.md § Sync (Order)\n// ARCHITECTURE.md § Retries\n// ARCHITECTURE.md § Limits\n// ARCHITECTURE.md § Nowhere\n"}
+        self.assertEqual(self.found("cited sections are there", files), [("a.rs", 4)])
+
     def test_cited_sections(self):
         guide = "# X\n## The parts\n**A lead-in** (`x`). Words.\n### 2.1 Speed, as measured\n- **Another**: y\n"
         code = ("// ARCHITECTURE.md § The parts (A lead-in): ok\n// ARCHITECTURE.md § Speed.\n// (ARCHITECTURE.md § 2.1) ok\n"  # hygiene: allow (made up)
