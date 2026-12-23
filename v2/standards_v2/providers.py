@@ -335,6 +335,29 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def composed(ctx: Context) -> list[str]:
+    return [f for f in ctx.suite.services if f.endswith((".yml", ".yaml"))]
+
+
+def program(ctx: Context, bench: Bench, file: str) -> None:
+    """Services a compose file cannot describe: a program of the repository's tests that answers to `up`
+    (start them and wait until each answers), `env` (the variables the tests read, as `export NAME=value`)
+    and `down`. That they start is standards' concern like any service's: tried again from nothing."""
+    path = ctx.root / file
+    down = lambda: ctx.shell([str(path), "down"], cwd=ctx.root, limit=300)
+
+    def up():
+        done = ctx.shell([str(path), "up"], cwd=ctx.root, limit=1200)
+        if not done.ok:
+            down()
+            raise Failed(shell.tail(done.output, 60))
+
+    bench.undo.append(down)
+    bench.step("services", up)
+    said = must(ctx, [str(path), "env"], cwd=ctx.root, limit=60)
+    ctx.env.update({m[1]: m[2].strip("\"'") for m in re.finditer(r"(?m)^export ([A-Za-z_]\w*)=(.*)$", said.output)})
+
+
 def services(ctx: Context, bench: Bench) -> None:
     """The suite's compose files, up and healthy, each on ports nobody else has.
 
@@ -342,13 +365,18 @@ def services(ctx: Context, bench: Bench) -> None:
     tests read too. A fixed port (`5432:5432`) is left as the file says."""
     if not shutil.which("docker"):
         raise Failed("Docker is not here")
-    files = " ".join(f"-f {ctx.root / f}" for f in ctx.suite.services)
-    project = re.sub(r"[^a-z0-9]", "", f"standards{ctx.out.name}".lower())[:40]
     for f in ctx.suite.services:
+        if not f.endswith((".yml", ".yaml")):
+            program(ctx, bench, f)
+    if not composed(ctx):
+        return
+    files = " ".join(f"-f {ctx.root / f}" for f in composed(ctx))
+    project = re.sub(r"[^a-z0-9]", "", f"standards{ctx.out.name}".lower())[:40]
+    for f in composed(ctx):
         for name in re.findall(r"""["'\s-](?:127\.0\.0\.1:)?\$\{([A-Z][A-Z0-9_]*)(?::?-\d+)?\}:\d+""", (ctx.root / f).read_text()):
             if name not in ctx.env and name not in os.environ:
                 ctx.env[name] = str(free_port())
-    fixed = [p for f in ctx.suite.services for p in re.findall(r"""["'\s-](?:[\d.]+:)?(\d{4,5}):\d+["'\s\]]""", (ctx.root / f).read_text())]
+    fixed = [p for f in composed(ctx) for p in re.findall(r"""["'\s-](?:[\d.]+:)?(\d{4,5}):\d+["'\s\]]""", (ctx.root / f).read_text())]
     if fixed and os.environ.get("GITHUB_ACTIONS") and sys.platform == "linux":
         # A port the file fixes may lie in the range the kernel gives to outgoing connections.
         ctx.shell(f"sudo sysctl -qw net.ipv4.ip_local_reserved_ports={','.join(sorted(set(fixed)))}", limit=20)
@@ -372,6 +400,8 @@ def service_logs(ctx: Context) -> str:
     """The end of the services' logs, for the report of a test that failed beside them."""
     if not ctx.suite.services:
         return ""
-    files = " ".join(f"-f {ctx.root / f}" for f in ctx.suite.services)
+    if not composed(ctx):
+        return ctx.shell("for c in $(docker ps -aq); do echo \"== $(docker inspect -f '{{.Name}}' $c)\"; docker logs --tail 60 $c 2>&1; done", cwd=ctx.root, limit=60).output if os.environ.get("GITHUB_ACTIONS") else ""
+    files = " ".join(f"-f {ctx.root / f}" for f in composed(ctx))
     project = re.sub(r"[^a-z0-9]", "", f"standards{ctx.out.name}".lower())[:40]
     return ctx.shell(f"docker compose -p {project} {files} logs --no-color --tail 200", cwd=ctx.root, limit=60).output

@@ -54,6 +54,17 @@ def rust(ctx: Context) -> list[Check]:
     return out
 
 
+def tags(ctx: Context) -> str:
+    """The build tags of the repository's Go suites: what only they use is not dead."""
+    from .. import config
+    try:
+        suites = config.load(ctx.root).suites.values()
+    except config.ConfigError:
+        return ""
+    named = sorted({t for s in suites if s.runner == "go" and s.dir == ctx.suite.dir for w in s.tests if w.startswith("-tags=") for t in w[6:].split(",")})
+    return f"-tags={','.join(named)} " if named else ""
+
+
 def _released_crates(ctx: Context) -> list[str]:
     from .. import config
     try:
@@ -84,7 +95,7 @@ def checks(ctx: Context) -> list[Check]:
     if runner == "hygiene":
         return [Check(n, function=f) for n, f in builtin.HYGIENE.items()] + (
             [Check("workflows are valid", "actionlint -shellcheck=")] if (ctx.root / ".github/workflows").is_dir() else []) + (
-            [Check("shell scripts", "git grep -lzE '^#!.*sh' -- '*.sh' ':!:**/fixtures/**' ':!:reference/**' | xargs -0 -r shellcheck -S warning -e SC1010,SC2034,SC2100,SC2124 -f gcc")] if shutil.which("shellcheck") else [])
+            [Check("shell scripts", "git grep -lzE '^#!.*sh' -- '*.sh' ':!:**/fixtures/**' ':!:reference/**' | xargs -0 -r shellcheck -x -S warning -e SC1010,SC2024,SC2034,SC2043,SC2100,SC2124,SC2336 -f gcc")] if shutil.which("shellcheck") else [])
     if runner == "secrets":
         config = next((c for c in (".gitleaks.toml", ".github/gitleaks.toml") if (ctx.root / c).is_file()), None)
         extra = f" --config {config}" if config else ""
@@ -99,10 +110,10 @@ def checks(ctx: Context) -> list[Check]:
                [Check("no crate with a known vulnerability", "cargo deny --offline check advisories")]
     if runner == "go-lint":
         own = any((ctx.dir / f".golangci.{e}").is_file() for e in ("yml", "yaml", "toml", "json"))
-        return [Check("gofmt", "gofmt -l $(git ls-files '*.go')", empty=True), Check("go vet", "go vet ./..."), Check("go.mod is tidy", "go mod tidy -diff"),
+        return [Check("gofmt", "gofmt -l $(git ls-files '*.go')", empty=True), Check("go vet", f"go vet {tags(ctx)}./..."), Check("go.mod is tidy", "go mod tidy -diff"),
                 *([Check("golangci-lint", "golangci-lint run")] if own else []),
                 # Programs only: a library's own functions are for whoever imports it.
-                *([Check("no dead code", "deadcode -test ./...", empty=True)] if (ctx.dir / "cmd").is_dir() else [])]
+                *([Check("no dead code", f"deadcode {tags(ctx)}-test ./...", empty=True)] if (ctx.dir / "cmd").is_dir() else [])]
     if runner == "go-vuln":
         return [Check("no module with a known vulnerability", "govulncheck ./...")]
     if runner == "cmake-lint":

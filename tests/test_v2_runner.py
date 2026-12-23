@@ -206,6 +206,16 @@ class Builtin(unittest.TestCase):
         self.assertEqual(self.found(name, {"a.md": "# The `x_y` part\n[ok](#the-x_y-part) [ok](b/c.md#two-1) [ok](https://x) `[no](gone)`\n[bad](gone.md)\n[bad](b/c.md#three)\n",
                                            "b/c.md": "## Two\n## Two\n```\n# not a heading\n[x](gone)\n```\n"}), [("a.md", 3), ("a.md", 4)])
 
+    def test_a_rust_test_file_nobody_declares(self):
+        found = builtin.undeclared(repo({"tests/suite/main.rs": "mod a;\n#[path = \"b.rs\"]\nmod other;\n", "tests/suite/a.rs": "mod d;", "tests/suite/b.rs": "", "tests/suite/c.rs": "", "tests/suite/d.rs": ""}))
+        self.assertEqual([f.file for f in found], ["tests/suite/c.rs"])
+
+    def test_cited_sections(self):
+        guide = "# X\n## The parts\n**A lead-in** (`x`). Words.\n### 2.1 Speed, as measured\n- **Another**: y\n"
+        code = ("// ARCHITECTURE.md § The parts (A lead-in): ok\n// ARCHITECTURE.md § Speed.\n// (ARCHITECTURE.md § 2.1) ok\n"  # hygiene: allow (made up)
+                "// ARCHITECTURE.md § Another\n// ARCHITECTURE.md § Gone, and more\n// ARCHITECTURE.md § The parts (Nothing)\n// tests/README.md § Else\n")  # hygiene: allow (made up)
+        self.assertEqual(self.found("cited sections are there", {"ARCHITECTURE.md": guide, "README.md": "# R\n", "a.rs": code}), [("a.rs", 5), ("a.rs", 6)])
+
     def test_actions(self):
         self.assertEqual(self.found("Actions are pinned by commit", {".github/workflows/a.yml": f"steps:\n  - uses: x/y@v1\n  - uses: x/y@{'a' * 40} # v1\n  - uses: ./local\n"}),
                          [(".github/workflows/a.yml", 2)])
@@ -569,16 +579,44 @@ class GoMore(unittest.TestCase):
 
 class WhatRunsWhen(unittest.TestCase):
     def test_nights_and_systems(self):
-        cfg = config.parse('version = 2\n[suite.a]\nrun = "x {system}"\nnightly = { systems = ["debian-13", "fedora"] }\n[suite.b]\nrun = "y"\nnightly = "only"\n[suite.c]\nrun = "z"\nnightly = true\n')
+        cfg = config.parse('version = 2\n[suite.a]\nrun = "x {system}"\nnightly = { systems = ["debian-13", "fedora"] }\n[suite.b]\nrun = "y"\nnightly = "only"\n[suite.c]\nrun = "z"\nnightly = true\n[suite.d]\nrun = "x {system}"\nnightly = { systems = ["a", "b"], first = "main" }\n')
         s = cfg.suites
         self.assertEqual([planner.systems(s["a"], m) for m in ("pr", "main", "nightly", "release")], [["debian-13"], ["debian-13"], ["debian-13", "fedora"], ["debian-13", "fedora"]])
-        self.assertEqual([[planner.runs_in(s[n], m) for m in ("pr", "main", "nightly", "release")] for n in "bc"], [[False, False, True, True], [False, True, True, True]])
+        self.assertEqual([[planner.runs_in(s[n], m) for m in ("pr", "main", "nightly", "release")] for n in "bcd"], [[False, False, True, True], [False, True, True, True], [False, True, True, True]])
 
     def test_a_command_is_told_its_system(self):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         r = job.run(root, {"id": "a-fedora", "suite": "a", "system": "fedora"}, config.Suite("a", run="echo on {system}; false", runner="command"), Path(tempfile.mkdtemp()), install=False)
         self.assertIn("on fedora", r["tests"][0]["output"])
+
+
+class ServicesOfAProgram(unittest.TestCase):
+    def test_up_env_down(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        script = root / "tests/services.sh"
+        script.parent.mkdir()
+        script.write_text("#!/bin/sh\necho $1 >> log\n[ $1 != up ] || { [ -f again ] || { touch again; exit 1; }; }\n[ $1 != env ] || printf 'export A=1\\nexport URL=\"http://x:1/?a=b\"\\n'\n")
+        script.chmod(0o755)
+        ctx = adapters.Context(root=root, dir=root, out=root, suite=config.Suite("x", services=["tests/services.sh"]))
+        bench = providers.Bench()
+        with mock.patch.object(shutil, "which", return_value="/bin/docker"), mock.patch.object(providers.time, "sleep"):
+            providers.services(ctx, bench)
+            bench.close()
+        self.assertEqual((root / "log").read_text().split(), ["up", "down", "up", "env", "down"])  # the first `up` failed: from nothing again
+        self.assertEqual((ctx.env["A"], ctx.env["URL"]), ("1", "http://x:1/?a=b"))
+
+
+class FirstError(unittest.TestCase):
+    def test_what_stopped_a_build(self):
+        for text, want in [
+            ("   Compiling a v1\nerror[E0425]: cannot find value `nope`\n --> src/lib.rs:3:5\nerror: could not compile `a`\n", ("src/lib.rs", 3, "cannot find value `nope`")),
+            ("error: package `x v2` cannot be built because it requires rustc 1.90\n", (None, None, "package `x v2` cannot be built because it requires rustc 1.90")),
+            ("# a/b\n./x.go:7:2: undefined: y\n", ("./x.go", 7, "undefined: y")),
+            ("src/a.cpp:12:9: error: no member\n", ("src/a.cpp", 12, "error: no member")),
+            ("nothing we know\n", (None, None, None))]:
+            self.assertEqual(job.first_error(text), want)
 
 
 class Workspaces(unittest.TestCase):

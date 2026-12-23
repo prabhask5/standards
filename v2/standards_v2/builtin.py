@@ -255,8 +255,63 @@ def links(root: Path) -> list[Finding]:
     return out
 
 
+CITED = re.compile(r"(?<![\w/])([A-Z]\w*\.md) § ([^\n]{1,120})")
+
+
+def cited(root: Path) -> list[Finding]:
+    """`ARCHITECTURE.md § Name`, in code or prose, names a heading of that file at the repository's root (its
+    number will do) or a lead-in in bold there, and `§ Name (Topic)` a section with that lead-in."""
+    rules, guides, out = settings(root), {}, []
+    for f, text in texts(root):
+        if allowed(f, rules) or "/fixtures/" in f"/{f}" or f.startswith("reference/") or " § " not in text:
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            for guide, said in CITED.findall(line) if not ALLOW.search(line) else ():
+                if guide not in guides:
+                    guides[guide] = _parts((root / guide).read_text(errors="replace")) if (root / guide).is_file() else None
+                parts = guides[guide]
+                if parts is None or re.match(r"Name\b|<", said):
+                    continue
+                name = next((t for t in sorted(parts, key=len, reverse=True) if said.lower().startswith(t.lower())), None)
+                if name is None:
+                    # The beginning of a heading is enough: it may be cited short, or go on in the next line.
+                    short = re.split(r"[.,;:()`*\"]", said)[0].strip().lower()
+                    if not (len(short) > 2 and (any(t.lower().startswith(short) for t in parts) or any("**" + short in body.lower() for body in parts.values()))):
+                        out.append(Finding(f"{guide} has no section {said.split(' (')[0][:60]!r}", f, n))
+                    continue
+                topic = re.match(r" \(([^()]+)\)", said[len(name):])
+                if topic and topic[1][0].isupper() and "**" in parts[name] and f"**{topic[1].split(',')[0]}".lower() not in parts[name].lower():
+                    out.append(Finding(f"{guide} § {name} has no lead-in **{topic[1].split(',')[0]}**", f, n))
+    return out
+
+
+def _parts(text: str) -> dict[str, str]:
+    """A guide's sections by title, and by number where they have one, with everything below them."""
+    out: dict[str, str] = {}
+    heads = list(re.finditer(r"(?m)^(#{2,6}) (.+?)\s*$", text))
+    for i, h in enumerate(heads):
+        end = next((x.start() for x in heads[i + 1:] if len(x[1]) <= len(h[1])), len(text))
+        title = re.sub(r"[`*]", "", h[2])
+        number = re.match(r"^(\d+(?:\.\d+)*)\.? (.+)$", title)
+        for name in [title, *([number[1], number[2]] if number else [])]:
+            out.setdefault(name, text[h.end():end])
+    return out
+
+
 HYGIENE = {"no leftovers and no large files": leftovers, "no merge conflict committed": conflicts, "nothing unfinished": unfinished, "no forbidden words": forbidden,
-           "Actions are pinned by commit": pinned, "links lead somewhere": links}
+           "Actions are pinned by commit": pinned, "links lead somewhere": links, "cited sections are there": cited}
+
+
+def undeclared(root: Path) -> list[Finding]:
+    """A file beside a Rust test binary's main.rs that no `mod` line names is never compiled."""
+    out, files = [], [f for f in tracked(root) if re.search(r"(^|/)tests/[^/]+/[^/]+\.rs$", f)]
+    for main in [f for f in files if f.endswith("/main.rs")]:
+        folder = main.rpartition("/")[0]
+        beside = [f for f in files if f.rpartition("/")[0] == folder]
+        said = "\n".join((root / f).read_text(errors="replace") for f in beside)
+        out += [Finding(f"never compiled, so its tests never run: add `mod {Path(f).stem};` to {main}", f) for f in beside
+                if f != main and not re.search(rf"(?m)^\s*(pub(\([a-z]+\))? )?mod (r#)?{re.escape(Path(f).stem)};|path = \"{re.escape(Path(f).name)}\"", said)]
+    return out
 
 
 def sync(root: Path) -> list[Finding]:
@@ -271,6 +326,7 @@ def sync(root: Path) -> list[Finding]:
     ignore = settings(root).get("not-tests", [])
     # A project in a folder whose runner's settings send it to the repository's own tests/.
     away = {(d, r) for d, r in runners if d != "." and "tests/" in "".join(p.read_text(errors="replace") for p in (root / d).glob("*.config.*"))}
+    out += undeclared(root)
     for f in tracked(root):
         if not any(fnmatch.fnmatch(os.path.basename(f), g) for g in TEST_FILES) or re.search(r"(^|/)(fixtures|testdata|examples|templates|node_modules|reference)/", f):
             continue

@@ -39,13 +39,15 @@ def tier(s: Suite) -> int:
         return 1
     if s.machines or s.scenario:
         return 3
-    if s.services or s.devices or s.budgets or s.runner in ("playwright", "image"):
+    if s.services or s.devices or s.budgets or "release" in s.needs or s.runner in ("playwright", "image"):
         return 2
     return 1
 
 
 def runs_in(s: Suite, mode: str) -> bool:
     """`nightly = true` keeps a suite off pull requests, `nightly = "only"` off main as well."""
+    if isinstance(s.nightly, dict):
+        return mode != "pr" or s.nightly.get("first", "pr") == "pr"
     return mode in ("nightly", "release") or s.nightly != "only" and not (s.nightly is True and mode == "pr")
 
 

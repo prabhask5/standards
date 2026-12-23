@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 
 from .. import coverage, shell
 from . import Context, Outcome, Test
@@ -30,7 +32,7 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
             return Outcome()
         profile = ctx.out / "cover.out"
         measure = f"-coverpkg=./... -coverprofile={profile} " if ctx.measures(".go") else ""
-        out = events(ctx, f"go test -json {''.join(w + ' ' for w in words)}{measure}{' '.join(found)}")
+        out = events(ctx, f"go test -json {careful()}{''.join(w + ' ' for w in words)}{measure}{' '.join(found)}")
         if measure:
             coverage.go(ctx, profile, _module(ctx))
         return out
@@ -38,10 +40,17 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
     for package in sorted({x.partition("::")[0] for x in only}):
         names = sorted({x.partition("::")[2].split("/")[0] for x in only if x.startswith(package + "::")} - {""})
         pattern = f" -run '^({'|'.join(names)})$'" if names else ""
-        one = events(ctx, f"go test -json -count=1{tags}{pattern} {package}")
+        one = events(ctx, f"go test -json {careful()}-count=1{tags}{pattern} {package}")
         out.tests += one.tests
         out.broken = out.broken or one.broken
     return out
+
+
+def careful() -> str:
+    """The race detector, wherever there is a C compiler for it, and half the packages at a time: tests
+    that measure time fail on a machine with nothing left for them."""
+    race = "-race " if shutil.which("gcc") or shutil.which("cc") else ""
+    return f"{race}-p {max(2, (os.cpu_count() or 2) // 2)} "
 
 
 FUZZ_S = 240          # for all targets of a suite together, on a pull request and on main

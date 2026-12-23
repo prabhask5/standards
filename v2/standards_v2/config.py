@@ -242,7 +242,9 @@ def parse(text: str, root: Path | None = None) -> Config:
                 problems.append(f"{where}.needs: {need!r} names no build (write build:<name> of a [build.<name>], or release for the files of [release])")
         nightly = s.get("nightly", False)
         if isinstance(nightly, dict):
-            _unknown(nightly, {"systems"}, f"{where}.nightly", problems)
+            _unknown(nightly, {"systems", "first"}, f"{where}.nightly", problems)
+            if nightly.get("first", "pr") not in ("pr", "main"):
+                problems.append(f"{where}.nightly.first: \"pr\" or \"main\", where the first system runs besides at night")
             for system in nightly.get("systems", []):
                 if not (re.fullmatch(r"[a-z0-9][a-z0-9.-]*", str(system)) if s.get("run") else system in SYSTEMS):
                     problems.append(f"{where}.nightly.systems: {system!r} is not a system")
