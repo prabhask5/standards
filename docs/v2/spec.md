@@ -434,6 +434,13 @@ v1's log parsers (`ci/failures.py`) stay only for `run` escape hatches.
   - framework incidents in one line, saying they're not the repository's.
 - **`standards wait`.** Waits for the current push's run and prints each failure as soon as its job ends, so an agent fixes tier 1's failures while tier 3 runs. Exit code: 0 green, 1 the code or a test, 3 still pending on standards.
 - **`standards why <run>`.** The report of any run, for an agent arriving later.
+- **The agent's review reaches the pull request through GitHub.** No model runs in CI and no model key is stored there.
+  1. Before the pull request opens, the kit's `review` skill has a fresh agent, one that did not write the change, read the diff against the repository's `CLAUDE.md` and spec. The author fixes what it finds, and the last review counts.
+  2. The review is a file outside the change (`.qa/review.json`, which git ignores): the commit it read, which agent it was, each finding with its file and line, and whether it was fixed or left, and why. `qa` writes beside it what was run and tried (`.qa/log.json`).
+  3. `standards wait`, which every agent runs after its push, posts both as one comment on the pull request, updated in place, and sets the commit status `standards/review`. It uses the agent's own `gh` sign-in and needs no hook, so Codex and opencode do the same as Claude Code.
+  4. The dashboard hears of the comment from GitHub's webhook and shows it on the pull request's page.
+
+  It is the agent's word and is shown as that, never as an approval. A review of an older commit is marked out of date; a pull request with none (Dependabot's, one made by hand) says so.
 - **Everything an agent reads is on GitHub.** `standards wait` and `standards why` read the PR comment, the jobs' annotations and the failures file each job attaches to its run (`failures.json`, also reachable with `gh run download`), with the agent's own `gh` login. An agent never needs the standards dashboard or a token of its own, on any backend (§ 4.1).
 - **The agent kit's rules** say: run `standards check` before pushing; after pushing, `standards wait`; fix every failure it lists before the next push; a failure marked standards' is not the repository's to fix.
 - **What agents are told about standards comes with it.** The agent kit (`agent-kit.toml`, `agents/`) is the one place an agent learns how standards CI works, and it changes with v2 in the same pull requests:
