@@ -15,13 +15,13 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import shell
+from . import release, shell
 from .adapters import Context
 
 TRIES = 3
 NODE = {"package-scripts", "vitest", "jest", "node-test", "playwright"}
 RUST = {"rust-lint", "cargo-deny", "nextest"}
-GO = {"go-lint", "go", "secrets"}
+GO = {"go-lint", "go", "secrets", "go-vuln", "go-fuzz"}
 PYTHON = {"pytest", "ruff"}
 CMAKE = {"cmake-lint", "ctest", "fuzz"}
 CCACHE = "build/.ccache"
@@ -100,9 +100,13 @@ def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
     if runner in NODE or (runner in ("generated", "command", "bench") and (ctx.dir / "package.json").is_file()):
         node(ctx, bench, install)
     if runner == "secrets":
-        bench.step("gitleaks", lambda: gitleaks(ctx))
-    if runner in ("go", "go-lint"):
+        bench.step("gitleaks", lambda: go_tool(ctx, "gitleaks", GO_TOOLS["secrets"]["gitleaks"]))
+    if runner in GO - {"secrets"}:
         bench.step("Go modules", lambda: modules(ctx))
+    if runner in ("go-lint", "go-vuln"):
+        for name, module in GO_TOOLS[runner].items():
+            if {"golangci-lint": any(ctx.dir.glob(".golangci.*")), "deadcode": (ctx.dir / "cmd").is_dir()}.get(name, True):
+                bench.step(name, lambda name=name, module=module: go_tool(ctx, name, module))
     if runner in RUST or (runner in ("generated", "command", "bench") and (ctx.dir / "Cargo.toml").is_file()):
         if install:
             bench.step("Rust toolchain", lambda: rust(ctx))
@@ -115,6 +119,10 @@ def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
         browsers(ctx, bench, install)
     for name, b in ctx.suite.builds.items():
         build(ctx, bench, name, b, install)
+    if os.path.exists("/dev/kvm") and not os.access("/dev/kvm", os.R_OK | os.W_OK) and (ctx.suite.machines or "android" in ctx.suite.devices):
+        bench.step("virtual machines", lambda: must(ctx, "sudo chmod 666 /dev/kvm", limit=20))
+    if ctx.suite.release:
+        release_files(ctx, bench, install)
     if ctx.suite.services:
         services(ctx, bench)
 
@@ -150,6 +158,9 @@ def build(ctx: Context, bench: Bench, name: str, b: dict, install: bool) -> None
         there = replace(ctx, dir=cargo)
         if install:
             bench.step("Rust toolchain", lambda: rust(there))
+            target = re.search(r"\b\w+-unknown-linux-musl\b", script)
+            if target:
+                bench.step("musl", lambda: musl(there, target[0]))
         bench.step("crates", lambda: crates(there))
     done = ctx.shell(script, cwd=ctx.root)
     if not done.ok:
@@ -159,13 +170,48 @@ def build(ctx: Context, bench: Bench, name: str, b: dict, install: bool) -> None
             raise Theirs(f"the build of {name} did not make {f}", shell.tail(done.output), script)
 
 
+def musl(ctx: Context, target: str) -> None:
+    """What a static Linux program is linked with, and the C compiler of the crates that bring C."""
+    must(ctx, f"rustup target add {target}")
+    if shutil.which("apt-get") and not shutil.which("musl-gcc"):
+        must(ctx, "sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools", limit=600)
+
+
+def release_files(ctx: Context, bench: Bench, install: bool) -> None:
+    """The files a release of this commit would have, for this machine, in dist/: what a suite installs."""
+    arch = release.host_arch()
+    if (ctx.root / "Cargo.toml").is_file():
+        there = replace(ctx, dir=ctx.root)
+        if install:
+            bench.step("Rust toolchain", lambda: rust(there))
+            bench.step("musl", lambda: musl(there, release.TARGETS[arch]))
+        bench.step("crates", lambda: crates(there))
+    out = ctx.root / "dist"
+    shutil.rmtree(out, ignore_errors=True)
+    version = release.manifest_version(ctx.root) or "0.0.0"
+    try:
+        release.build(ctx.root, ctx.suite.release, version, arch, out, stamped=False)
+        release.collect(ctx.root, ctx.suite.release, f"v{version}", out)
+    except release.Refused as e:
+        raise Theirs("the release's files cannot be made", str(e), "standards release build") from None
+
+
 # ---- Node -----------------------------------------------------------------------------------------
 
 LOCK_WRONG = re.compile(r"ERR_PNPM_OUTDATED_LOCKFILE|ERR_PNPM_LOCKFILE_CONFIG_MISMATCH|npm error code EUSAGE|are not in sync|ERR_PNPM_NO_LOCKFILE")
 
 
+def workspace(ctx: Context) -> Path | None:
+    """The folder of the pnpm workspace that names this project from beside it ("../tests/web")."""
+    for f in ctx.root.glob("*/pnpm-workspace.yaml"):
+        for path in re.findall(r"""^\s*-\s+["']?([^"'\s#]+)""", f.read_text(), re.M):
+            if "*" not in path and (f.parent / path).resolve() == ctx.dir.resolve():
+                return f.parent
+    return None
+
+
 def node(ctx: Context, bench: Bench, install: bool) -> None:
-    pnpm = next((d for d in (ctx.dir, ctx.root) if (d / "pnpm-lock.yaml").is_file()), None)
+    pnpm = next((d for d in (ctx.dir, ctx.root) if (d / "pnpm-lock.yaml").is_file()), None) or workspace(ctx)
     home = pnpm or ctx.dir
     if not (home / "package.json").is_file():
         return  # plain scripts, nothing to install
@@ -228,7 +274,7 @@ def rust(ctx: Context) -> None:
     else:
         must(ctx, "rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable")
     if ctx.suite.runner == "rust-lint":
-        for version in sorted(set(re.findall(r'^rust-version\s*=\s*"([\d.]+)"', "\n".join(p.read_text() for p in [ctx.dir / "Cargo.toml"]), re.M))):
+        for version in sorted(set(re.findall(r'^rust-version\s*=\s*"([\d.]+)"', "\n".join(p.read_text() for p in [ctx.dir / "Cargo.toml", *ctx.dir.glob("crates/*/Cargo.toml"), *ctx.dir.glob("*/Cargo.toml")] if p.is_file()), re.M))):
             must(ctx, f"rustup toolchain install {version} --profile minimal --no-self-update")
 
 
@@ -254,11 +300,20 @@ def modules(ctx: Context) -> None:
     raise Failed(shell.tail(done.output, 30, 3000))
 
 
-def gitleaks(ctx: Context) -> None:
-    """Built from its source at a fixed version: the module's checksum is Go's to verify."""
+GO_TOOLS = {
+    "secrets": {"gitleaks": "github.com/zricethezav/gitleaks/v8@v8.30.1"},
+    "go-lint": {"golangci-lint": "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0", "deadcode": "golang.org/x/tools/cmd/deadcode@v0.53.0"},
+    "go-vuln": {"govulncheck": "golang.org/x/vuln/cmd/govulncheck@v1.10.0"},
+}
+
+
+def go_tool(ctx: Context, name: str, module: str) -> None:
+    """Built from its source at a fixed version: the module's checksum is Go's to verify. With the
+    repository's Go or a newer one, when the tool asks for it: whatever the runner was told to use."""
     bin_ = Path(os.environ.get("RUNNER_TEMP") or Path.home() / ".cache") / "standards-bin"
-    if not (bin_ / "gitleaks").exists():
-        must(ctx, "go install github.com/zricethezav/gitleaks/v8@v8.30.1", cwd=ctx.root, env={"GOBIN": str(bin_)}, limit=600)
+    if not (bin_ / name).exists():
+        ours = ctx.shell("go env GOVERSION", limit=60).output.strip() if (ctx.dir / "go.mod").is_file() else ""
+        must(ctx, f"go install {module}", cwd=ctx.root, env={"GOBIN": str(bin_), "GOTOOLCHAIN": f"{ours}+auto" if ours.startswith("go1") else "auto"}, limit=900)
     ctx.env["PATH"] = f"{bin_}{os.pathsep}{ctx.env.get('PATH', os.environ.get('PATH', ''))}"
 
 

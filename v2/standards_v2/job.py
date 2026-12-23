@@ -10,7 +10,7 @@ import re
 import tempfile
 import time
 import traceback
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from . import adapters, optimize, plan, providers, shell
@@ -31,6 +31,8 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
     out = out.resolve() / slug(job["id"])
     out.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
+    if job.get("system") and suite.run:
+        suite = replace(suite, run=suite.run.replace("{system}", job["system"]))
     ctx = adapters.Context(root=root.resolve(), dir=(root / suite.dir).resolve(), out=out, suite=suite,
                            limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related, changed=changed, files=files, base=os.environ.get("STANDARDS_BASE") or None, container=suite.container or None, whole=suite.whole_history)
     if ctx.shard[1] > 1:

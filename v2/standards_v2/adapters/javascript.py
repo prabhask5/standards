@@ -41,7 +41,11 @@ def script(ctx: Context, runner: str, default: str) -> tuple[list[str], list[str
     text = text or default
     parts = [p.strip() for p in text.split("&&")]
     at = next((i for i, p in enumerate(parts) if RUNNERS[runner] in shlex.split(p)), len(parts) - 1)
-    return parts[:at], shlex.split(parts[at])
+    words = shlex.split(parts[at])
+    while words and re.match(r"^[A-Za-z_]\w*=", words[0]):  # TZ=UTC vitest run
+        name_, _, value = words.pop(0).partition("=")
+        ctx.env[name_] = value
+    return parts[:at], words
 
 
 def prepare(ctx: Context, before: list[str]) -> Outcome | None:

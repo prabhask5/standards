@@ -24,13 +24,13 @@ PLAN_VERSION = 2
 MODES = ("pr", "main", "nightly", "release")
 TIERS = {1: 5 * 60, 2: 15 * 60, 3: 30 * 60}  # target seconds; standards' settings (standard.toml)
 MAX_JOBS_PER_SUITE = 8
-QUICK = {"hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "cmake-lint"}
+QUICK = {"hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "cmake-lint", "go-vuln"}
 SHARDED = {"go", "node-test", "vitest", "jest", "playwright", "nextest"}  # runners whose suites can be split
 UNKNOWN_LIMIT_S = {1: 25 * 60, 2: 30 * 60, 3: 60 * 60}  # a job whose suite has no history yet
-COMPILED = {"nextest", "ctest", "fuzz", "bench", "cmake-lint", "rust-lint", "image"}
+COMPILED = {"nextest", "go-fuzz", "ctest", "fuzz", "bench", "cmake-lint", "rust-lint", "image"}
 PROSE = re.compile(r"(^|/)(docs/|LICENSE|[^/]*\.(md|txt)$)")
 EVERYTHING = re.compile(r"^(tests/ci\.toml|\.github/workflows/ci\.yml)$")
-ADVISORY = re.compile(r"(^|/)(Cargo\.(toml|lock)|deny\.toml)$")
+ADVISORY = re.compile(r"(^|/)(Cargo\.(toml|lock)|deny\.toml|go\.(mod|sum))$")
 
 
 def tier(s: Suite) -> int:
@@ -45,15 +45,15 @@ def tier(s: Suite) -> int:
 
 
 def runs_in(s: Suite, mode: str) -> bool:
-    """A suite marked nightly-only (`nightly = true`) runs on main and nightly, not on a PR."""
-    return not (s.nightly is True and mode == "pr")
+    """`nightly = true` keeps a suite off pull requests, `nightly = "only"` off main as well."""
+    return mode in ("nightly", "release") or s.nightly != "only" and not (s.nightly is True and mode == "pr")
 
 
 def systems(s: Suite, mode: str) -> list[str | None]:
-    """The systems a suite runs on: its matrix outside PRs, the first system on a PR."""
+    """The systems a suite runs on: all of them at night and for a release, else the first."""
     if isinstance(s.nightly, dict) and s.nightly.get("systems"):
         all_ = list(s.nightly["systems"])
-        return all_ if mode != "pr" else all_[:1]
+        return all_ if mode in ("nightly", "release") else all_[:1]
     return [None]
 
 
@@ -82,7 +82,7 @@ def touched(s: Suite, changed: list[str] | None, folders: set[str]) -> bool:
         return True
     if s.runner in ("hygiene", "secrets", "sync", "package-scripts"):
         return True  # quick, and prose can break them (a link, a format)
-    if s.runner == "cargo-deny":
+    if s.runner in ("cargo-deny", "go-vuln"):
         return any(ADVISORY.search(f) for f in changed)
     code = [f for f in changed if not PROSE.search(f)]
     # A file inside another project's folder is that project's alone, for a suite of the root's.
@@ -135,7 +135,7 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
                     "suite": name, "runner": s.runner, "dir": s.dir, "tier": t, "system": system, "shard": [i, n],
                     "limit_s": limit(s, t, 3 * max(known / n, seconds.get(name, 0))),
                     "needs": s.needs, "services": s.services, "machines": s.machines, "devices": s.devices,
-                    "scenario": s.scenario, "run": s.run, "container": bool(s.container or s.builds and s.builds_in), "builds": [b.get("script", "") for b in s.builds.values()],
+                    "scenario": s.scenario, "run": s.run, "release": (s.release or {}).get("packages", []) if s.release else None, "container": bool(s.container or s.builds and s.builds_in), "builds": [b.get("script", "") for b in s.builds.values()],
                 }
                 job["backend"] = backends_.choose(job, where, trusted)
                 job["runs_on"] = backends_.runs_on(job, job["backend"], where)
@@ -152,6 +152,4 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
         "targets_s": {str(t): s for t, s in TIERS.items()},
         "never_quarantine": sorted({f"{n}::{x}" for n, s in suites.items() for x in s.never_quarantine}),
         "capacity": {"self-hosted": where.self_hosted.jobs} if where.self_hosted else {},
-        "release": cfg.release if mode == "release" else {},
-        "deploy": cfg.deploy if mode == "main" else {},
     }

@@ -1,5 +1,5 @@
 """Runs a repository's unittest tests and writes what became of each as JSON. Started by the unittest
-adapter with the repository as its working directory; `argv` is the report, then the tests to run."""
+adapter with the repository as its working directory; `argv` is the report, the folder of the tests, then the tests to run."""
 
 import json
 import sys
@@ -48,13 +48,13 @@ class Result(unittest.TextTestResult):
 
 
 def main():
-    report, names = sys.argv[1], sys.argv[2:]
+    report, home, names = sys.argv[1], sys.argv[2], sys.argv[3:]
     sys.path.insert(0, ".")
     loader = unittest.TestLoader()
-    # Found from `tests` as its own top, the way `python3 -m unittest discover -s tests` does.
+    # Found from their folder as its own top, the way `python3 -m unittest discover -s tests` does.
     if names:
-        sys.path.insert(0, "tests")
-    suite = loader.loadTestsFromNames(names) if names else loader.discover("tests")
+        sys.path.insert(0, home)
+    suite = loader.loadTestsFromNames(names) if names else loader.discover(home)
     result = unittest.TextTestRunner(resultclass=Result, verbosity=2).run(suite)
     with open(report, "w") as f:
         json.dump([{k: v for k, v in r.items() if k != "at"} for r in result.found.values()], f)

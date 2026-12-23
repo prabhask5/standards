@@ -87,9 +87,34 @@ def forbidden(root: Path) -> list[Finding]:
     own = [Words(re.compile(w), f"holds {w!r}, which [hygiene] forbids") if isinstance(w, str) else
            Words(re.compile(w["match"]), w["why"], _some(w.get("in", "*")), _some(w.get("not-in", [])), re.compile(w["unless"]) if "unless" in w else None)
            for w in rules.get("forbid", [])]
-    own += [Words(re.compile(re.escape(w.strip()), re.I), "holds a word of the private deny list")
-            for w in re.split(r"[\n,]", os.environ.get("STANDARDS_FORBID", "")) if w.strip()]
-    return search(root, own, rules) if own else []
+    return (search(root, own, rules) if own else []) + private(root)
+
+
+IDENTITY = {"LICENSE", "Cargo.toml", "Cargo.lock", "package.json", "CODEOWNERS"}  # where a project says whose it is
+
+
+def private(root: Path) -> list[Finding]:
+    """The words of the owner's private deny list (names, hosts, addresses of real people and servers), in
+    files and in their paths. A word may stand where it is the project's own identity: its files, an
+    address on GitHub, the address of an installer (get.…), and its name as a published crate."""
+    words = {w.strip().lower() for w in re.split(r"[\n,]", os.environ.get("STANDARDS_FORBID", "")) if w.strip()}
+    if not words:
+        return []
+    url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True).stdout
+    owner = re.search(r"[:/]([\w.-]+)/[\w.-]+?(?:\.git)?\s*$", url)
+    out, why = [], "holds a word of the private deny list: use an invented name"
+    for w in sorted(words):
+        word = re.escape(w)
+        name = rf"[\w.-]*{word}[\w.-]*"
+        own = re.compile("|".join([rf"(?:github\.com|ghcr\.io|githubusercontent\.com)[/:]{name}\S*", rf"\bget\.{name}\S*", rf"\b(?:use|extern crate|cargo install) {word}\b", rf"\b{word}::",
+                                   rf"crates\.io/crates/{word}\b", rf"`{word}`", *([rf"\b{re.escape(owner[1])}/[\w.-]+"] if owner else [])]), re.I)
+        for f, text in texts(root):
+            if w in f.lower():
+                out.append(Finding(why, f))
+            if os.path.basename(f) in IDENTITY or w not in text.lower():
+                continue
+            out += [Finding(why, f, n) for n, line in enumerate(text.splitlines(), 1) if w in line.lower() and w in own.sub("", line).lower()]
+    return out
 
 
 def _some(v) -> list[str]:

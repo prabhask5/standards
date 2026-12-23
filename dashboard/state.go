@@ -493,11 +493,9 @@ func (w *Watcher) record(ctx context.Context, r Run) Run {
 		r.FirstFail = w.firstFailure(ctx, r)
 	}
 	switch rec.Outcome {
-	case "passed":
-		r.State = "passed"
 	case "failed":
 		r.State = "failed"
-	case "pending":
+	case "pending": // (one that passed is as GitHub has it: a release can stop after its checks)
 		r.State = "standards"
 	}
 	return r

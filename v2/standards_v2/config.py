@@ -16,13 +16,12 @@ VERSION = 2
 
 SUITE_KEYS = {"tests", "services", "machines", "devices", "scenario", "needs", "nightly", "budgets", "run", "never-quarantine", "runner", "script", "projects", "dir", "preset", "container"}
 BUILD_KEYS = {"targets", "kind", "dockerfile", "script", "fetch", "files"}
-TOP_KEYS = {"version", "suite", "build", "release", "deploy", "hygiene", "generated", "container"}
+TOP_KEYS = {"version", "suite", "build", "release", "hygiene", "generated", "container"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
 FORBID_KEYS = {"match", "why", "in", "not-in", "unless"}
-RELEASE_KEYS = {"when", "crates", "binaries", "packages", "images", "npm", "installer", "files"}
+RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include"}
 RELEASE_WHEN = ("asked", "merge")
 PACKAGES = ("deb", "rpm")
-DEPLOY_KEYS = {"environment", "secrets", "run"}
 
 # Keys a repository wrote in version 1 that standards decides in version 2, with the reason given.
 DECIDED = {
@@ -86,6 +85,7 @@ class Suite:
     generated: list[str] = field(default_factory=list)  # the commands of [generated], for that suite
     builds: dict[str, dict] = field(default_factory=dict)  # what `needs` names, from [build]
     builds_in: str | None = None  # the image its builds run in, also when the suite itself does not
+    release: dict | None = None  # [release], for a suite that needs its files
     whole_history: bool = False  # the secret scan of a nightly run and of a release
     preset: str | None = None    # CMake's, for a suite that is built with one
     container: str | bool | None = None  # the image its commands run in; false for one that runs beside it
@@ -98,9 +98,9 @@ class Config:
     suites: dict[str, Suite] = field(default_factory=dict)
     builds: dict[str, dict] = field(default_factory=dict)
     generated: list[str] = field(default_factory=list)
+    generated_in: str = "."
     container: str | None = None  # the image the repository builds and tests in, or the file that names it
     release: dict = field(default_factory=dict)
-    deploy: dict = field(default_factory=dict)
 
 
 def forbidden(command: str) -> str | None:
@@ -153,12 +153,15 @@ def _release(table: dict, problems: list[str], root: Path | None) -> dict:
     out = {**table, "when": table.get("when", "asked")}
     if out["when"] not in RELEASE_WHEN:
         problems.append(f"release.when: {out['when']!r} is not one of {', '.join(RELEASE_WHEN)}")
-    for key in ("crates", "binaries", "packages", "images", "npm"):
+    for key in ("crates", "binaries", "packages", "include"):
         if key in table:
             out[key] = _strings(table[key], f"release.{key}", problems)
     for kind in out.get("packages", []):
         if kind not in PACKAGES:
             problems.append(f"release.packages: {kind!r} is not one of {', '.join(PACKAGES)}")
+    for extra in out.get("include", []):
+        if root is not None and not (root / extra).exists():
+            problems.append(f"release.include: {extra} does not exist")
     installer = table.get("installer")
     if installer is not None:
         if not isinstance(installer, str):
@@ -233,16 +236,18 @@ def parse(text: str, root: Path | None = None) -> Config:
         suite.machines = dict(machines)
         for need in suite.needs:
             b = need.removeprefix("build:")
+            if need == "release" and data.get("release"):
+                continue
             if not need.startswith("build:") or b not in builds:
-                problems.append(f"{where}.needs: {need!r} names no build (write build:<name> of a [build.<name>])")
+                problems.append(f"{where}.needs: {need!r} names no build (write build:<name> of a [build.<name>], or release for the files of [release])")
         nightly = s.get("nightly", False)
         if isinstance(nightly, dict):
             _unknown(nightly, {"systems"}, f"{where}.nightly", problems)
             for system in nightly.get("systems", []):
-                if system not in SYSTEMS:
+                if not (re.fullmatch(r"[a-z0-9][a-z0-9.-]*", str(system)) if s.get("run") else system in SYSTEMS):
                     problems.append(f"{where}.nightly.systems: {system!r} is not a system")
-        elif not isinstance(nightly, bool):
-            problems.append(f"{where}.nightly: must be true, false or a table")
+        elif not isinstance(nightly, bool) and nightly != "only":
+            problems.append(f"{where}.nightly: must be true (not on pull requests), \"only\" (not on main either) or a table of systems")
         suite.nightly = nightly
         suite.container = s.get("container")
         if suite.container not in (None, False):
@@ -287,7 +292,8 @@ def parse(text: str, root: Path | None = None) -> Config:
 
     generated = data.get("generated", {})
     if isinstance(generated, dict):
-        _unknown(generated, {"run"}, "generated", problems)
+        _unknown(generated, {"run", "dir"}, "generated", problems)
+        cfg.generated_in = generated.get("dir", ".")
         cfg.generated = _strings(generated.get("run", []), "generated.run", problems)
         for command in cfg.generated:  # (a generator is the repository's own, also when it is a script)
             why = forbidden(re.sub(r"(^|\s)(\./)?scripts/", r"\1", command))
@@ -296,17 +302,12 @@ def parse(text: str, root: Path | None = None) -> Config:
     else:
         problems.append("generated: must be a table")
 
-    for key, allowed, attr in (("release", RELEASE_KEYS, "release"), ("deploy", DEPLOY_KEYS, "deploy")):
-        table = data.get(key, {})
-        if not isinstance(table, dict):
-            problems.append(f"{key}: must be a table")
-            continue
-        _unknown(table, allowed, key, problems)
-        if isinstance(table.get("run"), str) and forbidden(table["run"]):
-            problems.append(f"{key}.run: {table['run']!r} {forbidden(table['run'])}")
-        if key == "release" and table:
-            table = _release(table, problems, root)
-        setattr(cfg, attr, table)
+    table = data.get("release", {})
+    if isinstance(table, dict):
+        _unknown(table, RELEASE_KEYS, "release", problems)
+        cfg.release = _release(table, problems, root) if table else {}
+    else:
+        problems.append("release: must be a table")
 
     if problems:
         raise ConfigError(problems)

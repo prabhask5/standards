@@ -84,6 +84,8 @@ def found(root: Path) -> list[Suite]:
         elif manifest == "go.mod":
             add("go-lint", "go-lint", folder)
             add("go-unit", "go", folder)
+            if (at / "go.sum").is_file():
+                add("go-vuln", "go-vuln", folder)
         elif manifest == "package.json":
             pkg = _json(at / "package.json")
             scripts = pkg.get("scripts", {})
@@ -127,7 +129,7 @@ def suites(root: Path, cfg: Config) -> dict[str, Suite]:
     """The repository's suites: what was found, with what tests/ci.toml says on top."""
     result = {s.name: s for s in found(root)}
     if cfg.generated:
-        result["generated"] = Suite(name="generated", runner="generated", generated=cfg.generated)
+        result["generated"] = Suite(name="generated", runner="generated", generated=cfg.generated, dir=cfg.generated_in)
     for name, declared in cfg.suites.items():
         base = result.get(name)
         if base is None:
@@ -150,7 +152,8 @@ def suites(root: Path, cfg: Config) -> dict[str, Suite]:
         if cfg.container and s.container is None and s.runner in CONTAINED:
             s.container = cfg.container
         s.builds_in = cfg.container
-        s.builds = {n.removeprefix("build:"): cfg.builds[n.removeprefix("build:")] for n in s.needs}
+        s.builds = {n.removeprefix("build:"): cfg.builds[n.removeprefix("build:")] for n in s.needs if n != "release"}
+        s.release = cfg.release if "release" in s.needs else None
     return result
 
 

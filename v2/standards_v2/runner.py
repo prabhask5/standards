@@ -14,7 +14,8 @@ from .providers import CCACHE, CMAKE, GO, NODE, RUST, cargo_project
 SHORT_S = 60    # a suite that takes no longer shares a runner
 PACK_S = 150.0  # and the ones that share take no longer together
 FIRST_GUESS = {"hygiene": 15, "sync": 5, "secrets": 45, "ruff": 10}
-TOOLS = {"nextest": "cargo-nextest@0.9.154", "cargo-deny": "cargo-deny@0.22.1"}
+TOOLS = {"nextest": "cargo-nextest@0.9.154", "cargo-deny": "cargo-deny@0.22.1", "rust-lint": "cargo-machete@0.10.1"}
+PACKAGERS = {"deb": "cargo-deb", "rpm": "cargo-generate-rpm"}
 NODE_FILES = (".node-version", ".nvmrc", ".tool-versions")
 LOCKS = {"node": ("package-lock.json", "pnpm-lock.yaml"), "rust": ("Cargo.lock", "Cargo.toml", "rust-toolchain.toml", "rust-toolchain"), "go": ("go.sum", "go.mod")}
 PATHS = {"node": ["~/.npm", "~/.local/share/pnpm/store"], "go": ["~/go/pkg/mod", "~/.cache/go-build"],
@@ -77,7 +78,7 @@ def matrix(root: Path, jobs: list[dict], seconds: dict[str, float] | None = None
             quick += 1
             keys = "".join(p["cache"] for p in parts)
             one = {**one, "id": f"quick-{quick}" if several else "quick", "node": next((p["node"] for p in parts if p["node"]), ""),
-                   "go": next((p["go"] for p in parts if p["go"]), ""), "tools": ",".join(sorted({p["tools"] for p in parts} - {""})),
+                   "go": next((p["go"] for p in parts if p["go"]), ""), "tools": ",".join(sorted({t for p in parts for t in p["tools"].split(",")} - {""})),
                    "docker": any(p["docker"] for p in parts), "cache": f"{hashlib.sha256(keys.encode()).hexdigest()[:16]}" if keys else "",
                    "cache_paths": "\n".join(dict.fromkeys(x for p in parts for x in p["cache_paths"].splitlines())),
                    "minutes": sum(min(j["limit_s"], 300) for j in pack) // 60 + 15}
@@ -90,6 +91,8 @@ def entry(root: Path, job: dict, today: date | None = None) -> dict:
     lang, folder = language(root, job), job["dir"]
     node = (_rel(root, folder, NODE_FILES) or _rel(root, folder, ("package.json",))) if lang == "node" else ""
     go = _rel(root, folder, ("go.mod",)) if lang == "go" else ""
+    if not go and any("go run" in p.read_text(errors="replace") for p in (root / folder).glob("playwright*.config.*")):  # the server under test
+        go = next((str(p.relative_to(root)) for d in (root / folder, *(root / folder).parents) if d.is_relative_to(root) and (p := d / "go.mod").is_file()), "")
     paths = list(PATHS.get(lang, []))
     if lang == "rust":
         paths.append("target" if folder == "." else f"{folder}/target")
@@ -114,6 +117,7 @@ def entry(root: Path, job: dict, today: date | None = None) -> dict:
     week = "w".join(str(x) for x in (today or date.today()).isocalendar()[:2])
     if CCACHE in paths:  # a compiler cache is worth what it knows: each day's
         week = (today or date.today()).isoformat()
+    tools = [t for t in (TOOLS.get(job["runner"], ""), *[PACKAGERS[p] for p in job.get("release") or []]) if t]
     return {"id": job["id"], "tier": job["tier"], "runs_on": job["runs_on"], "node": node, "go": go,
-            "tools": TOOLS.get(job["runner"], ""), "docker": job["runner"] == "image" or bool(job.get("container")) or bool(job["services"]) or bool(job["machines"]),
+            "tools": ",".join(tools), "docker": job["runner"] == "image" or bool(job.get("container")) or bool(job["services"]) or bool(job["machines"]),
             "cache": f"{h.hexdigest()[:16]}-{week}" if paths else "", "cache_paths": "\n".join(paths), "minutes": job["limit_s"] // 60 + 15}
