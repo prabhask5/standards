@@ -51,6 +51,8 @@ def expect(rule: dict, status: int | None, headers: dict, text: str) -> list[str
             wrong.append(f"says {word!r}")
     if "matches" in rule and not re.search(rule["matches"], text):
         wrong.append(f"does not match {rule['matches']!r}")
+    if "not-matches" in rule and re.search(rule["not-matches"], text.strip()):
+        wrong.append(f"{text.strip()[:200]!r} matches {rule['not-matches']!r}")
     if "json" in rule:
         try:
             got = json.loads(text)
@@ -62,6 +64,9 @@ def expect(rule: dict, status: int | None, headers: dict, text: str) -> list[str
     for k, v in rule.get("headers", {}).items():
         if headers.get(k.lower()) != v:
             wrong.append(f"{k} is {headers.get(k.lower())!r}, not {v!r}")
+    for k, v in rule.get("header-matches", {}).items():
+        if not re.search(v, headers.get(k.lower()) or ""):
+            wrong.append(f"{k} is {headers.get(k.lower())!r}, which does not match {v!r}")
     return wrong
 
 

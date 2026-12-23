@@ -38,7 +38,7 @@ def language(root: Path, job: dict) -> str:
         return "rust"
     if runner in GO:
         return "go"
-    if runner in ("generated", "command"):  # the repository's own tooling: whatever its manifests show
+    if runner in ("generated", "command", "bench"):  # the repository's own tooling: whatever its manifests show
         return next((lang for lang, f in (("node", "package.json"), ("rust", "Cargo.toml"), ("go", "go.mod")) if (root / job["dir"] / f).is_file()), "")
     return ""
 

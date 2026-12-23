@@ -239,11 +239,11 @@ def playwright(ctx: Context, only: list[str] | None = None) -> Outcome:
             by_project.setdefault(project, []).append(where)
         out = Outcome()
         for project, places in by_project.items():
-            one = _playwright(ctx, [*words, *extra[:2], "--trace=on", f"--output={ctx.out / 'traces' / (project or 'all')}", *([f"--project={project}"] if project else []), *places], report)
+            one = _playwright(ctx, [*words, *extra[:2], f"--output={ctx.out / 'traces' / (project or 'all')}", *([f"--project={project}"] if project else []), *places], report)
             out.tests += one.tests
             out.broken = out.broken or one.broken
         return out
-    return _playwright(ctx, [*words, *extra], report)
+    return _playwright(ctx, [*words, *extra, f"--output={ctx.out / 'traces' / 'first'}"], report)
 
 
 def _playwright(ctx: Context, command: list[str], report: Path) -> Outcome:

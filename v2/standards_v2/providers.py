@@ -93,13 +93,13 @@ def must(ctx: Context, command, limit: float = 900, **kw) -> shell.Done:
 def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
     """Everything the suite needs. `install` is false on a developer's machine: what is there is used."""
     runner = ctx.suite.runner
-    if runner in NODE or (runner in ("generated", "command") and (ctx.dir / "package.json").is_file()):
+    if runner in NODE or (runner in ("generated", "command", "bench") and (ctx.dir / "package.json").is_file()):
         node(ctx, bench, install)
     if runner == "secrets":
         bench.step("gitleaks", lambda: gitleaks(ctx))
     if runner in ("go", "go-lint"):
         bench.step("Go modules", lambda: modules(ctx))
-    if runner in RUST or (runner in ("generated", "command") and (ctx.dir / "Cargo.toml").is_file()):
+    if runner in RUST or (runner in ("generated", "command", "bench") and (ctx.dir / "Cargo.toml").is_file()):
         if install:
             bench.step("Rust toolchain", lambda: rust(ctx))
         bench.step("crates", lambda: crates(ctx))
@@ -162,7 +162,10 @@ def node(ctx: Context, bench: Bench, install: bool) -> None:
         bin_ = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / f"pnpm-{wanted}"
         if not (bin_ / "node_modules/.bin/pnpm").exists():
             bench.step(f"pnpm {wanted}", lambda: must(ctx, f"npm install --silent --no-audit --no-fund --prefix {bin_} pnpm@{wanted}", cwd=ctx.root))
-        ctx.env["PATH"] = f"{bin_ / 'node_modules/.bin'}{os.pathsep}{ctx.env['PATH']}"
+        # pnpm 12's own `pnpm` is a script without a first line until its install step puts the program in
+        # its place: a shell runs it, and a program that starts it (turbo) cannot. The program itself first.
+        real = [p.parent for p in sorted((bin_ / "node_modules/@pnpm").glob("exe.*/pnpm")) if os.access(p, os.X_OK) and shell.run([str(p), "--version"], ctx.root, limit=30).ok]
+        ctx.env["PATH"] = os.pathsep.join([*map(str, real[:1]), str(bin_ / "node_modules/.bin"), ctx.env["PATH"]])
     if not install and (home / "node_modules").is_dir():
         return
     if not (home / "package-lock.json").is_file() and not pnpm:

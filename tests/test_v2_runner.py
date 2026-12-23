@@ -503,6 +503,44 @@ class Unfinished(unittest.TestCase):
         self.assertEqual(len(e.exception.problems), 2)
 
 
+class Bench(unittest.TestCase):
+    """A budget against real commits: `speed` holds what the program 'measures', times the machine."""
+
+    def measure(self, base, head, machine="1", budgets="[[budget]]\nname = 'p99'\nmax = 100\n[[budget]]\nname = 'rate'\nmin = 50\n", pull=True):
+        root = repo({"speed": base, "budgets.toml": budgets, "bench.py": """\
+            import os, pathlib
+            p99, rate = map(float, pathlib.Path("speed").read_text().split())
+            slow = float(os.environ["MACHINE"])
+            print(f"warming up\\np99 {p99 * slow} ns\\nrate    {int(rate / slow):,} ops/s")
+            """})
+        first = git(root, "rev-parse", "HEAD").strip()
+        (root / "speed").write_text(head)
+        git(root, "commit", "-qam", "second", "--allow-empty")
+        suite = config.Suite("speed", runner="bench", run="python3 bench.py", budgets="budgets.toml")
+        with mock.patch.dict(os.environ, {"MACHINE": machine, "STANDARDS_BASE": first if pull else ""}):
+            r = job.run(root, {"id": "speed", "tier": 2}, suite, Path(tempfile.mkdtemp()), install=False)
+        self.assertEqual(git(root, "worktree", "list").strip().count("\n"), 0)
+        return {t["name"].split(":")[0]: (t["verdict"], t.get("message")) for t in r["tests"]}
+
+    def test_within_budget(self):
+        self.assertEqual(self.measure("90 60", "95 55"), {"p99": ("passed", None), "rate": ("passed", None)})
+
+    def test_a_slow_machine_is_not_the_changes_fault(self):
+        self.assertEqual(self.measure("90 60", "91 60", machine="3"), {"p99": ("passed", None), "rate": ("passed", None)})
+
+    def test_a_change_that_is_worse_than_its_base_and_over_fails(self):
+        got = self.measure("90 60", "150 40")
+        self.assertEqual(got["p99"], ("failed", "150 ns, over its budget; the base commit has 90 on the same machine"))
+        self.assertEqual(got["rate"][0], "failed")
+
+    def test_without_a_base_there_is_room_for_the_machine(self):
+        self.assertEqual(self.measure("1 1", "140 40", pull=False)["p99"][0], "passed")
+        self.assertEqual(self.measure("1 1", "160 40", pull=False)["p99"][0], "failed")
+
+    def test_a_budget_nothing_measures_fails(self):
+        self.assertIn("measured nothing named size", self.measure("1 60", "1 60", budgets="size = 3\np99 = 5\n")["size"][1])
+
+
 class Runners(unittest.TestCase):
     """Which jobs share a runner, and what each runner is prepared with."""
 
