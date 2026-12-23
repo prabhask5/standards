@@ -12,9 +12,12 @@ import tomllib
 import urllib.error
 import urllib.request
 
-from .. import shell
+from .. import changes, shell
 from ..discover import image_file
-from . import Context, Outcome, Test
+from . import Context, Outcome, Outside, Test
+from .bench import _base, _root
+
+PAUSE = 15  # seconds before a build that failed is tried again
 
 class Straight(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k):
@@ -92,7 +95,12 @@ def _image(ctx: Context, conf: dict, target: str | None, several: bool, only: li
     context = conf.get("context", ".")  # from the Dockerfile's folder: ".." for one that needs the whole repository
     option = (f" --target {shlex.quote(target)}" if target else "") + (f" -f Dockerfile {shlex.quote(context)}" if context != "." else " .")
     built = ctx.shell(f"docker build -t {tag}{option}")
+    if not built.ok:  # it downloads as well as compiles: the second try has what the first one got
+        time.sleep(PAUSE)
+        built = ctx.shell(f"docker build -t {tag}{option}")
     if not built.ok:
+        if _base_fails_too(ctx, option):
+            raise Outside(f"the image{f' {target}' if target else ''}: neither this commit's nor the one it starts from builds now", shell.tail(built.output, 80, 8000))
         return Outcome(broken=shell.tail(built.output, 80, 8000), broken_command=f"{ctx.where()}docker build{option}")
     out = Outcome(tests=[Test(id=f"{of}builds", name=f"{of}the image builds", seconds=built.seconds, command=f"{ctx.where()}docker build{option}")])
 
@@ -142,6 +150,18 @@ def _image(ctx: Context, conf: dict, target: str | None, several: bool, only: li
             shell.run(["docker", "rm", "-f", "-v", n], ctx.dir, limit=60)
         shell.run(["docker", "rmi", "-f", tag], ctx.dir, limit=60)
     return out
+
+
+def _base_fails_too(ctx: Context, option: str) -> bool:
+    """Whether the Dockerfile of the commit the change starts from does not build here either. Then a
+    registry or a download is gone, and no line of the change can put it right."""
+    place = _base(ctx)
+    if not place:
+        return False
+    try:
+        return (place / "Dockerfile").is_file() and not ctx.shell(f"docker build{option}", cwd=place).ok
+    finally:
+        changes.git(ctx.root, "worktree", "remove", "--force", str(_root(place, ctx)))
 
 
 def web_port(about: dict) -> int | None:

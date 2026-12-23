@@ -59,6 +59,8 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
                 (out / "services.log").write_text(logs)
     except providers.Theirs as e:
         tests = [_broken(e.message, e.output, e.command)]
+    except adapters.Outside as e:
+        bench.steps.append(providers.Step(e.args[0], 0, False, error=shell.tail(e.args[1], 20, 3000)))
     except providers.Failed:
         pass  # the step is in bench.steps, or is added below
     except Exception:  # an adapter that broke is standards' bug, whatever the repository did
@@ -87,6 +89,9 @@ FIRST = [
     # gcc, clang, tsc, go: file:line:column: words
     re.compile(r"^(?P<file>[\w@./+-]+\.\w+)[:(](?P<line>\d+)(?:[:,]\d+)?\)?: (?P<said>(?:fatal )?error:? .+|error TS\d+: .+)$", re.M),
     re.compile(r"^(?P<file>[\w@./+-]+\.go):(?P<line>\d+)(?::\d+)?: (?P<said>.+)$", re.M),
+    # docker build: what the step that failed said, else which it was
+    re.compile(r"^#\d+ [\d.]+ (?P<said>.*(?:\b[Ee]rror\b|ERR!|\bERROR\b).+)(?P<file>(?!))?(?P<line>(?!))?$", re.M),
+    re.compile(r"^ERROR: (?P<said>failed to .+)(?P<file>(?!))?(?P<line>(?!))?$", re.M),
 ]
 
 

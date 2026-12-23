@@ -29,6 +29,11 @@ class Test:
     command: str | None = None  # what runs it alone
 
 
+class Outside(Exception):
+    """What a suite needs from outside did not come, on this commit and on the one it starts from: nobody's
+    change did it. (what was asked for, the output)"""
+
+
 @dataclass
 class Outcome:
     tests: list[Test] = field(default_factory=list)

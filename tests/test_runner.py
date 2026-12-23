@@ -643,6 +643,44 @@ class ServicesOfAProgram(unittest.TestCase):
         self.assertEqual((ctx.env["A"], ctx.env["URL"]), ("1", "http://x:1/?a=b"))
 
 
+class ImageBuilds(unittest.TestCase):
+    """Whose a build that failed is, with a docker that says what each folder's does."""
+
+    def built(self, here: list[bool], base: bool, pull=True) -> tuple[str, dict]:
+        root = repo({"Dockerfile": "FROM x\n"})
+        first = git(root, "rev-parse", "HEAD").strip()
+        (root / "Dockerfile").write_text("FROM y\n")
+        git(root, "commit", "-qam", "second")
+        tools = Path(tempfile.mkdtemp())
+        (tools / "answers").write_text("\n".join("ok" if x else "no" for x in here) + "\n")
+        (tools / "docker").write_text(f"""#!/bin/sh
+[ "$1" = build ] || exit 0
+if grep -q 'FROM x' Dockerfile; then [ {'ok' if base else 'no'} = ok ]; exit; fi
+a=$(head -n1 {tools}/answers); sed -i 1d {tools}/answers
+[ "$a" = ok ] || {{ echo '#9 1.2 Error: https://models.example.com/m answered 503'; exit 1; }}
+""")
+        (tools / "docker").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}", "STANDARDS_BASE": first if pull else ""}), mock.patch.object(image, "PAUSE", 0), \
+                mock.patch.object(image, "_started", lambda *a: None):
+            r = job.run(root, {"id": "image", "tier": 2}, config.Suite("image", runner="image"), Path(tempfile.mkdtemp()), install=False)
+        self.assertEqual(git(root, "worktree", "list").strip().count("\n"), 0)
+        return job.state(r), r
+
+    def test_a_download_that_comes_at_the_second_try_is_nothing(self):
+        r = self.built([False, True], base=False)[1]  # (this docker builds and does nothing else)
+        self.assertNotIn("build", " ".join([t["name"] for t in r["tests"]] + [s["name"] for s in r["steps"]]))
+
+    def test_when_the_commit_before_does_not_build_either_nobody_is_blamed(self):
+        state, r = self.built([False, False], base=False)
+        self.assertEqual((state, r["tests"]), ("broken", []))
+        self.assertIn("nor the one it starts from builds now", r["steps"][-1]["name"])
+        self.assertEqual(self.built([False, False], base=False, pull=False)[0], "broken")
+
+    def test_a_dockerfile_the_change_broke_is_the_changes(self):
+        state, r = self.built([False, False], base=True)
+        self.assertEqual((state, r["tests"][0]["message"]), ("failed", "Error: https://models.example.com/m answered 503"))
+
+
 class FirstError(unittest.TestCase):
     def test_what_stopped_a_build(self):
         for text, want in [
@@ -650,6 +688,8 @@ class FirstError(unittest.TestCase):
             ("error: package `x v2` cannot be built because it requires rustc 1.90\n", (None, None, "package `x v2` cannot be built because it requires rustc 1.90")),
             ("# a/b\n./x.go:7:2: undefined: y\n", ("./x.go", 7, "undefined: y")),
             ("src/a.cpp:12:9: error: no member\n", ("src/a.cpp", 12, "error: no member")),
+            ("#12 3.9 npm ERR! 404 Not Found\nERROR: failed to solve: process \"x\" did not complete\n", (None, None, "npm ERR! 404 Not Found")),
+            ("ERROR: failed to solve: node:99: not found\n", (None, None, "failed to solve: node:99: not found")),
             ("nothing we know\n", (None, None, None))]:
             self.assertEqual(job.first_error(text), want)
 
