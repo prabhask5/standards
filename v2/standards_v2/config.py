@@ -98,6 +98,7 @@ class Config:
     suites: dict[str, Suite] = field(default_factory=dict)
     builds: dict[str, dict] = field(default_factory=dict)
     generated: list[str] = field(default_factory=list)
+    generated_in: str = "."
     container: str | None = None  # the image the repository builds and tests in, or the file that names it
     release: dict = field(default_factory=dict)
 
@@ -243,10 +244,10 @@ def parse(text: str, root: Path | None = None) -> Config:
         if isinstance(nightly, dict):
             _unknown(nightly, {"systems"}, f"{where}.nightly", problems)
             for system in nightly.get("systems", []):
-                if system not in SYSTEMS:
+                if not (re.fullmatch(r"[a-z0-9][a-z0-9.-]*", str(system)) if s.get("run") else system in SYSTEMS):
                     problems.append(f"{where}.nightly.systems: {system!r} is not a system")
-        elif not isinstance(nightly, bool):
-            problems.append(f"{where}.nightly: must be true, false or a table")
+        elif not isinstance(nightly, bool) and nightly != "only":
+            problems.append(f"{where}.nightly: must be true (not on pull requests), \"only\" (not on main either) or a table of systems")
         suite.nightly = nightly
         suite.container = s.get("container")
         if suite.container not in (None, False):
@@ -291,7 +292,8 @@ def parse(text: str, root: Path | None = None) -> Config:
 
     generated = data.get("generated", {})
     if isinstance(generated, dict):
-        _unknown(generated, {"run"}, "generated", problems)
+        _unknown(generated, {"run", "dir"}, "generated", problems)
+        cfg.generated_in = generated.get("dir", ".")
         cfg.generated = _strings(generated.get("run", []), "generated.run", problems)
         for command in cfg.generated:  # (a generator is the repository's own, also when it is a script)
             why = forbidden(re.sub(r"(^|\s)(\./)?scripts/", r"\1", command))

@@ -15,7 +15,7 @@ from typing import Callable
 from .. import builtin, shell
 from . import Context, Outcome, Test, cmake
 
-SUITES = ("hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "command", "cmake-lint")
+SUITES = ("hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "command", "cmake-lint", "go-vuln")
 
 
 @dataclass
@@ -38,13 +38,28 @@ def rust(ctx: Context) -> list[Check]:
     locked = " --locked" if (ctx.dir / "Cargo.lock").is_file() else ""
     out = [Check("rustfmt", "cargo fmt --all -- --check"),
            Check("clippy", f"cargo clippy --workspace --all-targets --all-features{locked} -- -D warnings")]
-    versions = {p.get("rust_version") for p in metadata(ctx).get("packages", [])} - {None}
-    if versions:
-        oldest = max(versions, key=lambda v: [int(x) for x in re.findall(r"\d+", v)])
+    by: dict[str, list[str]] = {}
+    for p in metadata(ctx).get("packages", []):
+        if p.get("rust_version"):
+            by.setdefault(p["rust_version"], []).append(p["name"])
+    for oldest, names in sorted(by.items()):
         # Its own target directory, so the two compilers do not rebuild each other's work.
+        some = "--workspace" if len(by) == 1 else " ".join(f"-p {n}" for n in sorted(names))
         out.append(Check(f"builds with Rust {oldest}, the oldest it names",
-                         f"RUSTFLAGS= CARGO_TARGET_DIR=target/oldest cargo +{oldest} check --workspace{locked}"))
+                         f"RUSTFLAGS= CARGO_TARGET_DIR=target/oldest cargo +{oldest} check {some}{locked}"))
+    out.append(Check("no unused dependency", "cargo machete"))
+    crates = _released_crates(ctx)
+    if crates:
+        out.append(Check("the crates can be published", f"cargo publish --dry-run --allow-dirty{locked} {' '.join(f'-p {c}' for c in crates)}"))
     return out
+
+
+def _released_crates(ctx: Context) -> list[str]:
+    from .. import config
+    try:
+        return config.load(ctx.root).release.get("crates", []) if ctx.dir == ctx.root else []
+    except config.ConfigError:
+        return []
 
 
 def scripts(ctx: Context) -> list[Check]:
@@ -83,7 +98,13 @@ def checks(ctx: Context) -> list[Check]:
         return [Check("cargo deny", "cargo deny --offline --all-features check")] if (ctx.dir / "deny.toml").is_file() else \
                [Check("no crate with a known vulnerability", "cargo deny --offline check advisories")]
     if runner == "go-lint":
-        return [Check("gofmt", "gofmt -l $(git ls-files '*.go')", empty=True), Check("go vet", "go vet ./..."), Check("go.mod is tidy", "go mod tidy -diff")]
+        own = any((ctx.dir / f".golangci.{e}").is_file() for e in ("yml", "yaml", "toml", "json"))
+        return [Check("gofmt", "gofmt -l $(git ls-files '*.go')", empty=True), Check("go vet", "go vet ./..."), Check("go.mod is tidy", "go mod tidy -diff"),
+                *([Check("golangci-lint", "golangci-lint run")] if own else []),
+                # Programs only: a library's own functions are for whoever imports it.
+                *([Check("no dead code", "deadcode -test ./...", empty=True)] if (ctx.dir / "cmd").is_dir() else [])]
+    if runner == "go-vuln":
+        return [Check("no module with a known vulnerability", "govulncheck ./...")]
     if runner == "cmake-lint":
         return cmake.lint(ctx)
     if runner == "package-scripts":

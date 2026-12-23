@@ -105,7 +105,7 @@ def get(name: str):
         "vitest": javascript.vitest, "jest": javascript.jest, "node-test": javascript.node_test,
         "playwright": javascript.playwright,
         "pytest": python.pytest, "unittest": python.unittest,
-        "ctest": cmake.ctest, "fuzz": cmake.fuzz,
+        "ctest": cmake.ctest, "fuzz": cmake.fuzz, "go-fuzz": gotest.fuzz,
         "image": image.run, "bench": bench.run,
         **{c: checks.run for c in checks.SUITES},
     }.get(name)

@@ -46,12 +46,17 @@ def pytest(ctx: Context, only: list[str] | None = None) -> Outcome:
 def affected(ctx: Context) -> list[str]:
     """The test modules that changed, or that name a module (or a script) that did. None is named when
     something else changed than Python: then all of them may depend on it, and all are returned."""
-    tests = sorted((ctx.dir / "tests").glob("test_*.py"))
+    tests = sorted((ctx.dir / home(ctx)).glob("test_*.py"))
     code = [f for f in ctx.related or [] if not f.endswith(".md")]
     stems = {Path(f).stem if Path(f).stem != "__init__" else Path(f).parent.name for f in code}
     if any(not f.endswith(".py") for f in code):
         return [t.stem for t in tests]
     return [t.stem for t in tests if t.stem in stems or any(re.search(rf"\b{re.escape(s)}\b", t.read_text(errors="replace")) for s in stems)]
+
+
+def home(ctx: Context) -> str:
+    """Where the suite's tests are: tests/, or the folder `tests` names."""
+    return ctx.suite.tests[0].rstrip("/") if ctx.suite.tests else "tests"
 
 
 def unittest(ctx: Context, only: list[str] | None = None) -> Outcome:
@@ -62,16 +67,16 @@ def unittest(ctx: Context, only: list[str] | None = None) -> Outcome:
         only = affected(ctx)
         if not only:
             return Outcome()
-    done = ctx.shell([sys.executable, str(RUNNER), str(report), *(only or [])], env=coverage.python_env(ctx) if measure else {})
+    done = ctx.shell([sys.executable, str(RUNNER), str(report), home(ctx), *(only or [])], env=coverage.python_env(ctx) if measure else {})
     if measure:
         coverage.python(ctx)
     try:
         data = json.loads(report.read_text())
     except (OSError, ValueError):
-        return Outcome(broken=shell.tail(done.output, 80, 8000), broken_command=f"{ctx.where()}python3 -m unittest discover -s tests")
+        return Outcome(broken=shell.tail(done.output, 80, 8000), broken_command=f"{ctx.where()}python3 -m unittest discover -s {home(ctx)}")
     tests = []
     for r in data:
-        t = Test(id=r["id"], name=r["id"], seconds=r["seconds"], verdict=r["verdict"], command=f"{ctx.where()}python3 -m unittest tests.{r['id']}")
+        t = Test(id=r["id"], name=r["id"], seconds=r["seconds"], verdict=r["verdict"], command=f"{ctx.where()}python3 -m unittest {home(ctx).replace('/', '.')}.{r['id']}")
         if r["verdict"] == "failed":
             text = r["detail"]
             for file, line in reversed(AT.findall(text)):

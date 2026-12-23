@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "v2"))
-from standards_v2 import adapters, builtin, changes, config, coverage, discover, github, history, job, plan as planner, record, report, runner, shell  # noqa: E402
+from standards_v2 import adapters, builtin, changes, config, coverage, discover, github, history, job, plan as planner, providers, record, report, runner, shell  # noqa: E402
 from standards_v2.adapters import checks, cmake, image  # noqa: E402
 
 
@@ -524,6 +524,59 @@ class Containers(unittest.TestCase):
         for part in ("-v /work:/work", "-v /out:/out", "-w /work/sub", "-e A=1", "tools:1 bash -o pipefail -c make all"):
             self.assertIn(part, argv)
         self.assertNotIn("PATH=", argv)
+
+
+@unittest.skipUnless(shutil.which("go"), "needs Go")
+class GoMore(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        for name, text in {"go.mod": "module example.com/x\n\ngo 1.24\n", "a/a.go": "package a\n\nfunc Bad(s string) bool { return len(s) > 0 && s[0] == 'x' }\n",
+                           "a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc FuzzBad(f *testing.F) {\n\tf.Add(\"y\")\n\tf.Fuzz(func(t *testing.T, s string) {\n\t\tif Bad(s) {\n\t\t\tt.Fatal(\"x is bad\")\n\t\t}\n\t})\n}\n",
+                           "slow/slow_test.go": "//go:build slow\n\npackage slow\n\nimport \"testing\"\n\nfunc TestSlow(t *testing.T) {}\n"}.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(text)
+        subprocess.run("git init -q && git add -A", shell=True, cwd=self.root, check=True)
+
+    def run_(self, toml, name, whole=False):
+        suite = discover.suites(self.root, config.parse("version = 2\n" + toml))[name]
+        ctx = adapters.Context(root=self.root, dir=self.root, out=Path(tempfile.mkdtemp()), suite=suite, limit=120, whole=whole, env={"GOTOOLCHAIN": "local", "GOFLAGS": "-mod=mod"})
+        self.addCleanup(shutil.rmtree, ctx.out)
+        return adapters.get(suite.runner)(ctx)
+
+    def test_a_fuzz_target_gives_the_input_that_broke_it(self):
+        with mock.patch("standards_v2.adapters.gotest.FUZZ_S", 12):
+            t = self.run_('[suite.fuzz]\nrunner = "go-fuzz"\n', "fuzz").tests[0]
+        self.assertEqual((t.id, t.verdict, t.file), ("FuzzBad", "failed", "a/a_test.go"))
+        self.assertIn('string("x', t.message)
+
+    def test_packages_behind_a_tag(self):
+        self.assertEqual([t.name for t in self.run_('[suite.slow]\nrunner = "go"\ntests = ["-tags=slow", "./slow"]\n', "slow").tests], ["example.com/x/slow TestSlow"])
+
+
+class WhatRunsWhen(unittest.TestCase):
+    def test_nights_and_systems(self):
+        cfg = config.parse('version = 2\n[suite.a]\nrun = "x {system}"\nnightly = { systems = ["debian-13", "fedora"] }\n[suite.b]\nrun = "y"\nnightly = "only"\n[suite.c]\nrun = "z"\nnightly = true\n')
+        s = cfg.suites
+        self.assertEqual([planner.systems(s["a"], m) for m in ("pr", "main", "nightly", "release")], [["debian-13"], ["debian-13"], ["debian-13", "fedora"], ["debian-13", "fedora"]])
+        self.assertEqual([[planner.runs_in(s[n], m) for m in ("pr", "main", "nightly", "release")] for n in "bc"], [[False, False, True, True], [False, True, True, True]])
+
+    def test_a_command_is_told_its_system(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        r = job.run(root, {"id": "a-fedora", "suite": "a", "system": "fedora"}, config.Suite("a", run="echo on {system}; false", runner="command"), Path(tempfile.mkdtemp()), install=False)
+        self.assertIn("on fedora", r["tests"][0]["output"])
+
+
+class Workspaces(unittest.TestCase):
+    def test_a_project_a_workspace_names_from_beside_it(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        for name, text in {"web/pnpm-workspace.yaml": 'packages:\n  - ui\n  - ../tests/web\n', "tests/web/package.json": "{}", "tests/other/package.json": "{}"}.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        at = lambda d: providers.workspace(adapters.Context(root=root, dir=root / d, out=root, suite=config.Suite("x")))
+        self.assertEqual((at("tests/web"), at("tests/other")), (root / "web", None))
 
 
 class TestsOfAFolder(unittest.TestCase):

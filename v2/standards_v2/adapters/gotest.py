@@ -14,9 +14,13 @@ AT = re.compile(r"^\s*([\w./-]+_test\.go):(\d+): (.*)$", re.M)
 def run(ctx: Context, only: list[str] | None = None) -> Outcome:
     """`only` holds `package::TestName` ids. A subtest is rerun by its parent, which sets it up."""
     if only is None:
-        packages = ctx.shell("go list ./...", limit=300)
+        # `tests` of a suite: the packages it has, with a build tag in front when they have one
+        # ("-tags=container", "./tests/container").
+        words = [x for x in ctx.suite.tests if x.startswith("-")]
+        some = " ".join([*words, *([x for x in ctx.suite.tests if x not in words] or ["./..."])])
+        packages = ctx.shell(f"go list {some}", limit=300)
         if not packages.ok:
-            return Outcome(broken=shell.tail(packages.output, 80, 8000), broken_command=f"{ctx.where()}go list ./...")
+            return Outcome(broken=shell.tail(packages.output, 80, 8000), broken_command=f"{ctx.where()}go list {some}")
         found = [p for p in packages.output.split() if "/" in p or "." in p or p.isidentifier()]
         if ctx.related is not None:
             found = affected(ctx, found)
@@ -26,17 +30,47 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
             return Outcome()
         profile = ctx.out / "cover.out"
         measure = f"-coverpkg=./... -coverprofile={profile} " if ctx.measures(".go") else ""
-        out = events(ctx, f"go test -json {measure}{' '.join(found)}")
+        out = events(ctx, f"go test -json {''.join(w + ' ' for w in words)}{measure}{' '.join(found)}")
         if measure:
             coverage.go(ctx, profile, _module(ctx))
         return out
-    out = Outcome()
+    out, tags = Outcome(), "".join(f" {x}" for x in ctx.suite.tests if x.startswith("-"))
     for package in sorted({x.partition("::")[0] for x in only}):
         names = sorted({x.partition("::")[2].split("/")[0] for x in only if x.startswith(package + "::")} - {""})
         pattern = f" -run '^({'|'.join(names)})$'" if names else ""
-        one = events(ctx, f"go test -json -count=1{pattern} {package}")
+        one = events(ctx, f"go test -json -count=1{tags}{pattern} {package}")
         out.tests += one.tests
         out.broken = out.broken or one.broken
+    return out
+
+
+FUZZ_S = 240          # for all targets of a suite together, on a pull request and on main
+FUZZ_WHOLE_S = 2400   # and at night
+FUZZ = re.compile(r"^func (Fuzz\w+)\(\w+ \*testing\.F\)", re.M)
+
+
+def fuzz(ctx: Context, only: list[str] | None = None) -> Outcome:
+    """Every fuzz target of the module, each for its share of the time. Its seeds run with the unit tests."""
+    listed = ctx.shell("git ls-files '*_test.go'", limit=60).output.split()
+    targets = sorted((f, name) for f in listed for name in FUZZ.findall((ctx.dir / f).read_text(errors="replace")))
+    seconds = max(10, (FUZZ_WHOLE_S if ctx.whole else FUZZ_S) // max(1, len(targets)))
+    out = Outcome()
+    for f, name in targets:
+        if only is not None and name not in only:
+            continue
+        package = "./" + f.rpartition("/")[0]
+        command = f"go test {package} -run '^$' -fuzz '^{name}$' -fuzztime {seconds}s"
+        done = ctx.shell(command, limit=seconds + 600)
+        t = Test(id=name, name=f"{name}, for {seconds} s", seconds=done.seconds, file=ctx.rel(f), command=ctx.where() + command)
+        if not done.ok:
+            text = shell.clean(done.output)
+            wrote = re.search(r"Failing input written to (\S+)", text)
+            t.verdict, t.message = "failed", next((x.strip() for x in text.splitlines() if re.search(r"--- FAIL|panic:|_test\.go:\d+:", x)), "it failed")[:300]
+            if wrote:
+                entry = ctx.dir / package / wrote[1]
+                t.message += f"\nThe input, to add to its seeds as {package}/{wrote[1]}:" + (f"\n{entry.read_text(errors='replace')[:600]}" if entry.is_file() else "")
+            t.output = shell.tail(text, 60, 6000)
+        out.tests.append(t)
     return out
 
 

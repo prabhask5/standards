@@ -14,7 +14,7 @@ from .providers import CCACHE, CMAKE, GO, NODE, RUST, cargo_project
 SHORT_S = 60    # a suite that takes no longer shares a runner
 PACK_S = 150.0  # and the ones that share take no longer together
 FIRST_GUESS = {"hygiene": 15, "sync": 5, "secrets": 45, "ruff": 10}
-TOOLS = {"nextest": "cargo-nextest@0.9.154", "cargo-deny": "cargo-deny@0.22.1"}
+TOOLS = {"nextest": "cargo-nextest@0.9.154", "cargo-deny": "cargo-deny@0.22.1", "rust-lint": "cargo-machete@0.10.1"}
 PACKAGERS = {"deb": "cargo-deb", "rpm": "cargo-generate-rpm"}
 NODE_FILES = (".node-version", ".nvmrc", ".tool-versions")
 LOCKS = {"node": ("package-lock.json", "pnpm-lock.yaml"), "rust": ("Cargo.lock", "Cargo.toml", "rust-toolchain.toml", "rust-toolchain"), "go": ("go.sum", "go.mod")}
@@ -91,6 +91,8 @@ def entry(root: Path, job: dict, today: date | None = None) -> dict:
     lang, folder = language(root, job), job["dir"]
     node = (_rel(root, folder, NODE_FILES) or _rel(root, folder, ("package.json",))) if lang == "node" else ""
     go = _rel(root, folder, ("go.mod",)) if lang == "go" else ""
+    if not go and any("go run" in p.read_text(errors="replace") for p in (root / folder).glob("playwright*.config.*")):  # the server under test
+        go = next((str(p.relative_to(root)) for d in (root / folder, *(root / folder).parents) if d.is_relative_to(root) and (p := d / "go.mod").is_file()), "")
     paths = list(PATHS.get(lang, []))
     if lang == "rust":
         paths.append("target" if folder == "." else f"{folder}/target")
