@@ -1,13 +1,18 @@
 """The suites a repository has without saying so, found from its manifests (docs/v2/spec.md § 3.4).
 
-A suite written in tests/ci.toml with the same name as one found here adds to it: its keys win,
-and what it leaves out (the runner above all) comes from what was found.
+A repository can hold several projects, each a folder with a manifest and a lockfile of its own (a
+browser extension beside the app, a compiler beside its web page). Each is found by itself: the
+root's suites have the plain names (`js-unit`), another's carry its folder (`js-unit-extension`).
+
+A suite written in tests/ci.toml with the name of one found here adds to it: its keys win, and what
+it leaves out (the runner above all) comes from what was found.
 """
 
 from __future__ import annotations
 
 import json
-import tomllib
+import re
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +20,10 @@ from .config import Config, Suite
 
 # Suites every repository gets (docs/v2/spec.md § 3.4, last paragraph).
 ALWAYS = ("hygiene", "secrets", "sync")
+MANIFESTS = {"Cargo.lock": "Cargo.toml", "package-lock.json": "package.json", "pnpm-lock.yaml": "package.json", "go.mod": "go.mod",
+             "pyproject.toml": "pyproject.toml", "CMakeLists.txt": "CMakeLists.txt", "Cargo.toml": "Cargo.toml", "package.json": "package.json"}
+# Folders whose manifests are test data or somebody else's code, not projects of the repository.
+NOT_OURS = re.compile(r"(^|/)(node_modules|fixtures|testdata|examples|templates|tests|vendor|third_party|reference|target|dist|build)(/|$)")
 
 
 def _json(path: Path) -> dict:
@@ -24,77 +33,100 @@ def _json(path: Path) -> dict:
         return {}
 
 
-def _toml(path: Path) -> dict:
-    try:
-        return tomllib.loads(path.read_text())
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
+def _files(root: Path) -> list[str]:
+    got = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True)
+    names = [x for x in got.stdout.split("\0") if x]
+    return names or [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts]
 
 
-def _first(root: Path, names: list[str]) -> bool:
-    return any((root / n).exists() for n in names)
+def projects(root: Path) -> list[tuple[str, str]]:
+    """(folder, manifest) of every project: the root's manifests, and any folder with a lockfile (or a
+    go.mod) of its own."""
+    out: list[tuple[str, str]] = []
+    for f in sorted(_files(root), key=lambda x: (x.count("/"), x)):
+        folder, _, name = f.rpartition("/")
+        manifest = MANIFESTS.get(name)
+        if not manifest or NOT_OURS.search(folder):
+            continue
+        locked = name in ("Cargo.lock", "package-lock.json", "pnpm-lock.yaml", "go.mod")
+        entry = (folder or ".", manifest)
+        if (folder == "" or locked) and entry not in out and (root / folder / manifest).is_file():
+            out.append(entry)
+    return out
+
+
+def _slug(folder: str) -> str:
+    return "" if folder == "." else "-" + re.sub(r"[^a-z0-9]+", "-", folder.lower()).strip("-")
 
 
 def found(root: Path) -> list[Suite]:
     """Every suite the manifests show, in a stable order."""
     out: list[Suite] = [Suite(name=n, runner=n, declared=False) for n in ALWAYS]
 
-    def add(name: str, runner: str, **kw) -> None:
-        out.append(Suite(name=name, runner=runner, declared=False, **kw))
+    def add(name: str, runner: str, folder: str = ".", **kw) -> None:
+        out.append(Suite(name=(name + _slug(folder))[:40].rstrip("-"), runner=runner, declared=False, dir=folder, **kw))
 
-    if (root / "Cargo.toml").is_file():
-        add("rust-lint", "rust-lint")
-        add("rust-deny", "cargo-deny")
-        add("rust-unit", "nextest")
-    if (root / "go.mod").is_file():
-        add("go-lint", "go-lint")
-        add("go-unit", "go")
-    pkg = root / "package.json"
-    if pkg.is_file():
-        scripts = _json(pkg).get("scripts", {})
-        deps = {**_json(pkg).get("dependencies", {}), **_json(pkg).get("devDependencies", {})}
-        if any(k in scripts for k in ("lint", "format:check", "typecheck", "check")):
-            add("js-lint", "package-scripts")
-        if "vitest" in deps:
-            add("js-unit", "vitest")
-        elif "jest" in deps:
-            add("js-unit", "jest")
-        elif scripts.get("test", "").startswith("node --test"):
-            add("js-unit", "node-test")
-        if "@playwright/test" in deps or _first(root, ["playwright.config.ts", "playwright.config.js", "tests/playwright.config.ts"]):
-            add("e2e", "playwright", devices=["browser:chromium"])
-    py = root / "pyproject.toml"
-    if py.is_file():
-        add("python-lint", "ruff")
-        if "pytest" in json.dumps(_toml(py)) or (root / "tests" / "conftest.py").is_file():
-            add("python-unit", "pytest")
-        else:
-            add("python-unit", "unittest")
-    elif any((root / "tests").glob("test_*.py")):
-        add("python-unit", "unittest")
-    if (root / "CMakeLists.txt").is_file():
-        add("cmake-unit", "ctest")
+    here = projects(root)
+    for folder, manifest in here:
+        at = root / folder
+        if manifest == "Cargo.toml":
+            add("rust-lint", "rust-lint", folder)
+            add("rust-deny", "cargo-deny", folder)
+            add("rust-unit", "nextest", folder)
+        elif manifest == "go.mod":
+            add("go-lint", "go-lint", folder)
+            add("go-unit", "go", folder)
+        elif manifest == "package.json":
+            pkg = _json(at / "package.json")
+            scripts = pkg.get("scripts", {})
+            deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+            if any(k in scripts for k in ("lint", "format:check", "typecheck", "check", "build")):
+                add("js-lint", "package-scripts", folder)
+            tests = scripts.get("test", "") + " " + scripts.get("test:unit", "")
+            if "vitest" in deps:
+                add("js-unit", "vitest", folder)
+            elif "jest" in deps:
+                add("js-unit", "jest", folder)
+            elif "node --test" in tests:
+                add("js-unit", "node-test", folder)
+            if "@playwright/test" in deps or any((at / n).is_file() for n in ("playwright.config.ts", "playwright.config.js", "tests/playwright.config.ts")):
+                add("e2e", "playwright", folder, devices=["browser:chromium"])
+        elif manifest == "pyproject.toml":
+            add("python-lint", "ruff", folder)
+            text = (at / "pyproject.toml").read_text()
+            add("python-unit", "pytest" if "pytest" in text or (at / "tests" / "conftest.py").is_file() else "unittest", folder)
+        elif manifest == "CMakeLists.txt":
+            add("cmake-unit", "ctest", folder)
+    if (root / "tests").is_dir() and any((root / "tests").glob("test_*.py")) and not any(s.name == "python-unit" for s in out):
+        pytest = any("import pytest" in p.read_text(errors="replace") for p in (root / "tests").glob("*.py"))
+        add("python-unit", "pytest" if pytest else "unittest")
+    # Tests of plain Node scripts, in a repository with no package.json to say so.
+    if not (root / "package.json").is_file() and any((root / "tests").glob("*.test.*js")):
+        add("js-unit", "node-test")
     if (root / "Dockerfile").is_file():
         add("image", "image")
     return out
 
 
+FIELDS = ("tests", "services", "machines", "devices", "needs", "never_quarantine", "projects")
+
+
 def suites(root: Path, cfg: Config) -> dict[str, Suite]:
     """The repository's suites: what was found, with what tests/ci.toml says on top."""
     result = {s.name: s for s in found(root)}
+    if cfg.generated:
+        result["generated"] = Suite(name="generated", runner="generated", generated=cfg.generated)
     for name, declared in cfg.suites.items():
         base = result.get(name)
         if base is None:
-            if not (declared.scenario or declared.run):
-                # a declared suite with neither needs a runner: the runner of the suite of its language
-                declared = replace(declared, runner=declared.runner or _runner_for(declared, result))
-            result[name] = declared
+            runner = declared.runner or ("scenario" if declared.scenario else "command" if declared.run else _runner_for(root, declared, result))
+            result[name] = replace(declared, runner=runner)
             continue
         merged = replace(base, declared=True)
-        for f in ("tests", "services", "machines", "devices", "needs", "never_quarantine"):
+        for f in FIELDS:
             if getattr(declared, f):
                 setattr(merged, f, getattr(declared, f))
-        for f in ("scenario", "budgets", "run", "runner"):
+        for f in ("scenario", "budgets", "run", "runner", "script"):
             if getattr(declared, f):
                 setattr(merged, f, getattr(declared, f))
         if declared.nightly:
@@ -103,9 +135,14 @@ def suites(root: Path, cfg: Config) -> dict[str, Suite]:
     return result
 
 
-def _runner_for(suite: Suite, found_suites: dict[str, Suite]) -> str | None:
-    """A declared suite of tests runs with the unit runner of the repository's language."""
+def _runner_for(root: Path, suite: Suite, others: dict[str, Suite]) -> str | None:
+    """The runner of a declared suite: the one its script starts, else the language's own."""
+    if suite.script:
+        text = _json(root / suite.dir / "package.json").get("scripts", {}).get(suite.script, "")
+        for word, runner in (("playwright", "playwright"), ("vitest", "vitest"), ("jest", "jest"), ("node --test", "node-test")):
+            if word in text:
+                return runner
     for key in ("rust-unit", "go-unit", "js-unit", "python-unit", "cmake-unit"):
-        if key in found_suites:
-            return found_suites[key].runner
+        if key in others:
+            return others[key].runner
     return None

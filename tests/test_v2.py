@@ -214,19 +214,25 @@ class Plan(unittest.TestCase):
                          scenario = "tests/r.toml"
                          machines = { a = "ubuntu" }
                      """)})
-        p = plan.plan(root, "pr")
-        by_tier = {t["tier"]: sorted(j["suite"] for j in t["jobs"]) for t in p["tiers"]}
+        by_tier = {}
+        for j in plan.plan(root, "pr")["jobs"]:
+            by_tier.setdefault(j["tier"], []).append(j["suite"])
         self.assertEqual(by_tier[1], ["hygiene", "rust-deny", "rust-lint", "rust-unit", "secrets", "sync"])
-        self.assertEqual(by_tier[2], ["integration"])
-        self.assertEqual(by_tier[3], ["restore"])
+        self.assertEqual((by_tier[2], by_tier[3]), (["integration"], ["restore"]))
 
-    def test_listed_tests_are_split_by_history(self):
-        root = repo({"Cargo.toml": ""})
-        tests = {"rust-unit": [f"t{i}" for i in range(20)]}
-        history = {f"rust-unit::t{i}": optimize.TestHistory(durations=[60.0]) for i in range(20)}
-        jobs = [j for t in plan.plan(root, "pr", tests, history)["tiers"] for j in t["jobs"] if j["suite"] == "rust-unit"]
-        self.assertEqual([j["id"] for j in jobs], [f"rust-unit-{i}of5" for i in range(1, 6)])
-        self.assertTrue(all(j["test_limits_s"][x] == 180 for j in jobs for x in j["tests"]))
+    def test_a_suite_that_takes_long_is_split_and_a_short_one_is_not(self):
+        root = repo({"go.mod": "module x"})
+        slow = {f"go-unit::x/p{i}::T": optimize.TestHistory(durations=[60.0]) for i in range(20)}
+        ids = lambda h: [j["id"] for j in plan.plan(root, "main", h)["jobs"] if j["suite"] == "go-unit"]
+        self.assertEqual(ids(slow), [f"go-unit-{i}of5" for i in range(1, 6)])
+        self.assertEqual(ids({"go-unit::x::T": optimize.TestHistory(durations=[3.0])}), ["go-unit"])
+
+    def test_every_part_of_a_split_suite_takes_its_own_and_none_is_left_out(self):
+        h = {f"p{i}::T": optimize.TestHistory(durations=[float(i)]) for i in range(9)}
+        units = [f"p{i}" for i in range(9)] + ["new"]
+        parts = optimize.into(units, h, 3)
+        self.assertEqual(sorted(u for p in parts for u in p), sorted(units))
+        self.assertLess(max(sum(int(u[1:]) for u in p if u != "new") for p in parts), 15)
 
     def test_the_system_matrix_runs_whole_outside_prs(self):
         root = repo({"tests/r.toml": "", "tests/ci.toml": textwrap.dedent("""
@@ -236,13 +242,13 @@ class Plan(unittest.TestCase):
             machines = { a = "ubuntu" }
             nightly = { systems = ["debian", "fedora"] }
         """)})
-        ids = lambda mode: [j["id"] for t in plan.plan(root, mode)["tiers"] for j in t["jobs"] if j["suite"] == "restore"]
+        ids = lambda mode: [j["id"] for j in plan.plan(root, mode)["jobs"] if j["suite"] == "restore"]
         self.assertEqual(ids("pr"), ["restore-debian"])
         self.assertEqual(ids("nightly"), ["restore-debian", "restore-fedora"])
 
     def test_a_nightly_only_suite_is_not_on_prs(self):
         root = repo({"tests/ci.toml": 'version = 2\n[suite.fuzz-long]\nrun = "make fuzz"\nnightly = true'})
-        suites = lambda mode: {j["suite"] for t in plan.plan(root, mode)["tiers"] for j in t["jobs"]}
+        suites = lambda mode: {j["suite"] for j in plan.plan(root, mode)["jobs"]}
         self.assertNotIn("fuzz-long", suites("pr"))
         self.assertIn("fuzz-long", suites("main"))
 
@@ -250,6 +256,19 @@ class Plan(unittest.TestCase):
         root = repo({"tests/ci.toml": 'version = 2\n[release]\ncrates = ["x"]'})
         self.assertEqual(plan.plan(root, "pr")["release"], {})
         self.assertEqual(plan.plan(root, "release")["release"], {"when": "asked", "crates": ["x"]})
+
+    def test_a_pull_request_runs_only_what_its_files_can_affect(self):
+        root = repo({"go.mod": "module x", "Dockerfile": "FROM scratch", "ext/package.json": '{"scripts": {"lint": "x"}, "devDependencies": {"vitest": "5"}}',
+                     "ext/package-lock.json": "{}", "Cargo.toml": "", "Cargo.lock": ""})
+        ran = lambda changed, mode="pr": {j["suite"] for j in plan.plan(root, mode, changed=changed)["jobs"]}
+        always = {"hygiene", "secrets", "sync", "js-lint-ext"}
+        self.assertEqual(ran(["README.md", "docs/a.md"]), always)
+        self.assertEqual(ran(["ext/src/a.ts"]), always | {"js-unit-ext", "image"})
+        self.assertEqual(ran(["main.go"]), always | {"go-lint", "go-unit", "rust-lint", "rust-unit", "image"})
+        self.assertIn("rust-deny", ran(["Cargo.lock"]))
+        everything = ran(None)
+        self.assertEqual(ran(["tests/ci.toml"]), everything)
+        self.assertEqual(ran(["README.md"], "main"), everything)
 
 
 SERVER = {"default": "github", "self-hosted": {"labels": ["self-hosted", "standards"], "jobs": 6},
@@ -269,7 +288,7 @@ class Backends(unittest.TestCase):
         """)})
 
     def jobs(self, **kw):
-        return {j["suite"]: j for t in plan.plan(self.root(), "pr", **kw)["tiers"] for j in t["jobs"]}
+        return {j["suite"]: j for j in plan.plan(self.root(), "pr", **kw)["jobs"]}
 
     def test_without_settings_every_job_is_on_github_hosted_runners(self):
         jobs = self.jobs()
@@ -350,33 +369,38 @@ class Cli(unittest.TestCase):
             code = standards.main(list(argv))
         return code, out.getvalue(), err.getvalue()
 
-    def test_check_config_lists_suites(self):
-        code, out, _ = self.call("check-config", "--root", str(repo({"go.mod": ""})))
+    def test_suites_are_listed(self):
+        code, out, _ = self.call("--root", str(repo({"go.mod": ""})), "suites")
         self.assertEqual(code, 0)
         self.assertIn("go-unit", out)
 
-    def test_check_config_annotates_mistakes(self):
-        code, _, err = self.call("check-config", "--root", str(repo({"tests/ci.toml": 'version = 2\n[suite.x]\nrun = "sudo x"'})))
-        self.assertEqual(code, 1)
+    def test_mistakes_are_annotated(self):
+        code, _, err = self.call("--root", str(repo({"tests/ci.toml": 'version = 2\n[suite.x]\nrun = "sudo x"'})), "suites")
+        self.assertEqual(code, 2)
         self.assertIn("::error file=tests/ci.toml::suite.x.run:", err)
+
+    def test_a_repository_on_version_one_is_read_as_declaring_nothing(self):
+        code, out, _ = self.call("--root", str(repo({"go.mod": "", "tests/ci.toml": "version = 1\n[[stage]]\nname = 'x'"})), "suites")
+        self.assertEqual(code, 0)
+        self.assertIn("go-unit", out)
 
     def test_plan_reads_backends_from_standard_toml(self):
         std = repo({"standard.toml": '[ci.backends]\ndefault = "self-hosted"\nself-hosted = { labels = ["standards"], jobs = 2 }\n'})
-        code, out, _ = self.call("plan", "--mode", "pr", "--root", str(repo({})), "--standard", str(std / "standard.toml"))
+        code, out, _ = self.call("--root", str(repo({})), "plan", "--mode", "pr", "--standard", str(std / "standard.toml"))
         self.assertEqual(code, 0)
-        self.assertEqual({j["backend"] for t in json.loads(out)["tiers"] for j in t["jobs"]}, {"self-hosted"})
-        code, out, _ = self.call("plan", "--mode", "pr", "--root", str(repo({})), "--standard", str(std / "standard.toml"), "--untrusted")
-        self.assertEqual({j["backend"] for t in json.loads(out)["tiers"] for j in t["jobs"]}, {"github"})
+        self.assertEqual({j["backend"] for j in json.loads(out)["jobs"]}, {"self-hosted"})
+        code, out, _ = self.call("--root", str(repo({})), "plan", "--mode", "pr", "--standard", str(std / "standard.toml"), "--untrusted")
+        self.assertEqual({j["backend"] for j in json.loads(out)["jobs"]}, {"github"})
 
     def test_plan_annotates_bad_backend_settings(self):
         std = repo({"standard.toml": '[ci.backends]\ndefault = "aws"\n'})
-        code, _, err = self.call("plan", "--mode", "pr", "--root", str(repo({})), "--standard", str(std / "standard.toml"))
-        self.assertEqual(code, 1)
+        code, _, err = self.call("--root", str(repo({})), "plan", "--mode", "pr", "--standard", str(std / "standard.toml"))
+        self.assertEqual(code, 2)
         self.assertIn("::error file=standard.toml::ci.backends.default", err)
 
     def test_plan_prints_json(self):
-        code, out, _ = self.call("plan", "--mode", "pr", "--root", str(repo({})))
-        self.assertEqual((code, json.loads(out)["version"]), (0, 1))
+        code, out, _ = self.call("--root", str(repo({})), "plan", "--mode", "pr")
+        self.assertEqual((code, json.loads(out)["version"]), (0, 2))
 
 
 if __name__ == "__main__":

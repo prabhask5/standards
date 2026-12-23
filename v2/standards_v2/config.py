@@ -14,9 +14,10 @@ from pathlib import Path
 
 VERSION = 2
 
-SUITE_KEYS = {"tests", "services", "machines", "devices", "scenario", "needs", "nightly", "budgets", "run", "never-quarantine", "runner"}
-BUILD_KEYS = {"targets", "kind"}
-TOP_KEYS = {"version", "suite", "build", "release", "deploy"}
+SUITE_KEYS = {"tests", "services", "machines", "devices", "scenario", "needs", "nightly", "budgets", "run", "never-quarantine", "runner", "script", "projects", "dir"}
+BUILD_KEYS = {"targets", "kind", "dockerfile", "script", "files"}
+TOP_KEYS = {"version", "suite", "build", "release", "deploy", "hygiene", "generated"}
+HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
 RELEASE_KEYS = {"when", "crates", "binaries", "packages", "images", "npm", "installer", "files"}
 RELEASE_WHEN = ("asked", "merge")
 PACKAGES = ("deb", "rpm")
@@ -78,6 +79,11 @@ class Suite:
     budgets: str | None = None
     run: str | None = None
     never_quarantine: list[str] = field(default_factory=list)
+    script: str | None = None    # the package.json script its runner's words come from
+    projects: list[str] = field(default_factory=list)  # Playwright's or Vitest's, all of them when empty
+    dir: str = "."               # the project it belongs to, from the repository's root
+    generated: list[str] = field(default_factory=list)  # the commands of [generated], for that suite
+    whole_history: bool = False  # the secret scan of a nightly run and of a release
     runner: str | None = None  # set by discovery: nextest, go, playwright, vitest, jest, pytest, ctest, …
     declared: bool = True  # written in tests/ci.toml, rather than found
 
@@ -86,6 +92,7 @@ class Suite:
 class Config:
     suites: dict[str, Suite] = field(default_factory=dict)
     builds: dict[str, dict] = field(default_factory=dict)
+    generated: list[str] = field(default_factory=list)
     release: dict = field(default_factory=dict)
     deploy: dict = field(default_factory=dict)
 
@@ -191,6 +198,7 @@ def parse(text: str, root: Path | None = None) -> Config:
         for d in suite.devices:
             if not DEVICES.match(d):
                 problems.append(f"{where}.devices: {d!r} is not a device (mac, android, browser:<chromium|firefox|webkit>)")
+        suite.projects = _strings(s.get("projects", []), f"{where}.projects", problems)
         machines = s.get("machines", {})
         if not isinstance(machines, dict):
             problems.append(f"{where}.machines: must be a table of name = system")
@@ -212,12 +220,13 @@ def parse(text: str, root: Path | None = None) -> Config:
         elif not isinstance(nightly, bool):
             problems.append(f"{where}.nightly: must be true, false or a table")
         suite.nightly = nightly
-        for key in ("scenario", "budgets", "run", "runner"):
+        for key in ("scenario", "budgets", "run", "runner", "script", "dir"):
             v = s.get(key)
             if v is not None and not isinstance(v, str):
                 problems.append(f"{where}.{key}: must be a string")
                 v = None
-            setattr(suite, key, v)
+            if v is not None or key != "dir":
+                setattr(suite, key, v)
         if suite.run:
             why = forbidden(suite.run)
             if why:
@@ -229,6 +238,30 @@ def parse(text: str, root: Path | None = None) -> Config:
                 if not (root / f).is_file():
                     problems.append(f"{where}: {f} does not exist")
         cfg.suites[name] = suite
+
+    hygiene = data.get("hygiene", {})
+    if isinstance(hygiene, dict):
+        _unknown(hygiene, HYGIENE_KEYS, "hygiene", problems)
+        for key in HYGIENE_KEYS & set(hygiene):
+            for word in _strings(hygiene[key], f"hygiene.{key}", problems):
+                if key == "forbid":
+                    try:
+                        re.compile(word)
+                    except re.error as e:
+                        problems.append(f"hygiene.forbid: {word!r} is not a regular expression: {e}")
+    else:
+        problems.append("hygiene: must be a table")
+
+    generated = data.get("generated", {})
+    if isinstance(generated, dict):
+        _unknown(generated, {"run"}, "generated", problems)
+        cfg.generated = _strings(generated.get("run", []), "generated.run", problems)
+        for command in cfg.generated:
+            why = forbidden(command)
+            if why:
+                problems.append(f"generated.run: {command!r} {why}")
+    else:
+        problems.append("generated: must be a table")
 
     for key, allowed, attr in (("release", RELEASE_KEYS, "release"), ("deploy", DEPLOY_KEYS, "deploy")):
         table = data.get(key, {})
@@ -248,8 +281,16 @@ def parse(text: str, root: Path | None = None) -> Config:
 
 
 def load(root: Path) -> Config:
-    """tests/ci.toml of a repository; an absent file is an empty configuration (everything found)."""
+    """tests/ci.toml of a repository; an absent file is an empty configuration (everything found).
+    A repository still on version 1 is read as one that declares nothing, so `standards check` works
+    there before it moves."""
     path = root / "tests" / "ci.toml"
     if not path.is_file():
         return Config()
-    return parse(path.read_text(), root)
+    text = path.read_text()
+    try:
+        if tomllib.loads(text).get("version") == 1:
+            return Config()
+    except tomllib.TOMLDecodeError:
+        pass  # parse says what is wrong with it
+    return parse(text, root)

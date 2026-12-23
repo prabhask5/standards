@@ -1,15 +1,16 @@
-"""A run's plan: tiers of jobs, each with the tests it runs and its time limit (docs/v2/spec.md § 5, § 6).
+"""A run's plan: the jobs of each tier, where each runs and how long it may take (docs/v2/spec.md § 5, § 6).
 
-    plan(root, mode, tests=…, history=…, backends=…, trusted=…) -> dict
+    plan(root, mode, history=…, backends=…, trusted=…, changed=…) -> dict
 
-`tests` maps a suite to its test names, as its runner's adapter lists them (Phase 1); a suite
-without a list is one job that runs everything. `history` maps a test (`suite::name`) to its
-`optimize.TestHistory`. `backends` is standard.toml's `[ci.backends]`; `trusted` is false for a
-fork's or a stranger's pull request, whose jobs never leave GitHub-hosted runners. The plan is JSON, read by the workflow's matrices and by `standards run`.
+`history` maps a test (`suite::test`) to its `optimize.TestHistory`. `backends` is standard.toml's
+`[ci.backends]`; `trusted` is false for a fork's or a stranger's pull request, whose jobs never leave
+GitHub-hosted runners. `changed` is the files a pull request changes, or None when everything is to
+run. The plan is JSON, read by the workflow's matrix and by `standards run`.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from . import backends as backends_
@@ -18,18 +19,25 @@ from . import discover
 from . import optimize
 from .config import Suite
 
-PLAN_VERSION = 1
+PLAN_VERSION = 2
 MODES = ("pr", "main", "nightly", "release")
 TIERS = {1: 5 * 60, 2: 15 * 60, 3: 30 * 60}  # target seconds; standards' settings (standard.toml)
 MAX_JOBS_PER_SUITE = 8
-QUICK = {"hygiene", "secrets", "sync", "rust-lint", "rust-deny", "go-lint", "js-lint", "python-lint"}
+QUICK = {"hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated"}
+SHARDED = {"go", "node-test", "vitest", "jest", "playwright", "nextest"}  # runners whose suites can be split
+UNKNOWN_LIMIT_S = {1: 20 * 60, 2: 30 * 60, 3: 60 * 60}  # a job whose suite has no history yet
+PROSE = re.compile(r"(^|/)(docs/|LICENSE|[^/]*\.(md|txt)$)")
+EVERYTHING = re.compile(r"^(tests/ci\.toml|\.github/workflows/ci\.yml)$")
+ADVISORY = re.compile(r"(^|/)(Cargo\.(toml|lock)|deny\.toml)$")
 
 
 def tier(s: Suite) -> int:
-    """1: lint and unit; 2: services, devices, browsers, benches; 3: machines and scenarios."""
+    """1: lint and unit; 2: services, devices, browsers, benches, images; 3: machines and scenarios."""
+    if s.runner in QUICK:
+        return 1
     if s.machines or s.scenario:
         return 3
-    if s.services or s.devices or s.budgets or s.runner == "playwright" or s.name == "image":
+    if s.services or s.devices or s.budgets or s.runner in ("playwright", "image"):
         return 2
     return 1
 
@@ -47,59 +55,70 @@ def systems(s: Suite, mode: str) -> list[str | None]:
     return [None]
 
 
-def plan(root: Path, mode: str, tests: dict[str, list[str]] | None = None,
-         history: dict[str, optimize.TestHistory] | None = None,
-         backends: dict | None = None, trusted: bool = True) -> dict:
+def touched(s: Suite, changed: list[str] | None, folders: set[str]) -> bool:
+    """Whether a change can matter to a suite. Doubt runs it: only what is certain is left out."""
+    if changed is None or any(EVERYTHING.search(f) for f in changed):
+        return True
+    if s.runner in ("hygiene", "secrets", "sync", "package-scripts"):
+        return True  # quick, and prose can break them (a link, a format)
+    if s.runner == "cargo-deny":
+        return any(ADVISORY.search(f) for f in changed)
+    code = [f for f in changed if not PROSE.search(f)]
+    # A file inside another project's folder is that project's alone, for a suite of the root's.
+    others = [d for d in folders if d not in (".", s.dir) and s.dir == "."]
+    if s.runner == "image" or s.declared:
+        return bool(code)  # may use anything
+    if s.dir != ".":
+        return any(f.startswith(s.dir + "/") for f in code)
+    return any(not any(f.startswith(d + "/") for d in others) for f in code)
+
+
+def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None = None,
+         backends: dict | None = None, trusted: bool = True, changed: list[str] | None = None) -> dict:
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
     where = backends_.load(backends)
     cfg = config.load(root)
-    tests = tests or {}
     history = history or {}
     suites = discover.suites(root, cfg)
-    tiers: dict[int, list[dict]] = {t: [] for t in TIERS}
+    folders = {s.dir for s in suites.values()}
+    jobs: list[dict] = []
+    skipped: list[str] = []
     for name in sorted(suites):
         s = suites[name]
         if not runs_in(s, mode):
             continue
-        t = 1 if name in QUICK else tier(s)
-        target = TIERS[t]
+        if mode == "pr" and not touched(s, changed, folders):
+            skipped.append(name)
+            continue
+        t = tier(s)
+        own = {k.removeprefix(f"{name}::"): v for k, v in history.items() if k.startswith(f"{name}::")}
+        n = optimize.shards(own, TIERS[t], MAX_JOBS_PER_SUITE) if s.runner in SHARDED else 1
+        known = sum(optimize.percentile(h.durations, 90) for h in own.values() if h.durations)
         for system in systems(s, mode):
-            suffix = f"-{system}" if system else ""
-            listed = tests.get(name)
-            if listed:
-                h = {x.removeprefix(f"{name}::"): v for x, v in history.items() if x.startswith(f"{name}::")}
-                groups = optimize.split(listed, h, target, MAX_JOBS_PER_SUITE)
-            else:
-                groups, h = [[]], {}
-            for i, group in enumerate(groups):
-                part = f"-{i + 1}of{len(groups)}" if len(groups) > 1 else ""
-                tiers[t].append({
-                    "id": f"{name}{suffix}{part}",
-                    "suite": name,
-                    "runner": s.runner,
-                    "system": system,
-                    "tests": group,
-                    "limit_s": round(optimize.job_limit(group, h)) if group else TIERS[t] * 2,
-                    "test_limits_s": {x: round(optimize.test_limit(x, h)) for x in group},
-                    "needs": s.needs,
-                    "services": s.services,
-                    "machines": s.machines,
-                    "devices": s.devices,
-                    "scenario": s.scenario,
-                    "run": s.run,
-                    "quarantine_exempt": s.never_quarantine,
-                })
-                job = tiers[t][-1]
+            for i in range(1, n + 1):
+                job = {
+                    "id": name + (f"-{system}" if system else "") + (f"-{i}of{n}" if n > 1 else ""),
+                    "suite": name, "runner": s.runner, "dir": s.dir, "tier": t, "system": system, "shard": [i, n],
+                    "limit_s": round(max(optimize.JOB_FLOOR_S * t, 3 * known / n)) if known else UNKNOWN_LIMIT_S[t],
+                    "needs": s.needs, "services": s.services, "machines": s.machines, "devices": s.devices,
+                    "scenario": s.scenario, "run": s.run,
+                }
                 job["backend"] = backends_.choose(job, where, trusted)
                 job["runs_on"] = backends_.runs_on(job, job["backend"], where)
                 job["fallback"] = backends_.fallback(job)
+                jobs.append(job)
+    # Tier 1 first: when runners are few, what fails fast starts first.
+    jobs.sort(key=lambda j: (j["tier"], j["id"]))
     return {
         "version": PLAN_VERSION,
         "mode": mode,
         "builds": cfg.builds,
+        "jobs": jobs,
+        "not_touched": skipped,
+        "targets_s": {str(t): s for t, s in TIERS.items()},
+        "never_quarantine": sorted({f"{n}::{x}" for n, s in suites.items() for x in s.never_quarantine}),
         "capacity": {"self-hosted": where.self_hosted.jobs} if where.self_hosted else {},
-        "tiers": [{"tier": t, "target_s": TIERS[t], "jobs": jobs} for t, jobs in tiers.items() if jobs],
         "release": cfg.release if mode == "release" else {},
         "deploy": cfg.deploy if mode == "main" else {},
     }

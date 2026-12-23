@@ -1,0 +1,259 @@
+"""What a suite needs before it can run (docs/v2/spec.md § 8): toolchains, dependencies, browsers,
+services. Every step here is standards' own: it is tried again when it fails, and a failure that
+stays is a framework failure, never the repository's. The one exception says so itself: a lockfile
+that does not match its manifest is the repository's to fix (`Theirs`)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import socket
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import shell
+from .adapters import Context
+
+TRIES = 3
+NODE = {"package-scripts", "vitest", "jest", "node-test", "playwright"}
+RUST = {"rust-lint", "cargo-deny", "nextest"}
+GO = {"go-lint", "go", "secrets"}
+PYTHON = {"pytest", "ruff"}
+
+
+class Failed(Exception):
+    """A provider could not do its part, after its tries."""
+
+
+class Theirs(Exception):
+    """What the repository has to put right: (what is wrong, the output, the command)."""
+
+    def __init__(self, message: str, output: str, command: str):
+        super().__init__(message)
+        self.message, self.output, self.command = message, output, command
+
+
+@dataclass
+class Step:
+    name: str
+    seconds: float
+    ok: bool
+    attempts: int = 1
+    owner: str = "standards"
+    error: str | None = None
+
+    def record(self) -> dict:
+        out = {"name": self.name, "owner": self.owner, "seconds": round(self.seconds, 2), "ok": self.ok, "attempts": self.attempts}
+        return {**out, "error": self.error} if self.error else out
+
+
+@dataclass
+class Bench:
+    """What was set up for one job, and how to take it down."""
+    steps: list[Step] = field(default_factory=list)
+    undo: list = field(default_factory=list)
+
+    def step(self, name: str, work, tries: int = TRIES, pause: float = 5) -> object:
+        started, error = time.monotonic(), ""
+        for n in range(1, tries + 1):
+            try:
+                got = work()
+                self.steps.append(Step(name, time.monotonic() - started, True, n))
+                return got
+            except Theirs:
+                self.steps.append(Step(name, time.monotonic() - started, True, n))
+                raise
+            except (Failed, OSError) as e:
+                error = str(e)
+                if n < tries:
+                    print(f"standards: {name} failed, trying again in {pause * n:.0f} s ({n} of {tries}): {error.splitlines()[-1] if error else ''}", flush=True)
+                    time.sleep(pause * n)
+        self.steps.append(Step(name, time.monotonic() - started, False, tries, error=shell.tail(error, 20, 2000)))
+        raise Failed(f"{name}: {error}")
+
+    def close(self) -> None:
+        for undo in reversed(self.undo):
+            try:
+                undo()
+            except (Failed, OSError) as e:
+                print(f"standards: could not take something down: {e}", flush=True)
+
+
+def must(ctx: Context, command, limit: float = 900, **kw) -> shell.Done:
+    done = ctx.shell(command, limit=limit, **kw)
+    if not done.ok:
+        raise Failed(shell.tail(done.output, 30, 3000) or f"`{command}` ended with {done.code}")
+    return done
+
+
+def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
+    """Everything the suite needs. `install` is false on a developer's machine: what is there is used."""
+    runner = ctx.suite.runner
+    if runner in NODE or (runner in ("generated", "command") and (ctx.dir / "package.json").is_file()):
+        node(ctx, bench, install)
+    if runner == "secrets":
+        bench.step("gitleaks", lambda: gitleaks(ctx))
+    if runner in ("go", "go-lint"):
+        bench.step("Go modules", lambda: modules(ctx))
+    if runner in RUST or (runner in ("generated", "command") and (ctx.dir / "Cargo.toml").is_file()):
+        if install:
+            bench.step("Rust toolchain", lambda: rust(ctx))
+        bench.step("crates", lambda: crates(ctx))
+        if runner == "cargo-deny":
+            bench.step("advisory database", lambda: must(ctx, "cargo deny fetch db", limit=300))
+    if runner in PYTHON and install:
+        bench.step("Python packages", lambda: python(ctx))
+    if runner == "playwright":
+        browsers(ctx, bench, install)
+    if ctx.suite.services:
+        services(ctx, bench)
+
+
+# ---- Node -----------------------------------------------------------------------------------------
+
+LOCK_WRONG = re.compile(r"ERR_PNPM_OUTDATED_LOCKFILE|ERR_PNPM_LOCKFILE_CONFIG_MISMATCH|npm error code EUSAGE|are not in sync|ERR_PNPM_NO_LOCKFILE")
+
+
+def node(ctx: Context, bench: Bench, install: bool) -> None:
+    pnpm = next((d for d in (ctx.dir, ctx.root) if (d / "pnpm-lock.yaml").is_file()), None)
+    home = pnpm or ctx.dir
+    if not (home / "package.json").is_file():
+        return  # plain scripts, nothing to install
+    package = json.loads((home / "package.json").read_text())
+    ctx.env.setdefault("PATH", os.environ.get("PATH", ""))
+    if pnpm and install:
+        wanted = (re.match(r"pnpm@([\w.-]+)", package.get("packageManager", "")) or [None, "latest"])[1]
+        bin_ = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / f"pnpm-{wanted}"
+        if not (bin_ / "node_modules/.bin/pnpm").exists():
+            bench.step(f"pnpm {wanted}", lambda: must(ctx, f"npm install --silent --no-audit --no-fund --prefix {bin_} pnpm@{wanted}", cwd=ctx.root))
+        ctx.env["PATH"] = f"{bin_ / 'node_modules/.bin'}{os.pathsep}{ctx.env['PATH']}"
+    if not install and (home / "node_modules").is_dir():
+        return
+    if not (home / "package-lock.json").is_file() and not pnpm:
+        if {**package.get("dependencies", {}), **package.get("devDependencies", {})}:
+            raise Theirs("package.json has dependencies and no lockfile", "", "npm install")
+        return
+    command = "pnpm install --frozen-lockfile --prefer-offline" if pnpm else "npm ci --no-audit --no-fund --prefer-offline"
+
+    def work():
+        done = ctx.shell(command, cwd=home, limit=900)
+        if done.ok:
+            return
+        if LOCK_WRONG.search(done.output):
+            raise Theirs("the lockfile does not match package.json", shell.tail(done.output), "pnpm install" if pnpm else "npm install")
+        raise Failed(shell.tail(done.output, 30, 3000))
+
+    bench.step("JavaScript packages", work)
+    if ctx.suite.runner == "package-scripts" and any((ctx.dir / n).is_file() for n in ("wrangler.jsonc", "wrangler.toml")):
+        bench.step("wrangler", lambda: must(ctx, "npx --yes wrangler@4 --version", limit=300))
+
+
+def browsers(ctx: Context, bench: Bench, install: bool) -> None:
+    if install:
+        names = sorted({d.partition(":")[2] for d in ctx.suite.devices if d.startswith("browser:")}) or ["chromium"]
+        bench.step(f"browsers ({', '.join(names)})", lambda: must(ctx, f"npx playwright install --with-deps {' '.join(names)}", limit=900))
+
+
+# ---- Rust, Python ---------------------------------------------------------------------------------
+
+
+def rust(ctx: Context) -> None:
+    pinned = any((d / n).is_file() for d in (ctx.dir, ctx.root) for n in ("rust-toolchain.toml", "rust-toolchain"))
+    if pinned:
+        must(ctx, "rustup show active-toolchain || rustup toolchain install")
+        must(ctx, "rustup component add rustfmt clippy")
+    else:
+        must(ctx, "rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable")
+    if ctx.suite.runner == "rust-lint":
+        for version in sorted(set(re.findall(r'^rust-version\s*=\s*"([\d.]+)"', "\n".join(p.read_text() for p in [ctx.dir / "Cargo.toml"]), re.M))):
+            must(ctx, f"rustup toolchain install {version} --profile minimal --no-self-update")
+
+
+def crates(ctx: Context) -> None:
+    """The dependencies' code, so that no compile downloads anything."""
+    locked = (ctx.dir / "Cargo.lock").is_file()
+    done = ctx.shell("cargo fetch" + (" --locked" if locked else ""), limit=900)
+    if done.ok:
+        return
+    if re.search(r"needs to be updated but --locked|cannot update the lock file", done.output):
+        raise Theirs("Cargo.lock does not match Cargo.toml", shell.tail(done.output), "cargo update --workspace")
+    if re.search(r"failed to parse manifest|failed to load manifest|invalid type|no matching package named", done.output):
+        raise Theirs("Cargo cannot read the manifest", shell.tail(done.output), "cargo metadata")
+    raise Failed(shell.tail(done.output, 30, 3000))
+
+
+def modules(ctx: Context) -> None:
+    done = ctx.shell("go mod download", limit=600)
+    if done.ok:
+        return
+    if re.search(r"go: errors parsing|invalid version|unknown revision|checksum mismatch|missing go.sum", done.output):
+        raise Theirs("go.mod names what cannot be had", shell.tail(done.output), "go mod tidy")
+    raise Failed(shell.tail(done.output, 30, 3000))
+
+
+def gitleaks(ctx: Context) -> None:
+    """Built from its source at a fixed version: the module's checksum is Go's to verify."""
+    bin_ = Path(os.environ.get("RUNNER_TEMP") or Path.home() / ".cache") / "standards-bin"
+    if not (bin_ / "gitleaks").exists():
+        must(ctx, "go install github.com/zricethezav/gitleaks/v8@v8.30.1", cwd=ctx.root, env={"GOBIN": str(bin_)}, limit=600)
+    ctx.env["PATH"] = f"{bin_}{os.pathsep}{ctx.env.get('PATH', os.environ.get('PATH', ''))}"
+
+
+def python(ctx: Context) -> None:
+    pip = f"{sys.executable} -m pip install --quiet --disable-pip-version-check --break-system-packages"
+    if ctx.suite.runner == "ruff":
+        must(ctx, f"{pip} ruff")
+        return
+    files = [f for f in ("requirements-dev.txt", "requirements.txt", "tests/requirements.txt") if (ctx.dir / f).is_file()]
+    must(ctx, f"{pip} pytest {' '.join('-r ' + f for f in files)}")
+
+
+# ---- Services -------------------------------------------------------------------------------------
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def services(ctx: Context, bench: Bench) -> None:
+    """The suite's compose files, up and healthy, each on ports nobody else has.
+
+    A port a compose file publishes as `${NAME:-5432}:5432` gets a free one through NAME, which the
+    tests read too. A fixed port (`5432:5432`) is left as the file says."""
+    if not shutil.which("docker"):
+        raise Failed("Docker is not here")
+    files = " ".join(f"-f {ctx.root / f}" for f in ctx.suite.services)
+    project = re.sub(r"[^a-z0-9]", "", f"standards{ctx.out.name}".lower())[:40]
+    for f in ctx.suite.services:
+        for name in re.findall(r"""["'\s-](?:127\.0\.0\.1:)?\$\{([A-Z][A-Z0-9_]*)(?::?-\d+)?\}:\d+""", (ctx.root / f).read_text()):
+            if name not in ctx.env and name not in os.environ:
+                ctx.env[name] = str(free_port())
+    compose = f"docker compose -p {project} {files}"
+    down = f"{compose} down -v --remove-orphans --timeout 5"
+    bench.undo.append(lambda: ctx.shell(down, cwd=ctx.root, limit=120))
+
+    bench.step("service images", lambda: must(ctx, f"{compose} pull --quiet --ignore-buildable", cwd=ctx.root))
+
+    def up():
+        done = ctx.shell(f"{compose} up -d --wait --wait-timeout 180", cwd=ctx.root, limit=600)
+        if not done.ok:
+            logs = ctx.shell(f"{compose} logs --no-color --tail 40", cwd=ctx.root, limit=60)
+            ctx.shell(down, cwd=ctx.root, limit=120)
+            raise Failed(shell.tail(done.output, 15) + "\n" + shell.tail(logs.output, 60))
+
+    bench.step("services", up)
+
+
+def service_logs(ctx: Context) -> str:
+    """The end of the services' logs, for the report of a test that failed beside them."""
+    if not ctx.suite.services:
+        return ""
+    files = " ".join(f"-f {ctx.root / f}" for f in ctx.suite.services)
+    project = re.sub(r"[^a-z0-9]", "", f"standards{ctx.out.name}".lower())[:40]
+    return ctx.shell(f"docker compose -p {project} {files} logs --no-color --tail 200", cwd=ctx.root, limit=60).output

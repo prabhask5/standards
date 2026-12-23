@@ -19,7 +19,7 @@ This is the setup [prabhask5](https://github.com/prabhask5)'s repositories run o
 ## Contents
 
 - [Quick start: use the pipeline](#quick-start-use-the-pipeline)
-- [`tests/ci.toml`](#testsci-toml)
+- [`tests/ci.toml`](#testscitoml)
 - [Releases, deployments, nightly runs](#releases-deployments-nightly-runs)
 - [The pre-push hook](#the-pre-push-hook)
 - [Run your own: fork and the reconciler](#run-your-own-fork-and-the-reconciler)

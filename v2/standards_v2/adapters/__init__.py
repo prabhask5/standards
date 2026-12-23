@@ -1,0 +1,86 @@
+"""One adapter for each test runner (docs/v2/spec.md § 8.5): run its tests, or some of them, and say
+what became of each one, from the runner's own report and never from its log.
+
+An adapter is a function `run(ctx, only) -> Outcome`. `only` is the tests to run (`Test.id` of an
+earlier outcome), or None for all of them. What is wrong with the repository's code before any test
+could run (it does not compile) is `Outcome.broken`: the repository's, like a failed test.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .. import shell
+
+
+@dataclass
+class Test:
+    id: str                 # what the adapter selects it by
+    name: str               # what a person calls it
+    seconds: float = 0.0
+    verdict: str = "passed"  # passed | failed | skipped | timed-out
+    file: str | None = None
+    line: int | None = None
+    message: str | None = None
+    output: str | None = None
+    command: str | None = None  # what runs it alone
+
+
+@dataclass
+class Outcome:
+    tests: list[Test] = field(default_factory=list)
+    broken: str | None = None        # the repository's code does not build: the end of the output
+    broken_command: str | None = None
+
+
+@dataclass
+class Context:
+    root: Path               # the repository
+    dir: Path                # the project the suite belongs to, inside it
+    out: Path                # where reports and logs go, outside the checkout
+    suite: object            # config.Suite
+    env: dict[str, str] = field(default_factory=dict)
+    limit: float | None = None   # seconds for the whole run
+    shard: tuple[int, int] = (1, 1)
+    pick: object = None          # (list of ids) -> the ids of this shard
+    related: list[str] | None = None  # only the tests a change to these files can affect; None for all
+
+    @property
+    def log(self) -> Path:
+        return self.out / "output.log"
+
+    def shell(self, command, **kw) -> shell.Done:
+        kw.setdefault("limit", self.limit)
+        return shell.run(command, cwd=kw.pop("cwd", self.dir), env={**self.env, **kw.pop("env", {})},
+                         log=self.log, **kw)
+
+    def rel(self, path: str | None) -> str | None:
+        """A path as the repository names it."""
+        if not path:
+            return None
+        p = Path(path.removeprefix("file://"))
+        p = p if p.is_absolute() else self.dir / p
+        try:
+            return str(p.resolve().relative_to(self.root.resolve()))
+        except ValueError:
+            return str(path)
+
+    def where(self) -> str:
+        """`cd <project> && ` for a command given to a person, empty at the repository's root."""
+        rel = os.path.relpath(self.dir, self.root)
+        return "" if rel == "." else f"cd {rel} && "
+
+
+def get(name: str):
+    """The adapter of a runner, or None. Imported here so that a missing one is a plain answer."""
+    from . import checks, gotest, image, javascript, nextest, python
+    return {
+        "nextest": nextest.run, "go": gotest.run,
+        "vitest": javascript.vitest, "jest": javascript.jest, "node-test": javascript.node_test,
+        "playwright": javascript.playwright,
+        "pytest": python.pytest, "unittest": python.unittest,
+        "image": image.run,
+        **{c: checks.run for c in checks.SUITES},
+    }.get(name)
