@@ -1,0 +1,492 @@
+# standards v2: the framework
+
+The design for the next version of the pipeline. Version 1 (the README, ARCHITECTURE.md) keeps running unchanged until every repository has moved; nothing here changes v1's behaviour. This document is the contract that v2's code, tests and migration are held to, and it changes with them, in the same pull request.
+
+## 1. Why
+
+In the month to 2026-12-17, the 12 repositories on the pipeline had 1,277 failed jobs, not counting the jobs cancelled by a newer push. 303 of those failed for a reason outside the code and the tests:
+
+- Docker Hub, distribution mirrors, a crate that wasn't published yet, caches, Microsoft's apt source, ghcr.io, a VM's network.
+- 139 more failed because a test leaned on the CI machine, or on a shared runner's speed.
+- 96 failed with no reason in the log at all.
+
+In the five days after the last fixes, 22 of 118 failed jobs were again outside the code. Almost all of them happened inside moi's VMs, whose setup moi owns.
+
+Two facts explain it:
+
+1. **Each repository builds its own test environment.** moi has ~760 lines of VM and service setup, devbox and distributed-stock-exchange each wrap every stage in their own `scripts/ci.sh`, and stellar has a script that frees ports. When that machinery fails, the failure and the fix are the repository's, even though the repository's code is fine.
+2. **The pipeline only wraps commands.** It sees a shell command and an exit code. It cannot tell a Docker Hub outage from a failed assertion except by matching regular expressions against logs. It cannot run one test again, put the fastest tests first, or split a slow suite. So agents wait up to 45 minutes (moi's PRs: 14 min median, 60 min at the 90th percentile) for a run, see one failure, and push again.
+
+## 2. Principles
+
+These are hard rules. The planner, the code reviews and the tests hold v2 to them.
+
+1. **A repository declares; standards does.** A repository holds its code, its tests and one file, `tests/ci.toml`, that says what its suites are and what they need (machines, services, a build). It holds no CI code: no setup commands, no wrapper scripts, no workflow besides the stub. The planner refuses any configuration that installs, starts or downloads something itself.
+2. **A repository owns only real bugs.** A run is red for a repository only when its code or one of its tests is wrong. Every other failure (an outside service, a runner, a cache, a provider of standards') belongs to standards: it is retried, never shown red for the repository, and recorded as a standards bug. The goal is zero runs red for anything but the code.
+3. **Hermetic by default.** A pull request's run reaches nothing on the internet directly. Everything a run needs (toolchains, packages, images, VM images, dependency caches) comes from standards' supply store, through the egress gateway. Only a new dependency in the change itself fetches from upstream, through the gateway, with retries.
+4. **Agents first.** The first failure arrives in minutes. Every failure of a run is in one report that an agent reads with one command. That report has the file and line, the assertion, the output, the command that runs it alone, and what changed since the last green run. The fast tier runs before the push.
+5. **Fast, and it stays fast by itself.** Standards measures every test, every run. It splits, orders and schedules them to meet each tier's time target. New tests and new repositories are fitted in with no configuration. A repository never tunes its CI.
+6. **Isolated.** Each run gets a fresh runner, and machines, services and ports of its own. Caches are read on pull requests and written from `main` only. Nothing one run does is visible to another.
+7. **Local equals CI.** `standards run` runs the same plan, with the same images and commands, on a developer's machine.
+8. **Safe to change.** A change to standards runs every repository's CI before it is released. Repositories follow a released major version, not `main`.
+9. **Observable.** Every run leaves a structured record. ci.prabhas.io shows the health of the whole system, and alerts on what needs a person.
+
+## 3. What a repository writes
+
+`tests/ci.toml`, version 2. Most repositories need a few lines; many need none (§3.4).
+
+```toml
+version = 2
+
+# Suites: what to test. Most are found from the manifests (§3.4); write one only to say what
+# standards can't see, such as what it needs.
+# rust-lint, rust-deny, rust-unit: found from Cargo.toml, not written
+[suite.integration]
+tests = "tests/*_it.rs"           # which tests, by file
+services = "tests/services.yml"   # a compose file: started before, its logs kept
+
+[suite.restore]                   # an end-to-end scenario (§3.2)
+scenario = "tests/e2e/restore.toml"
+nightly = { systems = ["debian", "fedora", "arch", "rocky", "opensuse"] }
+
+[build.moi]                       # built once per run, handed to every suite that names it
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+
+[release]                         # on a tag: what is published
+crates = true
+binaries = "moi"
+```
+
+### 3.1 Keys
+
+| Key | What it says | Default |
+|---|---|---|
+| `[suite.<name>]` | a set of tests | one per language found |
+| `tests` | which tests, by file glob or test-name pattern | all the language finds |
+| `services` | compose files the suite needs | none |
+| `machines` | VMs the suite needs, by name and system (`{ old = "ubuntu" }`) | none |
+| `devices` | `mac`, `android`, `browser:<engine>` | none |
+| `scenario` | a scenario file (§3.2) | none |
+| `needs` | builds (`build:<name>`) the suite uses | none |
+| `nightly` | what runs only nightly or on `main`: a matrix such as `systems`, or `true` | none |
+| `budgets` | performance budgets, as a bench (§8.4) | none |
+| `[build.<name>]` | something built once and shared | none |
+| `[release]`, `[deploy]` | what a tag publishes, what `main` deploys | none |
+
+What is not a key, by design: commands, setup, toolchains, timeouts, retries, shards, tiers, caches, paths that trigger a stage, matrices for speed. Standards works those out (§6), and a repository that wants one is asking for a framework change.
+
+The one escape hatch is `run`, a command in the repository's own tooling (`pnpm test:visual`), allowed only where no adapter covers the runner. The planner refuses a `run` that installs, starts or downloads something (`apt`, `curl`, `docker run`, `pip install`, `systemctl`, `sudo`…), and the reconciler opens an issue for each `run` that remains, so that an adapter replaces it.
+
+### 3.2 Scenarios: end-to-end without scripts
+
+A scenario is steps on machines, described, not scripted. moi's restore test, today 5 shell scripts and ~760 lines of setup:
+
+```toml
+[scenario]
+name = "a server restored on new hardware"
+machines = { old = "ubuntu", new = "ubuntu" }
+install = "build:moi"                  # the build, copied into each machine
+
+[[step]]
+on = "old"
+run = "moi init --yes"
+
+[[step]]
+on = "old"
+services = "tests/e2e/apps.yml"        # the apps a real server runs
+
+[[step]]
+on = "old"
+run = "moi backup"
+
+[[step]]
+on = "new"
+run = "moi restore --yes"
+
+[[step]]
+on = "new"
+reboot = true
+
+[[step]]
+on = "new"
+run = "moi verify"
+expect = { exit = 0, says = "24 of 24" }
+```
+
+A step can:
+- `run` a command and `expect` its exit code, what it prints (`says`, `not_says`, `matches`), or a file (`file`, `contains`);
+- `wait` until a check passes, with a time limit;
+- `reboot`;
+- `copy` a file in or out;
+- start or stop `services`;
+- `break` something on purpose (`disk = "full"`, `network = "down"`, `clock = "+1d"`);
+- `on` several machines at once.
+
+Standards owns everything around the steps:
+- making the machines from cached images, installing the build, routing their traffic through the gateway;
+- resetting them between tries, time limits per step;
+- every machine's console and journal when a step fails;
+- naming the failed step, with the line that reruns the scenario from it (`standards run restore --from 5`).
+
+A test richer than steps is written in the repository's own language with standards' client library (`standards.machines`, `standards.services`: Rust, Go, Python, TypeScript). It is still a test, with no setup code.
+
+### 3.3 The stub
+
+`.github/workflows/ci.yml` is the same 20 lines in every repository, kept by the reconciler. It calls `prabhask5/standards/.github/workflows/v2.yml@v2`.
+
+### 3.4 What standards finds by itself
+
+From the manifests, named by language so that a repository of several languages has no clash (`v2/standards_v2/discover.py`):
+
+| Found | Suites |
+|---|---|
+| `Cargo.toml` | `rust-lint` (rustfmt, clippy, doc), `rust-deny`, `rust-unit` (nextest, all tests) |
+| `go.mod` | `go-lint` (gofmt, vet, staticcheck), `go-unit` (go test, per package) |
+| `package.json` | `js-lint` (its lint, format and typecheck scripts), `js-unit` (vitest, jest or node:test), `e2e` (Playwright, from `playwright.config.*`) |
+| `pyproject.toml` | `python-lint` (ruff), `python-unit` (pytest or unittest) |
+| `CMakeLists.txt` | `cmake-unit` (ctest) |
+| `Dockerfile` | `image` (build and start it; its `HEALTHCHECK`) |
+| `docker-compose.yml` with tests beside it | `services` for the suites that use them |
+
+Every repository also gets `hygiene`, `secrets` (scanning), `sync` (every test file is in some suite), advisories (on lockfile changes, and nightly) and the agent kit.
+
+A suite written in `tests/ci.toml` under a found suite's name adds to it (`[suite.rust-unit] services = …`); a new name with only `tests` runs with the language's unit runner.
+
+## 4. The parts
+
+```
+                ┌──────────── standards ────────────────────────────────────────┐
+ tests/ci.toml → │ planner ── optimizer ── scheduler (GitHub Actions)            │
+                 │                │                │                             │
+                 │          run records      runner on each job:                │
+                 │                │            providers (machines, services,   │
+                 │                │            images, toolchains, devices)     │
+                 │                │            adapters (nextest, go, playwright…)│
+                 │                │            egress gateway ── supply store    │
+                 │                ▼                                              │
+                 │   reporter: PR comment, gate status, ntfy, ci.prabhas.io     │
+                 └───────────────────────────────────────────────────────────────┘
+```
+
+| Part | What it does | Where it runs |
+|---|---|---|
+| Planner | Reads `tests/ci.toml` and the manifests. Finds the suites, then the tests in them (adapters' `list`). Decides what the change affects. Writes the plan: tiers, jobs, the tests of each job. | The plan job; `standards plan` locally |
+| Optimizer | Uses the run history (each test's time, failures and flakes) to split, order and size jobs to each tier's target, and to choose a time limit for every test. | Inside the planner |
+| Scheduler | GitHub Actions: one reusable workflow, four tiers, each a matrix the plan fills | GitHub-hosted runners |
+| Runner (`standards`) | One program for CI and local runs: `plan`, `run`, `check`, `wait`, `why`, `report`. It provisions, runs the tests through adapters, retries what is retryable, and writes the run record. | Every job; developers' machines |
+| Providers | Machines (Incus VMs), services (compose), images, toolchains, browsers, devices (the Mac and Android leases) | On the runner |
+| Adapters | One per test runner: discover tests, run a chosen set, read their structured results (JUnit, JSON). No log parsing. | On the runner |
+| Egress gateway | A caching proxy on every runner. It serves package mirrors, container registries, toolchains and dependency registries from the supply store, falls back upstream with several mirrors and retries, and records every miss. Machines and containers reach the internet only through it. | On the runner, on the VMs' bridge |
+| Supply store | What runs need, gathered nightly and on `main`: VM images per system with their packages, container images, toolchains, dependency caches | Cloudflare R2, with GitHub's cache in front on each runner |
+| Reporter | Writes the PR comment, the gate's commit status (`standards/required`), ntfy pushes and run records | The report job |
+| Results store | Every run record, as JSON | R2 |
+| ci.prabhas.io | Dashboard and API over the results store | A Docker Compose app the owner deploys |
+| Supervisor | The webhook worker, extended. It re-runs framework failures, applies the gate's status when GitHub could not, and refreshes the supply when it is stale. | Cloudflare Worker (exists) |
+
+## 5. A run
+
+1. **Plan** (≤ 30 s).
+   - The planner reads the change and the history.
+   - It writes the plan: tier 1 jobs at once, the others as they unblock.
+   - The gate status `standards/required` is set to pending, with the plan's size ("41 jobs in 3 tiers; first answer in ~4 min").
+2. **Tier 1** (target ≤ 5 min).
+   - Lint, format, typecheck, build and the unit suites affected by the change, split into enough jobs to finish within the target.
+   - Each job writes its results as each test ends.
+3. **Tier 2** (target ≤ 15 min).
+   - Integration suites, services, browsers.
+   - A tier 2 job starts as soon as what it needs exists (the build), not when tier 1 ends.
+4. **Tier 3** (target ≤ 30 min).
+   - Scenarios and machines that the change affects.
+   - Every system's matrix runs nightly and on `main`.
+5. **Report**, continuously.
+   - The PR comment is updated as each job ends.
+   - `standards wait` streams every new failure.
+   - The gate turns green, red (the code or a test), or stays pending while a framework failure is re-run.
+
+A later tier is skipped only when an earlier failure makes it meaningless, such as a build that doesn't compile. Otherwise tiers overlap and each runs to its end, so one round reports every failure.
+
+A newer push to the same pull request cancels the older run. A cancelled run reports nothing.
+
+## 6. Speed: what standards decides, by itself
+
+The optimizer works from history: the last 30 days of run records for the repository, per test.
+
+- **Splitting.**
+  - Tests are bin-packed into jobs by their p90 duration, so each job of a tier finishes within the tier's target.
+  - A suite that grows gets more jobs.
+  - A new test with no history is estimated from its suite's median and placed in the job with the most slack. Its own time is known after one run.
+  - A job never starts for less than ~90 s of work, because starting a runner costs about 30 s.
+- **Ordering.**
+  - Within a job, tests that failed recently on this branch go first, then the most likely to fail: changed tests, recently failed, recently flaky.
+  - The first failure is found early, though every test still runs.
+- **Selecting.**
+  - On a pull request, only the tests the change can affect run, from the dependency graph: the Cargo workspace, Go packages, the JS project graph, the CMake targets.
+  - A test is also run when it has failed together with changes to the same files in the history.
+  - `main`, the nightly run and a tag run everything.
+  - A change to `tests/ci.toml`, a lockfile or standards' version runs everything.
+- **Scheduling.**
+  - The account runs at most 20 jobs at once (GitHub's free plan; 5 for macOS).
+  - The scheduler gives each repository a share: a running PR first, then `main`, then nightly.
+  - It caps any one run's width, so one repository can't hold every runner.
+- **Time limits.**
+  - Each test's limit is 3 × its p99, with a floor of 30 s.
+  - Each job's limit is its planned time × 2, with a floor of 5 min.
+  - A test over its limit is stopped and reported with its last output, as a failure of the test.
+  - A job over its limit is reported as a framework failure of the plan, and re-run once with one more split.
+- **Caches.**
+  - Keys come from lockfiles and toolchain versions, without configuration.
+  - Each job's hit rate is recorded.
+  - A cache that is missed more than it is hit is rebuilt on `main`.
+- **Builds.**
+  - Built once per run and handed to every job that needs them.
+  - Rust has no debug info and one test binary per crate (the planner warns, and an adapter links integration test files into one binary).
+  - C and C++ use ccache.
+
+The targets (5, 15 and 30 min) and the account's limits are standards' settings, in `standard.toml`. When a repository can't meet a target even with its maximum share, ci.prabhas.io shows it, and the planner names the slowest tests in the PR comment.
+
+## 7. Reliability: who owns a failure
+
+### 7.1 Where it failed decides
+
+Every step a job runs is tagged with its owner, by the code that runs it, not by reading its log:
+
+| Step | Owner | On failure |
+|---|---|---|
+| A test the repository wrote, run by an adapter | repository | the test failed: reported with its output; red |
+| Compiling the repository's code | repository | a build error: reported with the compiler's errors; red |
+| A lint, format or type check of the repository's code | repository | reported per finding; red |
+| A scenario step's own command (`run`, `expect`) | repository | the step failed: reported with each machine's logs; red |
+| Anything a provider, the gateway, the supply, the runner or GitHub does | standards | retried; never red for the repository |
+
+A test's verdict is the adapter's structured result, not the exit code of a shell. The adapter reports a test that crashed, timed out or was never run. A runner that ends without reporting a test it was given is a framework failure.
+
+### 7.2 What happens to a framework failure
+
+1. **Retried in place.**
+   - A provider step is retried up to 3 times with backoff, from a clean slate.
+   - The gateway falls back across mirrors, then to upstream.
+2. **Job re-run.** If it still fails, the supervisor re-runs that job on a new runner (`rerun-failed-jobs`), up to 2 times.
+3. **Waiting, not red.**
+   - If it still fails, the gate stays pending with the reason ("standards: Docker Hub unreachable for 25 min; re-running every 10 min").
+   - Standards opens or updates an issue in standards, and ntfy tells the owner once.
+   - When the outside service is back, the run goes on by itself.
+4. **A person is told** after 1 hour pending.
+
+A run can also fail because standards itself is wrong: a provider bug, or an adapter that misread a result. That is a framework failure too. ci.prabhas.io counts these per provider, and the target is zero.
+
+### 7.3 Flaky tests
+
+- A test that fails and then passes on the same commit, in the same run, is **flaky**.
+  - Only that test is run again, not its job or its suite, from a clean slate for its job.
+  - The run passes, and the report names the test as flaky with its first failure.
+- A test that flakes twice in 14 days is **quarantined**:
+  - it keeps running and reporting, but no longer blocks merges;
+  - standards opens an issue in the repository with every failure it had;
+  - it leaves quarantine after 20 clean runs, or when its issue is closed;
+  - quarantine is visible on the PR comment and on ci.prabhas.io;
+  - a repository can mark a test `never-quarantine` (safety tests).
+
+This bends the repositories' rule that a flaky test is a bug: the test is still a bug with an issue, but it stops blocking unrelated work.
+
+### 7.4 Hermetic runs
+
+The supply job runs in standards nightly and on every merge to `main` of any repository. It collects what every repository's plan declares:
+- VM images per system with every package the scenarios install;
+- every image the compose files and scenarios name;
+- toolchains at the versions the repositories pin;
+- dependency caches per lockfile.
+
+It stores them in the supply store. A supply that fails keeps the previous one; no PR waits for it.
+
+On a run, the egress gateway serves all of that locally. Machines and containers reach the internet only through it. A miss (a new dependency in the PR) goes upstream through the gateway's mirrors, with retries, and is recorded. The gateway's log of what reached upstream is part of the run record. A run that reached the internet other than through the gateway is a standards bug, found by the egress audit.
+
+This is what ends the outside failures:
+
+| Failure | |
+|---|---|
+| Docker Hub limits and CDN resets | images are in the store |
+| Package mirrors | VM images already hold the packages; the gateway has several mirrors |
+| NAT resets in VMs | VMs talk to the gateway on their own bridge |
+| ghcr, GitHub downloads | stored |
+| Crates and npm | dependency caches per lockfile |
+
+## 8. Providers and adapters
+
+### 8.1 Machines
+
+- **What:** Incus VMs on the runner (KVM).
+- **Systems:** Ubuntu, Debian, Fedora, Rocky, Arch, openSUSE, each in the versions standards supports.
+- **Images:** built by the supply job, with SSH, an agent, the gateway's addresses and the scenario's packages.
+- **A machine is:**
+  - ready in under 30 s from its image;
+  - reset between tries (by snapshot);
+  - limited in CPU, memory and disk.
+- **On failure:** the provider keeps the console log and the journal.
+- **Each system is documented:** what it has, disks with or without SMART, so a test knows what to expect.
+
+### 8.2 Services
+
+- **What:** a compose file.
+- **Before the suite:**
+  - the provider reserves its ports (no port is ever fixed: each run gets free ones, given to the tests as environment variables);
+  - its images come from the store;
+  - `up --wait` on its health checks.
+- **On failure:** its logs are kept, and also when a test was flaky.
+
+### 8.3 Toolchains, browsers, devices
+
+- **Toolchains:** pinned by the repository's own files (`rust-toolchain.toml`, `.node-version`, `go.mod`), served from the store.
+- **Browsers:** Playwright's, at the version the lockfile names.
+- **Devices:** the Mac and Android leases, as now, with a queue. A lease not given within its time is a framework failure.
+
+### 8.4 Benches
+
+A budget is a comparison, not a number from a shared runner:
+- the bench runs the base commit and the head on the same runner, alternating, best of 5;
+- a budget fails when the head is worse by more than its tolerance;
+- an absolute ceiling is checked too, with headroom (×1.5) for runners.
+
+Benches run in tier 2, on `main`, and nightly; on a PR only when the change touches what they measure.
+
+### 8.5 Adapters
+
+| Runner | Lists tests | Runs a set | Results |
+|---|---|---|---|
+| cargo-nextest | `--list` | filter expressions, partitions | JUnit |
+| go test | `-list` | `-run` | `-json` |
+| Playwright | `--list` | `--grep`, `--shard` | JSON reporter |
+| Vitest / Jest | `--list` | file and name filters, `--shard` | JSON |
+| pytest | `--collect-only` | node ids | JUnit |
+| ctest / GoogleTest | `-N` | `-R` | JUnit |
+| node:test | file list | files | TAP |
+| Scenarios | steps | from a step | standards' own |
+
+v1's log parsers (`ci/failures.py`) stay only for `run` escape hatches.
+
+## 9. The agent interface
+
+- **`standards check`.** Before a push, it runs tier 0 locally in seconds: format, lint and the unit tests the change affects. The pre-push hook and the agent kit's hook run it.
+- **The PR comment.** One comment, updated in place, readable with `gh pr view --comments`:
+  - every failed test with its file and line, the assertion, its output (trimmed), and the command that runs it alone;
+  - flaky and quarantined tests;
+  - what changed since the last green run of the branch;
+  - framework incidents in one line, saying they're not the repository's.
+- **`standards wait`.** Waits for the current push's run and prints each failure as soon as its job ends, so an agent fixes tier 1's failures while tier 3 runs. Exit code: 0 green, 1 the code or a test, 3 still pending on standards.
+- **`standards why <run>`.** The report of any run, for an agent arriving later.
+- **The API.** `ci.prabhas.io/api/runs/<id>` and `…/failures` return the same as JSON, read with a read-only token.
+- **The agent kit's rules** say: run `standards check` before pushing; after pushing, `standards wait`; fix every failure it lists before the next push; a failure marked standards' is not the repository's to fix.
+
+## 10. Isolation, quotas and limits
+
+- **Isolation:**
+  - each job on a fresh GitHub-hosted runner;
+  - ports, machines, services and temporary directories per job;
+  - caches read on PRs and written from `main`;
+  - no shared state between runs or workflows;
+  - secrets only to the jobs of the steps that name them, never to PRs from forks.
+- **Quotas, per repository:**
+  - concurrent jobs, per §6;
+  - machines per job (CPU, memory, disk);
+  - store space per repository, with the oldest entries evicted first.
+- **Limits:**
+  - each test, job and tier has its time limit (§6);
+  - a run's total limit is 60 min, after which it is cancelled and reported as a framework failure of the plan.
+
+## 11. Local runs
+
+`standards run <suite>` builds the same plan for the local change, with the same images and commands:
+- **Linux with KVM** (the devbox VM) runs every tier, machines included.
+- **macOS** runs tiers 0 to 2 in containers; machines need Linux.
+
+Local runs use the supply store read-only, so a laptop gets the same packages and images as CI.
+
+`scripts/ci.sh` in devbox and distributed-stock-exchange is replaced by `standards run`.
+
+## 12. Observability
+
+- **Run records.** Every run writes one JSON record to the results store:
+  - every test with its time, verdict, retries and owner;
+  - every provider step with its time and outcome;
+  - cache hits, queue time and gateway misses.
+
+  The schema is in `v2/standards_v2/record.py`, versioned, and only grows.
+- **ci.prabhas.io.** A Docker Compose app, deployed by its owner wherever he likes, behind Cloudflare Access, with a read-only token for agents. It reads the results store and shows:
+
+  | View | |
+  |---|---|
+  | Health | main pass rate, time to first failure, rounds per PR (failed runs before green), framework failures by provider (target 0), queue time |
+  | Speed | each repository's tiers against their targets, its slowest tests, cache hit rates, minutes used |
+  | Tests | flake rate per test, quarantine with its issues, the history of any test |
+  | Runs | every run with its report |
+
+- **Alerts** (through ntfy):
+  - a framework failure pending over 1 hour;
+  - `main` red;
+  - a new quarantine;
+  - a tier over its target for a week;
+  - the supply stale for 2 days.
+
+The app is in this repository (`dashboard/`): a Go server with SQLite and a Preact interface, built into one image, `ghcr.io/prabhask5/standards-dashboard`. It never sits in a run's path: CI writes records to the store, and the dashboard reads them. A dashboard that is down loses nothing.
+
+## 13. Releasing standards
+
+- **Versions.** Repositories call `v2.yml@v2`. `v2` is a tag that standards moves only after a canary passes.
+- **The canary.** Every pull request to standards runs, besides its own tests, every repository's last green `main` commit on the pull request's code.
+- **Releasing.** A release moves `v2` only when no repository is worse:
+  - no test newly failing;
+  - no tier slower by more than 10%.
+
+  The reconciler moves the stubs to a new major version by pull request.
+- **Rollback.** Moving `v2` back is one command, and the supervisor does it by itself when framework failures across repositories double within an hour of a release.
+
+## 14. Migration
+
+Each repository moves on its own, in one pull request that deletes its CI code:
+
+| Repository | Deleted | Becomes |
+|---|---|---|
+| get, static, dotfiles, shortless-yt, compiler-ui, dokploy-bridge | most of `tests/ci.toml` | found from manifests |
+| feed, stellar | `before` lists, stack scripts | `services`, Playwright adapter |
+| distributed-stock-exchange | `scripts/ci.sh` (273 lines) | suites; the toolchain image as a provider image |
+| devbox | `scripts/ci.sh` (158 lines) | suites; the Mac and Android leases as devices |
+| moi | `tests/e2e/{vm,lib,prepare,run,whole}.sh`, `scripts/it-services.sh` (~820 lines) | scenarios and `services` |
+
+v1 is removed when no repository calls it.
+
+## 15. Phases
+
+Each phase ends with standards' own tests green, the canary green, and the phase's measurement on ci.prabhas.io (or the record files, before it exists).
+
+| | Phase | Done when |
+|---|---|---|
+| 0 | **Contract.** This spec; `v2/` with the config schema and validation, suite discovery from manifests, the plan, the run record; the gate as a commit status | the planner plans every repository's v2 config from its manifests, and refuses setup commands |
+| 1 | **Runner and adapters.** `standards run`, `check`, `wait`, `why`; nextest, go, Playwright, Vitest, pytest, ctest adapters; per-test results and retries; the PR comment | tier 1 of devbox and moi runs on v2 beside v1, with the same verdicts |
+| 2 | **Supply and gateway.** The supply job, the store, the gateway; toolchains, images, dependency caches | a v2 run of feed reaches the internet only through the gateway |
+| 3 | **Machines and scenarios.** Incus provider, VM images, scenarios | moi's restore suite passes as a scenario, its scripts deleted |
+| 4 | **Optimizer.** History, splitting, ordering, selection, limits, quotas | every repository meets tier targets on PRs (first answer ≤ 5 min) |
+| 5 | **Observability.** Results store, ci.prabhas.io, quarantine, alerts | the dashboard shows a month of every repository |
+| 6 | **Canary and release.** `v2` tag, the canary, rollback; every repository moved; v1 removed | no repository calls v1 |
+
+## 16. Decisions taken
+
+The questions on the whiteboard, settled here; change them in this file.
+
+| Question | Decision |
+|---|---|
+| Pin to `@v2` instead of `@main`? | Yes: a moving `v2` tag, moved after the canary |
+| A framework failure after retries: red or pending? | Pending with the reason; never red for the repository; the owner is told after 1 hour |
+| Outside programs in providers? | Yes: providers may use Incus, Docker, a proxy image. The planner and the runner stay standard-library Python, so a plan never needs an install. |
+| Replace `scripts/ci.sh` with `standards run`? | Yes |
+| Quarantine flaky tests? | Yes, as in §7.3, with an issue for each |
+| ci.prabhas.io behind Cloudflare Access with a token for agents? | Yes |
+
+## 17. Risks
+
+- **Size.** Standards becomes most of the CI code of 12 repositories. The canary (§13) and the framework-failure count (§12) are what keep that safe; neither is optional.
+- **GitHub's limits.**
+  - 20 concurrent jobs, a reusable workflow's fixed structure, and no way to retry a single matrix job from inside it.
+  - The supervisor (a Cloudflare Worker reacting to `workflow_run` and `check_run` events) does what a workflow can't.
+- **R2.**
+  - The store and records live there: free up to 10 GB, no egress fees.
+  - VM images are the largest part, kept to the systems in use, with the oldest versions evicted.
+- **Affected-test selection can miss a test.** `main` runs everything, and a test that fails on `main` after passing on its PR marks the selection as wrong. That is counted as a framework failure, and the next PRs run everything until the graph is fixed.

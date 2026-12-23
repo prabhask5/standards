@@ -1,0 +1,224 @@
+"""tests/ci.toml, version 2: read it and refuse what a repository may not say (docs/v2/spec.md § 3).
+
+A repository declares suites and what they need; it never says how to set anything up. So this
+module refuses unknown keys, commands that install, start or download something, and the keys of
+version 1 that standards now decides (timeouts, retries, shards, tiers, caches, setup).
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+VERSION = 2
+
+SUITE_KEYS = {"tests", "services", "machines", "devices", "scenario", "needs", "nightly", "budgets", "run", "never-quarantine", "runner"}
+BUILD_KEYS = {"targets", "kind"}
+TOP_KEYS = {"version", "suite", "build", "release", "deploy"}
+RELEASE_KEYS = {"crates", "binaries", "images", "npm"}
+DEPLOY_KEYS = {"environment", "secrets", "run"}
+
+# Keys a repository wrote in version 1 that standards decides in version 2, with the reason given.
+DECIDED = {
+    "setup": "toolchains come from the repository's own files (rust-toolchain.toml, .node-version, go.mod)",
+    "before": "a suite declares what it needs (services, machines); standards sets it up",
+    "timeout": "time limits come from each test's history",
+    "timeout-minutes": "time limits come from each test's history",
+    "retry": "standards retries framework failures and reruns a failed test once",
+    "shards": "standards splits suites by measured duration",
+    "matrix": "standards splits suites by measured duration; a matrix of systems is `nightly`",
+    "tier": "standards puts a suite in a tier by what it needs",
+    "level": "standards puts a suite in a tier by what it needs",
+    "cache": "cache keys come from lockfiles and toolchain versions",
+    "paths": "standards selects affected tests from the dependency graph",
+    "covers": "the sync check finds test files by itself",
+    "env": "an environment variable a test needs is set by the test or by the provider that owns it",
+}
+
+SYSTEMS = ("ubuntu", "debian", "fedora", "rocky", "arch", "opensuse")
+DEVICES = re.compile(r"^(mac|android|browser:(chromium|firefox|webkit))$")
+NAME = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+
+# A command in `run` that sets something up. Matched as whole words anywhere in the command.
+FORBIDDEN = [
+    (re.compile(r"\b(apt|apt-get|dnf|yum|zypper|pacman|apk|brew|snap)\b"), "installs packages"),
+    (re.compile(r"\b(curl|wget)\b"), "downloads"),
+    (re.compile(r"\bpip3?\s+install\b|\bpython3?\s+-m\s+pip\b|\buv\s+pip\b"), "installs packages"),
+    (re.compile(r"\b(npm|pnpm|yarn)\s+(install|i|add|ci)\b|\bnpx\b"), "installs packages"),
+    (re.compile(r"\bcargo\s+(install|binstall)\b|\bgo\s+install\b|\brustup\b"), "installs tools"),
+    (re.compile(r"\bdocker\s+(run|compose|pull|start|build)\b|\bdocker-compose\b|\bpodman\b"), "starts containers"),
+    (re.compile(r"\b(systemctl|service|incus|lxc|qemu-system-\S+|virsh)\b"), "starts services or machines"),
+    (re.compile(r"\bsudo\b"), "needs root"),
+    (re.compile(r"(^|[\s;&|(])(bash|sh)\s+\S+\.sh\b|(^|[\s;&|(])\.?/?scripts/\S+"), "runs a script"),
+]
+
+
+class ConfigError(Exception):
+    """One or more mistakes in tests/ci.toml; `problems` lists each as 'where: what'."""
+
+    def __init__(self, problems: list[str]):
+        super().__init__("\n".join(problems))
+        self.problems = problems
+
+
+@dataclass
+class Suite:
+    name: str
+    tests: list[str] = field(default_factory=list)
+    services: list[str] = field(default_factory=list)
+    machines: dict[str, str] = field(default_factory=dict)
+    devices: list[str] = field(default_factory=list)
+    scenario: str | None = None
+    needs: list[str] = field(default_factory=list)
+    nightly: dict | bool = False
+    budgets: str | None = None
+    run: str | None = None
+    never_quarantine: list[str] = field(default_factory=list)
+    runner: str | None = None  # set by discovery: nextest, go, playwright, vitest, jest, pytest, ctest, …
+    declared: bool = True  # written in tests/ci.toml, rather than found
+
+
+@dataclass
+class Config:
+    suites: dict[str, Suite] = field(default_factory=dict)
+    builds: dict[str, dict] = field(default_factory=dict)
+    release: dict = field(default_factory=dict)
+    deploy: dict = field(default_factory=dict)
+
+
+def forbidden(command: str) -> str | None:
+    """Why a `run` command is not allowed, or None."""
+    for pattern, why in FORBIDDEN:
+        if pattern.search(command):
+            return why
+    return None
+
+
+def _strings(value, where: str, problems: list[str]) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return list(value)
+    problems.append(f"{where}: must be a string or a list of strings")
+    return []
+
+
+def _unknown(table: dict, allowed: set[str], where: str, problems: list[str]) -> None:
+    for key in table:
+        if key in allowed:
+            continue
+        if key in DECIDED:
+            problems.append(f"{where}.{key}: not a key in version 2; {DECIDED[key]}")
+        else:
+            problems.append(f"{where}.{key}: unknown key (allowed: {', '.join(sorted(allowed))})")
+
+
+def parse(text: str, root: Path | None = None) -> Config:
+    """Read the text of tests/ci.toml. `root` (the repository) lets files it names be checked."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError([f"tests/ci.toml: not valid TOML: {e}"]) from None
+    problems: list[str] = []
+    if data.get("version") != VERSION:
+        problems.append(f"version: must be {VERSION} (found {data.get('version')!r})")
+    _unknown(data, TOP_KEYS, "tests/ci.toml", problems)
+    cfg = Config()
+
+    builds = data.get("build", {})
+    if not isinstance(builds, dict):
+        problems.append("build: must be a table of builds")
+        builds = {}
+    for name, b in builds.items():
+        where = f"build.{name}"
+        if not NAME.match(name):
+            problems.append(f"{where}: a name is lower case letters, digits and dashes")
+        if not isinstance(b, dict):
+            problems.append(f"{where}: must be a table")
+            continue
+        _unknown(b, BUILD_KEYS, where, problems)
+        cfg.builds[name] = b
+
+    suites = data.get("suite", {})
+    if not isinstance(suites, dict):
+        problems.append("suite: must be a table of suites")
+        suites = {}
+    for name, s in suites.items():
+        where = f"suite.{name}"
+        if not NAME.match(name):
+            problems.append(f"{where}: a name is lower case letters, digits and dashes")
+        if not isinstance(s, dict):
+            problems.append(f"{where}: must be a table")
+            continue
+        _unknown(s, SUITE_KEYS, where, problems)
+        suite = Suite(name=name)
+        suite.tests = _strings(s.get("tests", []), f"{where}.tests", problems)
+        suite.services = _strings(s.get("services", []), f"{where}.services", problems)
+        suite.devices = _strings(s.get("devices", []), f"{where}.devices", problems)
+        suite.needs = _strings(s.get("needs", []), f"{where}.needs", problems)
+        suite.never_quarantine = _strings(s.get("never-quarantine", []), f"{where}.never-quarantine", problems)
+        for d in suite.devices:
+            if not DEVICES.match(d):
+                problems.append(f"{where}.devices: {d!r} is not a device (mac, android, browser:<chromium|firefox|webkit>)")
+        machines = s.get("machines", {})
+        if not isinstance(machines, dict):
+            problems.append(f"{where}.machines: must be a table of name = system")
+            machines = {}
+        for m, system in machines.items():
+            if system not in SYSTEMS:
+                problems.append(f"{where}.machines.{m}: {system!r} is not a system (one of {', '.join(SYSTEMS)})")
+        suite.machines = dict(machines)
+        for need in suite.needs:
+            b = need.removeprefix("build:")
+            if not need.startswith("build:") or b not in builds:
+                problems.append(f"{where}.needs: {need!r} names no build (write build:<name> of a [build.<name>])")
+        nightly = s.get("nightly", False)
+        if isinstance(nightly, dict):
+            _unknown(nightly, {"systems"}, f"{where}.nightly", problems)
+            for system in nightly.get("systems", []):
+                if system not in SYSTEMS:
+                    problems.append(f"{where}.nightly.systems: {system!r} is not a system")
+        elif not isinstance(nightly, bool):
+            problems.append(f"{where}.nightly: must be true, false or a table")
+        suite.nightly = nightly
+        for key in ("scenario", "budgets", "run", "runner"):
+            v = s.get(key)
+            if v is not None and not isinstance(v, str):
+                problems.append(f"{where}.{key}: must be a string")
+                v = None
+            setattr(suite, key, v)
+        if suite.run:
+            why = forbidden(suite.run)
+            if why:
+                problems.append(f"{where}.run: {suite.run!r} {why}; declare what the suite needs instead, standards sets it up")
+            if suite.scenario:
+                problems.append(f"{where}: a suite has a scenario or a run, not both")
+        if root is not None:
+            for f in suite.services + [x for x in (suite.scenario, suite.budgets) if x]:
+                if not (root / f).is_file():
+                    problems.append(f"{where}: {f} does not exist")
+        cfg.suites[name] = suite
+
+    for key, allowed, attr in (("release", RELEASE_KEYS, "release"), ("deploy", DEPLOY_KEYS, "deploy")):
+        table = data.get(key, {})
+        if not isinstance(table, dict):
+            problems.append(f"{key}: must be a table")
+            continue
+        _unknown(table, allowed, key, problems)
+        if isinstance(table.get("run"), str) and forbidden(table["run"]):
+            problems.append(f"{key}.run: {table['run']!r} {forbidden(table['run'])}")
+        setattr(cfg, attr, table)
+
+    if problems:
+        raise ConfigError(problems)
+    return cfg
+
+
+def load(root: Path) -> Config:
+    """tests/ci.toml of a repository; an absent file is an empty configuration (everything found)."""
+    path = root / "tests" / "ci.toml"
+    if not path.is_file():
+        return Config()
+    return parse(path.read_text(), root)
