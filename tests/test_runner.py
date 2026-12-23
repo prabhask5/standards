@@ -946,7 +946,7 @@ class ShellScripts(unittest.TestCase):
 class SecretScan(unittest.TestCase):
     def read(self, root: Path, whole: bool = False, **env) -> str:
         suite = config.Suite(name="secrets", runner="secrets", whole_history=whole)
-        with mock.patch.dict(os.environ, {"STANDARDS_BASE": "", "STANDARDS_PUSHED": "", **env}):
+        with mock.patch.dict(os.environ, {"STANDARDS_BASE": "", "STANDARDS_PUSHED": "", "GITHUB_EVENT_PATH": "", **env}):
             return checks.new_commits(mock.Mock(root=root, suite=suite))
 
     def test_a_finding_says_where_it_is_and_never_what(self):
@@ -970,6 +970,19 @@ class SecretScan(unittest.TestCase):
         self.assertEqual(self.read(root, STANDARDS_PUSHED="0" * 40), " --log-opts=HEAD", "a new branch")
         self.assertEqual(self.read(root, STANDARDS_PUSHED="1" * 40), " --log-opts=HEAD", "a history that was rewritten")
         self.assertEqual(self.read(root, whole=True, STANDARDS_PUSHED=first), "")
+
+    def test_a_new_branch_is_scanned_from_where_it_left_main(self):
+        """What is old news on main is no finding of the branch that a new version is tried on."""
+        root = repo({"a": "1"})
+        first = changes.git(root, "rev-parse", "HEAD").strip()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/trunk", first], cwd=root, check=True)
+        (root / "a").write_text("2")
+        subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qam", "two"], cwd=root, check=True)
+        event = Path(tempfile.mkdtemp()) / "event.json"
+        event.write_text(json.dumps({"repository": {"default_branch": "trunk"}}))
+        said = {"STANDARDS_PUSHED": "0" * 40, "GITHUB_EVENT_PATH": str(event)}
+        self.assertEqual(self.read(root, GITHUB_REF_NAME="try", **said), " --log-opts=origin/trunk..HEAD")
+        self.assertEqual(self.read(root, GITHUB_REF_NAME="trunk", **said), " --log-opts=HEAD", "main itself")
 
 
 class Runners(unittest.TestCase):

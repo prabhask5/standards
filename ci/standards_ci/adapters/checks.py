@@ -93,13 +93,23 @@ def scripts(ctx: Context) -> list[Check]:
     return out
 
 
+def main_branch() -> str:
+    """The default branch of the repository a run is of, as the checkout knows it; empty on it."""
+    try:
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+            default = json.load(f)["repository"]["default_branch"]
+    except (KeyError, OSError, ValueError):
+        return ""
+    return "" if os.environ.get("GITHUB_REF_NAME") == default else f"origin/{default}"
+
+
 def new_commits(ctx: Context) -> str:
     """What the secret scan reads: a change's own commits. The whole history is read at night and
     before a release, so that an old finding never holds up a change that has nothing to do with it."""
     if getattr(ctx.suite, "whole_history", False):
         return ""
-    for name in ("STANDARDS_BASE", "STANDARDS_PUSHED"):  # where a branch left main; what main was before a push
-        since = os.environ.get(name, "")
+    # Where a branch left main; what main was before a push; and for a branch that is new, main.
+    for since in (os.environ.get("STANDARDS_BASE", ""), os.environ.get("STANDARDS_PUSHED", ""), main_branch()):
         if since.strip("0") and subprocess.run(["git", "merge-base", "--is-ancestor", since, "HEAD"], cwd=ctx.root, capture_output=True).returncode == 0:
             return f" --log-opts={since}..HEAD"
     return " --log-opts=HEAD"
