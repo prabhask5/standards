@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useId, useState } from "preact/hooks";
 import { type Pull, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
 import { Act, Entry, lasted, short, Status, Time, Waiting } from "../ui";
@@ -233,6 +233,37 @@ function OneSuite({ repo, after }: { repo: Repo; after: () => void }) {
   );
 }
 
+/** One thing the standard asks. What there is to say of it shows when it is pointed at, tabbed to or tapped. */
+function Asked({ name, ok, says }: { name: string; ok: boolean; says: string | undefined }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const state = <Status of={ok ? "passed" : "failed"} text={name} />;
+  if (!says)
+    return (
+      <li>
+        <span class="cell">{state}</span>
+      </li>
+    );
+  return (
+    <li>
+      <button
+        type="button"
+        class="cell"
+        aria-describedby={id}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+      >
+        {state}
+      </button>
+      <span class="tip" role="tooltip" id={id}>
+        {says}
+      </span>
+    </li>
+  );
+}
+
 /** What the standard asks of a repository, and whether it is so. */
 function Standard({ repo }: { repo: Repo }) {
   const good = repo.standard.filter((x) => x.ok).length;
@@ -244,14 +275,11 @@ function Standard({ repo }: { repo: Repo }) {
           ? "Everything is as the standard asks."
           : `${good} of ${repo.standard.length} are as the standard asks. Standards puts settings right by itself; a file comes with a pull request.`}
       </p>
-      <ul class="plate asked">
+      <ul class="asked">
         {repo.standard
           .toSorted((a, b) => Number(a.ok) - Number(b.ok))
           .map((x) => (
-            <li key={x.name}>
-              <Status of={x.ok ? "passed" : "failed"} text={x.name} />
-              {x.says && <p class="small quiet">{x.says[0]!.toUpperCase() + x.says.slice(1)}</p>}
-            </li>
+            <Asked key={x.name} name={x.name} ok={x.ok} says={x.says && x.says[0]!.toUpperCase() + x.says.slice(1)} />
           ))}
       </ul>
     </section>

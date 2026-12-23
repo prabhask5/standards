@@ -143,7 +143,7 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
           <span>standards</span>
         </p>
         {PLACES.map(([to, name]) => (
-          <Link key={to} to={to} aria-current={here === to ? "page" : undefined} class={to === "/settings" ? "last" : ""}>
+          <Link key={to} to={to} aria-current={here === to ? "page" : undefined}>
             {ICONS[to]}
             <span class="name">{name}</span>
             {!!count[to] && <span class="count">{count[to]}</span>}

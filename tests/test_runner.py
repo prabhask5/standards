@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -81,7 +82,7 @@ class Node(unittest.TestCase):
         self.assertEqual(r["state"], "failed")
         bad = r["by"]["tests/sum.test.mjs::is told"]
         self.assertEqual((bad["verdict"], bad["file"], bad["line"], bad["attempts"]), ("failed", "tests/sum.test.mjs", 5, 2))
-        self.assertIn("2 == 3", bad["message"])
+        self.assertIn("expected 3, got 2", bad["message"])
         self.assertEqual(r["by"]["tests/sum.test.mjs::adds"]["verdict"], "passed")
         self.assertEqual(r["by"]["tests/sum.test.mjs::later"]["verdict"], "skipped")
         alone = subprocess.run(bad["command"], shell=True, cwd=self.root, capture_output=True, text=True)
@@ -93,6 +94,15 @@ class Node(unittest.TestCase):
         r = go(root, "js-unit")
         self.assertEqual((r["state"], r["tests"][0]["verdict"], r["tests"][0]["attempts"]), ("passed", "flaky", 2))
         self.assertIn("not yet", r["tests"][0]["message"])
+
+    def test_what_nodes_assertion_compared_is_said_first(self):
+        root = repo({"package.json": '{"scripts": {"test": "node --test"}}', "tests/a.test.mjs":
+                     'import assert from "node:assert/strict";\nimport { test } from "node:test";\n'
+                     'test("words", () => assert.equal("left", "right"));\ntest("numbers", () => assert.equal(2, 3));\n'
+                     'test("a list", () => assert.deepEqual(["a"], ["b"]));\n'})
+        got = {t["name"].split(" › ")[-1]: t["message"] for t in go(root, "js-unit")["tests"]}
+        self.assertEqual((got["words"], got["numbers"]), ("expected 'right', got 'left'", "expected 3, got 2"))
+        self.assertEqual(got["a list"], "expected [ 'b' ], got [ 'a' ]")
 
     def test_a_file_that_does_not_load_is_a_failure_of_that_file(self):
         root = repo({"package.json": '{"scripts": {"test": "node --test"}}', "tests/a.test.mjs": 'import "./gone.mjs";\n',
@@ -935,6 +945,45 @@ class Bench(unittest.TestCase):
 
 
 @needs("shellcheck", "actionlint")
+class Commands(unittest.TestCase):
+    """How a command of a job is run (shell.run)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+
+    def left(self, name: str) -> bool:
+        pid = int((self.dir / name).read_text())
+        try:
+            return "Z" not in Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except OSError:
+            return False
+
+    def test_what_left_the_group_does_not_hold_a_command_past_its_limit(self):
+        """Playwright starts a server in a session of its own; it held the output of a job for 40 minutes."""
+        began = time.monotonic()
+        done = shell.run("setsid sh -c 'echo $$ > server; exec sleep 60' & while [ ! -s server ]; do sleep 0.05; done; echo up; sleep 60", cwd=self.dir, limit=1)
+        self.assertTrue(done.timed_out)
+        self.assertEqual(done.output, "up\n")
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertFalse(self.left("server"))
+
+    def test_what_a_command_leaves_running_is_not_waited_for_and_goes_on(self):
+        with mock.patch.object(shell, "GRACE", 0.5):
+            done = shell.run("setsid sh -c 'echo $$ > server; while :; do echo tick; sleep 0.1; done' & while [ ! -s server ]; do sleep 0.05; done; echo done", cwd=self.dir, limit=60)
+        self.assertEqual((done.code, done.timed_out), (0, False))
+        self.assertIn("done\n", done.output)
+        self.assertLess(done.seconds, 10)
+        self.assertTrue(self.left("server"))
+        os.kill(int((self.dir / "server").read_text()), 9)
+
+    def test_the_output_is_whole(self):
+        done = shell.run("printf 'one\\r\\ntwo\\n\\303\\251\\nlast'; seq 200000 | tail -n 1", cwd=self.dir)
+        self.assertEqual(done.output, "one\ntwo\n\u00e9\nlast200000\n")
+        heard = []
+        self.assertEqual(shell.run("echo a; echo b >&2; exit 3", cwd=self.dir, heard=heard.append).code, 3)
+        self.assertEqual(heard, ["a\n", "b\n"])
+
+
 class ShellScripts(unittest.TestCase):
     def test_a_repository_without_shell_scripts_has_nothing_wrong_with_them(self):
         self.assertEqual(go(repo({"README.md": "# a\n"}), "hygiene")["by"]["shell scripts"]["verdict"], "passed")
@@ -946,7 +995,7 @@ class ShellScripts(unittest.TestCase):
 class SecretScan(unittest.TestCase):
     def read(self, root: Path, whole: bool = False, **env) -> str:
         suite = config.Suite(name="secrets", runner="secrets", whole_history=whole)
-        with mock.patch.dict(os.environ, {"STANDARDS_BASE": "", "STANDARDS_PUSHED": "", **env}):
+        with mock.patch.dict(os.environ, {"STANDARDS_BASE": "", "STANDARDS_PUSHED": "", "GITHUB_EVENT_PATH": "", **env}):
             return checks.new_commits(mock.Mock(root=root, suite=suite))
 
     def test_a_finding_says_where_it_is_and_never_what(self):
@@ -970,6 +1019,19 @@ class SecretScan(unittest.TestCase):
         self.assertEqual(self.read(root, STANDARDS_PUSHED="0" * 40), " --log-opts=HEAD", "a new branch")
         self.assertEqual(self.read(root, STANDARDS_PUSHED="1" * 40), " --log-opts=HEAD", "a history that was rewritten")
         self.assertEqual(self.read(root, whole=True, STANDARDS_PUSHED=first), "")
+
+    def test_a_new_branch_is_scanned_from_where_it_left_main(self):
+        """What is old news on main is no finding of the branch that a new version is tried on."""
+        root = repo({"a": "1"})
+        first = changes.git(root, "rev-parse", "HEAD").strip()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/trunk", first], cwd=root, check=True)
+        (root / "a").write_text("2")
+        subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qam", "two"], cwd=root, check=True)
+        event = Path(tempfile.mkdtemp()) / "event.json"
+        event.write_text(json.dumps({"repository": {"default_branch": "trunk"}}))
+        said = {"STANDARDS_PUSHED": "0" * 40, "GITHUB_EVENT_PATH": str(event)}
+        self.assertEqual(self.read(root, GITHUB_REF_NAME="try", **said), " --log-opts=origin/trunk..HEAD")
+        self.assertEqual(self.read(root, GITHUB_REF_NAME="trunk", **said), " --log-opts=HEAD", "main itself")
 
 
 class Runners(unittest.TestCase):

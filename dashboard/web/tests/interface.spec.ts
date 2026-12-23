@@ -59,8 +59,18 @@ const offCentre = (page: Page) =>
     const say = (el: Element, a?: number, b?: number) => {
       if (a !== undefined && b !== undefined && Math.abs(a - b) > 1) off.push(`${el.textContent}: ${(b - a).toFixed(1)}px`);
     };
-    for (const el of document.querySelectorAll(".button, .keys button, .rail a, .sheet a, [role=tab]"))
+    for (const el of document.querySelectorAll(".button, .keys button, .rail a, .sheet a, .asked .cell, [role=tab]"))
       say(el, middle(el.getBoundingClientRect()), words(el));
+    // Words of another typeface beside others: on the same line, they stand on the same height.
+    const foot = (el: Element) => {
+      const mark = el.appendChild(document.createElement("span"));
+      mark.style.cssText = "display:inline-block;width:0;height:0";
+      const at = mark.getBoundingClientRect().bottom;
+      mark.remove();
+      return at;
+    };
+    for (const el of document.querySelectorAll("code"))
+      if (el.parentElement?.parentElement?.matches(".dotted")) say(el, foot(el), foot(el.parentElement.parentElement.firstElementChild!));
     for (const el of document.querySelectorAll(".state")) say(el, middle(el.querySelector(".lamp")?.getBoundingClientRect()), words(el));
     return off;
   });
@@ -164,7 +174,17 @@ test("a run shows its tests as they end", async ({ page }) => {
 test("a repository says what is missing, and runs one suite where it is asked to", async ({ page }) => {
   await page.goto("/repos/alex/atlas");
   await expect(page.getByText("7 of 9 are as the standard asks.")).toBeVisible();
-  await expect(page.getByRole("listitem").filter({ hasText: "SECURITY.md" })).toContainText("Missing");
+  const cells = await page.locator(".asked .cell").evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height));
+  expect(new Set(cells).size, "every cell is as high as the others").toBe(1);
+  const lacks = page.getByRole("button", { name: "SECURITY.md" });
+  await expect(lacks).toHaveAccessibleDescription("Missing");
+  const says = page.locator(".asked .tip", { hasText: "Missing" });
+  await expect(says).toBeHidden();
+  await lacks.click();
+  await expect(says).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.mouse.move(0, 0);
+  await expect(page.locator(".asked .cell[aria-expanded=true]")).toHaveCount(0);
   await page.getByLabel("Which suite").selectOption({ label: "restore on fedora" });
   await page.getByLabel("On which branch").selectOption({ label: "#212 Import rows on every core" });
   await page.getByRole("button", { name: "Run it" }).click();

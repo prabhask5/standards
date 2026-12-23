@@ -153,6 +153,15 @@ def first(text: str) -> str:
     return next((x.strip() for x in text.splitlines() if x.strip()), "")[:300]
 
 
+def _compared(text: str) -> str:
+    """What an assertion of Node's compared, where both are short: its first line only says that they
+    are not equal. It prints them among the error's fields."""
+    got, wanted = (re.search(rf"^ +{side}: (?P<it>['\"`\w\[{{].{{0,80}}?),?$", text, re.M) for side in ("actual", "expected"))
+    if not got or not wanted or any(m["it"][-1] in "{[(" for m in (got, wanted)):
+        return ""
+    return f"expected {wanted['it']}, got {got['it']}"
+
+
 def node_test(ctx: Context, only: list[str] | None = None) -> Outcome:
     """node:test's reports do not say which file a test is in, so each file is run by itself, as
     many at once as there are processors (node starts a process for each file anyway)."""
@@ -202,7 +211,7 @@ def node_test(ctx: Context, only: list[str] | None = None) -> Outcome:
             if verdict == "failed":
                 text = shell.clean(detail or "")
                 t.file, t.line = place(ctx, text, path)
-                t.message = first(message or "") or first(text) or "failed"
+                t.message = _compared(text) or first(message or "") or first(text) or "failed"
                 t.output = shell.tail(text) if name else shell.tail(done.output)
             tests.append(t)
         if not done.ok and not any(t.verdict == "failed" for t in tests):

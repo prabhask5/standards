@@ -29,6 +29,7 @@ from standards_ci import github  # noqa: E402
 BRANCH = "standards/run-canary-"
 PIPELINE = re.compile(r"^(ci/|actions/|\.github/workflows/standards\.yml$)")
 LIMIT = 150 * 60
+AT_ONCE = 3  # repositories: a plan gives an account so many machines, and a pull request that waits needs some
 CI = """name: CI
 run-name: Standards tries a new version
 on:
@@ -146,19 +147,20 @@ def main(argv: list[str], sleep=time.sleep) -> int:
         print("The pipeline is as it was: there is nothing to try.")
         return 0
     repos = [r for r in users(here) if not args.only or r["full_name"] in args.only]
-    waiting, broken, began = {}, [], time.monotonic()
+    waiting, later, broken, began = {}, list(repos), [], time.monotonic()
     try:
-        for r in repos:
-            waiting[r["full_name"]] = (r, start(r["full_name"], r["default_branch"], here, args.sha))
-        print(f"{len(repos)} repositories have started", flush=True)
-        while waiting and time.monotonic() - began < LIMIT:
+        print(f"{len(repos)} repositories, {AT_ONCE} at a time", flush=True)
+        while (waiting or later) and time.monotonic() - began < LIMIT:
+            while later and len(waiting) < AT_ONCE:
+                r = later.pop(0)
+                waiting[r["full_name"]] = (r, start(r["full_name"], r["default_branch"], here, args.sha), time.monotonic())
             sleep(60)
-            for name, (r, commit) in list(waiting.items()):
+            for name, (r, commit, since) in list(waiting.items()):
                 called = "a private repository" if r["private"] else name
                 try:
                     runs = github.get(f"repos/{name}/actions/runs", head_sha=commit)["workflow_runs"]
                     if not runs or runs[0]["status"] != "completed":
-                        if not runs and time.monotonic() - began > 1200:
+                        if not runs and time.monotonic() - since > 1200:
                             raise github.Error(404, "GitHub started no run in 20 minutes")
                         continue
                     found = verdict(name, r["default_branch"], runs[0], r["private"])
@@ -170,7 +172,7 @@ def main(argv: list[str], sleep=time.sleep) -> int:
                 broken += found
                 end(name, args.sha)
                 del waiting[name]
-        broken += [f"{'a private repository' if r['private'] else name}: not done after {LIMIT // 60} minutes" for name, (r, _) in waiting.items()]
+        broken += [f"{'a private repository' if r['private'] else r['full_name']}: not done after {LIMIT // 60} minutes" for r in [w[0] for w in waiting.values()] + later]
     finally:
         for name in waiting:
             end(name, args.sha)

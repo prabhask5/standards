@@ -103,7 +103,7 @@ From the history, `optimize.py` puts a suite's tests into the fewest jobs that e
 
 Quick suites share a machine (`runner.together`), because a machine takes longer to come than they take to run.
 
-A test may take five minutes, a job three times what it took lately, or a generous fixed time while nothing is known. *A repository cannot set any of this: a limit somebody chose once is wrong a year later, in both directions.*
+A test may take five minutes, a job three times what it took lately, or a generous fixed time while nothing is known. When a command's time is over, everything it started ends with it, also what moved to a session of its own (`shell.py` finds it by a mark in its environment), and a command that has ended is not waited for because something it left running still holds its output. *A test runner starts its server in a group of its own: ending the command's group alone left the server, and the job waited for its output for 40 minutes.* The log says every five minutes what is still running. *A repository cannot set any of this: a limit somebody chose once is wrong a year later, in both directions.*
 
 ## Providers
 
@@ -318,7 +318,7 @@ A personal account has no webhook of its own that fires when a repository is cre
 **The tag `v2`** is moved by the `channel` job of this repository's own CI, forward only, once everything passed on a commit of `main` and two looks at the repositories that call it found nothing worse:
 
 - **`ci/neighbours.py`**, on a pull request here too: each public one is cloned, planned and given the checks every repository gets, by the version it calls now and by the new one. What passes with the old and fails with the new holds the tag back.
-- **`ci/canary.py`**, on `main`, when what runs in a repository changed: every repository, private ones too, gets a branch `standards/run-canary-…` with a `ci.yml` that calls this commit, and GitHub runs there what a push to its `main` would run (`mode: canary`: no release, no issue, no history). What fails and does not fail on its `main` holds the tag back. *The repository's own run, rather than one here with its code: it has its own secrets, services and artifacts there, and no code of a repository meets this repository's token.* Private repositories are not named in the log, which is public.
+- **`ci/canary.py`**, on `main`, when what runs in a repository changed: every repository, private ones too, gets a branch `standards/run-canary-…` with a `ci.yml` that calls this commit, and GitHub runs there what a push to its `main` would run (`mode: canary`: no release, no issue, no history), three repositories at a time: the machines are the account's, and a pull request that waits needs some. What fails and does not fail on its `main` holds the tag back. *The repository's own run, rather than one here with its code: it has its own secrets, services and artifacts there, and no code of a repository meets this repository's token.* Private repositories are not named in the log, which is public.
 
 *A tag instead of `main`: a mistake here would otherwise stop every repository the moment it is merged.*
 
