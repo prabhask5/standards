@@ -55,12 +55,13 @@ You don't need to delete anything first, but afterwards the repository's own CI 
 
 ## On your computer
 
-`standards` runs the tests of any repository, whatever its language, the way CI does. It needs Python 3.11 or newer and nothing else:
+`standards` runs the tests of any repository, whatever its language, the way CI does. On macOS or Linux, with git and Python 3.11 or newer:
 
 ```bash
-git clone --branch v2 https://github.com/prabhask5/standards ~/.local/share/standards
-ln -s ~/.local/share/standards/agents/bin/standards ~/.local/bin/standards
+curl -fsSL https://get.prabhas.io/standards/install.sh | sh
 ```
+
+The same line updates it. [The script](install.sh) needs no root: it keeps the version that repositories call in `~/.local/share/standards` and links the command into `~/.local/bin`; to uninstall, remove both. A [devbox](https://github.com/prabhask5/devbox) whose dotfiles name the agent kit has the command already.
 
 | Command | What it does |
 |---|---|

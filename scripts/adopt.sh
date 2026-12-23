@@ -20,12 +20,14 @@ owner="${repo%%/*}"
 from_repo="prabhask5/standards"
 from_owner="prabhask5"
 
-files=(.github/workflows/standards.yml templates/ci.yml templates/pre-push .githooks/pre-push standard.toml
+# A copy's installer is read from the copy itself: get.prabhas.io only serves the original's.
+from_get="https://get.prabhas.io/standards/install.sh"
+files=(install.sh .github/workflows/standards.yml templates/ci.yml templates/pre-push .githooks/pre-push standard.toml
        README.md CONTRIBUTING.md SECURITY.md docs/development.md docs/dashboard.md dashboard/compose.yml)
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue
   # Repository first (it contains the owner), then the owner in the standard.
-  sed -i.bak -e "s#${from_repo}#${repo}#g" "$f"
+  sed -i.bak -e "s#${from_get}#https://raw.githubusercontent.com/${repo}/main/install.sh#g" -e "s#${from_repo}#${repo}#g" "$f"
   rm -f "$f.bak"
 done
 python3 - "$owner" "$name" "${repo#*/}" <<'PY'
