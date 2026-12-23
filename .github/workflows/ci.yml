@@ -51,8 +51,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ref="repos/$GITHUB_REPOSITORY/git/refs"
-          now=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v2" --jq .object.sha 2>/dev/null || true)
-          if [ -z "$now" ]; then gh api "$ref" -f ref=refs/tags/v2 -f sha="$GITHUB_SHA" --jq .ref; exit; fi
+          # (gh prints the answer's body when there is no such tag.)
+          if ! now=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v2" --jq .object.sha 2>/dev/null); then gh api "$ref" -f ref=refs/tags/v2 -f sha="$GITHUB_SHA" --jq .ref; exit; fi
           ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq .status)
           [ "$ahead" = ahead ] || { echo "v2 is at $now, which is not behind this commit ($ahead): left there"; exit 0; }
           gh api -X PATCH "$ref/tags/v2" -f sha="$GITHUB_SHA" -F force=true --jq .ref
