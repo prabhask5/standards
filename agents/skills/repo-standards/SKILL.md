@@ -70,7 +70,7 @@ Print this table before fixing anything, with one row per item: ✓ / ✗ / ⚠ 
    - **Explains why:** each significant decision as *chose X over Y because Z, at the cost of W*.
    - **True:** check every claim against the code as it is now. An existing design document is a source, not the truth; correct what drifted.
    - **Public:** no private hostnames, credentials or plans.
-   - Long is fine. Split it into `docs/architecture/*.md` with ARCHITECTURE.md as the index once one file passes about 100 KB: an agent then reads the index and the area it changes. Each file opens with its area's title (`# Sync`), and code cites it as before (`ARCHITECTURE.md § Sync`).
+   - Long is fine. Split it into `docs/architecture/*.md` with ARCHITECTURE.md as the index once one file passes about 100 KB: an agent then reads the index and the area it changes. Each file opens with its area's title (`# Sync`), and code cites an area by that title as before.
    - If the design already lives in CLAUDE.md, **move** it rather than copy it, and leave the rules behind. When code cites the moved sections (`CLAUDE.md § Name`), rewrite the citations and whatever checks them in the same pull request.
    - A repository being built in milestones gets an **as-built** ARCHITECTURE.md: what exists, linking into the spec for the rest, growing with each milestone.
 9. **CLAUDE.md**, then **README.md** last, since it describes the finished state. README links to ARCHITECTURE.md ("How it works").
