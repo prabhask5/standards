@@ -179,7 +179,7 @@ jobs:
   # A job that could not finish for standards' own reason (an outage, a lost runner) starts over on a
   # new runner, and waits there for the outage to end: 5, 10, 15 and 20 minutes between its tries.
   again:
-    name: again
+    name: again (${{ matrix.job.id }})
     needs: [plan, collect]
     if: ${{ !cancelled() && needs.collect.outputs.any == 'true' }}
     strategy:
