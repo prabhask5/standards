@@ -964,6 +964,8 @@ class SecretScan(unittest.TestCase):
 
 
 class Runners(unittest.TestCase):
+    """Which jobs share a runner, and what each runner is prepared with."""
+
     def test_a_machine_outlives_the_tests_and_their_second_try(self):
         self.assertEqual([runner.minutes(s) for s in (600, 5400, 20000)], [35, 195, 350])
 
@@ -972,8 +974,6 @@ class Runners(unittest.TestCase):
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/standards.yml").read_text()
         collect = text[text.index("\n  collect:"):text.index("\n  again:")]
         self.assertIn("""contains(fromJSON('["failure", "cancelled"]'), needs.run.result)""", collect)
-
-    """Which jobs share a runner, and what each runner is prepared with."""
 
     @staticmethod
     def job(suite, runner_="node-test", tier=1, **more):
