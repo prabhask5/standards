@@ -150,7 +150,8 @@ def suites(root: Path, cfg: Config) -> dict[str, Suite]:
         if cfg.container and s.container is None and s.runner in CONTAINED:
             s.container = cfg.container
         s.builds_in = cfg.container
-        s.builds = {n.removeprefix("build:"): cfg.builds[n.removeprefix("build:")] for n in s.needs}
+        s.builds = {n.removeprefix("build:"): cfg.builds[n.removeprefix("build:")] for n in s.needs if n != "release"}
+        s.release = cfg.release if "release" in s.needs else None
     return result
 
 

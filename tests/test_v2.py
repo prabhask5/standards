@@ -252,11 +252,6 @@ class Plan(unittest.TestCase):
         self.assertNotIn("fuzz-long", suites("pr"))
         self.assertIn("fuzz-long", suites("main"))
 
-    def test_release_only_on_release(self):
-        root = repo({"tests/ci.toml": 'version = 2\n[release]\ncrates = ["x"]'})
-        self.assertEqual(plan.plan(root, "pr")["release"], {})
-        self.assertEqual(plan.plan(root, "release")["release"], {"when": "asked", "crates": ["x"]})
-
     def test_a_pull_request_runs_only_what_its_files_can_affect(self):
         root = repo({"go.mod": "module x", "Dockerfile": "FROM scratch", "ext/package.json": '{"scripts": {"lint": "x"}, "devDependencies": {"vitest": "5"}}',
                      "ext/package-lock.json": "{}", "Cargo.toml": "", "Cargo.lock": ""})

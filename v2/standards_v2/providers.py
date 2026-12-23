@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import shell
+from . import release, shell
 from .adapters import Context
 
 TRIES = 3
@@ -115,6 +115,8 @@ def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
         browsers(ctx, bench, install)
     for name, b in ctx.suite.builds.items():
         build(ctx, bench, name, b, install)
+    if ctx.suite.release:
+        release_files(ctx, bench, install)
     if ctx.suite.services:
         services(ctx, bench)
 
@@ -150,6 +152,9 @@ def build(ctx: Context, bench: Bench, name: str, b: dict, install: bool) -> None
         there = replace(ctx, dir=cargo)
         if install:
             bench.step("Rust toolchain", lambda: rust(there))
+            target = re.search(r"\b\w+-unknown-linux-musl\b", script)
+            if target:
+                bench.step("musl", lambda: musl(there, target[0]))
         bench.step("crates", lambda: crates(there))
     done = ctx.shell(script, cwd=ctx.root)
     if not done.ok:
@@ -157,6 +162,32 @@ def build(ctx: Context, bench: Bench, name: str, b: dict, install: bool) -> None
     for f in b.get("files", []):
         if not (ctx.root / f).exists():
             raise Theirs(f"the build of {name} did not make {f}", shell.tail(done.output), script)
+
+
+def musl(ctx: Context, target: str) -> None:
+    """What a static Linux program is linked with, and the C compiler of the crates that bring C."""
+    must(ctx, f"rustup target add {target}")
+    if shutil.which("apt-get") and not shutil.which("musl-gcc"):
+        must(ctx, "sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools", limit=600)
+
+
+def release_files(ctx: Context, bench: Bench, install: bool) -> None:
+    """The files a release of this commit would have, for this machine, in dist/: what a suite installs."""
+    arch = release.host_arch()
+    if (ctx.root / "Cargo.toml").is_file():
+        there = replace(ctx, dir=ctx.root)
+        if install:
+            bench.step("Rust toolchain", lambda: rust(there))
+            bench.step("musl", lambda: musl(there, release.TARGETS[arch]))
+        bench.step("crates", lambda: crates(there))
+    out = ctx.root / "dist"
+    shutil.rmtree(out, ignore_errors=True)
+    version = release.manifest_version(ctx.root) or "0.0.0"
+    try:
+        release.build(ctx.root, ctx.suite.release, version, arch, out, stamped=False)
+        release.collect(ctx.root, ctx.suite.release, f"v{version}", out)
+    except release.Refused as e:
+        raise Theirs("the release's files cannot be made", str(e), "standards release build") from None
 
 
 # ---- Node -----------------------------------------------------------------------------------------

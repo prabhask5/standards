@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_v2 import agents, backends, changes, config, coverage, discover, github, history, job, report, review, runner, tidy, wait  # noqa: E402
+from standards_v2 import agents, backends, changes, config, coverage, discover, github, history, job, release, report, review, runner, tidy, wait  # noqa: E402
 from standards_v2 import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -221,6 +221,42 @@ def _backends(path: str | None) -> dict | None:
     return tomllib.loads(Path(path).read_text()).get("ci", {}).get("backends") if path else None
 
 
+def cmd_release(args) -> int:
+    """`standards release minor` asks CI for one. The other words are CI's own steps."""
+    root, out = root_of(args.root) if args.what in release.KINDS else Path(args.root), Path(args.out)
+    try:
+        if args.what in release.KINDS:
+            if not config.load(root).release:
+                print("This repository releases nothing: tests/ci.toml has no [release].")
+                return 2
+            repo = github.here(root)
+            release._gh("workflow", "run", "ci.yml", "-R", repo, "-f", "mode=release", "-f", f"release={args.what}")
+            print(f"The release run starts. `gh run watch -R {repo}` follows it, and nothing is published when a check fails.")
+            return 0
+        about = json.loads(args.about)
+        cfg = config.load(root).release
+        if args.what == "build":
+            for p in release.build(root, cfg, about["version"], args.arch, out):
+                print(f"{release.digest(p)[:12]}  {p.name}")
+        elif args.what == "collect":
+            print("\n".join(p.name for p in release.collect(root, cfg, about["tag"], out)))
+        else:
+            files = sorted(p for p in out.iterdir() if p.is_file())
+            release.draft(args.repo, about, files)
+            print(release.publish_crates(root, cfg, about["version"]))
+            release.publish(args.repo, about, files)
+            print(f"{about['tag']} is out: https://github.com/{args.repo}/releases/tag/{about['tag']}")
+            github.upsert_issue(args.repo, report.ISSUE.format(mode="release"), report.TITLES["release"], None)
+    except release.Refused as e:
+        print(f"::error title=The release stopped::{e}" if os.environ.get("GITHUB_ACTIONS") else f"The release stopped: {e}")
+        if args.what == "publish":
+            mark = report.ISSUE.format(mode="release")
+            url = f"https://github.com/{args.repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
+            github.upsert_issue(args.repo, mark, report.TITLES["release"], f"{mark}\n**{json.loads(args.about)['tag']} stopped**: {e}\n\nRun its failed jobs again to go on where it stopped: [run]({url}).\n")
+        return 1
+    return 0
+
+
 def cmd_plan(args) -> int:
     root = Path(args.root)
     base = changes.base(root) if args.mode == "pr" else None
@@ -230,10 +266,22 @@ def cmd_plan(args) -> int:
     if base:  # the jobs have only the last commit: what the change added is worked out here
         p["changed_lines"] = {f: sorted(n) for f, n in changes.lines(root, base).items() if coverage.counts(f)}
         p["changed"] = changed
+    cfg = config.load(root).release
+    try:
+        p["release"] = release.wanted(root, cfg, args.mode, args.release, args.ref)
+    except release.Refused as e:
+        print(f"::error::{e}")
+        return 1
+    if p["release"]:
+        print(f"Released when everything passes: {p['release']['tag']}, after {p['release']['last'] or 'nothing'}.")
     if args.out:
         Path(args.out).write_text(json.dumps(p))
         with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
             f.write(f"jobs={json.dumps(runner.matrix(root, p['jobs'], history.seconds(past)))}\n")
+            f.write(f"release={json.dumps(p['release']) if p['release'] else ''}\n")
+            f.write(f"release_tools={','.join(runner.PACKAGERS[k] for k in cfg.get('packages', []))}\n")
+            f.write(f"release_crates={'crates-io' if cfg.get('crates') and not p['release'].get('pre') else ''}\n")
+            f.write(f"release_archs={json.dumps([{'arch': a, 'runs_on': r} for a, r in release.RUNNERS.items()] if cfg.get('binaries') else [])}\n")
         print(f"{len(p['jobs'])} jobs: " + ", ".join(j["id"] for j in p["jobs"]))
         if p["not_touched"]:
             print("Not affected by this change: " + ", ".join(p["not_touched"]))
@@ -357,10 +405,17 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("what", choices=("setup", "check"), help="put it there, or say what is missing")
     a.add_argument("--dotfiles", metavar="DIR", help="a devbox dotfiles repository to add it to instead")
     a.add_argument("--home", help=argparse.SUPPRESS)
+    e = add("release", cmd_release, "release what is on the default branch, once every check passes")
+    e.add_argument("what", choices=(*release.KINDS, "build", "collect", "publish"), metavar="{patch,minor,major,pre}")
+    e.add_argument("--about", default="{}", help=argparse.SUPPRESS)
+    e.add_argument("--arch", default=release.host_arch(), help=argparse.SUPPRESS)
+    e.add_argument("--out", default="dist", help=argparse.SUPPRESS)
+    e.add_argument("--repo", default="", help=argparse.SUPPRESS)
     p = add("plan", cmd_plan)
     p.add_argument("--mode", required=True, choices=planner.MODES)
-    for flag in ("--history", "--standard", "--out"):
+    for flag in ("--history", "--standard", "--out", "--release"):
         p.add_argument(flag)
+    p.add_argument("--ref", default="")
     p.add_argument("--untrusted", action="store_true")
     j = add("job", cmd_job)
     j.add_argument("ids", nargs="+")

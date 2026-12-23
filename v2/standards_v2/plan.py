@@ -135,7 +135,7 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
                     "suite": name, "runner": s.runner, "dir": s.dir, "tier": t, "system": system, "shard": [i, n],
                     "limit_s": limit(s, t, 3 * max(known / n, seconds.get(name, 0))),
                     "needs": s.needs, "services": s.services, "machines": s.machines, "devices": s.devices,
-                    "scenario": s.scenario, "run": s.run, "container": bool(s.container or s.builds and s.builds_in), "builds": [b.get("script", "") for b in s.builds.values()],
+                    "scenario": s.scenario, "run": s.run, "release": (s.release or {}).get("packages", []) if s.release else None, "container": bool(s.container or s.builds and s.builds_in), "builds": [b.get("script", "") for b in s.builds.values()],
                 }
                 job["backend"] = backends_.choose(job, where, trusted)
                 job["runs_on"] = backends_.runs_on(job, job["backend"], where)
@@ -152,6 +152,4 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
         "targets_s": {str(t): s for t, s in TIERS.items()},
         "never_quarantine": sorted({f"{n}::{x}" for n, s in suites.items() for x in s.never_quarantine}),
         "capacity": {"self-hosted": where.self_hosted.jobs} if where.self_hosted else {},
-        "release": cfg.release if mode == "release" else {},
-        "deploy": cfg.deploy if mode == "main" else {},
     }
