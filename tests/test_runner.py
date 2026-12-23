@@ -871,6 +871,24 @@ class Bench(unittest.TestCase):
         self.assertIn("measured nothing named size", self.measure("1 60", "1 60", budgets="size = 3\np99 = 5\n")["size"][1])
 
 
+class SecretScan(unittest.TestCase):
+    def read(self, root: Path, whole: bool = False, **env) -> str:
+        suite = config.Suite(name="secrets", runner="secrets", whole_history=whole)
+        with mock.patch.dict(os.environ, {"STANDARDS_BASE": "", "STANDARDS_PUSHED": "", **env}):
+            return checks.new_commits(mock.Mock(root=root, suite=suite))
+
+    def test_a_change_is_scanned_by_its_own_commits_and_the_night_reads_everything(self):
+        root = repo({"a": "1"})
+        first = changes.git(root, "rev-parse", "HEAD").strip()
+        (root / "a").write_text("2")
+        subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qam", "two"], cwd=root, check=True)
+        self.assertEqual(self.read(root, STANDARDS_BASE=first), f" --log-opts={first}..HEAD")
+        self.assertEqual(self.read(root, STANDARDS_PUSHED=first), f" --log-opts={first}..HEAD")
+        self.assertEqual(self.read(root, STANDARDS_PUSHED="0" * 40), " --log-opts=HEAD", "a new branch")
+        self.assertEqual(self.read(root, STANDARDS_PUSHED="1" * 40), " --log-opts=HEAD", "a history that was rewritten")
+        self.assertEqual(self.read(root, whole=True, STANDARDS_PUSHED=first), "")
+
+
 class Runners(unittest.TestCase):
     """Which jobs share a runner, and what each runner is prepared with."""
 

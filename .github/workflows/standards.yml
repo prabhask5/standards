@@ -116,6 +116,7 @@ jobs:
       again: ${{ steps.job.outputs.again }} # set by a job that needs it, and by no other
     env:
       STANDARDS_FORBID: ${{ secrets.PERSONAL_DENYLIST }}
+      STANDARDS_PUSHED: ${{ github.event.before }} # what main was before a push
     steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,6 +190,7 @@ jobs:
     timeout-minutes: 350
     env:
       STANDARDS_FORBID: ${{ secrets.PERSONAL_DENYLIST }}
+      STANDARDS_PUSHED: ${{ github.event.before }}
     steps: *steps
 
   # Runs only when the run was cancelled, so that the gate can tell: cancelled() is only allowed in
