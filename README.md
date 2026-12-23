@@ -161,6 +161,8 @@ To hold all *your* repositories to your own standard:
 5. **Look before it acts**: *Actions → Reconcile → Run workflow*, with *dry run*, prints every change it would make. Then let its schedule apply them.
 6. Optional: `node webhook/setup.mjs` ([below](#set-up-new-repositories-at-once)).
 
+After the first night, make the package `standards-supply` public (your GitHub profile, Packages, the package, Package settings, Change visibility): it holds copies of the public images your tests use and prepared virtual machines, and every repository's runs may then start from them. Until you do, they fetch everything from where it comes from.
+
 What the reconciler does to each repository you own (not forks, not archived), every six hours and whenever the standard changes:
 
 | Step | Effect |

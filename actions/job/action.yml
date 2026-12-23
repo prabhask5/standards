@@ -95,6 +95,8 @@ runs:
       env:
         IDS: ${{ fromJSON(inputs.job).jobs }}
         PATIENCE: ${{ inputs.patience }}
+        STANDARDS_RUNNER: ${{ fromJSON(inputs.job).id }}
+        STANDARDS_CACHE: ${{ fromJSON(inputs.job).cache != '' && (steps.cache.outputs.cache-matched-key != '' && 'hit' || 'miss') || '' }}
         STANDARDS_FORBID: ${{ env.STANDARDS_FORBID }}
       run: |
         [[ " $IDS " = *" hygiene "* ]] && { python3 -m pip install --quiet --user --break-system-packages actionlint-py==1.7.12.24 || true; echo "$HOME/.local/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.local/bin:$PATH"; }

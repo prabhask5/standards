@@ -108,7 +108,7 @@ class Gateway:
         self.packages, self.blobs = Cache(cache / "packages"), Cache(cache / "blobs")
         self.store, self.stats = store, stats
         self.hub = hub or ["https://mirror.gcr.io", "https://registry-1.docker.io"]
-        self.counts = {"hits": 0, "misses": 0, "stale": 0, "from_store": 0, "other_mirror": 0, "failed": []}
+        self.counts = {"hits": 0, "misses": 0, "stale": 0, "from_store": 0, "other_mirror": 0, "failed": [], "images": {}}
         self.tokens: dict[str, tuple[str, float]] = {}
         self.lock = threading.Lock()
 
@@ -120,6 +120,13 @@ class Gateway:
                 self.counts[what] += 1
             if self.stats:
                 self.stats.write_text(json.dumps(self.counts))
+
+    def served(self, path: str, by: str) -> None:
+        """An image somebody asked for by name: what the supply has to have in its store."""
+        name, kind, ref = re.match(r"/v2/(.+)/(manifests|blobs)/(.+)$", path).groups()
+        if kind == "manifests" and not ref.startswith("sha256:"):
+            with self.lock:
+                self.counts["images"][f"{name}:{ref}"] = by
 
     # ---- fetching
 
@@ -151,8 +158,7 @@ class Gateway:
         """Where an image's file may come from: (registry, its path there, whether it is the store)."""
         out = [(base, path, False) for base in self.hub]
         if self.store:
-            host, _, repository = self.store.partition("/")
-            base = host if "://" in host else f"https://{host}"
+            base, repository = home(self.store)
             name, kind, ref = re.match(r"/v2/(.+)/(manifests|blobs)/(.+)$", path).groups()
             # One package holds them all: a tag says which image, a digest says itself.
             there = ref if ref.startswith("sha256:") else slug(name, ref)
@@ -175,13 +181,16 @@ class Gateway:
             except (OSError, Gone, http.client.HTTPException) as e:
                 self.count("failed", f"{base}{there}: {e}")
                 continue
+            self.served(path, "store" if ours else "hub")
             self.count("from_store" if ours else "misses")
             p, headers = self.blobs.get(path) or (None, None)
             if p:
                 return headers, p
         if kept:  # a tag whose image was here a moment ago
+            self.served(path, "kept")
             self.count("stale")
             return kept[1], kept[0]
+        self.served(path, "nobody")
         raise Gone(path)
 
     def package(self, url: str):
@@ -231,6 +240,13 @@ class _KeepHost(urllib.request.HTTPRedirectHandler):
             for where in (new.headers, new.unredirected_hdrs):
                 where.pop("Authorization", None)
         return new
+
+
+def home(store: str) -> tuple[str, str]:
+    """`ghcr.io/owner/name` as the registry's address and the repository in it."""
+    scheme, _, rest = store.rpartition("://")
+    host, _, repository = rest.partition("/")
+    return f"{scheme or 'https'}://{host}", repository
 
 
 def slug(name: str, tag: str) -> str:

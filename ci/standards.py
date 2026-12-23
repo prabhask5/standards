@@ -356,7 +356,12 @@ def cmd_report(args) -> int:
     about = {"repository": env.get("GITHUB_REPOSITORY", ""), "run_id": env.get("GITHUB_RUN_ID", ""), "commit": args.commit or env.get("GITHUB_SHA", ""),
              "ref": env.get("GITHUB_REF", ""), "started": args.started or history.now(), "ended": history.now()}
     apart = history.quarantined(past, plan.get("never_quarantine", []), history.hold(env.get("STANDARDS_QUARANTINE")))
-    run = report.assemble(plan, report.gather(Path(args.results)), about, apart)
+    jobs = report.gather(Path(args.results))
+    try:
+        report.times(jobs, github.every(f"repos/{about['repository']}/actions/runs/{about['run_id']}/jobs", "jobs"), about["started"])
+    except (github.Error, KeyError, ValueError) as e:  # numbers for the dashboard: a report is whole without them
+        print(f"How long jobs waited is not known: {e}")
+    run = report.assemble(plan, jobs, about, apart)
     run["quarantine"] = history.held(past, apart)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

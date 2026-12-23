@@ -4,17 +4,24 @@ come up or cannot be prepared is standards' failure; what a scenario does in it 
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shlex
 import shutil
 import sys
+import tarfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import shell
 from .providers import Failed, must
 
 HERE = Path(__file__).resolve().parent.parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import gateway  # noqa: E402
 IMAGES = {  # the distribution's own cloud image, from Incus's image server
     "ubuntu": "images:ubuntu/24.04/cloud", "debian": "images:debian/13/cloud", "fedora": "images:fedora/44/cloud",
     "rocky": "images:rockylinux/10/cloud", "arch": "images:archlinux/current/cloud", "opensuse": "images:opensuse/16.0/cloud",
@@ -25,6 +32,16 @@ BOOT = 900        # seconds a machine may take to answer
 SETTLE = 60       # after a restart it asked for: SELinux labels the whole disk and boots once more
 REBOOT, WAIT = 100, 101  # prepare.sh's words
 QUIET = 20_000
+MADE = "standards.made"  # when a kept machine was prepared
+FRESH = 3                # days a kept machine is used: a rolling system's mirrors forget what it knows of
+
+
+def tag(system: str) -> str:
+    """The store's name for a prepared machine: another one when what prepares it changes."""
+    how = hashlib.sha256(IMAGES[system].encode())
+    for name in ("standards.sh", "prepare.sh"):
+        how.update((HERE / "machine" / name).read_bytes())
+    return f"machine-{system}-{how.hexdigest()[:12]}"
 
 
 class Host:
@@ -33,6 +50,7 @@ class Host:
     def __init__(self, ctx, store: str = ""):
         self.ctx, self.store = ctx, store
         self.made: list[Machine] = []
+        self.have: dict[str, str] = {}
 
     def ready(self) -> None:
         """Incus with a bridge whose machines get out, whatever firewall Docker put on the runner."""
@@ -62,6 +80,24 @@ class Host:
         self.ctx.shell(f"setsid nohup {shlex.join(command)} >{shlex.quote(str(self.ctx.out / 'gateway.log'))} 2>&1 </dev/null &", limit=20)
         must(self.ctx, f"for n in $(seq 20); do curl -fsS -m 3 {OUTSIDE} && exit; sleep 1; done; exit 1", limit=90)
 
+    def kept(self, system: str) -> str:
+        """The machine of this system that was prepared last night (ci/supply.py), as an image Incus has
+        now; empty when there is none, it is old, or it may not be read. Then one is prepared here."""
+        if system not in self.have:
+            self.have[system] = ""
+            file = self.ctx.out / f"{system}.machine"
+            try:
+                if self.store and fetch(self.store, tag(system), file):
+                    alias = f"standards-{system}"
+                    self.incus("image", "delete", alias)
+                    if self.incus("image", "import", str(file), "--alias", alias, limit=600).ok:
+                        self.have[system] = alias
+            except (OSError, ValueError, KeyError, gateway.Gone, tarfile.TarError) as e:
+                print(f"standards: no prepared {system} to start from ({e}); one is prepared here", flush=True)
+            finally:
+                file.unlink(missing_ok=True)
+        return self.have[system]
+
     def incus(self, *args: str, limit: float = 120, **kw) -> shell.Done:
         return self.ctx.shell(["sudo", "incus", *args], limit=limit, **kw)
 
@@ -85,11 +121,48 @@ class Machine:
     # ---- making it
 
     def make(self) -> None:
-        """A new one, as its installer leaves it. One of this name from a try before is gone first."""
+        """A new one, as its installer leaves it: last night's, or else prepared now."""
+        kept = self.host.kept(self.system)
+        if kept:
+            try:
+                self.start(kept)
+                self.itself()
+                return
+            except Failed as e:
+                print(f"standards: last night's {self.system} did not start ({e}); one is prepared here", flush=True)
+                self.host.have[self.system] = ""
+        self.prepare()
+
+    def itself(self) -> None:
+        """Not the machine it is a copy of: two copies in one network must differ in what they are known by."""
+        done = self.run("""
+            rm -f /etc/machine-id /etc/ssh/ssh_host_*
+            systemd-machine-id-setup && ssh-keygen -A
+            [ ! -e /var/lib/dbus/machine-id ] || ln -sf /etc/machine-id /var/lib/dbus/machine-id
+            ! command -v restorecon >/dev/null || restorecon -R /etc/machine-id /etc/ssh
+        """, limit=60)
+        if not done.ok:
+            raise Failed(shell.tail(done.output, 10))
+        self.reboot()
+
+    def save(self, folder: Path) -> Path:
+        """Its disk as a file, for `kept`. The machine is stopped by it."""
+        self.run("cloud-init clean --logs; journalctl --rotate; journalctl --vacuum-size=1M; fstrim -a; sync; true", limit=300)
+        for step in (("stop", self.id), ("config", "device", "remove", self.id, "agent"), ("publish", self.id, "--alias", "standards-kept", "--reuse", "--compression", "zstd"),
+                     ("image", "export", "standards-kept", str(folder / "machine"))):
+            done = self.host.incus(*step, limit=1200)
+            if not done.ok:
+                raise Failed(f"incus {step[0]}: {shell.tail(done.output, 10)}")
+        file = max(folder.glob("machine*"), key=lambda p: p.stat().st_size)
+        must(self.host.ctx, f"sudo chown $(id -u) {shlex.quote(str(file))}", limit=20)
+        return file
+
+    def start(self, image: str) -> None:
+        """One of this name from a try before is gone first."""
         incus = self.host.incus
         incus("delete", "--force", self.id)
         # Secure Boot off: not every image is signed for it, and nothing a test does is about the boot loader.
-        done = incus("init", IMAGES[self.system], self.id, "--vm", "--network", BRIDGE, "-c", "limits.cpu=2", "-c", "limits.memory=3GiB",
+        done = incus("init", image, self.id, "--vm", "--network", BRIDGE, "-c", "limits.cpu=2", "-c", "limits.memory=3GiB",
                      "-c", "security.secureboot=false", "-d", "root,size=14GiB", limit=1200)
         if not done.ok:
             raise Failed(f"{self.name} could not be made: {shell.tail(done.output, 10)}")
@@ -99,6 +172,11 @@ class Machine:
             if not done.ok:
                 raise Failed(f"{self.name} did not start: {shell.tail(done.output, 10)}")
         self.up()
+
+    def prepare(self) -> None:
+        """From the distribution's own image."""
+        incus = self.host.incus
+        self.start(IMAGES[self.system])
         self.ways_out()
         for name in ("standards.sh", "prepare.sh"):
             self.put(HERE / "machine" / name, f"/root/{name}")
@@ -163,6 +241,26 @@ class Machine:
         """What it says of itself, for the report of a step that failed in it."""
         done = self.run("systemctl --failed --no-legend --no-pager; journalctl -b -p warning --no-pager -n 60; df -h / | tail -n 1; free -m | sed -n 2p", limit=60)
         return f"== {self.name} ({self.system})\n{shell.tail(done.output, 90, QUIET)}\n"
+
+
+def fetch(store: str, name: str, to: Path) -> bool:
+    """The file of an image of one layer in a registry, unless it is older than FRESH."""
+    base, repository = gateway.home(store)
+    at = f"/v2/{repository}"
+    way = gateway.Gateway(to.parent / "store")
+    with way.registry(base, f"{at}/manifests/{name}", {"Accept": gateway.MANIFESTS}) as r:
+        about = json.load(r)
+    with way.registry(base, f"{at}/blobs/{about['config']['digest']}", {}) as r:
+        made = json.load(r)["config"]["Labels"][MADE]
+    if (datetime.now(timezone.utc) - datetime.fromisoformat(made.replace("Z", "+00:00"))).days >= FRESH:
+        return False
+    with way.registry(base, f"{at}/blobs/{about['layers'][-1]['digest']}", {}) as r, tarfile.open(fileobj=r, mode="r|*") as t:
+        for entry in t:
+            if entry.isfile() and entry.name == "machine":
+                with to.open("wb") as f:
+                    shutil.copyfileobj(t.extractfile(entry), f, 1 << 20)
+                return True
+    return False
 
 
 def carry(source: Machine, to: Machine, path: str) -> shell.Done:

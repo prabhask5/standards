@@ -119,6 +119,7 @@ The repository's own part of the preparation is told apart: code that does not c
 
 - **A machine is reached through Incus's agent, never over the network**, so a test may do to the network what it wants. Under SELinux the agent runs from a labelled copy; nothing of the policy is loosened.
 - **The bridge is always `standards0`, 10.87.0.1**: a machine keeps what it is told of it, and a server rebuilt from another's backup finds the same.
+- **A machine starts from last night's** when the [supply](#the-supply) has one for its system: already prepared, so in about a minute instead of four or five, and with nothing asked of a distribution's mirrors. It is given a machine-id and host keys of its own and restarted, because two copies in one network must not be taken for each other. Without one, or when it does not start, one is prepared on the spot.
 - **Making and preparing are a provider's steps**, each tried again on a new machine; what a script of the scenario does is the repository's. When a step fails, what the machines say of themselves (failed units, warnings, memory, disk) is kept beside the report.
 - **A failed scenario runs once more from the start**, since a step alone has nothing to stand on.
 
@@ -131,6 +132,15 @@ The repository's own part of the preparation is told apart: code that does not c
 - **`/outside`**, a page that stands for the internet when a test asks whether a machine gets out. *A real site tested that and the site.*
 
 Nothing has to trust it: package managers check signatures and Docker checks digests, so a wrong answer is refused by who asked. When it does not start, everything goes to the internet as before.
+
+### The supply
+
+`ci/supply.py`, every night in this repository's own run, keeps what tests download in one package of GitHub's registry, `standards-supply`, with a tag for each thing:
+
+- **Every image of Docker Hub that a test asked for lately.** Each job's record names the images its runner's gateway was asked for (`images`), so the list makes itself, whatever the image is written in: a compose file, a Dockerfile, a script. Only what is new or has changed is copied.
+- **A prepared virtual machine for each system**, named by what prepares it: a change to `ci/machine/` is another tag, so an old machine is never taken for a new one. One older than three days is not used, because a rolling system's mirrors no longer have the packages it knows of.
+
+Nothing waits for the store: it is asked last for images, and a machine it does not have is prepared as before. *A registry that cannot be reached is then a slower run, not a failed one.* The package has to be public once, by hand, for the other repositories to read it (GitHub has no API for that); until then they do without.
 
 ## Adapters
 

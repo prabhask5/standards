@@ -71,11 +71,33 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
         bench.steps.append(providers.Step("adapter", 0, False, error=f"no adapter for {suite.runner!r}"))
     record = {"id": job["id"], "suite": suite.name, "tier": job.get("tier", 1), "runner_seconds": round(time.monotonic() - started, 1),
               "queue_seconds": 0, "tests": tests, "steps": [s.record() for s in bench.steps]}
+    record.update(_supplied())
     ran = ctx.lines.of(changed) if changed else {}
     if ran:
         record["changed_lines"] = ran
     (out.parent / f"{slug(job['id'])}.json").write_text(json.dumps(record))
     return record
+
+
+def _supplied() -> dict:
+    """What this runner was given and by whom, for the numbers and for the supply (ARCHITECTURE.md § The supply):
+    its name, whether its packages were in the cache, and the images of Docker Hub's its tests asked for."""
+    out: dict = {k: v for k, v in (("runner", os.environ.get("STANDARDS_RUNNER")),) if v}
+    cache = os.environ.get("STANDARDS_CACHE", "")
+    if cache:
+        out.update(cache_hits=int(cache == "hit"), cache_misses=int(cache != "hit"))
+    images: dict[str, str] = {}
+    for file in ("docker.json", "machines.json"):
+        try:
+            images.update(json.loads((Path(os.environ["STANDARDS_GATEWAY"]) / file).read_text()).get("images", {}))
+        except (KeyError, OSError, ValueError, AttributeError):
+            continue
+    if images:
+        out["images"] = sorted(k for k, v in images.items() if v != "nobody")
+        misses = sorted(k for k, v in images.items() if v != "hub")
+        if misses:
+            out["gateway_misses"] = misses
+    return out
 
 
 def _broken(message: str, output: str, command: str | None) -> dict:
