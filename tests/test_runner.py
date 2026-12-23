@@ -95,6 +95,15 @@ class Node(unittest.TestCase):
         self.assertEqual((r["state"], r["tests"][0]["verdict"], r["tests"][0]["attempts"]), ("passed", "flaky", 2))
         self.assertIn("not yet", r["tests"][0]["message"])
 
+    def test_what_nodes_assertion_compared_is_said_first(self):
+        root = repo({"package.json": '{"scripts": {"test": "node --test"}}', "tests/a.test.mjs":
+                     'import assert from "node:assert/strict";\nimport { test } from "node:test";\n'
+                     'test("words", () => assert.equal("left", "right"));\ntest("numbers", () => assert.equal(2, 3));\n'
+                     'test("a list", () => assert.deepEqual(["a"], ["b"]));\n'})
+        got = {t["name"].split(" › ")[-1]: t["message"] for t in go(root, "js-unit")["tests"]}
+        self.assertEqual((got["words"], got["numbers"]), ("expected 'right', got 'left'", "expected 3, got 2"))
+        self.assertEqual(got["a list"], "expected [ 'b' ], got [ 'a' ]")
+
     def test_a_file_that_does_not_load_is_a_failure_of_that_file(self):
         root = repo({"package.json": '{"scripts": {"test": "node --test"}}', "tests/a.test.mjs": 'import "./gone.mjs";\n',
                      "tests/b.test.mjs": 'import { test } from "node:test";\ntest("b", () => {});\n'})
