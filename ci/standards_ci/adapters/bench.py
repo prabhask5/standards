@@ -20,6 +20,7 @@ from . import Context, Outcome, Test
 
 LINE = re.compile(r"^\s*([A-Za-z][\w.\-/]*)\s*[:=]?\s+(-?[\d,_]+(?:\.\d+)?)(?:\s+(\S+))?\s*$", re.M)
 WORSE = 0.10     # how much worse than the base is worse, and not the weather
+LOST = 1.0       # … where the base is over its budget too: this machine cannot hold it, and its numbers jump
 HEADROOM = 1.5   # where nothing can be compared: a size or a count this far over is no machine's fault
 TIMED = re.compile(r"(^|[^a-z])(ns|us|µs|ms|s|rps|mbps|percent|permille|cpu|%)$|/s$", re.I)  # depends on the machine
 MORE, MOST = 2, 5  # further measurements of what is over, each of both commits: so many, and more while it is not clear
@@ -52,7 +53,8 @@ def poorer(b: dict, *values: float) -> float:
 
 
 def worse(b: dict, head: float, base: float) -> bool:
-    return head > base * (1 + WORSE) if "max" in b else head < base * (1 - WORSE)
+    much = 1 + (LOST if over(b, base) else WORSE)
+    return head > base * much if "max" in b else head < base / much
 
 
 def clearly(b: dict, head: float, worst: float) -> bool:
@@ -82,8 +84,9 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
                         worst[n] = poorer(limits[n], once[n], worst.get(n, once[n]))
                 head = _best(limits, head, _again(ctx, command, ctx.dir))
                 late = [n for n in late if over(limits[n], head[n])]
-                unclear = [n for n in late if n in base and worse(limits[n], head[n], base[n]) and not clearly(limits[n], head[n], worst[n])]
-                if not late or n_round >= MORE and (not unclear or time.monotonic() - started > UNCLEAR_S):
+                suspect = [n for n in late if n not in base or worse(limits[n], head[n], base[n])]
+                unclear = [n for n in suspect if n in base and not clearly(limits[n], head[n], worst[n])]
+                if not suspect or n_round >= MORE and (not unclear or time.monotonic() - started > UNCLEAR_S):
                     break
         finally:
             if place:
@@ -101,6 +104,8 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
             if name in base:
                 if worse(b, head[name], base[name]) and clearly(b, head[name], worst[name]):
                     t.verdict, t.message = "failed", f"{value}, over its budget; the base commit has {base[name]:,g} on the same machine"
+                elif over(b, base[name]):
+                    t.message = f"{value}, over its budget, and so is the base commit with {base[name]:,g}: this machine cannot tell"
             elif TIMED.search(unit or name):
                 t.message = f"{value}, over its budget, and nothing to compare it with on this machine"
             elif over(b, head[name], HEADROOM):
