@@ -900,6 +900,17 @@ class SecretScan(unittest.TestCase):
         with mock.patch.dict(os.environ, {"STANDARDS_BASE": "", "STANDARDS_PUSHED": "", **env}):
             return checks.new_commits(mock.Mock(root=root, suite=suite))
 
+    def test_a_finding_says_where_it_is_and_never_what(self):
+        said = "Finding:     KEY=REDACTED\nSecret:      REDACTED\nRuleID:      jwt\nEntropy:     5.1\nFile:        dev/a.env\nLine:        3\nCommit:      f30c459021552ef38525f3f6bfc306d5372a19ac\nAuthor:      a\n\n9:29AM WRN leaks found: 1\n"
+        file, line, message = checks.leaks(said)
+        self.assertEqual((file, line, message.split("\n")[0]), ("dev/a.env", 3, "jwt in dev/a.env:3, commit f30c459"))
+        self.assertIsNone(checks.leaks("fatal: bad revision\n"))
+
+    def test_the_workflow_gives_the_scan_the_history_it_reads(self):
+        """`x && 0 || 1` is always 1 in a workflow: 0 is false there."""
+        for f in (Path(__file__).resolve().parents[1] / ".github/workflows").glob("*.yml"):
+            self.assertNotRegex(f.read_text(), r"&& (0|false|'') \|\|", f.name)
+
     def test_a_change_is_scanned_by_its_own_commits_and_the_night_reads_everything(self):
         root = repo({"a": "1"})
         first = changes.git(root, "rev-parse", "HEAD").strip()

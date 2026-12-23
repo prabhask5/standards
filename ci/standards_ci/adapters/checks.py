@@ -163,6 +163,8 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
             t.file, t.line, t.message = where(ctx, done.output)
             if "cargo deny" in c.command:
                 t.message = advisories(done.output) or t.message
+            if c.command.startswith("gitleaks"):
+                t.file, t.line, t.message = leaks(done.output) or (t.file, t.line, t.message)
         out.tests.append(t)
     return out
 
@@ -175,6 +177,16 @@ def advisories(output: str) -> str:
         help_ = re.search(r"Solution: (.+)", part)
         out.append(re.match(r"error\[\S+\]: (.+)", part).group(1).strip() + (f" ({crate.group(1)})" if crate else "") + (f". {help_.group(1).strip()}" if help_ else ""))
     return "\n".join(dict.fromkeys(out))[:1500]
+
+
+def leaks(output: str) -> tuple[str, int, str] | None:
+    """What gitleaks found: where each is and by which rule, never the thing itself."""
+    text = shell.clean(output)
+    found = list(zip(*(re.findall(rf"(?m)^{word}:\s+(\S.*)$", text) for word in ("RuleID", "File", "Line", "Commit"))))
+    if not found:
+        return None
+    said = [f"{rule} in {file}:{line}, commit {commit[:7]}" for rule, file, line, commit in dict.fromkeys(found)]
+    return found[0][1], int(found[0][2]), "\n".join(said[:20]) + "\nA real one is changed where it is used, first of all. A made-up value goes into .gitleaks.toml's allowlist."
 
 
 PLACES = [
