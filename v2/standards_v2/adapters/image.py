@@ -127,6 +127,11 @@ def _image(ctx: Context, conf: dict, target: str | None, several: bool, only: li
             if "exit" in c and done.code != c["exit"]:
                 wrong.insert(0, f"ended with {done.code}, not {c['exit']}")
             add(c["name"], wrong, started, shell.tail(done.output))
+        if "max-mb" in conf:
+            started = time.monotonic()
+            size = shell.run(f"docker save {tag} | gzip | wc -c", ctx.dir, limit=600)
+            mb = int(size.output.strip() or 0) / 1e6 if size.ok else 0
+            add(f"the image is at most {conf['max-mb']} MB, as a registry holds it", [] if 0 < mb <= conf["max-mb"] else [f"is {mb:.0f} MB"], started)
         started = time.monotonic()
         have = {"user": about.get("User") or "root", "volumes": sorted(about.get("Volumes") or {}), "healthcheck": " ".join((about.get("Healthcheck") or {}).get("Test") or [])}
         for key, wanted in conf.get("config", {}).items():

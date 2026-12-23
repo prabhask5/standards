@@ -14,8 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "v2"))
-from standards_v2 import builtin, changes, config, coverage, discover, github, history, job, record, report, runner  # noqa: E402
-from standards_v2.adapters import checks, image  # noqa: E402
+from standards_v2 import adapters, builtin, changes, config, coverage, discover, github, history, job, plan as planner, record, report, runner, shell  # noqa: E402
+from standards_v2.adapters import checks, cmake, image  # noqa: E402
 
 
 def repo(files: dict[str, str], commit: bool = True) -> Path:
@@ -400,6 +400,146 @@ class Builds(unittest.TestCase):
                 r = self.run_with(script, files)
                 self.assertEqual(job.state(r), "failed")
                 self.assertIn(said, r["tests"][0]["message"])
+
+
+@unittest.skipUnless(shutil.which("cmake") and shutil.which("clang++"), "needs CMake and clang")
+class CMake(unittest.TestCase):
+    """A CMake project of a few lines, built and tested by the real tools."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.out)
+        self.write("CMakeLists.txt", """cmake_minimum_required(VERSION 3.21)
+project(x CXX)
+enable_testing()
+add_executable(sums sums.cpp)
+add_test(NAME Sums.Add COMMAND sums add)
+add_test(NAME Sums.Order COMMAND sums order)
+add_test(NAME Wire.Talks COMMAND sums add)
+set_tests_properties(Sums.Add Sums.Order PROPERTIES LABELS unit)
+set_tests_properties(Wire.Talks PROPERTIES LABELS integration)
+if(FUZZ)
+  add_executable(fuzz_text fuzz.cpp)
+endif()
+""")
+        self.write("CMakePresets.json", json.dumps({"version": 6, "configurePresets": [
+            {"name": "base", "hidden": True, "generator": "Unix Makefiles", "binaryDir": "${sourceDir}/build/${presetName}", "cacheVariables": {"CMAKE_CXX_COMPILER": "clang++", "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"}},
+            {"name": "dev", "inherits": "base"}, {"name": "fuzz", "inherits": "base", "cacheVariables": {"FUZZ": "ON"}}],
+            "buildPresets": [{"name": "dev", "configurePreset": "dev"}, {"name": "fuzz", "configurePreset": "fuzz"}],
+            "testPresets": [{"name": "dev", "configurePreset": "dev", "output": {"outputOnFailure": True}}]}))
+        self.write("sums.cpp", """#include <cstdio>
+#include <cstring>
+int main(int, char** argv) {
+  if (std::strcmp(argv[1], "order") == 0) {
+    std::puts("/x/sums.cpp:7: Failure\\nthe order was lost");
+    return 1;
+  }
+  return 0;
+}
+""".replace("/x/", f"{self.root}/"))
+        # Answers as libFuzzer does (its runtime is not on every machine): the input that broke it, and what broke.
+        self.write("fuzz.cpp", """#include <cstdio>
+#include <cstring>
+#include <string>
+int main(int n, char** argv) {
+  for (int i = 1; i < n; ++i)
+    if (std::strncmp(argv[i], "-artifact_prefix=", 17) == 0) {
+      std::FILE* f = std::fopen((std::string(argv[i] + 17) + "crash-1").c_str(), "w");
+      std::fputs("x!", f);
+      std::fclose(f);
+    }
+  std::puts("==7== ERROR: libFuzzer: deadly signal");
+  return 77;
+}
+""")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+
+    def write(self, name, text):
+        p = self.root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def ctx(self, toml="", name="cmake-unit", **kw):
+        suite = discover.suites(self.root, config.parse("version = 2\n" + toml))[name]
+        return adapters.Context(root=self.root, dir=self.root, out=self.out, suite=suite, limit=120, **kw)
+
+    def test_every_test_with_what_it_said(self):
+        got = {t.id: t for t in cmake.ctest(self.ctx()).tests}
+        self.assertEqual({k: t.verdict for k, t in got.items()}, {"Sums.Add": "passed", "Sums.Order": "failed", "Wire.Talks": "passed"})
+        bad = got["Sums.Order"]
+        self.assertEqual((bad.file, bad.line, bad.message), ("sums.cpp", 7, "the order was lost"))
+        self.assertEqual(bad.command, "ctest --preset dev -R '^Sums\\.Order$'")
+
+    def test_labels_and_one_test(self):
+        ctx = self.ctx('[suite.integration]\nrunner = "ctest"\ntests = "integration"\n', "integration")
+        self.assertEqual([t.id for t in cmake.ctest(ctx).tests], ["Wire.Talks"])
+        self.assertEqual([t.id for t in cmake.ctest(ctx, ["Sums.Add"]).tests], ["Sums.Add"])
+
+    def test_code_that_does_not_compile(self):
+        self.write("sums.cpp", "int main() { return nothing; }\n")
+        got = cmake.ctest(self.ctx())
+        self.assertIn("nothing", got.broken)
+        self.assertIn("cmake --build --preset dev", got.broken_command)
+
+    def test_a_fuzz_target_and_the_input_that_breaks_it(self):
+        self.write("tests/fuzz/corpus/text/one", "abc")
+        ctx = self.ctx('[suite.fuzz]\nrunner = "fuzz"\n', "fuzz")
+        with mock.patch.object(cmake, "FUZZ_S", 10):
+            got = cmake.fuzz(ctx)
+        self.assertEqual([(t.id, t.verdict) for t in got.tests], [("text", "failed")], got.broken)
+        self.assertIn("deadly signal", got.tests[0].message)
+        self.assertIn("b'x!'", got.tests[0].message)
+
+    def test_only_changed_files_get_clang_tidy(self):
+        self.write(".clang-tidy", "Checks: '-*,readability-braces-around-statements'\nWarningsAsErrors: '*'\n")
+        self.write(".clang-format", "BasedOnStyle: Google\n")
+        names = lambda ctx: [c.name for c in checks.checks(ctx)]
+        self.assertEqual(names(self.ctx(name="cmake-lint")), ["clang-format"])
+        self.assertEqual(names(self.ctx(name="cmake-lint", files=["README.md"])), ["clang-format"])
+        self.assertEqual(names(self.ctx(name="cmake-lint", files=["sums.cpp"])), ["clang-format", "clang-tidy"])
+        self.assertEqual(names(self.ctx(name="cmake-lint", whole=True)), ["clang-format", "clang-tidy"])
+
+
+class Containers(unittest.TestCase):
+    def test_what_runs_in_the_repositorys_own_image(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        for name, text in {"CMakeLists.txt": "", "Dockerfile": "", "toolchain.ref": "ghcr.io/alex/tools:1\n", "web/package.json": '{"scripts": {"lint": "x"}}', "web/package-lock.json": "{}"}.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        cfg = config.parse('version = 2\ncontainer = "toolchain.ref"\n[build.tool]\nscript = "make tool"\n[suite.fix]\nrunner = "pytest"\n[suite.deploy]\nrun = "tests/deploy.sh"\ncontainer = false\nneeds = "build:tool"\n', root)
+        got = {n: s.container for n, s in discover.suites(root, cfg).items()}
+        self.assertEqual({n for n, c in got.items() if c == "ghcr.io/alex/tools:1"}, {"cmake-lint", "cmake-unit", "fix"})
+        self.assertFalse(got["deploy"])
+        self.assertEqual(discover.suites(root, cfg)["deploy"].builds_in, "ghcr.io/alex/tools:1")
+
+    def test_a_command_runs_there_with_the_checkout_at_its_own_path(self):
+        ctx = adapters.Context(root=Path("/work"), dir=Path("/work/sub"), out=Path("/out"), suite=config.Suite("x"), env={"PATH": "/bin", "A": "1"}, container="tools:1")
+        with mock.patch.object(shell, "run", return_value=shell.Done(0, "", 0.0)) as run:
+            ctx.shell("make all")
+        argv = " ".join(run.call_args.args[0])
+        for part in ("-v /work:/work", "-v /out:/out", "-w /work/sub", "-e A=1", "tools:1 bash -o pipefail -c make all"):
+            self.assertIn(part, argv)
+        self.assertNotIn("PATH=", argv)
+
+
+class TestsOfAFolder(unittest.TestCase):
+    def test_a_project_whose_tests_are_the_repositorys(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        for name, text in {"web/package.json": '{"devDependencies": {"vitest": "5"}, "scripts": {"test": "vitest run"}}', "web/pnpm-lock.yaml": "", "tests/web/a.test.ts": ""}.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        subprocess.run("git init -q && git add -A", shell=True, cwd=root, check=True)
+        self.assertEqual([f.file for f in builtin.sync(root)], ["tests/web/a.test.ts"])
+        (root / "web/vitest.config.ts").write_text("export default { root: '..', test: { include: ['tests/web/**'] } };")
+        self.assertEqual(builtin.sync(root), [])
+        suite = discover.suites(root, config.load(root))["js-unit-web"]
+        self.assertTrue(planner.touched(suite, ["tests/web/a.test.ts"], {".", "web"}))
+        self.assertFalse(planner.touched(suite, ["engine/x.cpp"], {".", "web"}))
 
 
 class Advisories(unittest.TestCase):

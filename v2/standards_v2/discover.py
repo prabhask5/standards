@@ -20,6 +20,7 @@ from .config import Config, Suite
 
 # Suites every repository gets (docs/v2/spec.md § 3.4, last paragraph).
 ALWAYS = ("hygiene", "secrets", "sync")
+CONTAINED = {"ctest", "cmake-lint", "fuzz", "pytest", "command", "bench", "generated"}  # what runs in the repository's own image, where it has one
 MANIFESTS = {"Cargo.lock": "Cargo.toml", "package-lock.json": "package.json", "pnpm-lock.yaml": "package.json", "go.mod": "go.mod",
              "pyproject.toml": "pyproject.toml", "CMakeLists.txt": "CMakeLists.txt", "Cargo.toml": "Cargo.toml", "package.json": "package.json"}
 # Folders whose manifests are test data or somebody else's code, not projects of the repository.
@@ -103,6 +104,7 @@ def found(root: Path) -> list[Suite]:
             text = (at / "pyproject.toml").read_text()
             add("python-unit", "pytest" if "pytest" in text or (at / "tests" / "conftest.py").is_file() else "unittest", folder)
         elif manifest == "CMakeLists.txt":
+            add("cmake-lint", "cmake-lint", folder)
             add("cmake-unit", "ctest", folder)
     if (root / "tests").is_dir() and any((root / "tests").glob("test_*.py")) and not any(s.name == "python-unit" for s in out):
         pytest = any("import pytest" in p.read_text(errors="replace") for p in (root / "tests").glob("*.py"))
@@ -136,13 +138,18 @@ def suites(root: Path, cfg: Config) -> dict[str, Suite]:
         for f in FIELDS:
             if getattr(declared, f):
                 setattr(merged, f, getattr(declared, f))
-        for f in ("scenario", "budgets", "run", "runner", "script"):
+        for f in ("scenario", "budgets", "run", "runner", "script", "preset"):
             if getattr(declared, f):
                 setattr(merged, f, getattr(declared, f))
+        if declared.container is not None:
+            merged.container = declared.container
         if declared.nightly:
             merged.nightly = declared.nightly
         result[name] = merged
     for s in result.values():
+        if cfg.container and s.container is None and s.runner in CONTAINED:
+            s.container = cfg.container
+        s.builds_in = cfg.container
         s.builds = {n.removeprefix("build:"): cfg.builds[n.removeprefix("build:")] for n in s.needs}
     return result
 

@@ -26,13 +26,13 @@ def slug(text: str) -> str:
 
 def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, history: dict | None = None,
         only: list[str] | None = None, limit: float | None = None, related: list[str] | None = None,
-        changed: dict[str, set[int]] | None = None) -> dict:
+        changed: dict[str, set[int]] | None = None, files: list[str] | None = None) -> dict:
     """Run the job and return its record (record.JOB), also written to out/<id>.json."""
     out = out.resolve() / slug(job["id"])
     out.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     ctx = adapters.Context(root=root.resolve(), dir=(root / suite.dir).resolve(), out=out, suite=suite,
-                           limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related, changed=changed, base=os.environ.get("STANDARDS_BASE") or None)
+                           limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related, changed=changed, files=files, base=os.environ.get("STANDARDS_BASE") or None, container=suite.container or None, whole=suite.whole_history)
     if ctx.shard[1] > 1:
         ctx.pick = lambda ids: optimize.into(ids, history or {}, ctx.shard[1])[ctx.shard[0] - 1]
     ctx.env.update({"CI": "true", "STANDARDS": "2"} if install else {"STANDARDS": "2"})

@@ -14,9 +14,9 @@ from pathlib import Path
 
 VERSION = 2
 
-SUITE_KEYS = {"tests", "services", "machines", "devices", "scenario", "needs", "nightly", "budgets", "run", "never-quarantine", "runner", "script", "projects", "dir"}
+SUITE_KEYS = {"tests", "services", "machines", "devices", "scenario", "needs", "nightly", "budgets", "run", "never-quarantine", "runner", "script", "projects", "dir", "preset", "container"}
 BUILD_KEYS = {"targets", "kind", "dockerfile", "script", "fetch", "files"}
-TOP_KEYS = {"version", "suite", "build", "release", "deploy", "hygiene", "generated"}
+TOP_KEYS = {"version", "suite", "build", "release", "deploy", "hygiene", "generated", "container"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
 FORBID_KEYS = {"match", "why", "in", "not-in", "unless"}
 RELEASE_KEYS = {"when", "crates", "binaries", "packages", "images", "npm", "installer", "files"}
@@ -85,7 +85,10 @@ class Suite:
     dir: str = "."               # the project it belongs to, from the repository's root
     generated: list[str] = field(default_factory=list)  # the commands of [generated], for that suite
     builds: dict[str, dict] = field(default_factory=dict)  # what `needs` names, from [build]
+    builds_in: str | None = None  # the image its builds run in, also when the suite itself does not
     whole_history: bool = False  # the secret scan of a nightly run and of a release
+    preset: str | None = None    # CMake's, for a suite that is built with one
+    container: str | bool | None = None  # the image its commands run in; false for one that runs beside it
     runner: str | None = None  # set by discovery: nextest, go, playwright, vitest, jest, pytest, ctest, …
     declared: bool = True  # written in tests/ci.toml, rather than found
 
@@ -95,6 +98,7 @@ class Config:
     suites: dict[str, Suite] = field(default_factory=dict)
     builds: dict[str, dict] = field(default_factory=dict)
     generated: list[str] = field(default_factory=list)
+    container: str | None = None  # the image the repository builds and tests in, or the file that names it
     release: dict = field(default_factory=dict)
     deploy: dict = field(default_factory=dict)
 
@@ -240,7 +244,10 @@ def parse(text: str, root: Path | None = None) -> Config:
         elif not isinstance(nightly, bool):
             problems.append(f"{where}.nightly: must be true, false or a table")
         suite.nightly = nightly
-        for key in ("scenario", "budgets", "run", "runner", "script", "dir"):
+        suite.container = s.get("container")
+        if suite.container not in (None, False):
+            problems.append(f"{where}.container: only `false`, for a suite that runs beside the container and not in it")
+        for key in ("scenario", "budgets", "run", "runner", "script", "dir", "preset"):
             v = s.get(key)
             if v is not None and not isinstance(v, str):
                 problems.append(f"{where}.{key}: must be a string")
@@ -270,12 +277,20 @@ def parse(text: str, root: Path | None = None) -> Config:
     else:
         problems.append("hygiene: must be a table")
 
+    container = data.get("container")
+    if container is not None and not isinstance(container, str):
+        problems.append("container: must be an image, or the file of the repository that names it")
+    elif container and root is not None and (root / container).is_file():
+        cfg.container = (root / container).read_text().strip()
+    else:
+        cfg.container = container
+
     generated = data.get("generated", {})
     if isinstance(generated, dict):
         _unknown(generated, {"run"}, "generated", problems)
         cfg.generated = _strings(generated.get("run", []), "generated.run", problems)
-        for command in cfg.generated:
-            why = forbidden(command)
+        for command in cfg.generated:  # (a generator is the repository's own, also when it is a script)
+            why = forbidden(re.sub(r"(^|\s)(\./)?scripts/", r"\1", command))
             if why:
                 problems.append(f"generated.run: {command!r} {why}")
     else:

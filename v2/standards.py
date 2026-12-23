@@ -226,9 +226,10 @@ def cmd_plan(args) -> int:
     base = changes.base(root) if args.mode == "pr" else None
     changed = changes.files(root, base) if base else None
     past = history.load(Path(args.history) if args.history else None)
-    p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed)
+    p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past))
     if base:  # the jobs have only the last commit: what the change added is worked out here
         p["changed_lines"] = {f: sorted(n) for f, n in changes.lines(root, base).items() if coverage.counts(f)}
+        p["changed"] = changed
     if args.out:
         Path(args.out).write_text(json.dumps(p))
         with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
@@ -257,7 +258,7 @@ def cmd_job(args) -> int:
         own = {k.removeprefix(f"{suite.name}::"): v for k, v in past.items() if k.startswith(f"{suite.name}::")}
         if len(args.ids) > 1:
             print(f"::group::{id_}", flush=True)
-        r = job.run(root, j, suite, Path(args.out), history=own, changed=lines)
+        r = job.run(root, j, suite, Path(args.out), history=own, changed=lines, files=plan.get("changed"))
         if len(args.ids) > 1:
             print("::endgroup::", flush=True)
         for line in report.annotations([r]):
