@@ -391,6 +391,14 @@ class Builds(unittest.TestCase):
                 self.assertIn(said, r["tests"][0]["message"])
 
 
+class Ports(unittest.TestCase):
+    def test_the_port_an_image_serves_on(self):
+        for exposed, check, port in ((["2019/tcp", "443/tcp", "443/udp", "80/tcp"], None, 80), (["3000/tcp"], None, 3000), ([], None, None), (["9000/tcp", "9100/tcp"], None, 9000),
+                                     (["80/tcp", "9100/tcp"], ["CMD-SHELL", "wget -qO- http://127.0.0.1:9100/health"], 9100), (["80/tcp"], ["CMD", "curl", "http://localhost/health"], 80)):
+            with self.subTest(exposed=exposed, check=check):
+                self.assertEqual(image.web_port({"ExposedPorts": dict.fromkeys(exposed, {}), "Healthcheck": {"Test": check} if check else None}), port)
+
+
 DOCKER = shutil.which("docker") and subprocess.run(["docker", "info"], capture_output=True).returncode == 0 and os.environ.get("CI")
 
 

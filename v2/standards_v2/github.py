@@ -54,7 +54,7 @@ def call(method: str, path: str, body=None, raw: bool = False):
     for n in range(1, TRIES + 1):
         req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "standards"})
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "standards", **({"Content-Type": "application/json"} if data else {})})
         try:
             with _open(req, timeout=60) as r:
                 got = r.read()

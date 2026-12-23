@@ -78,8 +78,8 @@ def checks(ctx: Context) -> list[Check]:
     if runner == "rust-lint":
         return rust(ctx)
     if runner == "cargo-deny":
-        return [Check("cargo deny", "cargo deny --all-features check --disable-fetch")] if (ctx.dir / "deny.toml").is_file() else \
-               [Check("no crate with a known vulnerability", "cargo deny check --disable-fetch advisories")]
+        return [Check("cargo deny", "cargo deny --offline --all-features check")] if (ctx.dir / "deny.toml").is_file() else \
+               [Check("no crate with a known vulnerability", "cargo deny --offline check advisories")]
     if runner == "go-lint":
         return [Check("gofmt", "gofmt -l $(git ls-files '*.go')", empty=True), Check("go vet", "go vet ./..."), Check("go.mod is tidy", "go mod tidy -diff")]
     if runner == "package-scripts":

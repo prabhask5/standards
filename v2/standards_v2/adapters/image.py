@@ -140,11 +140,21 @@ def _image(ctx: Context, conf: dict, target: str | None, several: bool, only: li
     return out
 
 
+def web_port(about: dict) -> int | None:
+    """The port an image serves on: the one its HEALTHCHECK asks, else the likeliest of those it exposes
+    (a base image exposes its administration's too)."""
+    ports = sorted(int(p.split("/")[0]) for p in about.get("ExposedPorts") or {} if p.endswith("/tcp"))
+    asked = re.search(r"https?://[^/\s:]+(?::(\d+))?/", " ".join((about.get("Healthcheck") or {}).get("Test") or []))
+    if asked and int(asked.group(1) or 80) in ports:
+        return int(asked.group(1) or 80)
+    return next((p for p in (80, 8080, 3000, 8000) if p in ports), ports[0] if ports else None)
+
+
 def _started(ctx: Context, conf: dict, tag: str, names: list[str], about: dict, checks: list[dict], add) -> None:
     started = time.monotonic()
     name = f"{tag}-app{len(names)}"
     names.append(name)
-    port = conf.get("port") or next((int(p.split("/")[0]) for p in sorted(about.get("ExposedPorts") or {})), None)
+    port = conf.get("port") or web_port(about)
     env = [x for k, v in conf.get("env", {}).items() for x in ("-e", f"{k}={v}")]
     published = ["-p", f"127.0.0.1::{port}"] if port else []
     done = shell.run(["docker", "run", "-d", "--name", name, *published, *env, tag], ctx.dir, limit=120)

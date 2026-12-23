@@ -133,7 +133,12 @@ def post(root: Path, repo: str, base: str | None, head: str) -> str | None:
     why, d = due(root, base, head), load(root)
     small = not d and not why
     github.upsert_comment(repo, pulls[0]["number"], MARK, comment(d, tried if isinstance(tried, list) else [], head, small))
-    github.call("POST", f"repos/{repo}/statuses/{head}", {
+    status = {
         "context": STATUS, "state": "pending" if why else "success",
-        "description": (why or ("a small change: no review needed" if small else f"reviewed by {d.get('agent') or 'a fresh agent'}"))[:139]})
+        "description": (why or ("a small change: no review needed" if small else f"reviewed by {d.get('agent') or 'a fresh agent'}"))[:139]}
+    try:
+        github.call("POST", f"repos/{repo}/statuses/{head}", status)
+    except github.Error as e:
+        if e.status != 403:  # a sign-in that may comment and not set a status: the comment says it
+            raise
     return why
