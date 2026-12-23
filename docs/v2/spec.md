@@ -325,7 +325,28 @@ A run can also fail because standards itself is wrong: a provider bug, or an ada
 
 This bends the repositories' rule that a flaky test is a bug: the test is still a bug with an issue, but it stops blocking unrelated work.
 
-### 7.4 Hermetic runs
+### 7.4 Failures with no pull request
+
+A failure on `main`, nightly or on a tag has no pull request to report it to, and nobody waits on it, so it gets an issue in the repository. One issue per failing test (or step), labelled `ci`:
+- opened at the first failure, with the run, the commit, the test's output and the command that runs it alone;
+- updated, not duplicated, when it fails again; a comment lists each further run;
+- closed by standards when the test passes on `main` or in the next nightly run.
+
+ntfy tells the owner once per issue, when it opens. A framework failure there follows § 7.2 and never opens an issue in the repository.
+
+### Everything that opens an issue
+
+| What | Where | Opened when | Closed when |
+|---|---|---|---|
+| The reconciler's audit (exists) | each repository, one issue | the repository lacks something of the standard | it no longer does |
+| A failure on `main`, nightly or a tag (§ 7.4) | the repository, one per test | a repository-owned failure | it passes again |
+| Quarantine (§ 7.3) | the repository, one per test | a test flakes twice in 14 days | 20 clean runs, or the owner closes it |
+| A `run` escape hatch (§ 3.1) | the repository, one per suite | the reconciler finds a `run` | an adapter replaces it |
+| A framework failure (§ 7.2) | standards, one per cause | a standards step still fails after retries | the next run of it passes |
+
+Nothing else opens issues; Dependabot opens pull requests.
+
+### 7.5 Hermetic runs
 
 The supply job runs in standards nightly and on every merge to `main` of any repository. It collects what every repository's plan declares:
 - VM images per system with every package the scenarios install;
