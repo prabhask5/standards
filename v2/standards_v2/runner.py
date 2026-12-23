@@ -119,5 +119,5 @@ def entry(root: Path, job: dict, today: date | None = None) -> dict:
         week = (today or date.today()).isoformat()
     tools = [t for t in (TOOLS.get(job["runner"], ""), *[PACKAGERS[p] for p in job.get("release") or []]) if t]
     return {"id": job["id"], "tier": job["tier"], "runs_on": job["runs_on"], "node": node, "go": go,
-            "tools": ",".join(tools), "docker": job["runner"] == "image" or bool(job.get("container")) or bool(job["services"]) or bool(job["machines"]),
+            "tools": ",".join(tools), "docker": job["runner"] == "image" or bool(job.get("container")) or bool(job["services"]) or bool(job["machines"]) or job.get("release") is not None,
             "cache": f"{h.hexdigest()[:16]}-{week}" if paths else "", "cache_paths": "\n".join(paths), "minutes": job["limit_s"] // 60 + 15}

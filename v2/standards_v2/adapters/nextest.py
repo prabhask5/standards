@@ -28,14 +28,14 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
     config.write_text(CONFIG.format(periods=5))
     report = ctx.dir / "target" / "nextest" / "standards" / "junit.xml"
     report.unlink(missing_ok=True)
-    what = ""
+    what, words = "", [w for w in ctx.suite.tests if w.startswith("-")]  # nextest's own, of a suite that says some
     if only is not None:
         doc = [x for x in only if x.startswith("doc ")]
         only = [x for x in only if not x.startswith("doc ")]
         what = " + ".join(f"(binary_id({b}) & test(={t}))" for b, _, t in (x.partition("::") for x in only))
     out = Outcome()
     if only is None or what:
-        cmd = f"cargo nextest run {flags(ctx)} --profile standards --no-tests=pass --tool-config-file standards:{config}"
+        cmd = f"cargo nextest run {flags(ctx)} --profile standards --no-tests=pass --tool-config-file standards:{config}{''.join(' ' + w for w in words)}"
         if ctx.shard[1] > 1 and only is None:
             cmd += f" --partition hash:{ctx.shard[0]}/{ctx.shard[1]}"
         if ctx.related is not None and only is None:
@@ -47,11 +47,11 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
             cmd += f" -E {shlex.quote(what)}"
         done = ctx.shell(cmd)
         if report.is_file():
-            out.tests += parse(ctx, report)
+            out.tests += parse(ctx, report, "".join(" " + w for w in words if "threads" not in w))
         # 100 is "tests failed"; anything else without a report is code that does not build.
         if not report.is_file() and not done.ok and "no tests to run" not in done.output:
             return Outcome(broken=shell.tail(done.output, 80, 8000), broken_command=f"{ctx.where()}cargo test --no-run")
-    if (only is None and ctx.shard[0] == 1 and ctx.related is None) or (only is not None and doc):
+    if (only is None and ctx.shard[0] == 1 and ctx.related is None and not words) or (only is not None and doc):
         out.tests += documentation(ctx)
     return out
 
@@ -69,13 +69,13 @@ def affected(ctx: Context) -> list[str]:
     return sorted(out)
 
 
-def parse(ctx: Context, report) -> list[Test]:
+def parse(ctx: Context, report, words: str = "") -> list[Test]:
     tests = []
     for around, case, verdict, message, detail in junit.cases(report):
         binary, name = around[-1], case.get("name", "")
         output = "\n".join(x for x in (junit.text(case, "system-out"), junit.text(case, "system-err")) if x) or detail or ""
         t = Test(id=f"{binary}::{name}", name=f"{binary} {name}", seconds=float(case.get("time") or 0), verdict=verdict,
-                 command=f"{ctx.where()}cargo nextest run -E 'binary_id({binary}) & test(={name})'")
+                 command=f"{ctx.where()}cargo nextest run{words} -E 'binary_id({binary}) & test(={name})'")
         if verdict == "failed":
             at = PANIC.search(output)
             if at:
