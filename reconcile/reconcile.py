@@ -296,7 +296,9 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
         return
     ref = gh.get(f"/repos/{name}/git/ref/heads/{urllib.parse.quote(BRANCH)}", ok404=True)
     branch_exists = ref is not None
-    if branch_exists:
+    # One that conflicts with the default branch can only be merged when it starts from there again.
+    conflicts = bool(prs) and (gh.get(f"/repos/{name}/pulls/{prs[0]['number']}", ok404=True) or {}).get("mergeable") is False
+    if branch_exists and not conflicts:
         head = ref["object"]["sha"]
         branch_modes = file_modes(gh, name, BRANCH)
         todo = [(d, w, m) for d, w, m in stale
@@ -317,7 +319,7 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
             "tree": (tree or {}).get("sha"), "parents": [head]}, "files: commit")
         sha = (commit or {}).get("sha")
         if branch_exists:
-            gh.write("PATCH", f"/repos/{name}/git/refs/heads/{BRANCH}", {"sha": sha}, f"files: update {BRANCH}")
+            gh.write("PATCH", f"/repos/{name}/git/refs/heads/{BRANCH}", {"sha": sha, **({"force": True} if conflicts else {})}, f"files: update {BRANCH}")
         else:
             gh.write("POST", f"/repos/{name}/git/refs", {"ref": f"refs/heads/{BRANCH}", "sha": sha},
                      f"files: branch {BRANCH}")
