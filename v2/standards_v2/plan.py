@@ -24,9 +24,10 @@ PLAN_VERSION = 2
 MODES = ("pr", "main", "nightly", "release")
 TIERS = {1: 5 * 60, 2: 15 * 60, 3: 30 * 60}  # target seconds; standards' settings (standard.toml)
 MAX_JOBS_PER_SUITE = 8
-QUICK = {"hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated"}
+QUICK = {"hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "cmake-lint"}
 SHARDED = {"go", "node-test", "vitest", "jest", "playwright", "nextest"}  # runners whose suites can be split
-UNKNOWN_LIMIT_S = {1: 20 * 60, 2: 30 * 60, 3: 60 * 60}  # a job whose suite has no history yet
+UNKNOWN_LIMIT_S = {1: 25 * 60, 2: 30 * 60, 3: 60 * 60}  # a job whose suite has no history yet
+COMPILED = {"nextest", "ctest", "fuzz", "bench", "cmake-lint", "rust-lint", "image"}
 PROSE = re.compile(r"(^|/)(docs/|LICENSE|[^/]*\.(md|txt)$)")
 EVERYTHING = re.compile(r"^(tests/ci\.toml|\.github/workflows/ci\.yml)$")
 ADVISORY = re.compile(r"(^|/)(Cargo\.(toml|lock)|deny\.toml)$")
@@ -93,8 +94,17 @@ def touched(s: Suite, changed: list[str] | None, folders: set[str]) -> bool:
     return any(not any(f.startswith(d + "/") for d in others) for f in code)
 
 
+def limit(s: Suite, t: int, known: float) -> int:
+    """Seconds a job may take: three times what it took lately. Compiled code gets no less than a build
+    without a cache may need, whatever the last ones took with one."""
+    unknown = UNKNOWN_LIMIT_S[t] * (2 if s.runner in ("ctest", "fuzz", "bench") else 1)
+    if not known or s.runner in COMPILED:
+        return round(max(unknown, known))
+    return round(max(optimize.JOB_FLOOR_S * t, known))
+
+
 def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None = None,
-         backends: dict | None = None, trusted: bool = True, changed: list[str] | None = None) -> dict:
+         backends: dict | None = None, trusted: bool = True, changed: list[str] | None = None, seconds: dict[str, float] | None = None) -> dict:
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
     where = backends_.load(backends)
@@ -102,6 +112,7 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
     history = history or {}
     suites = discover.suites(root, cfg)
     folders = {s.dir for s in suites.values()}
+    seconds = seconds or {}  # what a job of each suite took lately, its build with it
     jobs: list[dict] = []
     skipped: list[str] = []
     for name in sorted(suites):
@@ -122,9 +133,9 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
                 job = {
                     "id": name + (f"-{system}" if system else "") + (f"-{i}of{n}" if n > 1 else ""),
                     "suite": name, "runner": s.runner, "dir": s.dir, "tier": t, "system": system, "shard": [i, n],
-                    "limit_s": round(max(optimize.JOB_FLOOR_S * t, 3 * known / n)) if known else UNKNOWN_LIMIT_S[t],
+                    "limit_s": limit(s, t, 3 * max(known / n, seconds.get(name, 0))),
                     "needs": s.needs, "services": s.services, "machines": s.machines, "devices": s.devices,
-                    "scenario": s.scenario, "run": s.run, "builds": [b.get("script", "") for b in s.builds.values()],
+                    "scenario": s.scenario, "run": s.run, "container": bool(s.container or s.builds and s.builds_in), "builds": [b.get("script", "") for b in s.builds.values()],
                 }
                 job["backend"] = backends_.choose(job, where, trusted)
                 job["runs_on"] = backends_.runs_on(job, job["backend"], where)

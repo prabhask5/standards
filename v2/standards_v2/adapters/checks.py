@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import time
 import tomllib
 from dataclasses import dataclass
@@ -12,9 +13,9 @@ from pathlib import Path
 from typing import Callable
 
 from .. import builtin, shell
-from . import Context, Outcome, Test
+from . import Context, Outcome, Test, cmake
 
-SUITES = ("hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "command")
+SUITES = ("hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "command", "cmake-lint")
 
 
 @dataclass
@@ -49,7 +50,7 @@ def rust(ctx: Context) -> list[Check]:
 def scripts(ctx: Context) -> list[Check]:
     package = json.loads((ctx.dir / "package.json").read_text())
     have = package.get("scripts", {})
-    manager = "pnpm" if (ctx.root / "pnpm-lock.yaml").is_file() else "npm"
+    manager = "pnpm" if any((d / "pnpm-lock.yaml").is_file() for d in (ctx.dir, ctx.root)) else "npm"
     out = [Check(name, f"{manager} run {name}") for name in ("format:check", "lint", "typecheck", "check", "knip", "dead-code") if name in have]
     ran = " ".join(have.get(c.name, "") for c in out)
     deps = {**package.get("dependencies", {}), **package.get("devDependencies", {})}
@@ -67,7 +68,8 @@ def checks(ctx: Context) -> list[Check]:
     runner = ctx.suite.runner
     if runner == "hygiene":
         return [Check(n, function=f) for n, f in builtin.HYGIENE.items()] + (
-            [Check("workflows are valid", "actionlint -shellcheck=")] if (ctx.root / ".github/workflows").is_dir() else [])
+            [Check("workflows are valid", "actionlint -shellcheck=")] if (ctx.root / ".github/workflows").is_dir() else []) + (
+            [Check("shell scripts", f"git ls-files -z '*.sh' ':!:**/fixtures/**' ':!:reference/**' | xargs -0 -r shellcheck -S warning -f gcc")] if shutil.which("shellcheck") else [])
     if runner == "secrets":
         config = next((c for c in (".gitleaks.toml", ".github/gitleaks.toml") if (ctx.root / c).is_file()), None)
         extra = f" --config {config}" if config else ""
@@ -82,6 +84,8 @@ def checks(ctx: Context) -> list[Check]:
                [Check("no crate with a known vulnerability", "cargo deny --offline check advisories")]
     if runner == "go-lint":
         return [Check("gofmt", "gofmt -l $(git ls-files '*.go')", empty=True), Check("go vet", "go vet ./..."), Check("go.mod is tidy", "go mod tidy -diff")]
+    if runner == "cmake-lint":
+        return cmake.lint(ctx)
     if runner == "package-scripts":
         return scripts(ctx)
     if runner == "ruff":

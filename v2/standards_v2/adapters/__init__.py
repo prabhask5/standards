@@ -9,6 +9,7 @@ could run (it does not compile) is `Outcome.broken`: the repository's, like a fa
 from __future__ import annotations
 
 import os
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -48,8 +49,11 @@ class Context:
     related: list[str] | None = None  # only the tests a change to these files can affect; None for all
 
     changed: dict | None = None  # the lines a change added, by file, when what runs them is to be measured
+    files: list[str] | None = None    # every file the change touched
     base: str | None = None      # the commit the change starts from
     lines: coverage.Lines = field(default_factory=coverage.Lines)
+    container: str | None = None  # the image every command of the suite runs in
+    whole: bool = False           # a nightly run or a release: what is bounded by time gets more of it
 
     def measures(self, *endings: str) -> bool:
         """Whether the change has code of this suite's language whose running is worth measuring."""
@@ -61,8 +65,20 @@ class Context:
 
     def shell(self, command, **kw) -> shell.Done:
         kw.setdefault("limit", self.limit)
-        return shell.run(command, cwd=kw.pop("cwd", self.dir), env={**self.env, **kw.pop("env", {})},
-                         log=self.log, **kw)
+        cwd, env = kw.pop("cwd", self.dir), {**self.env, **kw.pop("env", {})}
+        if not self.container:
+            return shell.run(command, cwd=cwd, env=env, log=self.log, **kw)
+        # The checkout at its own path, as the user that owns it, so that what is made there and what is
+        # said about it are the same inside and outside.
+        name = f"standards-{uuid.uuid4().hex[:12]}"
+        inside = ["bash", "-o", "pipefail", "-c", command] if isinstance(command, str) else [str(c) for c in command]
+        places = dict.fromkeys(str(p) for p in (self.root, self.out, *([cwd] if not Path(cwd).is_relative_to(self.root) and not Path(cwd).is_relative_to(self.out) else [])))
+        done = shell.run(["docker", "run", "--rm", "--init", "--name", name, "--user", f"{os.getuid()}:{os.getgid()}", "-w", str(cwd), *[x for p in places for x in ("-v", f"{p}:{p}")],
+                          "-e", "HOME=/tmp", *[x for k, v in env.items() if k != "PATH" for x in ("-e", f"{k}={v}")], self.container, *inside],
+                         cwd=self.root, env=self.env, log=self.log, **kw)
+        if done.timed_out:  # only the client was ended
+            shell.run(["docker", "rm", "-f", name], cwd=self.root, limit=60)
+        return done
 
     def rel(self, path: str | None) -> str | None:
         """A path as the repository names it."""
@@ -83,12 +99,13 @@ class Context:
 
 def get(name: str):
     """The adapter of a runner, or None. Imported here so that a missing one is a plain answer."""
-    from . import bench, checks, gotest, image, javascript, nextest, python
+    from . import bench, checks, cmake, gotest, image, javascript, nextest, python
     return {
         "nextest": nextest.run, "go": gotest.run,
         "vitest": javascript.vitest, "jest": javascript.jest, "node-test": javascript.node_test,
         "playwright": javascript.playwright,
         "pytest": python.pytest, "unittest": python.unittest,
+        "ctest": cmake.ctest, "fuzz": cmake.fuzz,
         "image": image.run, "bench": bench.run,
         **{c: checks.run for c in checks.SUITES},
     }.get(name)

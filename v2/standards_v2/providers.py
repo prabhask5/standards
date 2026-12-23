@@ -23,6 +23,8 @@ NODE = {"package-scripts", "vitest", "jest", "node-test", "playwright"}
 RUST = {"rust-lint", "cargo-deny", "nextest"}
 GO = {"go-lint", "go", "secrets"}
 PYTHON = {"pytest", "ruff"}
+CMAKE = {"cmake-lint", "ctest", "fuzz"}
+CCACHE = "build/.ccache"
 
 
 class Failed(Exception):
@@ -93,6 +95,8 @@ def must(ctx: Context, command, limit: float = 900, **kw) -> shell.Done:
 def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
     """Everything the suite needs. `install` is false on a developer's machine: what is there is used."""
     runner = ctx.suite.runner
+    if ctx.container or ctx.suite.builds and ctx.suite.builds_in:
+        container(ctx, bench, ctx.container or ctx.suite.builds_in)
     if runner in NODE or (runner in ("generated", "command", "bench") and (ctx.dir / "package.json").is_file()):
         node(ctx, bench, install)
     if runner == "secrets":
@@ -105,7 +109,7 @@ def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
         bench.step("crates", lambda: crates(ctx))
         if runner == "cargo-deny":
             bench.step("advisory database", lambda: must(ctx, "cargo deny fetch db", limit=300))
-    if runner in PYTHON and install:
+    if runner in PYTHON and install and not ctx.container:
         bench.step("Python packages", lambda: python(ctx))
     if runner == "playwright":
         browsers(ctx, bench, install)
@@ -113,6 +117,15 @@ def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
         build(ctx, bench, name, b, install)
     if ctx.suite.services:
         services(ctx, bench)
+
+
+def container(ctx: Context, bench: Bench, image: str) -> None:
+    """The repository's own image, and a compiler cache in the checkout that the runner keeps."""
+    here = replace(ctx, container=None)
+    bench.step("the repository's image", lambda: here.shell(["docker", "image", "inspect", image], limit=60).ok or must(here, ["docker", "pull", "--quiet", image], limit=900))
+    inside = replace(ctx, container=image)
+    if inside.shell("command -v ccache", limit=120).ok:
+        ctx.env.update({"CCACHE_DIR": str(ctx.root / CCACHE), "CCACHE_BASEDIR": str(ctx.root), "CCACHE_MAXSIZE": "600M", "CMAKE_C_COMPILER_LAUNCHER": "ccache", "CMAKE_CXX_COMPILER_LAUNCHER": "ccache"})
 
 
 def cargo_project(root: Path, script: str) -> Path | None:
@@ -131,6 +144,7 @@ def build(ctx: Context, bench: Bench, name: str, b: dict, install: bool) -> None
     script = b.get("script", "")
     if not script:
         return
+    ctx = replace(ctx, container=ctx.suite.builds_in)
     cargo = cargo_project(ctx.root, script)
     if cargo:
         there = replace(ctx, dir=cargo)

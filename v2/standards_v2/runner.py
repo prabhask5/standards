@@ -9,7 +9,7 @@ import json
 from datetime import date
 from pathlib import Path
 
-from .providers import GO, NODE, RUST, cargo_project
+from .providers import CCACHE, CMAKE, GO, NODE, RUST, cargo_project
 
 SHORT_S = 60    # a suite that takes no longer shares a runner
 PACK_S = 150.0  # and the ones that share take no longer together
@@ -102,6 +102,8 @@ def entry(root: Path, job: dict, today: date | None = None) -> dict:
         paths += [x for x in (*PATHS["rust"], str(project.relative_to(root) / "target").removeprefix("./")) if x not in paths]
     if job.get("builds") and lang == "node":  # what an unchanged package was built into
         paths += [".turbo/cache", "apps/*/.next/cache", ".next/cache"]
+    if job["runner"] in CMAKE or job.get("container"):
+        paths.append(CCACHE)
     h = hashlib.sha256()
     for project in builds:
         h.update((project / "Cargo.lock").read_bytes() if (project / "Cargo.lock").is_file() else b"-")
@@ -110,6 +112,8 @@ def entry(root: Path, job: dict, today: date | None = None) -> dict:
         h.update(f.read_bytes() if f.is_file() else b"-")
     # By the week too: compiled code goes stale while its lockfile stays the same.
     week = "w".join(str(x) for x in (today or date.today()).isocalendar()[:2])
+    if CCACHE in paths:  # a compiler cache is worth what it knows: each day's
+        week = (today or date.today()).isoformat()
     return {"id": job["id"], "tier": job["tier"], "runs_on": job["runs_on"], "node": node, "go": go,
-            "tools": TOOLS.get(job["runner"], ""), "docker": job["runner"] == "image" or bool(job["services"]) or bool(job["machines"]),
+            "tools": TOOLS.get(job["runner"], ""), "docker": job["runner"] == "image" or bool(job.get("container")) or bool(job["services"]) or bool(job["machines"]),
             "cache": f"{h.hexdigest()[:16]}-{week}" if paths else "", "cache_paths": "\n".join(paths), "minutes": job["limit_s"] // 60 + 15}
