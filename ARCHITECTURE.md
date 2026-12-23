@@ -206,6 +206,7 @@ Build output is what fills a development machine. CI builds Rust with line table
 ## The reconciler
 
 `reconcile/reconcile.py` holds every repository of `owner` (from `GET /user/repos?affiliation=owner`; forks and archived repositories excluded) to `standard.toml`. It runs from `reconcile.yml`:
+- when `v2` moves to a commit that changed `templates/`. The files it brings are the tag's, not main's: a `ci.yml` that names an input the tag's pipeline does not have cannot start, and GitHub reports no check at all then
 - every six hours (minute 17): from the webhook's Cloudflare cron, and from GitHub's own cron as a fallback. It was hourly: about 40 calls per repository, 480 an hour for twelve, on the owner's token, which their own `gh` and their agents' `gh pr checks --watch` share; what must be at once comes by event
 - on any merge touching the standard, the reconciler or the templates
 - on demand, for one repository or as a dry run

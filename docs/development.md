@@ -39,7 +39,7 @@ GITHUB_TOKEN=<a token like STANDARDS_TOKEN> python3 reconcile/reconcile.py      
 GITHUB_TOKEN=... python3 reconcile/reconcile.py --repo <name> --only ruleset            # one repository, one step
 ```
 
-Without `--apply` nothing changes. Merged changes to `standard.toml`, `reconcile/` or `templates/` run the reconciler at once; it also runs every six hours (from the webhook's Cloudflare cron, with GitHub's cron as a fallback), and on demand from the Actions tab (one repository, or a dry run).
+Without `--apply` nothing changes. Merged changes to `standard.toml` or `reconcile/` run the reconciler at once, and changes to `templates/` once the tag `v2` has moved to them (it brings the tag's files, never main's); it also runs every six hours (from the webhook's Cloudflare cron, with GitHub's cron as a fallback), and on demand from the Actions tab (one repository, or a dry run).
 
 ## The dashboard
 
