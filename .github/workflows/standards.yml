@@ -121,7 +121,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
-          fetch-depth: ${{ contains(format(' {0} ', matrix.job.jobs), ' secrets ') && 0 || 1 }}
+          fetch-depth: ${{ contains(format(' {0} ', matrix.job.jobs), ' secrets ') && '0' || '1' }} # the secret scan reads commits; a bare 0 is false
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
