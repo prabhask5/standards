@@ -391,6 +391,89 @@ class Builds(unittest.TestCase):
                 self.assertIn(said, r["tests"][0]["message"])
 
 
+DOCKER = shutil.which("docker") and subprocess.run(["docker", "info"], capture_output=True).returncode == 0 and os.environ.get("CI")
+
+
+@unittest.skipUnless(DOCKER, "needs Docker and an image from the internet: CI runs it")
+class Image(unittest.TestCase):
+    """The image adapter against real containers: a web server of a few lines, with a second target."""
+
+    DOCKERFILE = """\
+        FROM mirror.gcr.io/library/busybox:1.37 AS small
+        RUN mkdir /www /data && echo hello > /www/index.html && echo '<a href="/a-1.js">' > /www/page && echo js > /www/a-1.js
+        ENV GREETING=nobody
+        EXPOSE 8080
+        VOLUME /data
+        CMD ["sh", "-c", "echo $GREETING > /www/who; date +%s%N >> /data/starts; exec httpd -f -p 8080 -h /www"]
+        FROM small AS large
+        USER 1000
+        CMD ["sh", "-c", "exec httpd -f -p 8080 -h /www"]
+        """
+
+    def outcome(self, toml):
+        root = repo({"Dockerfile": textwrap.dedent(self.DOCKERFILE), "tests/image.toml": textwrap.dedent(toml)})
+        record = job.run(root, {"id": "image", "tier": 2}, config.Suite("image", runner="image"), Path(tempfile.mkdtemp()), install=False)
+        return {t["name"]: (t["verdict"], t.get("message")) for t in record["tests"]}, record
+
+    def test_each_kind_of_check_against_both_targets(self):
+        got, record = self.outcome("""\
+            targets = ["small", "large"]
+            health = "/index.html"
+            [[check]]
+            name = "says hello"
+            path = "/index.html"
+            body = "hello"
+            [[check]]
+            name = "the page's script"
+            path = "/page"
+            follow = '/a-\\d\\.js'
+            body = "js"
+            [[check]]
+            name = "started with a name"
+            target = "small"
+            path = "/who"
+            env = { GREETING = "you" }
+            body = "you"
+            [[check]]
+            name = "remembers its first start"
+            target = "small"
+            restart = true
+            exec = "sh -c 'wc -l < /data/starts'"
+            body = "2"
+            [[check]]
+            name = "runs alone, without a network"
+            run = "sh -c 'echo $GREETING; exit 3'"
+            network = "none"
+            says = "nobody"
+            exit = 3
+            [[check]]
+            name = "is not there"
+            path = "/none"
+            status = 404
+            """)
+        self.assertEqual({n: m for n, (v, m) in got.items() if v != "passed"}, {}, record)
+        self.assertEqual(len(got), 15)
+
+    def test_what_is_wrong_is_said_and_only_that_runs_again(self):
+        got, record = self.outcome("""\
+            health = "/index.html"
+            [config]
+            user = "node"
+            [[check]]
+            name = "says goodbye"
+            path = "/index.html"
+            body = "goodbye"
+            """)
+        self.assertEqual(got["says goodbye"], ("failed", "said 'hello', not 'goodbye'"))
+        self.assertEqual(got["the image's user"], ("failed", "is '1000', not 'node'"))
+        self.assertEqual(got["the image starts with nothing configured"][0], "passed")
+
+    def test_a_dockerfile_that_does_not_build_is_the_repositorys(self):
+        root = repo({"Dockerfile": "FROM mirror.gcr.io/library/busybox:1.37\nRUN exit 4\n"})
+        record = job.run(root, {"id": "image", "tier": 2}, config.Suite("image", runner="image"), Path(tempfile.mkdtemp()), install=False)
+        self.assertEqual(job.state(record), "failed")
+
+
 class Runners(unittest.TestCase):
     """Which jobs share a runner, and what each runner is prepared with."""
 

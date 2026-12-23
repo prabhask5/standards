@@ -124,6 +124,10 @@ def cargo_project(root: Path, script: str) -> Path | None:
 
 def build(ctx: Context, bench: Bench, name: str, b: dict, install: bool) -> None:
     """[build.<name>]: what it downloads is standards' to get; that it compiles is the repository's."""
+    if b.get("fetch"):  # a download the repository declares: tried again, and never its failure
+        if not install and b.get("files") and all((ctx.root / f).exists() for f in b["files"]):
+            return
+        bench.step(f"download of {name}", lambda: must(ctx, b["fetch"], cwd=ctx.root))
     script = b.get("script", "")
     if not script:
         return
@@ -180,9 +184,19 @@ def node(ctx: Context, bench: Bench, install: bool) -> None:
         bench.step("wrangler", lambda: must(ctx, "npx --yes wrangler@4 --version", limit=300))
 
 
+def engines(ctx: Context) -> list[str]:
+    """The browsers a Playwright suite uses: the ones it names, else the ones its configuration does."""
+    named = sorted({d.partition(":")[2] for d in ctx.suite.devices if d.startswith("browser:")})
+    if named:
+        return named
+    text = "".join(p.read_text(errors="replace") for p in {*ctx.dir.glob("playwright*.config.*"), *ctx.dir.glob("tests/*.config.*")})
+    used = {"webkit": r"webkit|Safari|iPhone|iPad", "firefox": r"firefox|Firefox", "chromium": r"chromium|Chrome|Edge|Pixel|Galaxy"}
+    return sorted(n for n, words in used.items() if re.search(words, text)) or ["chromium"]
+
+
 def browsers(ctx: Context, bench: Bench, install: bool) -> None:
     if install:
-        names = sorted({d.partition(":")[2] for d in ctx.suite.devices if d.startswith("browser:")}) or ["chromium"]
+        names = engines(ctx)
         bench.step(f"browsers ({', '.join(names)})", lambda: must(ctx, f"npx playwright install --with-deps {' '.join(names)}", limit=900))
 
 
@@ -262,6 +276,10 @@ def services(ctx: Context, bench: Bench) -> None:
         for name in re.findall(r"""["'\s-](?:127\.0\.0\.1:)?\$\{([A-Z][A-Z0-9_]*)(?::?-\d+)?\}:\d+""", (ctx.root / f).read_text()):
             if name not in ctx.env and name not in os.environ:
                 ctx.env[name] = str(free_port())
+    fixed = [p for f in ctx.suite.services for p in re.findall(r"""["'\s-](?:[\d.]+:)?(\d{4,5}):\d+["'\s\]]""", (ctx.root / f).read_text())]
+    if fixed and os.environ.get("GITHUB_ACTIONS") and sys.platform == "linux":
+        # A port the file fixes may lie in the range the kernel gives to outgoing connections.
+        ctx.shell(f"sudo sysctl -qw net.ipv4.ip_local_reserved_ports={','.join(sorted(set(fixed)))}", limit=20)
     compose = f"docker compose -p {project} {files}"
     down = f"{compose} down -v --remove-orphans --timeout 5"
     bench.undo.append(lambda: ctx.shell(down, cwd=ctx.root, limit=120))

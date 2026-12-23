@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 from pathlib import Path
 
 from .. import changes, coverage, shell
@@ -225,6 +226,8 @@ def playwright(ctx: Context, only: list[str] | None = None) -> Outcome:
     report.unlink(missing_ok=True)
     # Its own retries are off: a retry is this program's, and is said as one.
     extra = ["--retries=0", "--reporter=line,json"]
+    if shutil.which("xvfb-run") and not os.environ.get("DISPLAY"):  # headless Firefox on Linux has no WebGL
+        words = ["xvfb-run", "-a", *words]
     for d in getattr(ctx.suite, "projects", []) or []:
         extra.append(f"--project={d}")
     if only is None and ctx.shard[1] > 1:
@@ -236,7 +239,7 @@ def playwright(ctx: Context, only: list[str] | None = None) -> Outcome:
             by_project.setdefault(project, []).append(where)
         out = Outcome()
         for project, places in by_project.items():
-            one = _playwright(ctx, [*words, *extra[:2], *([f"--project={project}"] if project else []), *places], report)
+            one = _playwright(ctx, [*words, *extra[:2], "--trace=on", f"--output={ctx.out / 'traces' / (project or 'all')}", *([f"--project={project}"] if project else []), *places], report)
             out.tests += one.tests
             out.broken = out.broken or one.broken
         return out

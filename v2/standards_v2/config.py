@@ -15,7 +15,7 @@ from pathlib import Path
 VERSION = 2
 
 SUITE_KEYS = {"tests", "services", "machines", "devices", "scenario", "needs", "nightly", "budgets", "run", "never-quarantine", "runner", "script", "projects", "dir"}
-BUILD_KEYS = {"targets", "kind", "dockerfile", "script", "files"}
+BUILD_KEYS = {"targets", "kind", "dockerfile", "script", "fetch", "files"}
 TOP_KEYS = {"version", "suite", "build", "release", "deploy", "hygiene", "generated"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
 RELEASE_KEYS = {"when", "crates", "binaries", "packages", "images", "npm", "installer", "files"}

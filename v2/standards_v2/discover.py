@@ -90,7 +90,7 @@ def found(root: Path) -> list[Suite]:
             elif "node --test" in tests:
                 add("js-unit", "node-test", folder)
             if "@playwright/test" in deps or any((at / n).is_file() for n in ("playwright.config.ts", "playwright.config.js", "tests/playwright.config.ts")):
-                add("e2e", "playwright", folder, devices=["browser:chromium"])
+                add("e2e", "playwright", folder)
         elif manifest == "pyproject.toml":
             add("python-lint", "ruff", folder)
             text = (at / "pyproject.toml").read_text()
