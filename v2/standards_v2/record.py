@@ -1,7 +1,7 @@
 """The run record: what a run leaves in the results store (docs/v2/spec.md § 12).
 
 One JSON object per run. The schema only grows: a field is added, never renamed or removed, and
-`validate` accepts records of every earlier `version`. ci.prabhas.io and `standards why` read it.
+`validate` accepts records of every earlier `version`. The standards dashboard and `standards why` read it.
 """
 
 from __future__ import annotations

@@ -29,7 +29,7 @@ These are hard rules. The planner, the code reviews and the tests hold v2 to the
 6. **Isolated.** Each run gets a fresh runner, and machines, services and ports of its own. Caches are read on pull requests and written from `main` only. Nothing one run does is visible to another.
 7. **Local equals CI.** `standards run` runs the same plan, with the same images and commands, on a developer's machine.
 8. **Safe to change.** A change to standards runs every repository's CI before it is released. Repositories follow a released major version, not `main`.
-9. **Observable.** Every run leaves a structured record. ci.prabhas.io shows the health of the whole system, and alerts on what needs a person.
+9. **Observable.** Every run leaves a structured record. The standards dashboard shows the health of the whole system, and alerts on what needs a person.
 10. **Runs on GitHub or on the owner's own server.** Nothing in the core (planner, runner, providers, adapters, gateway, records) depends on where a job runs. GitHub-hosted runners are one place to run jobs and the owner's server is another, chosen in `standard.toml` and per job, with the same plan and the same results (§ 4.1). Moving between them, or using both, needs no change in any repository.
 
 ## 3. What a repository writes
@@ -165,7 +165,7 @@ A suite written in `tests/ci.toml` under a found suite's name adds to it (`[suit
                  │                │            adapters (nextest, go, playwright…)│
                  │                │            egress gateway ── supply store    │
                  │                ▼                                              │
-                 │   reporter: PR comment, gate status, ntfy, ci.prabhas.io     │
+                 │   reporter: PR comment, gate status, ntfy, the dashboard       │
                  └───────────────────────────────────────────────────────────────┘
 ```
 
@@ -181,7 +181,7 @@ A suite written in `tests/ci.toml` under a found suite's name adds to it (`[suit
 | Supply store | What runs need, gathered nightly and on `main`: VM images per system with their packages, container images, toolchains, dependency caches | Any S3-compatible store: Cloudflare R2, or one on the owner's server; a local copy in front of it on each runner |
 | Reporter | Writes the PR comment, the gate's commit status (`standards/required`), ntfy pushes and run records | The report job |
 | Results store | Every run record, as JSON | The same S3-compatible store |
-| ci.prabhas.io | Dashboard and API over the results store | A Docker Compose app the owner deploys |
+| The standards dashboard | Where everything after a push is managed: pull requests, runs, tests, quarantine, metrics (§ 12) | A Docker Compose app the owner deploys |
 | Supervisor | Re-runs framework failures, sets the gate's status when a job could not, and refreshes the supply when it is stale. It talks to the backend through its interface (§ 4.1). | The webhook worker on Cloudflare (exists), or a service on the owner's server |
 
 ### 4.1 Where jobs run: backends
@@ -207,7 +207,7 @@ The rules that make a self-hosted runner safe and equal to a hosted one:
 - **Never a stranger's code.** A pull request from a fork, or from anyone who is not a collaborator, always runs on GitHub-hosted runners. Self-hosted runners are available only to the owner's repositories (a runner group), and a job's VM cannot reach the server's network beyond the gateway.
 - **The same image.** The runner VM image is built by the supply job to match the hosted runners' toolchain set, and the planner refuses to place a job on a backend that lacks what it needs (KVM, a device, enough memory), so a test passing on one backend and failing on the other is a standards bug.
 - **Capacity is a quota.** `standard.toml` says how many jobs the server takes at once and of what size. The scheduler fills the server first and spills to GitHub-hosted runners when it is full, busy with the owner's own work, or down, so a run is never stuck behind the server.
-- **Stores can move home.** The supply and results stores are S3-compatible, so on the server they can be a local S3 service beside the VMs; the gateway's cache then sits on the same disk. ci.prabhas.io reads either.
+- **Stores can move home.** The supply and results stores are S3-compatible, so on the server they can be a local S3 service beside the VMs; the gateway's cache then sits on the same disk. The standards dashboard reads either.
 
 `standard.toml` chooses:
 
@@ -279,7 +279,7 @@ The optimizer works from history: the last 30 days of run records for the reposi
   - Rust has no debug info and one test binary per crate (the planner warns, and an adapter links integration test files into one binary).
   - C and C++ use ccache.
 
-The targets (5, 15 and 30 min) and the account's limits are standards' settings, in `standard.toml`. When a repository can't meet a target even with its maximum share, ci.prabhas.io shows it, and the planner names the slowest tests in the PR comment.
+The targets (5, 15 and 30 min) and the account's limits are standards' settings, in `standard.toml`. When a repository can't meet a target even with its maximum share, the standards dashboard shows it, and the planner names the slowest tests in the PR comment.
 
 ## 7. Reliability: who owns a failure
 
@@ -309,7 +309,7 @@ A test's verdict is the adapter's structured result, not the exit code of a shel
    - When the outside service is back, the run goes on by itself.
 4. **A person is told** after 1 hour pending.
 
-A run can also fail because standards itself is wrong: a provider bug, or an adapter that misread a result. That is a framework failure too. ci.prabhas.io counts these per provider, and the target is zero.
+A run can also fail because standards itself is wrong: a provider bug, or an adapter that misread a result. That is a framework failure too. The standards dashboard counts these per provider, and the target is zero.
 
 ### 7.3 Flaky tests
 
@@ -320,7 +320,7 @@ A run can also fail because standards itself is wrong: a provider bug, or an ada
   - it keeps running and reporting, but no longer blocks merges;
   - standards opens an issue in the repository with every failure it had;
   - it leaves quarantine after 20 clean runs, or when its issue is closed;
-  - quarantine is visible on the PR comment and on ci.prabhas.io;
+  - quarantine is visible on the PR comment and on the standards dashboard;
   - a repository can mark a test `never-quarantine` (safety tests).
 
 This bends the repositories' rule that a flaky test is a bug: the test is still a bug with an issue, but it stops blocking unrelated work.
@@ -431,8 +431,17 @@ v1's log parsers (`ci/failures.py`) stay only for `run` escape hatches.
   - framework incidents in one line, saying they're not the repository's.
 - **`standards wait`.** Waits for the current push's run and prints each failure as soon as its job ends, so an agent fixes tier 1's failures while tier 3 runs. Exit code: 0 green, 1 the code or a test, 3 still pending on standards.
 - **`standards why <run>`.** The report of any run, for an agent arriving later.
-- **Everything an agent reads is on GitHub.** `standards wait` and `standards why` read the PR comment, the jobs' annotations and the failures file each job attaches to its run (`failures.json`, also reachable with `gh run download`), with the agent's own `gh` login. An agent never needs ci.prabhas.io or a token of its own, on any backend (§ 4.1).
+- **Everything an agent reads is on GitHub.** `standards wait` and `standards why` read the PR comment, the jobs' annotations and the failures file each job attaches to its run (`failures.json`, also reachable with `gh run download`), with the agent's own `gh` login. An agent never needs the standards dashboard or a token of its own, on any backend (§ 4.1).
 - **The agent kit's rules** say: run `standards check` before pushing; after pushing, `standards wait`; fix every failure it lists before the next push; a failure marked standards' is not the repository's to fix.
+- **What agents are told about standards comes with it.** The agent kit (`agent-kit.toml`, `agents/`) is the one place an agent learns how standards CI works, and it changes with v2 in the same pull requests:
+  - how to write tests that standards finds and runs: where they go, one test per behaviour with a name the adapter can select, no setup code (a test declares the services or machines it needs), fakes for outside services, no sleeps or reliance on the runner's speed, scenarios instead of shell scripts for end-to-end tests;
+  - the loop: `standards check` before a push, `standards wait` after, every failure fixed before the next push, standards' own failures left alone;
+  - what a repository never adds: CI scripts, setup in `tests/ci.toml`, a workflow besides the stub.
+- **One command puts it where agents read it.** `standards agents setup` adds the kit to an agent setup that lacks it, and does nothing where it is already there:
+  - in a devbox dotfiles repository (`devbox.toml`), it adds `standards = "github:<owner>/standards"` to `[kits]`, so devbox fetches the rules, the skill and the hook into every agent;
+  - anywhere else, it adds one marked import of the kit's rules to the user's agent instructions (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`), and the hook to Claude Code's settings;
+  - pointed at a repository (`--repo <dotfiles repo>`), it makes the change on a branch and opens a pull request instead of writing to a checkout; it also takes out lines of that repository's instructions that repeat or contradict the kit, and names each in the pull request.
+  - It runs again safely: a second run changes nothing, and `standards agents check` says whether an agent setup has the current kit.
 
 ## 10. Isolation, quotas and limits
 
@@ -468,14 +477,10 @@ Local runs use the supply store read-only, so a laptop gets the same packages an
   - cache hits, queue time and gateway misses.
 
   The schema is in `v2/standards_v2/record.py`, versioned, and only grows.
-- **ci.prabhas.io.** A Docker Compose app, for the owner only: agents read GitHub (§ 9). It has no sign-in of its own and knows nothing of Cloudflare or of where it is deployed. Who may open it is decided in front of it, by whatever hosts it: on the owner's server, dokploy-bridge puts the name behind Cloudflare Access. Its compose file publishes no port to the host; it answers only on its compose network, where the host's proxy reaches it, so it is never open by accident. It reads the results store and shows:
-
-  | View | |
-  |---|---|
-  | Health | main pass rate, time to first failure, rounds per PR (failed runs before green), framework failures by provider (target 0), queue time |
-  | Speed | each repository's tiers against their targets, its slowest tests, cache hit rates, minutes used |
-  | Tests | flake rate per test, quarantine with its issues, the history of any test |
-  | Runs | every run with its report |
+- **The standards dashboard.** A Docker Compose app, deployed by whoever runs standards, under a name of their choosing. It is where everything after a push is managed: pull requests, runs, tests and quarantine, metrics, releases, and standards itself. Its features are being settled with the owner on the board "Standards dashboard: features"; this section is rewritten from it once they are. What is settled:
+  - Agents read GitHub, not the dashboard (§ 9).
+  - It knows nothing of Cloudflare or of where it is deployed. Who may open it is decided in front of it; on the owner's server, dokploy-bridge puts it behind Cloudflare Access. Its compose file publishes no port to the host.
+  - It reads the run records from the results store; CI never waits on it, and a dashboard that is down loses nothing.
 
 - **Alerts** (through ntfy):
   - a framework failure pending over 1 hour;
@@ -548,7 +553,7 @@ v1 is removed when no repository calls it.
 
 ## 15. Phases
 
-Each phase ends with standards' own tests green, the canary green, and the phase's measurement on ci.prabhas.io (or the record files, before it exists).
+Each phase ends with standards' own tests green, the canary green, and the phase's measurement on the standards dashboard (or the record files, before it exists).
 
 | | Phase | Done when |
 |---|---|---|
@@ -557,7 +562,7 @@ Each phase ends with standards' own tests green, the canary green, and the phase
 | 2 | **Supply and gateway.** The supply job, the store, the gateway; toolchains, images, dependency caches | a v2 run of feed reaches the internet only through the gateway |
 | 3 | **Machines and scenarios.** Incus provider, VM images, scenarios | moi's restore suite passes as a scenario, its scripts deleted |
 | 4 | **Optimizer.** History, splitting, ordering, selection, limits, quotas | every repository meets tier targets on PRs (first answer ≤ 5 min) |
-| 5 | **Observability.** Results store, ci.prabhas.io, quarantine, alerts | the dashboard shows a month of every repository |
+| 5 | **Observability.** Results store, the standards dashboard, quarantine, alerts | the dashboard shows a month of every repository |
 | 6 | **Self-hosted backend.** The runner VM image, ephemeral runners on Incus, spill to hosted, the stores on the server | a week of one repository's runs on the server, with the same verdicts as hosted |
 | 7 | **Canary and release.** `v2` tag, the canary, rollback; every repository moved; v1 removed | no repository calls v1 |
 
@@ -572,7 +577,7 @@ The questions on the whiteboard, settled here; change them in this file.
 | Outside programs in providers? | Yes: providers may use Incus, Docker, a proxy image. The planner and the runner stay standard-library Python, so a plan never needs an install. |
 | Replace `scripts/ci.sh` with `standards run`? | Yes |
 | Quarantine flaky tests? | Yes, as in §7.3, with an issue for each |
-| ci.prabhas.io behind Cloudflare Access with a token for agents? | For the owner only, with no agent token (agents read GitHub, § 9). Access is not the dashboard's concern: dokploy-bridge puts its name behind Cloudflare Access where it is deployed; the app is a plain Docker Compose project with no sign-in and no published port |
+| The standards dashboard behind Cloudflare Access with a token for agents? | For the owner only, with no agent token (agents read GitHub, § 9). Access is not the dashboard's concern: dokploy-bridge puts its name behind Cloudflare Access where it is deployed; the app is a plain Docker Compose project with no sign-in and no published port |
 | Can CI run on the owner's server instead of GitHub's runners? | Yes, as a backend (§ 4.1): built after the rest, chosen in `standard.toml`, with GitHub-hosted runners still the default and the fallback |
 
 ## 17. Risks
