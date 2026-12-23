@@ -67,6 +67,32 @@ class Canary(unittest.TestCase):
         ref = "refs/heads/standards/run-canary-abcdef0123"
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [("POST", "trees"), ("POST", "commits"), ("DELETE", ref), ("POST", "refs"), ("DELETE", ref)])
 
+    def test_a_few_repositories_at_a_time_so_that_pull_requests_find_a_machine(self):
+        """The machines are the account's: ten repositories at once would leave none for a change that waits."""
+        now, most = [], 0
+
+        class Many(GitHub):
+            def every(self, path, key=None, **q):
+                return [{"full_name": f"o/app{n}", "archived": False, "fork": False, "default_branch": "main", "private": False} for n in range(8)] if path == "user/repos" else super().every(path, key, **q)
+
+            def get(self, path, **q):
+                return {"content": CALLS} if path.endswith("ci.yml") else super().get(path, **q)
+
+            def call(self, method, path, body=None, raw=False):
+                nonlocal most
+                name = path.split("/git/")[0]
+                if path.endswith("/refs"):
+                    now.append(name)
+                    most = max(most, len(now))
+                elif method == "DELETE" and name in now:
+                    now.remove(name)
+                    done.add(name)
+                return super().call(method, path, body, raw)
+
+        done: set[str] = set()
+        self.assertEqual(self.go(Many(said("canary"), conclusion="success")), 0)
+        self.assertEqual((most, len(done), now), (canary.AT_ONCE, 8, []))
+
     def test_what_fails_only_now_holds_the_tag(self):
         self.assertEqual(self.go(GitHub(said("canary", "adds"), said("main"))), 1)
         self.assertEqual(self.go(GitHub(said("canary", broken=["packages"]), said("main"))), 1)
