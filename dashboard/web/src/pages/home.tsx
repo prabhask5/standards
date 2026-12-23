@@ -1,6 +1,7 @@
 import { type Need, type Repo, type Run, useData, type Week } from "../api";
 import { Link } from "../router";
-import { Act, Dotted, Entry, lasted, short, Status, Time, Waiting } from "../ui";
+import { Act, Dotted, Entry, lasted, short, Status, Time } from "../ui";
+import { type FirstRead, Waiting } from "../loading";
 
 export interface Home {
   needs: Need[];
@@ -8,6 +9,8 @@ export interface Home {
   repos: Repo[];
   week: Week[];
   synced: string;
+  /** Only while GitHub is read for the first time. */
+  first?: FirstRead;
 }
 
 const KIND: Record<Need["kind"], string> = { merge: "ready", red: "failed", release: "failed", nightly: "failed", standards: "standards" };
@@ -20,7 +23,7 @@ function headline(needs: number, first: boolean): string {
 
 export function HomePage() {
   const { data, error, again } = useData<Home>("home");
-  if (!data) return <Waiting error={error} again={again} />;
+  if (!data) return <Waiting like="home" error={error} again={again} />;
   const watched = data.repos.filter((r) => r.pipeline !== "none");
   const red = watched.filter((r) => r.main === "failed").length;
   const week = data.week.at(-1);

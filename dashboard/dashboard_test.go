@@ -210,6 +210,37 @@ func TestHomeSaysWhatNeedsTheOwner(t *testing.T) {
 	}
 }
 
+func TestTheFirstReadingSaysHowFarItIs(t *testing.T) {
+	w := signedIn(t)
+	type home struct {
+		First *struct{ Repos []ReadRepo } `json:"first"`
+	}
+	was := func() *struct{ Repos []ReadRepo } {
+		var h home
+		if status, body := w.ask("GET", "home", nil, &h); status != 200 {
+			t.Fatalf("home: %d %s", status, body)
+		}
+		return h.First
+	}
+	if first := was(); first != nil {
+		t.Errorf("all is read, and home still says %+v", first)
+	}
+	w.s.watch.begin([]string{"alex/atlas"}) // a later round is not told of
+	if first := was(); first != nil {
+		t.Errorf("a later round is shown as the first: %+v", first)
+	}
+	w.s.watch.state.Synced = time.Time{}
+	w.s.watch.begin([]string{"alex/atlas", "alex/lantern"})
+	w.s.watch.passed(0)
+	if first := was(); first == nil || len(first.Repos) != 2 || !first.Repos[0].Read || first.Repos[1].Read {
+		t.Errorf("one of two is read, and home says %+v", first)
+	}
+	w.s.watch.everything(context.Background())
+	if first := was(); first != nil {
+		t.Errorf("after the first round home says %+v", first)
+	}
+}
+
 func TestARunIsShownAsStandardsRecordedIt(t *testing.T) {
 	w := signedIn(t)
 	var list struct {

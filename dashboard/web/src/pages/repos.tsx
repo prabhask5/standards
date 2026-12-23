@@ -1,12 +1,13 @@
 import { useId, useState } from "preact/hooks";
 import { type Pull, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
-import { Act, Entry, lasted, short, Status, Time, Waiting } from "../ui";
+import { Act, Entry, lasted, short, Status, Time } from "../ui";
 import { RunRow } from "./home";
+import { Waiting } from "../loading";
 
 export function ReposPage() {
   const { data, error, again } = useData<Repo[]>("repos");
-  if (!data) return <Waiting error={error} again={again} />;
+  if (!data) return <Waiting like="repos" error={error} again={again} />;
   const on = data.filter((r) => r.pipeline !== "none");
   const off = data.filter((r) => r.pipeline === "none");
   return (
@@ -56,7 +57,11 @@ export function RepoPage({ repo }: { repo: string }) {
   const [kind, setKind] = useState("minor");
   const r = data?.find((x) => x.name === repo);
   if (!r)
-    return data ? <p class="quiet">That repository is not among those the dashboard can read.</p> : <Waiting error={error} again={again} />;
+    return data ? (
+      <p class="quiet">That repository is not among those the dashboard can read.</p>
+    ) : (
+      <Waiting like="repo" error={error} again={again} />
+    );
   return (
     <>
       <header class="head">

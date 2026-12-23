@@ -13,7 +13,8 @@ import { TestPage, TestsPage } from "./pages/tests";
 import { ICONS } from "./icons";
 import { go, Link, usePlace } from "./router";
 import "./style.css";
-import { Toast, Waiting } from "./ui";
+import { Toast } from "./ui";
+import { UnderWay, Waiting } from "./loading";
 
 const PLACES: [string, string][] = [
   ["/", "Home"],
@@ -152,7 +153,7 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
       </nav>
       <Bar here={here} count={count} />
       <main id="main">
-        <Page at={at} github={session.github} />
+        {home.data?.first && here !== "/settings" ? <UnderWay first={home.data.first} /> : <Page at={at} github={session.github} />}
         {here === "/settings" && (
           <p style={{ marginTop: "2.5rem" }}>
             <button type="button" class="button" onClick={() => call("DELETE", "session").finally(left)}>
@@ -187,9 +188,13 @@ function App() {
   if (!session)
     return error ? (
       <main class="gate">
-        <Waiting error={error} again={ask} />
+        <Waiting like="list" error={error} again={ask} />
       </main>
-    ) : null;
+    ) : (
+      <main class="gate starts">
+        <UnderWay />
+      </main>
+    );
   return session.signed_in ? <Frame session={session} left={ask} /> : <Gate session={session} done={ask} />;
 }
 

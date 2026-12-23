@@ -1,6 +1,7 @@
 // serve runs the fake on its own: go run ./fakegithub/serve, then start the dashboard with
 // GITHUB_API=http://localhost:8081 GITHUB_TOKEN=FAKE. With DASHBOARD, the address of that dashboard, the
-// run that goes on also sends what its tests do.
+// run that goes on also sends what its tests do. With SLOW (300ms), every answer takes that long, to look
+// at what is on the page meanwhile.
 package main
 
 import (
@@ -24,7 +25,11 @@ func main() {
 	if to := os.Getenv("DASHBOARD"); to != "" {
 		go play(to, "http://localhost:"+port, fake.Going)
 	}
-	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, fake))
+	slow, _ := time.ParseDuration(os.Getenv("SLOW"))
+	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(slow)
+		fake.ServeHTTP(w, r)
+	})))
 }
 
 func send(url, token string, body, into any) error {

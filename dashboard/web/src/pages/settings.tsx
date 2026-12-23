@@ -1,7 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { call, type Notify, type Prefs, useData } from "../api";
-import { Act, Entry, Status, Time, toast, Waiting } from "../ui";
+import { Act, Entry, Status, Time, toast } from "../ui";
 import { Connect } from "./gate";
+import { Waiting } from "../loading";
 
 const RULES: [string, string, string][] = [
   ["needs", "Something needs you", "A pull request is ready to merge, main turned red, a release failed"],
@@ -24,7 +25,7 @@ export function SettingsPage({ github }: { github: boolean }) {
   const [busy, setBusy] = useState(false);
   useEffect(() => data && setPrefs(data), [data]);
   const refused = new URLSearchParams(location.search).get("error");
-  if (!prefs) return <Waiting error={error} again={again} />;
+  if (!prefs) return <Waiting like="settings" error={error} again={again} />;
   const n = prefs.notify;
   const set = (change: Partial<Notify>) => setPrefs({ ...prefs, notify: { ...n, ...change } });
   const save = async (e: Event) => {

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
 import { type TestLine, useData } from "../api";
 import { Link } from "../router";
-import { Act, Dotted, Entry, lasted, More, short, Status, Time, Waiting } from "../ui";
+import { Act, Dotted, Entry, lasted, More, short, Status, Time } from "../ui";
 import { RepoFilter } from "./runs";
+import { Waiting } from "../loading";
 
 const PAGE = 60;
 const keyOf = (t: TestLine) => `${t.suite}::${t.id}`;
@@ -49,7 +50,7 @@ export function TestsPage() {
         </div>
       </header>
       {!data ? (
-        <Waiting error={error} again={again} />
+        <Waiting like="list" error={error} again={again} />
       ) : shown.length === 0 ? (
         <p class="quiet">{asked ? "No test has that in its name." : "No test has been recorded yet."}</p>
       ) : (
@@ -90,7 +91,7 @@ function TestState({ t }: { t: TestLine }) {
 
 export function TestPage({ repo, test }: { repo: string; test: string }) {
   const { data: t, error, again } = useData<TestLine>(`tests/${repo}?test=${encodeURIComponent(test)}`, (w) => w === `repo:${repo}`);
-  if (!t) return <Waiting error={error} again={again} />;
+  if (!t) return <Waiting like="test" error={error} again={again} />;
   const marks = (t.trail ?? []).slice(-90);
   const bad = marks.filter((m) => m.message).reverse();
   return (

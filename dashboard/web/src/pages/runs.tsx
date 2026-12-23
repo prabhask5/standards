@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { type Detail, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
-import { Act, lasted, More, RunBody, short, Status, Time, Waiting } from "../ui";
+import { Act, lasted, More, RunBody, short, Status, Time } from "../ui";
 import { MODES, RunRow } from "./home";
+import { Waiting } from "../loading";
 
 export function RepoFilter({ value, set, all = "Every repository" }: { value: string; set: (v: string) => void; all?: string }) {
   const { data } = useData<Repo[]>("repos");
@@ -66,7 +67,7 @@ export function RunsPage() {
         </div>
       </header>
       {!data ? (
-        <Waiting error={error} again={again} />
+        <Waiting like="runs" error={error} again={again} />
       ) : data.runs.length === 0 ? (
         <p class="quiet">No run is like that.</p>
       ) : (
@@ -90,7 +91,7 @@ export function RunsPage() {
 
 export function RunPage({ repo, id }: { repo: string; id: string }) {
   const { data: r, error, again } = useData<Detail>(`runs/${repo}/${id}`, (w) => w === `run:${repo}/${id}` || w === `repo:${repo}`);
-  if (!r) return <Waiting error={error} again={again} />;
+  if (!r) return <Waiting like="run" error={error} again={again} />;
   const live = r.state === "running" || r.state === "queued";
   const at = `runs/${repo}/${id}`;
   return (

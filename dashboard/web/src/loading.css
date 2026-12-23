@@ -1,0 +1,564 @@
+/* While something is read (loading.tsx): the page's shape in enamel, a train over it, and its light
+   going across. Everything here moves by transform and opacity alone. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+main {
+  position: relative;
+}
+.bone {
+  display: inline-block;
+  max-width: 100%;
+  border-radius: 0.25em;
+  background: color-mix(in srgb, var(--rule) 80%, var(--plate));
+  vertical-align: middle;
+}
+.bone.pressed {
+  height: 2.25rem;
+  border-radius: 6px;
+}
+.waiting .state {
+  align-items: center;
+}
+.waiting .lamp {
+  position: relative;
+  margin-top: 0;
+}
+.waiting .words {
+  display: grid;
+  gap: 0.75rem;
+}
+.waiting .words .words {
+  gap: 0.375rem;
+}
+.waiting .tab {
+  padding: 0.625rem 0;
+}
+.lanes {
+  display: grid;
+  gap: 0.5rem;
+}
+.lane {
+  height: 0.75rem;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--moving) 45%, var(--plate));
+}
+.grows {
+  display: flex;
+  align-items: end;
+  gap: 3px;
+  height: 8.5rem;
+}
+.grows span {
+  flex: 1;
+  border-radius: 2px 2px 0 0;
+  background: color-mix(in srgb, var(--moving) 28%, var(--plate));
+  transform-origin: bottom;
+}
+.waiting .tile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.pulse {
+  display: block;
+  width: 100%;
+  height: 2.5rem;
+}
+.pulse path {
+  fill: none;
+  stroke: var(--moving);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.6;
+}
+.waiting .code {
+  display: grid;
+  gap: 0.375rem;
+}
+.waiting .code p {
+  display: flex;
+  gap: 1.5rem;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.5rem;
+}
+.waiting .code .gone {
+  background: var(--removed);
+}
+.waiting .code .new {
+  background: var(--added);
+}
+.waiting .trail span {
+  position: relative;
+  flex: 1 1 0;
+  max-width: 0.75rem;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--clear) 25%, var(--plate));
+}
+.shape {
+  position: relative;
+  overflow: clip;
+}
+
+/* A lamp that waits is lit in its turn. */
+.waits::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--moving);
+  opacity: 0;
+}
+.trail .waits::after {
+  background: var(--clear);
+}
+
+/* The train. */
+.train .body {
+  fill: #1d5a4e;
+}
+.train .stripe {
+  stroke: #dfe8e4;
+  stroke-width: 3;
+}
+.train .window {
+  fill: #f7e3ae;
+}
+.train .wheel circle {
+  fill: #26352f;
+}
+.train .wheel path {
+  stroke: #9fb1aa;
+  stroke-width: 1.5;
+}
+.train .light {
+  fill: #fff3c9;
+  opacity: 0.5;
+}
+.passing {
+  position: absolute;
+  inset: calc(0.375rem + env(safe-area-inset-top)) 0 auto;
+  height: 1.25rem;
+  overflow: hidden;
+  pointer-events: none;
+}
+.passing svg {
+  display: block;
+  height: 1.0625rem;
+  width: auto;
+  transform: translateX(40%);
+}
+.passing .rail-line {
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.1875rem;
+  border-top: 1.5px solid var(--idle);
+  background: repeating-linear-gradient(90deg, var(--rule) 0 5px, transparent 5px 11px);
+}
+
+/* The whole screen. */
+.under-way {
+  width: min(40rem, 100%);
+  margin: clamp(0rem, 6vh, 4rem) auto 0;
+  text-align: center;
+}
+.under-way h1 {
+  margin-top: 1.5rem;
+}
+.under-way p {
+  margin-top: 0.25rem;
+}
+.scene {
+  display: block;
+  width: 100%;
+  height: auto;
+  --sky: #d5e4ea;
+  --sun: #fbf3d6;
+  --cloud: #f2f7f8;
+  --far: #b3cbc6;
+  --near: #8fb3a5;
+  --bed: #c3bfae;
+  --wood: #7f7663;
+  --iron: #4b5a55;
+}
+.scene .sky {
+  fill: var(--sky);
+}
+.scene .sun {
+  fill: var(--sun);
+}
+.scene .clouds {
+  fill: var(--cloud);
+}
+.scene .far {
+  fill: var(--far);
+}
+.scene .near {
+  fill: var(--near);
+}
+.scene .bed {
+  fill: var(--bed);
+}
+.scene .sleepers {
+  stroke: var(--wood);
+  stroke-width: 7;
+  stroke-dasharray: 9 23;
+}
+.scene .rails,
+.scene .post,
+.scene .poles path {
+  stroke: var(--iron);
+  stroke-width: 3;
+  fill: none;
+}
+.scene .poles .wire {
+  stroke-width: 1;
+  opacity: 0.6;
+}
+.scene .post {
+  stroke-width: 4;
+}
+.scene .arm {
+  stroke: #1c9a5c;
+  stroke-width: 8;
+  stroke-linecap: round;
+  rotate: -28deg;
+}
+.scene .knob {
+  fill: var(--iron);
+}
+.gate.starts {
+  padding: 1.5rem;
+  justify-items: stretch;
+  place-content: center stretch;
+}
+.gate .under-way {
+  margin-top: 0;
+}
+.line-ahead {
+  height: 0.375rem;
+  margin: 1.25rem 0 1rem;
+  border-radius: 1rem;
+  background: var(--rule);
+  overflow: hidden;
+}
+.line-ahead span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--clear);
+  transform: translateX(calc((var(--done) - 1) * 100%));
+  transition: transform 0.8s cubic-bezier(0.3, 0, 0.1, 1);
+}
+.stops {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11.5rem), 1fr));
+  gap: 0.375rem;
+  text-align: left;
+}
+.stops li {
+  display: flex;
+  gap: 0.625rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: var(--plate);
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.stops .now {
+  --c: var(--moving);
+  color: var(--ink);
+}
+.stops .read {
+  --c: var(--clear);
+  color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  .scene {
+    --sky: #14232b;
+    --sun: #e8e3c8;
+    --cloud: #22363f;
+    --far: #1b3336;
+    --near: #20443c;
+    --bed: #2a2f2b;
+    --wood: #59513f;
+    --iron: #8b9a94;
+  }
+  .train .light {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* An answer that comes at once is not announced. */
+  .waiting,
+  .starts .under-way {
+    animation: appear 0.2s 0.12s backwards;
+  }
+  .starts .under-way {
+    animation-delay: 0.35s;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+  .waiting .bone {
+    animation: laid 0.55s calc(0.12s + var(--n) * 45ms) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    transform-origin: left;
+  }
+  @keyframes laid {
+    from {
+      opacity: 0;
+      transform: scaleX(0.15);
+    }
+  }
+  .waits::after {
+    animation: waits-its-turn 1.5s calc(var(--n) * 130ms) infinite;
+  }
+  @keyframes waits-its-turn {
+    0%,
+    70%,
+    to {
+      opacity: 0;
+      transform: none;
+    }
+    15%,
+    35% {
+      opacity: 1;
+      transform: scale(1.4);
+    }
+  }
+  .trail .waits::after {
+    animation-name: passed;
+  }
+  @keyframes passed {
+    0%,
+    60%,
+    to {
+      opacity: 0;
+    }
+    15% {
+      opacity: 1;
+    }
+  }
+  .lane {
+    transform-origin: left;
+    animation: grows 2.6s calc(var(--n) * 160ms) cubic-bezier(0.3, 0, 0.1, 1) infinite;
+  }
+  @keyframes grows {
+    from {
+      transform: scaleX(0);
+    }
+    55%,
+    80% {
+      transform: none;
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  .grows span {
+    animation: breathes 1.7s calc(var(--n) * 55ms) ease-in-out infinite alternate;
+  }
+  @keyframes breathes {
+    from {
+      transform: scaleY(0.25);
+    }
+  }
+  .pulse path {
+    stroke-dasharray: 1 1;
+    animation: drawn 2.6s calc(var(--n) * 110ms) cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  @keyframes drawn {
+    from {
+      stroke-dashoffset: 1;
+    }
+    50% {
+      stroke-dashoffset: 0;
+    }
+    to {
+      stroke-dashoffset: -1;
+    }
+  }
+  .waiting .tile {
+    animation: none;
+  }
+  .passing svg {
+    animation: goes-by 2.6s linear infinite;
+  }
+  .beam {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    animation: goes-by 2.6s linear infinite;
+  }
+  .passing svg {
+    width: 100%;
+  }
+  @keyframes goes-by {
+    from {
+      transform: translateX(-12rem);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+  .beam::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 8rem;
+    width: 14rem;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--plate) 82%, transparent) 30%, transparent);
+    transform: skewX(-14deg);
+  }
+
+  .wheel {
+    animation: turns 0.7s linear infinite;
+  }
+  @keyframes turns {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+  .coach {
+    animation: rocks 0.42s calc(var(--n) * -130ms) ease-in-out infinite alternate;
+  }
+  @keyframes rocks {
+    to {
+      transform: translateY(1.2px);
+    }
+  }
+  .scene .light {
+    animation: flickers 2.3s ease-in-out infinite alternate;
+  }
+  @keyframes flickers {
+    to {
+      opacity: 0.3;
+    }
+  }
+  .scene .far {
+    animation: far 34s linear infinite;
+  }
+  @keyframes far {
+    to {
+      transform: translateX(-800px);
+    }
+  }
+  .scene .clouds {
+    animation: line 52s linear infinite;
+  }
+  .scene .near {
+    animation: line 11s linear infinite;
+  }
+  .scene .signals {
+    animation: line 3.6s linear infinite;
+  }
+  @keyframes line {
+    to {
+      transform: translateX(-640px);
+    }
+  }
+  .scene .poles {
+    animation: poles 1.4s linear infinite;
+  }
+  @keyframes poles {
+    to {
+      transform: translateX(-160px);
+    }
+  }
+  .scene .sleepers {
+    animation: sleepers 0.18s linear infinite;
+  }
+  @keyframes sleepers {
+    to {
+      transform: translateX(-32px);
+    }
+  }
+  .scene .next .arm {
+    animation: raises 3.6s cubic-bezier(0.3, 1.6, 0.5, 1) infinite;
+  }
+  @keyframes raises {
+    0%,
+    44% {
+      rotate: 0deg;
+    }
+    56%,
+    to {
+      rotate: -28deg;
+    }
+  }
+  .stops .now .lamp {
+    animation: beats 0.7s ease-in-out infinite alternate;
+  }
+  @keyframes beats {
+    to {
+      scale: 1.5;
+      opacity: 0.5;
+    }
+  }
+  .stops .read .lamp {
+    animation: pops 0.5s cubic-bezier(0.3, 2, 0.5, 1);
+  }
+  @keyframes pops {
+    from {
+      scale: 0;
+    }
+  }
+
+  /* What was waited for arrives row by row, and its lamps light. */
+  main[data-arrives] :is(.entry, .deck, .said, .head, h2, .cell, .suite, .prose > *, .row) {
+    animation: arrive 0.45s calc(var(--n, 0) * 40ms) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  main[data-arrives] :is(.entry, .cell) .lamp {
+    animation: pops 0.45s calc(0.15s + var(--n, 0) * 40ms) cubic-bezier(0.3, 2, 0.5, 1) backwards;
+  }
+  main[data-arrives] :is(li, .said):nth-child(2) {
+    --n: 1;
+  }
+  main[data-arrives] :is(li, .said):nth-child(3) {
+    --n: 2;
+  }
+  main[data-arrives] :is(li, .said):nth-child(4) {
+    --n: 3;
+  }
+  main[data-arrives] :is(li, .said):nth-child(5) {
+    --n: 4;
+  }
+  main[data-arrives] :is(li, .said):nth-child(6) {
+    --n: 5;
+  }
+  main[data-arrives] :is(li, .said):nth-child(7) {
+    --n: 6;
+  }
+  main[data-arrives] :is(li, .said):nth-child(n + 8) {
+    --n: 7;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .passing svg {
+    margin-left: 0.5rem;
+  }
+}
+@media (max-width: 48rem) {
+  .passing {
+    top: calc(0.0625rem + env(safe-area-inset-top));
+    height: 0.9375rem;
+  }
+  .passing svg {
+    height: 0.8125rem;
+  }
+  .waiting .acts .pressed,
+  .waiting .deck > .pressed {
+    width: 100% !important;
+    height: var(--tap);
+  }
+}

@@ -1,0 +1,480 @@
+import type { ComponentChildren } from "preact";
+import { useLayoutEffect } from "preact/hooks";
+import "./loading.css";
+
+/* What is on the page while something is read: the page's own shape, with a train going over it. The
+   shapes follow the pages' own classes, so that nothing moves when the words come. */
+
+/** Words that are not there yet. `w` is how wide, in em or percent; `n` when it is its turn. */
+const Bone = ({ w, h = 0.75, n = 0 }: { w: number | string; h?: number; n?: number }) => (
+  <span class="bone" style={{ width: typeof w === "number" ? `${w}em` : w, height: `${h}em`, "--n": n }} />
+);
+const Lamp = ({ n = 0, w = 5 }: { n?: number; w?: number }) => (
+  <span class="state">
+    <span class="lamp waits" style={{ "--n": n }} />
+    <Bone w={w} n={n} />
+  </span>
+);
+const Pressed = ({ n = 0, w = "6.5rem" }: { n?: number; w?: string }) => <span class="bone pressed" style={{ width: w, "--n": n }} />;
+
+// Widths that look like words and not like a pattern. The same ones each time: a page that is asked
+// for twice does not look different.
+const WIDE = [15, 19, 12, 17, 21, 14, 18, 11, 16, 20];
+const some = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+function Rows({ n, act = false, from = 0, lines = 1 }: { n: number; act?: boolean; from?: number; lines?: number }) {
+  return (
+    <ul class="plate entries">
+      {some(n).map((i) => (
+        <li class={`entry ${act ? "has-act" : ""}`} key={i}>
+          <div class="what">
+            <p class="title">
+              <Bone w={WIDE[(i + from) % 10]!} h={0.875} n={i + from} />
+            </p>
+            {some(lines).map((l) => (
+              <p class="under" key={l}>
+                <Bone w={WIDE[(i + from + l + 3) % 10]! * 0.8} n={i + from} />
+              </p>
+            ))}
+          </div>
+          <div class="how">
+            <Lamp n={i + from} w={4 + ((i * 3) % 4)} />
+          </div>
+          {act && (
+            <div class="act">
+              <Pressed n={i + from} w="100%" />
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const Head = ({ under = true, acts = 0 }: { under?: boolean; acts?: number }) => (
+  <header class="head">
+    <div>
+      <h1>
+        <Bone w={11} h={0.8} />
+      </h1>
+      {under && (
+        <p>
+          <Bone w={24} n={1} />
+        </p>
+      )}
+    </div>
+    {acts > 0 && (
+      <div class="acts">
+        {some(acts).map((i) => (
+          <Pressed key={i} n={i} w="9rem" />
+        ))}
+      </div>
+    )}
+  </header>
+);
+const Part = ({ children, w = 9, n = 2 }: { children: ComponentChildren; w?: number; n?: number }) => (
+  <section>
+    <h2>
+      <Bone w={w} h={0.8} n={n} />
+    </h2>
+    {children}
+  </section>
+);
+const Deck = () => (
+  <div class="plate">
+    <div class="deck">
+      <div class="states">
+        <Lamp w={5} />
+        <Lamp n={1} w={7} />
+      </div>
+      <div class="acts">
+        <Pressed />
+        <Pressed n={1} />
+      </div>
+    </div>
+  </div>
+);
+const Words = ({ lines, from = 0 }: { lines: number; from?: number }) => (
+  <div class="words">
+    {some(lines).map((i) => (
+      <Bone key={i} w={`${i === lines - 1 ? 44 : 78 + ((i * 7) % 20)}%`} n={i + from} />
+    ))}
+  </div>
+);
+/** Lines that grow where a run's suites will be. */
+const Lanes = () => (
+  <div class="plate pad lanes">
+    {[
+      [0, 22],
+      [18, 40],
+      [20, 58],
+      [24, 74],
+    ].map(([from, long], i) => (
+      <span class="lane" key={i} style={{ marginLeft: `${from}%`, width: `${long}%`, "--n": i }} />
+    ))}
+  </div>
+);
+const Chart = ({ across = false, i }: { across?: boolean; i: number }) => (
+  <figure class={`plate pad chart ${across ? "across" : ""}`}>
+    <figcaption>
+      <Bone w={8 + (i % 3) * 2} h={0.875} n={i} />
+      <Bone w={14} n={i} />
+    </figcaption>
+    <div class="grows">
+      {some(across ? 40 : 14).map((k) => (
+        <span key={k} style={{ height: `${28 + ((k * 37 + i * 19) % 68)}%`, "--n": k * (across ? 0.6 : 1.4) }} />
+      ))}
+    </div>
+  </figure>
+);
+
+const SHAPES = {
+  home: () => (
+    <>
+      <Head />
+      <Rows n={3} act />
+      <Part>
+        <Rows n={1} from={3} />
+      </Part>
+      <Part n={4}>
+        <Rows n={5} from={4} />
+      </Part>
+    </>
+  ),
+  list: () => <Rows n={9} />,
+  pulls: () => (
+    <>
+      <Head under={false} acts={1} />
+      <Rows n={5} act />
+    </>
+  ),
+  runs: () => (
+    <>
+      <section class="day">
+        <h2>
+          <Bone w={4} />
+        </h2>
+        <Rows n={6} />
+      </section>
+      <section class="day">
+        <h2>
+          <Bone w={6} n={6} />
+        </h2>
+        <Rows n={3} from={6} />
+      </section>
+    </>
+  ),
+  pull: () => (
+    <>
+      <Head />
+      <Deck />
+      <div class="tabs">
+        {[7, 5, 8].map((w, i) => (
+          <span class="tab" key={i}>
+            <Bone w={w} n={i} />
+          </span>
+        ))}
+      </div>
+      <Part w={7}>
+        <div class="plate pad">
+          <Words lines={7} />
+        </div>
+      </Part>
+      <Part w={6} n={6}>
+        <div class="plate pad">
+          <Words lines={3} from={6} />
+        </div>
+      </Part>
+    </>
+  ),
+  diff: () => (
+    <div class="plate pad code">
+      {some(22).map((i) => (
+        <p key={i} class={i % 9 === 3 || i % 9 === 4 ? "gone" : i % 9 > 4 && i % 9 < 8 ? "new" : ""}>
+          <Bone w={1.5} h={0.625} n={i / 2} />
+          <Bone w={`${22 + ((i * 29) % 47)}%`} h={0.625} n={i / 2} />
+        </p>
+      ))}
+    </div>
+  ),
+  run: () => (
+    <>
+      <Head />
+      <Deck />
+      <Part w={0}>
+        <Lanes />
+      </Part>
+      <Part w={5} n={4}>
+        <Rows n={5} from={4} />
+      </Part>
+    </>
+  ),
+  test: () => (
+    <>
+      <Head />
+      <div class="plate">
+        <div class="deck">
+          <Lamp w={7} />
+          <Pressed />
+        </div>
+        <div class="pad">
+          <div class="trail">
+            {some(40).map((i) => (
+              <span key={i} class="waits" style={{ "--n": i * 0.6 }} />
+            ))}
+          </div>
+        </div>
+      </div>
+      <Part>
+        <div class="plate pad">
+          <Words lines={4} />
+        </div>
+      </Part>
+    </>
+  ),
+  metrics: () => (
+    <>
+      <div class="tiles">
+        {some(8).map((i) => (
+          <div class="plate tile" key={i} style={{ "--i": i }}>
+            <Bone w={8} h={0.875} n={i} />
+            <p class="big">
+              <Bone w={2.6} h={0.75} n={i} />
+            </p>
+            <Bone w={10} n={i} />
+            <svg class="pulse" viewBox="0 0 200 40" preserveAspectRatio="none" style={{ "--n": i }}>
+              <path pathLength="1" d="M0 30 20 24 40 28 60 14 80 20 100 12 120 22 140 10 160 18 180 8 200 12" />
+            </svg>
+          </div>
+        ))}
+      </div>
+      <div class="charts">
+        <Chart across i={0} />
+        {some(6).map((i) => (
+          <Chart key={i} i={i + 1} />
+        ))}
+      </div>
+    </>
+  ),
+  repos: () => (
+    <>
+      <Head under={false} />
+      <Rows n={8} />
+    </>
+  ),
+  repo: () => (
+    <>
+      <Head acts={2} />
+      <Rows n={3} />
+      <Part w={4} n={3}>
+        <Rows n={5} from={3} />
+      </Part>
+      <Part w={10} n={6}>
+        <ul class="asked">
+          {some(9).map((i) => (
+            <li key={i}>
+              <span class="cell">
+                <Lamp n={i + 5} w={6 + ((i * 3) % 5)} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Part>
+    </>
+  ),
+  standards: () => (
+    <>
+      <Head />
+      <Part>
+        <Rows n={2} />
+      </Part>
+      <Part w={14} n={3}>
+        <Rows n={6} act from={3} />
+      </Part>
+    </>
+  ),
+  settings: () => (
+    <>
+      <Head under={false} />
+      {[1, 5, 2].map((fields, i) => (
+        <Part key={i} n={i * 2}>
+          <div class="plate pad words">
+            {some(fields).map((f) => (
+              <div class="words" key={f}>
+                <Bone w={9} n={i + f} />
+                <Pressed w="100%" n={i + f} />
+              </div>
+            ))}
+          </div>
+        </Part>
+      ))}
+    </>
+  ),
+};
+export type Shape = keyof typeof SHAPES;
+
+/** A train, drawn once and used at two sizes. It goes to the right; its wheels turn. */
+function Train({ coaches = 3 }: { coaches?: number }) {
+  return (
+    <g class="train">
+      <path class="light" d={`M${coaches * 128 + 8} 26 L${coaches * 128 + 210} 2 V58 L${coaches * 128 + 8} 38Z`} />
+      {some(coaches).map((c) => {
+        const first = c === coaches - 1;
+        const x = c * 128;
+        return (
+          <g key={c} style={{ "--n": c }} class="coach">
+            <path class="body" d={first ? `M${x + 4} 6h92q22 0 28 26v14h-120Z` : `M${x + 4} 6h116v40h-116Z`} />
+            <path class="stripe" d={`M${x + 4} 34h${first ? 119 : 116}`} />
+            {some(first ? 4 : 5).map((k) => (
+              <rect class="window" key={k} x={x + 14 + k * 20} y="14" width="14" height="13" rx="2" style={{ "--n": k + c * 5 }} />
+            ))}
+            {first && <path class="window" d={`M${x + 97} 14h4q9 1 12 13h-16Z`} />}
+            {[22, 100].map((at) => (
+              <g class="wheel" key={at} style={{ transformOrigin: `${x + at}px 50px` }}>
+                <circle cx={x + at} cy="50" r="8" />
+                <path d={`M${x + at - 6} 50h12M${x + at} 44v12`} />
+              </g>
+            ))}
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+/** A signal beside the line, whose arm goes up as the train comes by. */
+const Signal = ({ x, n, foot }: { x: number; n: number; foot: number }) => (
+  <g class={n ? "signal next" : "signal"}>
+    <path class="post" d={`M${x} ${foot}v-62`} />
+    <path class="arm" d={`M${x} ${foot - 58}h26`} style={{ transformOrigin: `${x}px ${foot - 58}px` }} />
+    <circle class="knob" cx={x} cy={foot - 58} r="4" />
+  </g>
+);
+
+/** Over the page, in the room above it: the train goes by, and lights what it passes. */
+const Passing = () => (
+  <div class="passing" aria-hidden="true">
+    <div class="rail-line" />
+    <svg viewBox="0 0 600 60" preserveAspectRatio="xMinYMid meet">
+      <Train />
+    </svg>
+  </div>
+);
+
+/** What went wrong, or the shape of what is coming. */
+export function Waiting({ like, error, again }: { like: Shape; error: string; again: () => void }) {
+  if (error)
+    return (
+      <div class="note bad">
+        <p>{error}</p>
+        <button type="button" class="button" onClick={again} style={{ marginTop: "0.75rem" }}>
+          Try again
+        </button>
+      </div>
+    );
+  return <Skeleton like={like} />;
+}
+
+export function Skeleton({ like }: { like: Shape }) {
+  // What was waited for comes in one row after the other. It is said on the page's own element,
+  // before anything of it is painted.
+  useLayoutEffect(
+    () => () => {
+      const page = document.getElementById("main");
+      if (!page) return;
+      page.dataset["arrives"] = "";
+      window.setTimeout(() => delete page.dataset["arrives"], 1200);
+    },
+    [],
+  );
+  const Shape = SHAPES[like];
+  return (
+    <div class="waiting" role="status">
+      <span class="unseen">Reading…</span>
+      <Passing />
+      <div class="shape" aria-hidden="true">
+        <Shape />
+        <div class="beam" />
+      </div>
+    </div>
+  );
+}
+
+export interface FirstRead {
+  repos: { name: string; read: boolean }[];
+}
+
+/** The whole screen: a train under way, and what of GitHub has been read. For the first time all of it
+ *  is read, which takes a minute or two, and while the page itself starts. */
+export function UnderWay({ first }: { first?: FirstRead | undefined }) {
+  const all = first?.repos ?? [];
+  const read = all.filter((r) => r.read).length;
+  const now = all.find((r) => !r.read);
+  return (
+    <div class="under-way" role="status">
+      <svg class="scene" viewBox="0 0 640 210" aria-hidden="true">
+        <defs>
+          <clipPath id="view">
+            <rect width="640" height="210" rx="14" />
+          </clipPath>
+        </defs>
+        <g clip-path="url(#view)">
+          <rect class="sky" width="640" height="210" />
+          <circle class="sun" cx="512" cy="58" r="24" />
+          <path
+            class="clouds"
+            d={[90, 400]
+              .flatMap((x, i) =>
+                [0, 640].map(
+                  (on) => `M${x + on} ${46 + i * 22}h84a11 11 0 0 0 0-22 20 20 0 0 0-36-8 15 15 0 0 0-26 6h-20a12 12 0 0 0-2 24Z`,
+                ),
+              )
+              .join("")}
+          />
+          <path class="far" d="M0 150q80-62 160-30t160-8 160 18 160-34 160 54q80-62 160-30t160-8 160 18 160-34 160 54V210H0Z" />
+          <path class="near" d="M0 160q60-34 130-14t150-6 170 16 190 4q60-34 130-14t150-6 170 16 190 4V210H0Z" />
+          <g class="poles">
+            {some(9).map((i) => (
+              <path key={i} d={`M${i * 160 + 40} 168V84m-14 10h28m-28 12h28`} />
+            ))}
+            {some(8).map((i) => (
+              <path key={i} class="wire" d={`M${i * 160 + 40} 94q80 18 160 0m-160 12q80 18 160 0`} />
+            ))}
+          </g>
+          <g class="signals">
+            <Signal x={300} n={0} foot={170} />
+            <Signal x={940} n={1} foot={170} />
+          </g>
+          <rect class="bed" y="170" width="640" height="40" />
+          <path class="sleepers" d="M-40 177H1320" />
+          <path class="rails" d="M0 171H640" />
+          <g transform="translate(70 113)">
+            <Train />
+          </g>
+        </g>
+      </svg>
+      {first ? (
+        <>
+          <h1>Reading GitHub</h1>
+          <p class="quiet">
+            {now ? `${now.name.split("/")[1]}, ${read + 1} of ${all.length}. ` : ""}
+            This is the first time, so it takes a minute or two.
+          </p>
+          <div class="line-ahead" style={{ "--done": all.length ? read / all.length : 0 }}>
+            <span />
+          </div>
+          <ul class="stops">
+            {all.map((r) => (
+              <li key={r.name} class={r.read ? "read" : r === now ? "now" : ""}>
+                <span class="lamp" />
+                {r.name.split("/")[1]}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <span class="unseen">Starting…</span>
+      )}
+    </div>
+  );
+}
