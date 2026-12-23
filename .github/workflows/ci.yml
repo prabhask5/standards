@@ -145,10 +145,30 @@ jobs:
           git archive v2 2>/dev/null | tar -x -C "$RUNNER_TEMP/now" || echo "No tag yet: there is nothing to compare with."
           python3 ci/neighbours.py "$RUNNER_TEMP/now"
 
+  # Their own tests, private repositories' too, each in its own repository from a branch that calls this
+  # commit. What fails there and not on their main keeps the tag where it is.
+  canary:
+    needs: [ci, neighbours]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: only the checks above were tried."; exit 0; }
+          python3 ci/canary.py --sha "$GITHUB_SHA"
+
   # Repositories call the pipeline at the tag `v2`. It moves to a commit of main once everything above
   # passed on it, and only forward.
   channel:
-    needs: [ci, neighbours]
+    needs: [ci, neighbours, canary]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -307,7 +307,12 @@ A personal account has no webhook of its own that fires when a repository is cre
 
 **`templates/ci.yml`** is identical in every repository, which is what lets the reconciler manage it: pull requests, pushes to `main`, tags, a nightly cron, and *Run workflow* with a mode. It calls the workflow at the tag `v2` with `secrets: inherit`, and grants the most any job of it may ask for, because GitHub refuses a nested job that asks for more than its caller has. A newer push replaces the run of a pull request; runs of `main` and of tags always finish.
 
-**The tag `v2`** is moved by the `channel` job of this repository's own CI, forward only, once everything passed on a commit of `main` and **`ci/neighbours.py`** found nothing worse in the repositories that call it: each public one is cloned, planned and given the checks every repository gets, by the version it calls now and by the new one, and what passes with the old and fails with the new holds the tag back. A pull request here says the same before it merges. *A tag instead of `main`: a mistake here would otherwise stop every repository the moment it is merged.*
+**The tag `v2`** is moved by the `channel` job of this repository's own CI, forward only, once everything passed on a commit of `main` and two looks at the repositories that call it found nothing worse:
+
+- **`ci/neighbours.py`**, on a pull request here too: each public one is cloned, planned and given the checks every repository gets, by the version it calls now and by the new one. What passes with the old and fails with the new holds the tag back.
+- **`ci/canary.py`**, on `main`, when what runs in a repository changed: every repository, private ones too, gets a branch `standards/run-canary-…` with a `ci.yml` that calls this commit, and GitHub runs there what a push to its `main` would run (`mode: canary`: no release, no issue, no history). What fails and does not fail on its `main` holds the tag back. *The repository's own run, rather than one here with its code: it has its own secrets, services and artifacts there, and no code of a repository meets this repository's token.* Private repositories are not named in the log, which is public.
+
+*A tag instead of `main`: a mistake here would otherwise stop every repository the moment it is merged.*
 
 **`templates/pre-push`** runs `standards check`. It lets a push through that only deletes, and does nothing on a machine without the command. The reconciler keeps its executable bit (`mode_of()`), which is why files are committed through git's data API.
 
@@ -379,6 +384,8 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `tests/test_release.py` | versions, stamping, files, the order of publishing and going on after a stop, against stand-ins for GitHub and crates.io |
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |
 | `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
+| `tests/test_canary.py` | their own tests under a new version: what is new, what failed before, and that a private one is not named |
+| `tests/test_supply.py` | what the supply keeps, a machine started from last night's or prepared anew |
 | `tests/test_neighbours.py` | what of a new version would turn other repositories red, and what was red before |
 | `tests/test_install.py` | `install.sh` as a pipe into `sh` runs it: a first install, an update, what is somebody else's or changed stays, an old Python, a download cut short |
 | `tests/test_adopt.py` | `scripts/adopt.sh` repoints a copy to another account (pipeline, templates, the hook, `standard.toml`), keeps only its own and the `.github` per-repository entries (renamed to the copy), and keeps the license |
@@ -386,7 +393,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `tests/webhook-setup.test.mjs` | `setup.mjs` end to end against stand-ins (GitHub's and Cloudflare's APIs, the Worker's status, `wrangler`, `gh`, a browser): an App that lacks something replaced (with the old one's page to delete it), one that has everything kept; deploy with the account and both `--var`s, the manifest and its forged-state refusal, the App's secrets (key as PKCS#8), waiting for the installation with the App's JWT, the checked Cloudflare token stored with `gh`; remote parsing, account ids, the token page |
 | `dashboard/dashboard_test.go`, `dashboard/web/tests/` | the dashboard against an invented GitHub with twelve weeks of runs; its interface on a desktop and a phone |
 
-This repository's CI is the pipeline **from the commit under test** (`uses: ./.github/workflows/standards.yml`), so a change to it is exercised by itself before it merges. What only other repositories can show is looked for by `ci/neighbours.py` before the tag moves, and for the rest (their real tests on the new version) the tag can be moved back.
+This repository's CI is the pipeline **from the commit under test** (`uses: ./.github/workflows/standards.yml`), so a change to it is exercised by itself before it merges. What only other repositories can show is looked for by `ci/neighbours.py` and `ci/canary.py` before the tag moves, and the tag can be moved back.
 
 ## Limits
 

@@ -49,7 +49,7 @@ class Images(unittest.TestCase):
         self.assertEqual(self.made.count("docker.io/library/a:1"), supply.TRIES)
 
     def test_what_tests_ask_for_is_read_from_the_records(self):
-        answers = {"user/repos": [{"full_name": "o/a", "default_branch": "main", "archived": False, "fork": False}, {"full_name": "o/old", "default_branch": "main", "archived": True, "fork": False}],
+        answers = {"user/repos": [{"full_name": "o/a", "default_branch": "main", "archived": False, "fork": False, "private": True}, {"full_name": "o/old", "default_branch": "main", "archived": True, "fork": False}],
                    "repos/o/a/actions/runs/5/artifacts": [{"id": 9, "expired": False}]}
         record = {"record.json": json.dumps({"jobs": [{"images": ["library/redis:8"]}, {}]}).encode()}
         with mock.patch.object(github, "every", lambda path, key=None, **q: answers[path]), \

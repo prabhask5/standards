@@ -42,15 +42,21 @@ def asked() -> set[str]:
         if repo["archived"] or repo["fork"]:
             continue
         name = repo["full_name"]
+        called = "a private repository" if repo["private"] else name  # this log is public
         try:
             runs = github.get(f"repos/{name}/actions/workflows/ci.yml/runs", branch=repo["default_branch"], status="completed", per_page=RUNS)["workflow_runs"]
-        except github.Error:
+        except github.Error as e:
+            if e.status != 404:
+                print(f"{called}: its runs cannot be read ({e})")
             continue  # it has no CI
         for run in runs:
             try:
                 kept = [a["id"] for a in github.every(f"repos/{name}/actions/runs/{run['id']}/artifacts", "artifacts", name="standards-record") if not a["expired"]]
                 record = json.loads(github.artifact(name, kept[0])["record.json"])
-            except (github.Error, IndexError, KeyError, ValueError):
+            except github.Error as e:
+                print(f"{called}: a record cannot be read ({e})")
+                break
+            except (IndexError, KeyError, ValueError):
                 continue
             found |= {i for j in record.get("jobs", []) for i in j.get("images", [])}
     return found

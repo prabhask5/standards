@@ -2,7 +2,7 @@
 
 CI for repositories that have none of their own, and the repository standard. `README.md` is for people using them; [`docs/ci-toml.md`](docs/ci-toml.md) is the format of `tests/ci.toml`; [`ARCHITECTURE.md`](ARCHITECTURE.md) explains how every part works and why; `docs/development.md` has the commands. This file holds the rules for changing it.
 
-Every repository calls the pipeline at the tag `v2`, which moves by itself once a merge has passed here and on their `main` (`ci/neighbours.py`: the plan and the checks every repository gets): a merged change reaches all of them on their next run.
+Every repository calls the pipeline at the tag `v2`, which moves by itself once a merge has passed here and on their `main` (`ci/neighbours.py`: the plan and the checks every repository gets; `ci/canary.py`: their own tests): a merged change reaches all of them on their next run.
 
 ## Layout
 

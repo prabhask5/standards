@@ -1,0 +1,95 @@
+"""A version is tried with every repository's own tests before the tag moves (ci/canary.py)."""
+
+import base64
+import io
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+import canary  # noqa: E402
+from standards_ci import github, plan  # noqa: E402
+
+SHA = "abcdef0123456789"
+CALLS = base64.b64encode(b"    uses: o/standards/.github/workflows/standards.yml@v2\n").decode()
+
+
+def said(mode, *failed, broken=()):
+    return {"mode": mode, "jobs": [{"suite": "unit", "tests": [{"name": n, "verdict": "failed", "message": "left != right"} for n in failed] + [{"name": "fine", "verdict": "passed"}],
+                                    "steps": [{"name": n, "ok": False, "error": "no answer"} for n in broken]}]}
+
+
+class GitHub:
+    """One private repository, `o/app`, whose runs' records are given."""
+
+    def __init__(self, now, before=None, conclusion="failure"):
+        self.now, self.before, self.conclusion, self.sent = now, before, conclusion, []
+
+    def every(self, path, key=None, **q):
+        if path == "user/repos":
+            return [{"full_name": n, "archived": False, "fork": False, "default_branch": "main", "private": True} for n in ("o/app", "o/notes", "o/standards")]
+        kept = self.now if "/runs/2/" in path else self.before
+        return [{"name": "standards-record", "id": 2 if kept is self.now else 1, "expired": False}] if kept else []
+
+    def get(self, path, **q):
+        if path.endswith("ci.yml"):
+            if "o/app" in path:
+                return {"content": CALLS}
+            raise github.Error(404, "no")
+        if path.endswith("/actions/workflows/ci.yml/runs"):
+            return {"workflow_runs": [{"id": 1, "conclusion": "failure"}]}
+        if path.endswith("/actions/runs"):
+            return {"workflow_runs": [{"id": 2, "status": "completed", "conclusion": self.conclusion, "html_url": "https://github.com/o/app/actions/runs/2"}]}
+        return {"object": {"sha": "head"}} if "/ref/" in path else {"tree": {"sha": "t"}}
+
+    def call(self, method, path, body=None, raw=False):
+        self.sent.append((method, path.rsplit("/git/", 1)[-1], body))
+        return {"sha": "new"}
+
+    def artifact(self, repo, ident):
+        return {"record.json": json.dumps(self.now if ident == 2 else self.before).encode()}
+
+
+class Canary(unittest.TestCase):
+    def go(self, gh, *more):
+        with mock.patch.multiple(github, every=gh.every, get=gh.get, call=gh.call, artifact=gh.artifact), mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/standards"}):
+            return canary.main(["--sha", SHA, "--always", *more], sleep=lambda s: None)
+
+    def test_a_repository_is_run_at_this_commit_and_its_branch_goes(self):
+        gh = GitHub(said("canary"), conclusion="success")
+        self.assertEqual(self.go(gh), 0)
+        ci = gh.sent[0][2]["tree"][0]["content"]
+        self.assertIn(f"uses: o/standards/.github/workflows/standards.yml@{SHA}", ci)
+        self.assertIn("mode: canary", ci)
+        ref = "refs/heads/standards/run-canary-abcdef0123"
+        self.assertEqual([(m, p) for m, p, _ in gh.sent], [("POST", "trees"), ("POST", "commits"), ("DELETE", ref), ("POST", "refs"), ("DELETE", ref)])
+
+    def test_what_fails_only_now_holds_the_tag(self):
+        self.assertEqual(self.go(GitHub(said("canary", "adds"), said("main"))), 1)
+        self.assertEqual(self.go(GitHub(said("canary", broken=["packages"]), said("main"))), 1)
+
+    def test_what_fails_there_already_is_theirs(self):
+        self.assertEqual(self.go(GitHub(said("canary", "adds"), said("main", "adds"))), 0)
+
+    def test_a_run_without_a_record_is_this_versions(self):
+        self.assertEqual(self.go(GitHub(None, said("main"))), 1)
+
+    def test_a_private_repository_is_never_named_in_the_log(self):
+        with mock.patch("sys.stdout", new=io.StringIO()) as log:
+            self.go(GitHub(said("canary", "adds"), said("main")))
+            self.go(GitHub(None))
+        self.assertIn("a private repository: 1 failed; run 2", log.getvalue())
+        for word in ("o/app", "adds", "left != right"):
+            self.assertNotIn(word, log.getvalue())
+
+    def test_it_runs_what_main_runs(self):
+        self.assertIn("canary", plan.MODES)
+        s = plan.Suite("x", run="x", runner="command", nightly=True)
+        self.assertTrue(plan.runs_in(s, "canary"))
+
+
+if __name__ == "__main__":
+    unittest.main()

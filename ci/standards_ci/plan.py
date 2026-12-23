@@ -21,7 +21,8 @@ from . import optimize
 from .config import Suite
 
 PLAN_VERSION = 2
-MODES = ("pr", "main", "nightly", "release", "one")  # one: a suite somebody asked for by its name
+MODES = ("pr", "main", "nightly", "release", "one", "canary")
+# one: a suite somebody asked for by its name; canary: what main runs, by a version that is tried
 TIERS = {1: 5 * 60, 2: 15 * 60, 3: 30 * 60}  # target seconds; standards' settings (standard.toml)
 MAX_JOBS_PER_SUITE = 8
 QUICK = {"hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "cmake-lint", "go-vuln"}
