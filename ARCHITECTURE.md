@@ -127,6 +127,8 @@ One for each runner, with one task: run these tests and say what became of each,
 
 `adapters/image.py` builds a Dockerfile as it ships, starts it with nothing but its defaults, waits for it, and asks what `image.toml` says ([the keys](docs/ci-toml.md#images)). Checks with settings of their own get containers of their own. The size is that of the compressed layers, which is what a server downloads.
 
+Building an image downloads as well as compiles, and from outside the two look the same. So a build that fails is tried once more, and one that fails again is compared: when the Dockerfile of the commit the change starts from does not build now either, something outside is gone and it is standards' to try later; when it does build, it is the change's.
+
 ### Budgets
 
 A number measured on a hosted machine says as much about the machine as about the program. So a number over its budget (`adapters/bench.py`) starts a comparison: the commit the change starts from is checked out beside it, and both are measured again on the same machine, the best of each counting. Only a change that is more than a tenth worse than its base fails, and only when its best is not as good as the base's worst: while the two overlap they are measured again, five times at most, and a number that still comes and goes is the machine's. Outside a pull request the base is the commit before. The program that measures is the change's for both, so a new one can be compared too. With nothing to compare, a time never fails and a size or a count does.
@@ -138,6 +140,7 @@ It follows from where it happened, never from the words of a log (`job.py`):
 | It happened in | It is | What follows |
 |---|---|---|
 | a test, a check, a compiler | the repository's | red, reported |
+| an image whose base commit does not build now either | nobody's | the same as the next row |
 | a provider's step | standards' | tried again there, then on a new machine, then the run waits |
 | an adapter that broke, a machine that was lost | standards' | the same |
 
