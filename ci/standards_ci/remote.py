@@ -5,7 +5,9 @@ system it is not."""
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -46,6 +48,7 @@ def run(root: Path, suite: str, tests: list[str], system: str | None, out=print)
     commit = snapshot(root)
     branch = f"{BRANCH}{uuid.uuid4().hex[:10]}"
     _git(root, "push", "--quiet", "--no-verify", "origin", f"{commit}:refs/heads/{branch}")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the branch goes also then
     try:
         try:
             github.call("POST", f"repos/{repo}/actions/workflows/ci.yml/dispatches",
