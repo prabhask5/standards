@@ -157,8 +157,8 @@ export function Connect() {
   return (
     <div class="plate pad stack">
       <p>
-        The dashboard reads GitHub through an App of your own. GitHub makes it from the next page: give it a name, press Create, then choose
-        the repositories it may see. Its key comes back here by itself and stays on your server.
+        The dashboard reads GitHub through an App of your own. GitHub makes it from the next page: press Create (change the name if GitHub
+        says it is taken), then choose the repositories it may see. Its key comes back here by itself and stays on your server.
       </p>
       <div class="acts">
         <button

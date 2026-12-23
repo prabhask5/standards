@@ -44,7 +44,7 @@ health: /health
 ## Set it up
 
 1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once.
-2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself.
+2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). The App is called Standards Dashboard; if GitHub says the name is taken, change it on that page. GitHub hands the App's key back by itself.
 3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**.
 4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it, if the branch rule lets its App through. Copy the App's number from Settings into `standard.toml` of your standards repository, `[ruleset] bypass_apps = [123456]`; the reconciler does the rest. Without it GitHub refuses the merge and the dashboard says so.
 

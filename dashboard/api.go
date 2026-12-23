@@ -316,7 +316,7 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request) (any, error) {
 
 // connect gives the page the form that has GitHub make the App.
 func (s *Server) connect(_ http.ResponseWriter, _ *http.Request) (any, error) {
-	return map[string]any{"action": "https://github.com/settings/apps/new", "manifest": manifest(s.address, "Standards dashboard "+random(3))}, nil
+	return map[string]any{"action": "https://github.com/settings/apps/new", "manifest": manifest(s.address)}, nil
 }
 
 // connected is where GitHub sends the browser back to, with a code that is good once.

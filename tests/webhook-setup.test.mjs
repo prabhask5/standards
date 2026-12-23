@@ -31,7 +31,7 @@ describe("helpers", () => {
 
   it("the manifest gives the App everything it needs, and no more", () => {
     const m = manifest({ owner: "someone", workerUrl: "https://hook.example.com", redirectUrl: "http://127.0.0.1:1/done" });
-    assert.equal(m.name, "someone-standards");
+    assert.equal(m.name, "Standards Reconciler");
     assert.deepEqual(m.default_events, ["repository", "push"]);
     assert.deepEqual(m.default_permissions, { actions: "write", contents: "read", metadata: "read" });
     assert.deepEqual(m.hook_attributes, { url: "https://hook.example.com/", active: true });
@@ -64,7 +64,7 @@ describe("one run, end to end", () => {
       if (req.url === "/worker-status") { res.writeHead(200); return res.end(workerStatus); }
       if (req.method === "POST" && req.url === "/app-manifests/FAKE-code/conversions") {
         conversions++;
-        return send(201, { id: 7, slug: "someone-standards", pem: PKCS1, webhook_secret: "FAKE-whsec" });
+        return send(201, { id: 7, slug: "standards-reconciler", pem: PKCS1, webhook_secret: "FAKE-whsec" });
       }
       if (req.url === "/app/installations") {
         const [h, c, s] = (req.headers.authorization ?? "").replace("Bearer ", "").split(".");
@@ -180,7 +180,7 @@ const fs = require("fs");
     assert.equal(app.manifest.hook_attributes.url, "https://standards-webhook.someone.workers.dev/");
     assert.equal(app.forged, 400, "a redirect with another state is refused");
     assert.equal(app.status, 302);
-    assert.equal(app.location, "https://github.example.com/apps/someone-standards/installations/new");
+    assert.equal(app.location, "https://github.example.com/apps/standards-reconciler/installations/new");
 
     assert.ok(installationPolls >= 2);
     assert.ok(jwtOk, "the installations were asked for with the App's own JWT");
@@ -192,7 +192,7 @@ const fs = require("fs");
   });
 
   it("keeps an App that has everything: deploys again and adds nothing", async () => {
-    workerStatus = "standards webhook: ready (App someone-standards)\n";
+    workerStatus = "standards webhook: ready (App standards-reconciler)\n";
     const before = conversions;
     writeFileSync(log, "");
     const { code, out } = await run("node", [join(dir, "webhook", "setup.mjs"), "--no-auto-deploy"], { env: environment(), stdio: ["pipe", "pipe", "pipe"] });

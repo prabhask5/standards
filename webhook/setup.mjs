@@ -48,10 +48,11 @@ export function accountIds(text) {
 // The manifest GitHub creates the App from: the Repository events (a repository is created) and
 // Push events (its default branch changed), permission to run workflows, and to read files (push
 // events require it, and the nightly schedule reads each tests/ci.toml with it). worker.js NEEDS
-// is the same list. Installed on all repositories, the App hears about new ones.
+// is the same list. Installed on all repositories, the App hears about new ones. App names are
+// unique across GitHub: where this one is taken, GitHub's page says so and lets you change it.
 export function manifest({ owner, workerUrl, redirectUrl }) {
   return {
-    name: `${owner}-standards`.slice(0, 34),
+    name: "Standards Reconciler",
     url: `${GITHUB_WEB}/${owner}`,
     hook_attributes: { url: `${workerUrl}/`, active: true },
     redirect_url: redirectUrl,
@@ -207,7 +208,7 @@ async function registerApp({ owner, isOrg, workerUrl, wrangler }) {
       const json = JSON.stringify(manifest({ owner, workerUrl, redirectUrl: `${base}/done` }))
         .replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(`<!doctype html><meta charset="utf-8"><title>Create the standards App</title>
+      res.end(`<!doctype html><meta charset="utf-8"><title>Create the Standards Reconciler App</title>
 <body style="font:16px/1.5 system-ui;max-width:40em;margin:3em auto;padding:0 1em">
 <h1>Create the GitHub App</h1><p>Taking you to GitHub…</p>
 <form id="f" action="${action}" method="post"><input type="hidden" name="manifest" value="${json}">
@@ -251,7 +252,7 @@ Install it on ALL repositories, so it hears about new ones (the browser is there
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const start = `http://127.0.0.1:${server.address().port}/`;
-  console.log(`\nCreating the GitHub App: confirm it on GitHub in the browser window that opens.\n(If none opens, go to ${start})`);
+  console.log(`\nCreating the GitHub App: confirm it on GitHub in the browser window that opens.\n(If none opens, go to ${start})\nIf GitHub says the name is taken, change it there.`);
   openBrowser(start);
   try {
     return await done;

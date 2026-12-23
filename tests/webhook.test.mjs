@@ -147,7 +147,7 @@ describe("crypto", () => {
 
 describe("status", () => {
   const get = (path, env = {}) => worker.fetch(new Request(`https://hook.example.com${path}`), env);
-  const FULL = { slug: "someone-standards", events: ["push", "repository"], permissions: { actions: "write", contents: "read", metadata: "read" } };
+  const FULL = { slug: "standards-reconciler", events: ["push", "repository"], permissions: { actions: "write", contents: "read", metadata: "read" } };
 
   it("says it is not set up, and has no other pages", async () => {
     assert.equal(await (await get("/")).text(), "standards webhook: not set up yet, run node webhook/setup.mjs\n");
@@ -156,7 +156,7 @@ describe("status", () => {
 
   it("asks GitHub whether its App has every event and permission, with the App's JWT", async () => {
     routes["/app"] = [200, FULL];
-    assert.equal(await status(ENV, 1e12), "standards webhook: ready (App someone-standards)\n");
+    assert.equal(await status(ENV, 1e12), "standards webhook: ready (App standards-reconciler)\n");
     assert.match(calls[0].init.headers.authorization, /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
   });
 

@@ -520,6 +520,13 @@ func TestPatchUpdatesMergeByThemselvesOnlyWhereTheOwnerSaidSo(t *testing.T) {
 	}
 }
 
+func TestTheAppIsAskedForByItsNameAndAddress(t *testing.T) {
+	m := manifest("https://ci.example.com")
+	if m["name"] != "Standards Dashboard" || m["url"] != "https://ci.example.com" || m["redirect_url"] != "https://ci.example.com/setup/github" {
+		t.Errorf("GitHub is asked for %v", m)
+	}
+}
+
 func TestAWebhookIsTakenOnlyWithGitHubsSignature(t *testing.T) {
 	w := start(t)
 	if err := w.s.store.Change(func(v *Settings) error { v.App = &App{ID: 1, Slug: "dash", WebhookSecret: "FAKE-secret"}; return nil }); err != nil {

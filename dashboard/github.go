@@ -343,10 +343,11 @@ func signed(secret string, body []byte, header string) bool {
 }
 
 // manifest is the App GitHub makes when the owner presses "Create" on its page. Each permission is
-// one the dashboard uses, and no more.
-func manifest(address string, name string) map[string]any {
+// one the dashboard uses, and no more. App names are unique across GitHub: where this one is taken,
+// GitHub's page says so and lets the owner change it.
+func manifest(address string) map[string]any {
 	return map[string]any{
-		"name": name, "url": address, "public": false,
+		"name": "Standards Dashboard", "url": address, "public": false,
 		"redirect_url":    address + "/setup/github",
 		"hook_attributes": map[string]any{"url": address + "/hooks/github", "active": true},
 		"default_permissions": map[string]string{
