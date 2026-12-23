@@ -129,7 +129,7 @@ export interface Repo {
   private: boolean;
   default: string;
   pushed: string;
-  pipeline: "v2" | "v1" | "none";
+  pipeline: "standards" | "none";
   main: State | "";
   main_run?: number;
   nightly?: State;

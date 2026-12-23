@@ -4,4 +4,4 @@
 
 ## How it was tested
 
-<!-- New or changed tests in tests/ (and tests/ci.toml if a stage changed); anything checked by hand. -->
+<!-- New or changed tests in tests/ (and tests/ci.toml if a suite needs something new); anything checked by hand. -->

@@ -1,8 +1,8 @@
 """The agent kit changes with the standard: agent-kit.toml is valid by docs/agent-kit.md, and every file,
 template, heading, tests/ci.toml key and check that the rules and the skill mention exists here."""
 
-import importlib.util
 import re
+import sys
 import tomllib
 import unittest
 from pathlib import Path
@@ -11,9 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 KIT = tomllib.loads((ROOT / "agent-kit.toml").read_text())
 TEXTS = sorted((ROOT / "agents").rglob("*.md"))
 
-spec = importlib.util.spec_from_file_location("plan", ROOT / "ci/plan.py")
-plan = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(plan)
+sys.path.insert(0, str(ROOT / "ci"))
+from standards_ci import config  # noqa: E402
 
 
 def slug(heading):
@@ -66,25 +65,20 @@ class Kit(unittest.TestCase):
                     if anchor:
                         self.assertIn(anchor, anchors(target), "no such heading")
 
-    def test_the_tests_ci_toml_keys_and_toolchains_they_mention_exist(self):
-        readme = (ROOT / "README.md").read_text()
+    def test_the_tests_ci_toml_keys_they_mention_exist(self):
+        keys = config.SUITE_KEYS | config.TOP_KEYS | config.RELEASE_KEYS | config.HYGIENE_KEYS | config.BUILD_KEYS
+        tables = {"suite", "build", "release", "release.files", "hygiene", "generated"}
         for text in TEXTS:
             body = text.read_text()
-            for section in set(re.findall(r"`(\[\[?[a-z]+\]\]?)", body)):
+            for section in set(re.findall(r"`\[\[?([a-z.]+)(?:\.<?[a-z]+>?)?\]\]?`", body)):
                 with self.subTest(text=text.name, section=section):
-                    self.assertIn(f"**`{section}`**" if section == "[[release]]" else section, readme)
-            for key, value in re.findall(r"`([a-z][a-z-]*) = ([^`]+)`", body):
+                    self.assertIn(section, tables | {"profile.dev"})
+            for key in set(re.findall(r"`([a-z][a-z-]*) = [^`]+`", body)):
                 with self.subTest(text=text.name, key=key):
-                    self.assertTrue(key in plan.STAGE_KEYS or re.search(rf"\b{key} = ", readme), key)
-                    if key == "setup":
-                        for toolchain in re.findall(r'"(\w+)"', value):
-                            self.assertIn(toolchain, plan.SETUPS)
-                    if key == "on":
-                        for mode in re.findall(r'"(\w+)"', value):
-                            self.assertIn(f"`{mode}`", readme)
+                    self.assertIn(key, keys | {"channel", "debug", "max-threads", "threads-required"})
 
     def test_the_check_they_name_is_the_gate(self):
-        pipeline = (ROOT / ".github/workflows/pipeline.yml").read_text()
+        pipeline = (ROOT / ".github/workflows/standards.yml").read_text()
         standard = tomllib.loads((ROOT / "standard.toml").read_text())
         for text in TEXTS:
             if "ci / required" in text.read_text():

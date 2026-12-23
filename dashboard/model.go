@@ -2,7 +2,7 @@ package main
 
 import "time"
 
-// Record is what standards writes at the end of a run (v2/standards_v2/record.py). Only what is shown
+// Record is what standards writes at the end of a run (ci/standards_ci/record.py). Only what is shown
 // is read; the format grows and never changes a meaning.
 type Record struct {
 	Repository string    `json:"repository"`
@@ -137,7 +137,7 @@ type Repo struct {
 	Private   bool      `json:"private"`
 	Default   string    `json:"default"`
 	Pushed    time.Time `json:"pushed"`
-	Pipeline  string    `json:"pipeline"` // v2, v1, none
+	Pipeline  string    `json:"pipeline"` // standards, none
 	Main      string    `json:"main"`     // the state of the default branch's last run
 	MainRun   int64     `json:"main_run,omitempty"`
 	Nightly   string    `json:"nightly,omitempty"`

@@ -1,4 +1,4 @@
-name: Run one job of a version 2 plan
+name: Run one job of a plan
 description: >-
   Toolchains and caches for one job, then `standards job`, then its record as an artifact. Used by
   .github/workflows/standards.yml from the standards checkout itself, so it is always the version the
@@ -85,7 +85,7 @@ runs:
         set +e
         for wait in 0 $(seq -s ' ' 1 "$PATIENCE"); do
           [ "$wait" = 0 ] || { echo "standards: trying again in $((wait * 5)) minutes"; sleep $((wait * 300)); }
-          python3 "$RUNNER_TEMP/standards/v2/standards.py" job $IDS --plan "$RUNNER_TEMP/plan/plan.json" --history "$RUNNER_TEMP/plan/history.json" --out "$RUNNER_TEMP/results"
+          python3 "$RUNNER_TEMP/standards/ci/standards.py" job $IDS --plan "$RUNNER_TEMP/plan/plan.json" --history "$RUNNER_TEMP/plan/history.json" --out "$RUNNER_TEMP/results"
           code=$?
           [ "$code" = 3 ] || break
         done

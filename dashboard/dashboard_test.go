@@ -199,7 +199,7 @@ func TestHomeSaysWhatNeedsTheOwner(t *testing.T) {
 		t.Errorf("running: %+v", home.Going)
 	}
 	for _, r := range home.Repos {
-		if want := map[string]string{"alex/recipes": "none"}[r.Name]; want != "" && r.Pipeline != want || want == "" && r.Pipeline != "v2" {
+		if want := map[string]string{"alex/recipes": "none"}[r.Name]; want != "" && r.Pipeline != want || want == "" && r.Pipeline != "standards" {
 			t.Errorf("%s is on %q", r.Name, r.Pipeline)
 		}
 	}

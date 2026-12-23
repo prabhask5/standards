@@ -28,7 +28,6 @@ export function ReposPage() {
                   r.releases && <span>No release yet</span>
                 )}
                 {r.nightly && <Status of={r.nightly} text={r.nightly === "passed" ? "Nightly passed" : "Nightly failed"} />}
-                {r.pipeline === "v1" && <span>Still on version 1</span>}
                 {r.open_pulls > 0 && <span>{r.open_pulls === 1 ? "1 pull request" : `${r.open_pulls} pull requests`}</span>}
               </p>
             </div>

@@ -68,7 +68,7 @@ jobs:
           done
           exit 1
 
-  # Repositories call version 2 at the tag `v2`. It moves to a commit of main once everything above
+  # Repositories call the pipeline at the tag `v2`. It moves to a commit of main once everything above
   # passed on it, and only forward.
   channel:
     needs: ci

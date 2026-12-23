@@ -9,7 +9,7 @@
 //   GET  /   whether it is set up, and whether its App has every event and permission it needs
 // Schedules (wrangler.jsonc "triggers"):
 //   SWEEP    the reconciler, for every repository, every six hours (events reach one repository at once)
-//   NIGHTLY  ci.yml in nightly mode, in every repository whose tests/ci.toml has nightly stages
+//   NIGHTLY  ci.yml in nightly mode, in every repository that calls standards
 // The App is created by setup.mjs, which also deploys this Worker and stores its secrets.
 //
 // Secrets (set by setup.mjs): APP_ID, APP_PRIVATE_KEY (PKCS#8 PEM), WEBHOOK_SECRET.
@@ -22,7 +22,7 @@ export const NIGHTLY = "23 7 * * *";
 
 // What the App must have, as setup.mjs's manifest gives it: the Repository and Push events, and
 // permission to run workflows and to read files (push events need it; the nightly schedule reads
-// tests/ci.toml with it).
+// ci.yml with it).
 export const NEEDS = { events: ["repository", "push"], permissions: { actions: "write", contents: "read" } };
 
 export default {
@@ -161,9 +161,10 @@ async function installationToken(env, installationId, scope) {
   return (await res.json()).token;
 }
 
-// Whether a tests/ci.toml has a stage that runs at night (`on = [..., "nightly", ...]`).
-export function hasNightly(toml) {
-  return /^\s*on\s*=\s*\[[^\]]*["']nightly["']/m.test(toml ?? "");
+// Whether a repository's ci.yml calls this pipeline: each that does has something to do at night (the
+// whole history's secrets, advisories, long tests, every system).
+export function callsStandards(workflow) {
+  return /^\s*uses:\s*\S*\/\.github\/workflows\/standards\.yml(@|\s|$)/m.test(workflow ?? "");
 }
 
 // A scheduled run. Returns a line for the Worker's log.
@@ -185,14 +186,14 @@ export async function schedule(cron, env) {
     return `sweep: reconcile ${r}`;
   }
   if (cron === NIGHTLY) {
-    // One GraphQL request per hundred repositories reads every tests/ci.toml, so the run stays far
+    // One GraphQL request per hundred repositories reads every ci.yml, so the run stays far
     // below a Worker's limit on outgoing requests (50 on the free plan).
     const token = await installationToken(env, inst.id, { permissions: { actions: "write", contents: "read" } });
     const started = [];
     for (const r of await nightlyRepositories(token, account)) {
       started.push(`${r.name} ${await dispatch(token, account, r.name, "ci.yml", r.branch, { mode: "nightly" })}`);
     }
-    return `nightly: ${started.length ? started.join(", ") : "no repository has nightly stages"}`;
+    return `nightly: ${started.length ? started.join(", ") : "no repository calls standards"}`;
   }
   return `schedule: unknown cron ${cron}`;
 }
@@ -208,14 +209,14 @@ async function nightlyRepositories(token, owner) {
         query: `query($owner: String!, $after: String) { repositoryOwner(login: $owner) {
           repositories(first: 100, after: $after, ownerAffiliations: OWNER) {
             pageInfo { hasNextPage endCursor }
-            nodes { name isArchived defaultBranchRef { name } ci: object(expression: "HEAD:tests/ci.toml") { ... on Blob { text } } } } } }`,
+            nodes { name isArchived defaultBranchRef { name } ci: object(expression: "HEAD:.github/workflows/ci.yml") { ... on Blob { text } } } } } }`,
         variables: { owner, after },
       }),
     });
     const data = (await res.json())?.data?.repositoryOwner?.repositories;
     if (!data) break;
     for (const n of data.nodes) {
-      if (!n.isArchived && n.defaultBranchRef && hasNightly(n.ci?.text)) found.push({ name: n.name, branch: n.defaultBranchRef.name });
+      if (!n.isArchived && n.defaultBranchRef && callsStandards(n.ci?.text)) found.push({ name: n.name, branch: n.defaultBranchRef.name });
     }
     if (!data.pageInfo.hasNextPage) break;
     after = data.pageInfo.endCursor;
