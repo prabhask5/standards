@@ -113,8 +113,8 @@ export interface Said {
 }
 export interface PullPage {
   pull: Pull;
+  /** As GitHub renders it. */
   body: string;
-  files: File[];
   talk: Said[];
   run?: Detail;
 }
@@ -152,6 +152,14 @@ export interface Need {
 }
 export interface Week {
   start: string;
+  slow: number | null;
+  queue: number | null;
+  cached: number | null;
+  checks: number | null;
+  flaky: number;
+  passed: number;
+  failed: number;
+  pulls: number;
   main: number | null;
   answer: number | null;
   whole: number | null;
@@ -244,8 +252,9 @@ export function listen(): void {
 const known = new Map<string, unknown>();
 
 /** What an address answers, shown at once as it was last seen, and read again when a name it
- *  depends on is told. */
-export function useData<T>(path: string, on: (what: string) => boolean = () => true) {
+ *  depends on is told. With `keep`, what is there stays until the answer to another question comes: for a
+ *  list that is searched or grows. */
+export function useData<T>(path: string, on: (what: string) => boolean = () => true, keep = false) {
   const [data, setData] = useState<T | undefined>(known.get(path) as T | undefined);
   const [error, setError] = useState("");
   const latest = useRef(path);
@@ -263,7 +272,8 @@ export function useData<T>(path: string, on: (what: string) => boolean = () => t
     }
   }, [path]);
   useEffect(() => {
-    setData(known.get(path) as T | undefined);
+    const had = known.get(path) as T | undefined;
+    if (had !== undefined || !keep) setData(had);
     setError("");
     void again();
     let timer = 0;

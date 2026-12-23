@@ -1,7 +1,7 @@
-import { useMemo, useState } from "preact/hooks";
-import { type File, type Pull, type PullPage, type Said, useData } from "../api";
-import { Link } from "../router";
-import { Act, Prose, RunBody, short, Status, Time, Waiting } from "../ui";
+import { useState } from "preact/hooks";
+import { type Pull, type PullPage, type Said, useData } from "../api";
+import { Diff } from "../diff";
+import { Act, Entry, Prose, RunBody, short, Status, Time, Waiting } from "../ui";
 
 export function PullsPage() {
   const { data, error, again } = useData<Pull[]>("pulls");
@@ -21,33 +21,54 @@ export function PullsPage() {
       {shown.length === 0 ? (
         <p class="quiet">No pull request is open.</p>
       ) : (
-        <ul class="plate">
+        <ul class="plate entries">
           {shown.map((p) => (
-            <li class="row" key={p.repo + p.number}>
-              <div>
-                <Link to={`/pulls/${p.repo}/${p.number}`} class="plain title">
-                  {p.title}
-                </Link>
-                <p class="under">
-                  <span>{`${short(p.repo)} #${p.number}`}</span>
-                  <span>{p.author}</span>
-                  <Time at={p.updated} />
+            <Entry
+              key={p.repo + p.number}
+              to={`/pulls/${p.repo}/${p.number}`}
+              title={p.title}
+              lines={[
+                <>
+                  {`${short(p.repo)} #${p.number}`}, opened <Time at={p.created} /> by {p.author}
+                </>,
+              ]}
+              state={
+                <>
+                  <Status of={p.merge} />
                   {p.review === "due" && <Status of="due" />}
-                </p>
-              </div>
-              <div class="acts">
-                <Status of={p.merge} />
-                {p.merge === "ready" && (
-                  <Act path={`pulls/${p.repo}/${p.number}/merge`} done={`Merged ${short(p.repo)} #${p.number}.`} after={again} kind="main">
-                    Merge
-                  </Act>
-                )}
-              </div>
-            </li>
+                </>
+              }
+              act={<Merge p={p} again={again} />}
+            />
           ))}
         </ul>
       )}
     </>
+  );
+}
+
+// Why a pull request cannot be merged now.
+const NOT_YET: Record<string, string> = {
+  conflicts: "It conflicts with its base",
+  failing: "Its CI failed",
+  behind: "It is behind its base",
+  waiting: "Its CI is running",
+  standards: "Standards could not finish its CI",
+  draft: "It is a draft",
+};
+
+/** Always in its place, and greyed out while the pull request cannot be merged. */
+function Merge({ p, again }: { p: Pull; again: () => void }) {
+  return (
+    <Act
+      path={`pulls/${p.repo}/${p.number}/merge`}
+      done={`Merged ${short(p.repo)} #${p.number}.`}
+      after={again}
+      kind="main"
+      off={p.merge === "ready" ? undefined : (NOT_YET[p.merge] ?? "It cannot be merged yet")}
+    >
+      Merge
+    </Act>
   );
 }
 
@@ -79,8 +100,8 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
         </div>
       </header>
       <div class="plate">
-        <div class="row">
-          <div class="acts">
+        <div class="deck">
+          <div class="states">
             <Status of={p.state === "open" ? p.merge : p.state} />
             {p.state === "open" && (
               <Status of={p.review === "none" ? "queued" : p.review} text={p.review === "none" ? "No agent has reviewed it" : undefined} />
@@ -98,7 +119,7 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
       </div>
       {tab === "talk" && <Talk body={data.body} talk={data.talk} />}
       {tab === "ci" && (data.run ? <RunBody run={data.run} /> : <p class="quiet">There is no run for the last commit yet.</p>)}
-      {tab === "diff" && <Diff files={data.files} />}
+      {tab === "diff" && <Diff at={at} />}
     </>
   );
 }
@@ -152,11 +173,7 @@ function PullActs({ p, at, again }: { p: Pull; at: string; again: () => void }) 
           Merge anyway
         </Act>
       )}
-      {p.merge === "ready" && (
-        <Act path={`${at}/merge`} done="Merged." after={again} kind="main">
-          Merge
-        </Act>
-      )}
+      {p.merge !== "standards" && <Merge p={p} again={again} />}
     </div>
   );
 }
@@ -167,83 +184,41 @@ const Drop = ({ p, at, again }: { p: Pull; at: string; again: () => void }) => (
   </Act>
 );
 
+const WHO: Record<string, string> = { standards: "standards", "agent-review": "The agent's review" };
+const SAID: Record<string, string> = { approved: "approved", changes_requested: "asked for changes" };
+
 function Talk({ body, talk }: { body: string; talk: Said[] }) {
-  const words: Record<string, string> = { standards: "standards", "agent-review": "The agent's review" };
-  const verdicts: Record<string, string> = { approved: "approved", changes_requested: "asked for changes" };
   return (
-    <div class="plate">
-      <div class="pad">{body ? <Prose text={body} /> : <p class="quiet">It has no description.</p>}</div>
-      {talk.map((s) => (
-        <article class="said" key={s.url + s.at}>
-          <header class="small">
-            {s.avatar && !words[s.kind] && <img src={s.avatar} alt="" loading="lazy" />}
-            <strong>{words[s.kind] ?? s.author}</strong>
-            {s.kind === "review" && s.state && <span>{verdicts[s.state.toLowerCase()] ?? "reviewed"}</span>}
-            {s.file && <code>{s.file + (s.line ? `:${s.line}` : "")}</code>}
-            <a href={s.url} class="plain quiet">
-              <Time at={s.at} />
-            </a>
-          </header>
-          <Prose text={s.body} />
-        </article>
-      ))}
-    </div>
-  );
-}
-
-function Diff({ files }: { files: File[] }) {
-  return (
-    <div class="plate">
-      {files.map((f) => (
-        <details class="file" key={f.filename} open={files.length <= 12 && (f.patch?.length ?? 0) < 20_000}>
-          <summary>
-            <code>{f.previous_filename ? `${f.previous_filename} → ${f.filename}` : f.filename}</code>{" "}
-            <span class="num small">
-              <span class="plus">+{f.additions}</span> <span class="minus">−{f.deletions}</span>
-            </span>
-          </summary>
-          {f.patch ? (
-            <Patch text={f.patch} />
-          ) : (
-            <p class="pad quiet">GitHub shows no difference here: the file is binary, very large, or was only moved.</p>
-          )}
-        </details>
-      ))}
-    </div>
-  );
-}
-
-const SIGN: Record<string, string> = { add: "+ ", del: "− ", hunk: "" };
-
-function Patch({ text }: { text: string }) {
-  const rows = useMemo(() => {
-    let a = 0;
-    let b = 0;
-    return text.split("\n").map((l) => {
-      const at = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
-      if (at) {
-        a = Number(at[1]);
-        b = Number(at[2]);
-        return { kind: "hunk", a: "", b: "", text: l };
-      }
-      if (l.startsWith("\\")) return { kind: "", a: "", b: "", text: l };
-      const kind = l[0] === "+" ? "add" : l[0] === "-" ? "del" : "";
-      return { kind, a: kind === "add" ? "" : String(a++), b: kind === "del" ? "" : String(b++), text: l.slice(1) };
-    });
-  }, [text]);
-  return (
-    <div style={{ overflowX: "auto" }}>
-      <table class="diff">
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i} class={r.kind}>
-              <td class="n">{r.a}</td>
-              <td class="n">{r.b}</td>
-              <td>{(SIGN[r.kind] ?? "  ") + r.text}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <section class="first">
+        <h2>Description</h2>
+        <div class="plate pad">{body ? <Prose html={body} /> : <p class="quiet">It has no description.</p>}</div>
+      </section>
+      <section>
+        <h2>
+          Comments <span class="quiet">{talk.length || ""}</span>
+        </h2>
+        {talk.length === 0 ? (
+          <p class="quiet">Nobody has said anything yet.</p>
+        ) : (
+          <div class="plate">
+            {talk.map((s) => (
+              <article class="said" key={s.url + s.at}>
+                <header class="small">
+                  {s.avatar && !WHO[s.kind] && <img src={s.avatar} alt="" loading="lazy" />}
+                  <strong>{WHO[s.kind] ?? s.author}</strong>
+                  {s.kind === "review" && s.state && <span>{SAID[s.state.toLowerCase()] ?? "reviewed"}</span>}
+                  {s.file && <code>{s.file + (s.line ? `:${s.line}` : "")}</code>}
+                  <a href={s.url} class="plain quiet">
+                    <Time at={s.at} />
+                  </a>
+                </header>
+                {s.body && <Prose html={s.body} />}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
   );
 }

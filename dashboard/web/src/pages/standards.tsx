@@ -1,5 +1,5 @@
 import { type Run, useData } from "../api";
-import { Act, Time, Waiting } from "../ui";
+import { Act, Dotted, Entry, Status, Time, Waiting } from "../ui";
 import { RunRow } from "./home";
 
 interface Channel {
@@ -36,7 +36,7 @@ export function StandardsPage() {
         {data.incidents.length === 0 ? (
           <p class="quiet">None on record. A run counts here when it ended for a reason its repository could not fix.</p>
         ) : (
-          <ul class="plate">
+          <ul class="plate entries">
             {data.incidents.map((r) => (
               <RunRow run={r} key={r.id} />
             ))}
@@ -45,37 +45,47 @@ export function StandardsPage() {
       </section>
       {c && (
         <section>
-          <h2>What every repository runs</h2>
-          <ul class="plate">
+          <h2>The version of standards in use</h2>
+          <p class="quiet lead">
+            {`These are commits of the standards repository itself. Every repository's CI runs the one marked “In use”, which the tag ${c.tag} points at. A merge into standards moves it forward by itself once it is tested. If a new version breaks CI, go back to an earlier one here.`}
+          </p>
+          <ul class="plate entries">
             {c.past.map((x) => (
-              <li class="row" key={x.sha}>
-                <div>
-                  <a class="plain title" href={`https://github.com/${data.repository}/commit/${x.sha}`}>
-                    {x.title}
-                  </a>
-                  <p class="under">
+              <Entry
+                key={x.sha}
+                href={`https://github.com/${data.repository}/commit/${x.sha}`}
+                title={x.title}
+                lines={[
+                  <Dotted>
                     <code>{x.sha.slice(0, 7)}</code>
-                    <Time at={x.at} />
-                  </p>
-                </div>
-                {x.current ? (
-                  <strong class="small">In use</strong>
-                ) : (
+                    <>
+                      Merged <Time at={x.at} />
+                    </>
+                  </Dotted>,
+                ]}
+                state={
+                  <Status
+                    of={x.current ? "passed" : "none"}
+                    text={x.current ? "In use" : x.newer ? "Newer, not in use yet" : "Earlier version"}
+                  />
+                }
+                act={
                   <Act
                     path="standards/channel"
                     body={{ commit: x.sha }}
-                    done={`${c.tag} is at ${x.sha.slice(0, 7)}.`}
+                    done={`Every repository's CI runs ${x.sha.slice(0, 7)} from its next run on.`}
                     after={again}
+                    off={x.current ? "It is in use" : undefined}
                     ask={
                       x.newer
-                        ? "Every repository runs this commit from its next run on, though its own checks may not have finished."
-                        : "Every repository goes back to this commit from its next run on. The next merge into standards moves it forward again, so fix what was wrong there first."
+                        ? `From its next run on, every repository's CI runs standards at ${x.sha.slice(0, 7)}, “${x.title}”, though that version's own tests may not have finished.`
+                        : `From its next run on, every repository's CI runs standards as it was at ${x.sha.slice(0, 7)}, “${x.title}”. Your repositories' own code is not touched. The next merge into standards moves forward again, so fix what was wrong there first.`
                     }
                   >
-                    {x.newer ? "Move forward to this" : "Go back to this"}
+                    Use this version
                   </Act>
-                )}
-              </li>
+                }
+              />
             ))}
           </ul>
         </section>

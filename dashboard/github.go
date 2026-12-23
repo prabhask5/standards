@@ -195,20 +195,31 @@ func (g *GitHub) Send(ctx context.Context, method, path string, body, into any) 
 	return g.do(ctx, method, path, auth, body, into)
 }
 
+type rendered struct{}
+
+// asHTML has GitHub render what people wrote as it does on its own pages: mentions, issue numbers,
+// alerts, and pictures of a private repository, whose addresses hold for some minutes only.
+func asHTML(ctx context.Context) context.Context { return context.WithValue(ctx, rendered{}, true) }
+
 // Get reads, with GitHub's own word on whether what is known still holds.
 func (g *GitHub) Get(ctx context.Context, path string, into any) error {
 	auth, err := g.credential(ctx)
 	if err != nil {
 		return err
 	}
+	html := ctx.Value(rendered{}) != nil
 	g.mu.Lock()
 	known, have := g.cached[path]
 	g.mu.Unlock()
+	have = have && !html // (an answer from before would have pictures that are gone)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.url(path), nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
+	if html {
+		req.Header.Set("Accept", "application/vnd.github.full+json")
+	}
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "standards-dashboard")
 	req.Header.Set("Authorization", "Bearer "+auth)
@@ -230,7 +241,7 @@ func (g *GitHub) Get(ctx context.Context, path string, into any) error {
 	if err != nil {
 		return err
 	}
-	if tag := res.Header.Get("ETag"); tag != "" && len(data) < 1<<20 {
+	if tag := res.Header.Get("ETag"); tag != "" && !html && len(data) < 1<<20 {
 		g.mu.Lock()
 		if len(g.cached) > 4000 {
 			g.cached = map[string]answer{}

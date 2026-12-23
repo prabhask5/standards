@@ -23,6 +23,10 @@ type JobRec struct {
 	Seconds float64 `json:"runner_seconds"`
 	Tests   []Test  `json:"tests"`
 	Steps   []Step  `json:"steps"`
+	Queue   float64 `json:"queue_seconds"`           // waited for a machine
+	EndedAt float64 `json:"ended_seconds,omitempty"` // after the run began
+	Hits    int     `json:"cache_hits,omitempty"`
+	Misses  int     `json:"cache_misses,omitempty"`
 }
 
 type Test struct {
@@ -42,7 +46,7 @@ type Step struct {
 	Name    string  `json:"name"`
 	Seconds float64 `json:"seconds"`
 	OK      bool    `json:"ok"`
-	Tries   int     `json:"tries,omitempty"`
+	Tries   int     `json:"attempts,omitempty"`
 	Error   string  `json:"error,omitempty"`
 }
 
@@ -84,6 +88,17 @@ type Run struct {
 	Minutes   float64  `json:"minutes,omitempty"`
 	Incidents []string `json:"incidents,omitempty"`  // standards' own steps that failed
 	FirstFail float64  `json:"first_fail,omitempty"` // minutes to the first failed job
+	Sums      *Sums    `json:"sums,omitempty"`
+}
+
+// Sums is what the metrics need of a run's record.
+type Sums struct {
+	Queue  float64            `json:"queue"`            // seconds its longest wait for a machine took
+	Hits   int                `json:"hits,omitempty"`   // jobs that found their packages in the cache
+	Misses int                `json:"misses,omitempty"` // and jobs that did not
+	Again  map[string]int     `json:"again,omitempty"`  // what standards had to try again or gave up on
+	Suites map[string]float64 `json:"suites,omitempty"` // minutes of each suite
+	Tiers  map[int]float64    `json:"tiers,omitempty"`  // minutes until the last job of each tier ended
 }
 
 // Job is one of a run's, live.

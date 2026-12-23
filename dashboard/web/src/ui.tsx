@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
-import { marked } from "marked";
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { Link } from "./router";
 import { call, type Detail, type Failure, type Job, type State } from "./api";
 
 export const short = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
@@ -33,7 +33,7 @@ export function Status({ of, text }: { of: State | string; text?: string }) {
   return (
     <span class={`state is-${of}`}>
       <span class="lamp" aria-hidden="true" />
-      {text ?? WORDS[of] ?? of}
+      <span>{text ?? WORDS[of] ?? of}</span>
     </span>
   );
 }
@@ -114,6 +114,7 @@ export function Act({
   ask,
   after,
   kind = "",
+  off,
   children,
 }: {
   path: string;
@@ -125,6 +126,8 @@ export function Act({
   ask?: string;
   after?: () => void;
   kind?: "main" | "danger" | "";
+  /** Why it cannot be pressed now: it stays in its place, greyed out. */
+  off?: string;
   children: ComponentChildren;
 }) {
   const [busy, setBusy] = useState(false);
@@ -144,7 +147,13 @@ export function Act({
   };
   return (
     <>
-      <button type="button" class={`button ${kind}`} disabled={busy} onClick={() => (ask ? dialog.current?.showModal() : void go())}>
+      <button
+        type="button"
+        class={`button ${kind}`}
+        disabled={busy || !!off}
+        title={off}
+        onClick={() => (ask ? dialog.current?.showModal() : void go())}
+      >
         {children}
       </button>
       {ask && (
@@ -165,13 +174,107 @@ export function Act({
   );
 }
 
-export function Prose({ text }: { text: string }) {
-  const html = DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true }), {
-    ADD_ATTR: ["target"],
-    FORBID_TAGS: ["style", "form", "input"],
-  });
-  return <div class="prose" dangerouslySetInnerHTML={{ __html: html }} />;
+/** What somebody wrote on GitHub, as GitHub renders it: links, pictures, tables, task lists. */
+export function Prose({ html }: { html: string }) {
+  const clean = useMemo(
+    () =>
+      DOMPurify.sanitize(html, {
+        FORBID_TAGS: ["style", "form"],
+        FORBID_ATTR: ["id", "name"],
+        ADD_ATTR: ["target"],
+        RETURN_DOM_FRAGMENT: true,
+      }),
+    [html],
+  );
+  const at = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const here = clean!.cloneNode(true) as DocumentFragment;
+    here.querySelectorAll("a").forEach((a) => Object.assign(a, { target: "_blank", rel: "noreferrer" }));
+    here.querySelectorAll("img").forEach((i) => (i.loading = "lazy"));
+    here.querySelectorAll("input").forEach((i) => (i.disabled = true));
+    at.current?.replaceChildren(here);
+  }, [clean]);
+  return <div class="prose" ref={at} />;
 }
+
+/** One thing of a list, laid out the same wherever it is: what it is, where it belongs, how it stands,
+ *  what can be done, and when. On a wide screen how it stands and what can be done have columns of their own. */
+export function Entry({
+  to,
+  href,
+  title,
+  lines,
+  state,
+  act,
+  when,
+}: {
+  to?: string;
+  href?: string;
+  title: string;
+  /** What is said under the title: beside each other on a wide screen, a line each on a phone. */
+  lines: ComponentChildren[];
+  state?: ComponentChildren;
+  act?: ComponentChildren;
+  /** Comes last on a phone, below what can be done. */
+  when?: ComponentChildren;
+}) {
+  return (
+    <li class={`entry ${act ? "has-act" : ""}`}>
+      <div class="what">
+        {to ? (
+          <Link to={to} class="plain title">
+            {title}
+          </Link>
+        ) : href ? (
+          <a href={href} class="plain title">
+            {title}
+          </a>
+        ) : (
+          <p class="title">{title}</p>
+        )}
+        <p class="under">
+          {lines.filter(Boolean).map((l, i) => (
+            <span key={i}>{l}</span>
+          ))}
+          {when && <span class="wide-only">{when}</span>}
+        </p>
+      </div>
+      {state && <div class="how">{state}</div>}
+      {act && <div class="act">{act}</div>}
+      {when && <p class="when narrow-only">{when}</p>}
+    </li>
+  );
+}
+
+/** The end of a list that has more: it is asked for before the reader gets there. */
+export function More({ shown, total, more }: { shown: number; total: number; more: () => void }) {
+  const at = useRef<HTMLButtonElement>(null);
+  const next = useRef(more);
+  next.current = more;
+  useEffect(() => {
+    if (shown >= total || !at.current) return;
+    const eye = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && next.current(), { rootMargin: "800px 0px" });
+    eye.observe(at.current);
+    return () => eye.disconnect();
+  }, [shown, total]);
+  if (shown >= total) return null;
+  return (
+    <p class="more">
+      <button type="button" class="button" ref={at} onClick={more}>
+        {`Show more: ${(total - shown).toLocaleString()} left`}
+      </button>
+    </p>
+  );
+}
+
+/** Words beside each other with a small dot between them. */
+export const Dotted = ({ children }: { children: ComponentChildren[] }) => (
+  <span class="dotted">
+    {children.filter(Boolean).map((c, i) => (
+      <span key={i}>{c}</span>
+    ))}
+  </span>
+);
 
 export function Command({ text }: { text: string }) {
   return (
@@ -253,7 +356,12 @@ export function Line({ jobs, live, tall = false }: { jobs: Job[]; live: boolean;
       {live && <line class="now" x1={x(now)} x2={x(now)} y1="0" y2={H} />}
       {tall &&
         Array.from({ length: Math.floor(minutes / step) + 1 }, (_, i) => (
-          <text key={i} x={x(from + i * step * 60_000)} y={H + 16}>
+          <text
+            key={i}
+            x={Math.min(x(from + i * step * 60_000), W)}
+            y={H + 16}
+            text-anchor={x(from + i * step * 60_000) > W - 40 ? "end" : "start"}
+          >
             {i === 0 ? "0" : `${i * step} min`}
           </text>
         ))}
@@ -344,9 +452,9 @@ function Suites({ run }: { run: Detail }) {
         const bad = ran.filter((t) => t.verdict === "failed" || t.verdict === "timed-out").length;
         return (
           <details key={s.id} class="file">
-            <summary>
-              {s.id}{" "}
-              <span class="quiet small">{`${ran.length} ${ran.length === 1 ? "check" : "checks"} in ${lasted(s.runner_seconds)}`}</span>{" "}
+            <summary class="suite">
+              <span class="title">{s.id}</span>
+              <span class="quiet small">{`${ran.length} ${ran.length === 1 ? "check" : "checks"} in ${lasted(s.runner_seconds)}`}</span>
               <Status of={bad ? "failed" : s.steps.some((x) => !x.ok) ? "standards" : "passed"} text={bad ? `${bad} failed` : undefined} />
             </summary>
             <table class="list">
@@ -369,13 +477,16 @@ function Suites({ run }: { run: Detail }) {
         );
       })}
       {shown.map((j) => (
-        <div class="row" key={j.id}>
-          <div>
-            <p class="title">{jobName(j.name)}</p>
+        <details key={j.id} class="file">
+          <summary class="suite">
+            <span class="title">{jobName(j.name)}</span>
+            <span class="quiet small">{j.started && j.ended ? lasted((+new Date(j.ended) - +new Date(j.started)) / 1000) : ""}</span>
+            <Status of={j.state} />
+          </summary>
+          <p class="pad">
             <Log repo={run.repo} run={run.id} job={j} />
-          </div>
-          <Status of={j.state} />
-        </div>
+          </p>
+        </details>
       ))}
     </div>
   );

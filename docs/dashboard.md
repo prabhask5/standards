@@ -43,7 +43,7 @@ health: /health
 
 ## Set it up
 
-1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, and for a passcode of your own. The key proves that you run the server; it works once.
+1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once.
 2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself.
 3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**.
 4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it, if the branch rule lets its App through. Copy the App's number from Settings into `standard.toml` of your standards repository, `[ruleset] bypass_apps = [123456]`; the reconciler does the rest. Without it GitHub refuses the merge and the dashboard says so.
@@ -69,6 +69,8 @@ Back up `/data`. Everything in it but `settings.json` can be read from GitHub ag
 | `/health/live` | `ok` while the process runs. For the container's own health check. |
 | `/hooks/github` | GitHub's webhooks. Each is checked against the App's secret, so it needs no sign-in in front of it. |
 
+On a phone, add the page to the Home Screen: it opens like an app, and the bar at the bottom has everything.
+
 **If you forgot the passcode**: stop the container, remove `passcode` from `settings.json` in the data directory, and start it. The log has a new setup key; the App and everything else stay.
 
 ## What each page is for
@@ -76,12 +78,12 @@ Back up `/data`. Everything in it but `settings.json` can be read from GitHub ag
 | Page | What it shows | What you can do there |
 |---|---|---|
 | Home | What waits for you: ready pull requests, a red main, a failed nightly or release, what standards held up | Merge |
-| Pull requests | Every open one, in every repository. One of them: its conversation with the agent's review among it, its CI, its changes | Merge, merge anyway, update the branch, run failed jobs again, close, reopen, revert, delete the branch |
+| Pull requests | Every open one, in every repository. One of them: its description as GitHub shows it, its conversation with the agent's review among it, its CI, its changes | Merge, merge anyway, update the branch, run failed jobs again, close, reopen, revert, delete the branch |
 | Runs | Every run, live. One of them: its jobs over time, each failure with its place and the command that runs it alone, logs | Run again, cancel |
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let it decide again |
-| Metrics | Twelve weeks: time until the first failure, time of a whole run, how often main passed, runs until green, runs standards held up, runner minutes | |
-| Repos | Each repository: main, nightly, latest release, suites | Release, withdraw a release, run the nightly, check its settings |
-| Standards | The runs standards held up, and which commit every repository runs | Move every repository back to an earlier commit |
+| Metrics | Twelve weeks: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
+| Repositories | Each repository: main, nightly, latest release, suites | Release, withdraw a release, run the nightly, check its settings |
+| Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
 | Settings | GitHub, pushes, whether patch updates merge by themselves, and the log of everything done here | |
 
 ## For other programs

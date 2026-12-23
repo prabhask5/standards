@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
-import { Act, lasted, short, Status, Time, Waiting } from "../ui";
+import { Act, Entry, lasted, short, Status, Time, Waiting } from "../ui";
 import { RunRow } from "./home";
 
 export function ReposPage() {
@@ -14,25 +14,28 @@ export function ReposPage() {
       <header class="head">
         <h1>Repositories</h1>
       </header>
-      <ul class="plate">
+      <ul class="plate entries">
         {on.map((r) => (
-          <li class="row" key={r.name}>
-            <div>
-              <Link to={`/repos/${r.name}`} class="plain title">
-                {short(r.name)}
-              </Link>
-              <p class="under">
-                {r.release ? (
-                  <span>{`${r.release.tag}${r.since ? `, ${r.since} ${r.since === 1 ? "commit" : "commits"} since` : ""}`}</span>
-                ) : (
-                  r.releases && <span>No release yet</span>
-                )}
+          <Entry
+            key={r.name}
+            to={`/repos/${r.name}`}
+            title={short(r.name)}
+            lines={[
+              r.release
+                ? `${r.release.tag}${r.since ? `, ${r.since} ${r.since === 1 ? "commit" : "commits"} since` : ""}`
+                : r.releases && "No release yet",
+              r.open_pulls > 0 && (r.open_pulls === 1 ? "1 pull request" : `${r.open_pulls} pull requests`),
+              <>
+                Pushed <Time at={r.pushed} />
+              </>,
+            ]}
+            state={
+              <>
+                <Status of={r.main || "none"} />
                 {r.nightly && <Status of={r.nightly} text={r.nightly === "passed" ? "Nightly passed" : "Nightly failed"} />}
-                {r.open_pulls > 0 && <span>{r.open_pulls === 1 ? "1 pull request" : `${r.open_pulls} pull requests`}</span>}
-              </p>
-            </div>
-            <Status of={r.main || "none"} />
-          </li>
+              </>
+            }
+          />
         ))}
       </ul>
       {off.length > 0 && (
@@ -49,7 +52,7 @@ const TIERS = ["At once", "On every pull request", "On every pull request", "On 
 
 export function RepoPage({ repo }: { repo: string }) {
   const { data, error, again } = useData<Repo[]>("repos");
-  const runs = useData<Run[]>(`runs?repo=${repo}`);
+  const runs = useData<{ runs: Run[] }>(`runs?repo=${repo}&most=15`);
   const [kind, setKind] = useState("minor");
   const r = data?.find((x) => x.name === repo);
   if (!r)
@@ -177,8 +180,8 @@ export function RepoPage({ repo }: { repo: string }) {
       )}
       <section>
         <h2>Its last runs</h2>
-        <ul class="plate">
-          {(runs.data ?? []).slice(0, 15).map((x) => (
+        <ul class="plate entries">
+          {(runs.data?.runs ?? []).map((x) => (
             <RunRow run={x} key={x.id} />
           ))}
         </ul>

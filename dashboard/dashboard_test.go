@@ -54,7 +54,7 @@ func start(t *testing.T) *world {
 func signedIn(t *testing.T) *world {
 	w := start(t)
 	v, _ := w.s.store.Settings()
-	if status, body := w.ask("POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "lantern-oak"}, nil); status != 200 {
+	if status, body := w.ask("POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "482615"}, nil); status != 200 {
 		t.Fatalf("setting the passcode: %d %s", status, body)
 	}
 	return w
@@ -116,18 +116,20 @@ func TestThePasscodeIsSetOnceByWhoeverReadsTheLog(t *testing.T) {
 	w := start(t)
 	v, _ := w.s.store.Settings()
 	w.must(409, "POST", "session", map[string]string{"passcode": "anything"}, "no passcode is set")
-	w.must(401, "POST", "setup", map[string]string{"key": "guess", "passcode": "lantern-oak"}, "not the key")
-	w.must(400, "POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "abc"}, "6 characters")
-	w.must(200, "POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "lantern-oak"}, "true")
-	w.must(409, "POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "another-one"}, "set already")
+	w.must(401, "POST", "setup/key", map[string]string{"key": "guess"}, "not the key")
+	w.must(200, "POST", "setup/key", map[string]string{"key": v.SetupKey}, "true")
+	w.must(401, "POST", "setup", map[string]string{"key": "guess", "passcode": "482615"}, "not the key")
+	w.must(400, "POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "12ab56"}, "6 to 12 digits")
+	w.must(200, "POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "482615"}, "true")
+	w.must(409, "POST", "setup", map[string]string{"key": v.SetupKey, "passcode": "111111"}, "set already")
 	w.must(200, "GET", "home", nil, "needs")
 	w.must(200, "DELETE", "session", nil, "false")
 	w.must(401, "GET", "home", nil, "sign in first")
-	w.must(200, "POST", "session", map[string]string{"passcode": "lantern-oak"}, "true")
+	w.must(200, "POST", "session", map[string]string{"passcode": "482615"}, "true")
 	w.must(200, "GET", "home", nil, "needs")
 
 	after, _ := w.s.store.Settings()
-	if strings.Contains(after.Passcode, "lantern-oak") || after.SetupKey != "" {
+	if strings.Contains(after.Passcode, "482615") || after.SetupKey != "" {
 		t.Error("the passcode is kept as it was typed, or the setup key still works")
 	}
 	for s := range after.Sessions {
@@ -149,7 +151,7 @@ func TestGuessingAPasscodeIsSlowedDown(t *testing.T) {
 			if !strings.Contains(body, "try again in") {
 				t.Errorf("it does not say when: %s", body)
 			}
-			w.must(429, "POST", "session", map[string]string{"passcode": "lantern-oak"}, "too many")
+			w.must(429, "POST", "session", map[string]string{"passcode": "482615"}, "too many")
 			return
 		}
 	}
@@ -210,8 +212,16 @@ func TestHomeSaysWhatNeedsTheOwner(t *testing.T) {
 
 func TestARunIsShownAsStandardsRecordedIt(t *testing.T) {
 	w := signedIn(t)
-	var runs []Run
-	w.ask("GET", "runs", nil, &runs)
+	var list struct {
+		Total int   `json:"total"`
+		Runs  []Run `json:"runs"`
+	}
+	w.ask("GET", "runs?most=3", nil, &list)
+	if len(list.Runs) != 3 || list.Total < 20 {
+		t.Errorf("three runs were asked for, and how many there are: %d of %d", len(list.Runs), list.Total)
+	}
+	w.ask("GET", "runs", nil, &list)
+	runs := list.Runs
 	of := func(pull int) Run {
 		return runs[slices.IndexFunc(runs, func(r Run) bool { return r.Pull == pull })]
 	}
@@ -255,15 +265,19 @@ func TestARunIsShownAsStandardsRecordedIt(t *testing.T) {
 func TestAPullRequestWithItsConversationAndChanges(t *testing.T) {
 	w := signedIn(t)
 	var p struct {
-		Pull  Pull             `json:"pull"`
-		Body  string           `json:"body"`
-		Files []map[string]any `json:"files"`
-		Talk  []Said           `json:"talk"`
-		Run   *Detail          `json:"run"`
+		Pull Pull    `json:"pull"`
+		Body string  `json:"body"`
+		Talk []Said  `json:"talk"`
+		Run  *Detail `json:"run"`
 	}
 	w.ask("GET", "pulls/alex/atlas/212", nil, &p)
-	if p.Pull.Merge != "failing" || p.Pull.Review != "due" || p.Run == nil || len(p.Run.Failures) != 1 || len(p.Files) != 2 || !strings.Contains(p.Body, "every core") {
+	if p.Pull.Merge != "failing" || p.Pull.Review != "due" || p.Run == nil || len(p.Run.Failures) != 1 || !strings.Contains(p.Body, `<a class="issue-link`) {
 		t.Errorf("%+v", p)
+	}
+	var files []map[string]any
+	w.ask("GET", "pulls/alex/atlas/212/files", nil, &files)
+	if len(files) != 2 || files[0]["patch"] == "" {
+		t.Errorf("the changes: %+v", files)
 	}
 	kinds := []string{}
 	for _, s := range p.Talk {
@@ -331,8 +345,15 @@ func TestQuarantineIsWrittenWhereEveryRunReadsIt(t *testing.T) {
 
 func TestTestsAndTheirTrail(t *testing.T) {
 	w := signedIn(t)
-	var lines []TestLine
-	w.ask("GET", "tests?repo=alex/atlas", nil, &lines)
+	var list struct {
+		Total int        `json:"total"`
+		Tests []TestLine `json:"tests"`
+	}
+	w.ask("GET", "tests?repo=alex/atlas", nil, &list)
+	lines := list.Tests
+	if lines[0].Held == nil {
+		t.Errorf("what makes the most trouble comes first: %+v", lines[0])
+	}
 	i := slices.IndexFunc(lines, func(l TestLine) bool { return l.ID == "map > zooms where the pointer is" })
 	if i < 0 || lines[i].Held == nil || lines[i].Held.Clean != 11 {
 		t.Fatalf("the quarantined test: %+v", lines)
@@ -343,6 +364,20 @@ func TestTestsAndTheirTrail(t *testing.T) {
 		t.Errorf("the trail ends with the newest run: %+v", one)
 	}
 	w.must(404, "GET", "tests/alex/atlas?test=nothing", nil, "")
+
+	// Every test of every repository is searched, by all the words and in any order.
+	w.ask("GET", "tests?find=dark+HARBOR", nil, &list)
+	if list.Total != 0 || list.Tests == nil {
+		t.Errorf("a word that is nowhere: %+v", list)
+	}
+	w.ask("GET", "tests?find=retry+harbor", nil, &list)
+	if list.Total != 1 || list.Tests[0].Name != "TestRetryBacksOff" {
+		t.Errorf("a test that makes no trouble, found by its words: %+v", list)
+	}
+	w.ask("GET", "tests?find=e&order=slow&most=2", nil, &list)
+	if len(list.Tests) != 2 || list.Total < 10 || list.Tests[0].Seconds < list.Tests[1].Seconds {
+		t.Errorf("the two slowest of those that match: %+v", list)
+	}
 }
 
 func TestReleases(t *testing.T) {
@@ -389,6 +424,26 @@ func TestMetricsLeaveAWeekWithoutRunsEmpty(t *testing.T) {
 	}
 	if weeks[0].Main != nil || weeks[0].Whole != nil {
 		t.Error("a week without runs has a number")
+	}
+}
+
+func TestTheMetricsSayWhereTheTimeWent(t *testing.T) {
+	w := signedIn(t)
+	var n Numbers
+	w.ask("GET", "metrics", nil, &n)
+	last := n.Weeks[len(n.Weeks)-1]
+	if len(n.Runs) < 30 || len(n.Repos) != 3 || n.Runs[0].At > n.Runs[1].At || last.Queue == nil || last.Cached == nil || last.Checks == nil || last.Slow == nil {
+		t.Errorf("%d runs of %v, this week %+v", len(n.Runs), n.Repos, last)
+	}
+	if len(n.Tiers) < 2 || n.Tiers[0].Target != 5 || n.Tiers[0].Middle <= 0 || n.Tiers[0].Slow < n.Tiers[0].Middle {
+		t.Errorf("tiers: %+v", n.Tiers)
+	}
+	if len(n.Suites) == 0 || n.Suites[0].Value < n.Suites[1].Value || !slices.ContainsFunc(n.Again, func(x Named) bool { return x.Name == "download base images" }) {
+		t.Errorf("suites %+v, again %+v", n.Suites, n.Again)
+	}
+	w.ask("GET", "metrics?repo=alex/harbor", nil, &n)
+	if len(n.Repos) != 1 || n.Repos[0] != "alex/harbor" {
+		t.Errorf("one repository's: %v", n.Repos)
 	}
 }
 
@@ -522,5 +577,5 @@ func TestARestartKeepsEverything(t *testing.T) {
 	w.web = web
 	jar, _ := cookiejar.New(nil)
 	w.c = &http.Client{Jar: jar}
-	w.must(200, "POST", "session", map[string]string{"passcode": "lantern-oak"}, "true")
+	w.must(200, "POST", "session", map[string]string{"passcode": "482615"}, "true")
 }
