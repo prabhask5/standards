@@ -93,12 +93,14 @@ jobs:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     runs-on: ${{ matrix.job.runs_on }}
     timeout-minutes: ${{ matrix.job.minutes }}
+    outputs:
+      again: ${{ steps.job.outputs.again }} # set by a job that needs it, and by no other
     env:
       STANDARDS_FORBID: ${{ secrets.PERSONAL_DENYLIST }}
     steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ matrix.job.id == 'secrets' && 0 || 1 }}
+          fetch-depth: ${{ contains(format(' {0} ', matrix.job.jobs), ' secrets ') && 0 || 1 }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,15 +115,18 @@ jobs:
       - run: |
           mv .standards "$RUNNER_TEMP/standards"
           echo "STANDARDS_BASE=$(cat "$RUNNER_TEMP/plan/base")" >> "$GITHUB_ENV"
-      - uses: ./../../_temp/standards/actions/job
+      - id: job
+        uses: ./../../_temp/standards/actions/job
         with:
           job: ${{ toJSON(matrix.job) }}
           patience: ${{ github.job == 'again' && '4' || '0' }}
 
+  # Only when a job failed or was lost: a green run goes from its last job straight to the gate, with no wait for
+  # another runner.
   collect:
     name: collect
     needs: [plan, run]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.jobs != '[]' }}
+    if: ${{ !cancelled() && (needs.run.result == 'failure' || needs.run.outputs.again == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -151,7 +156,7 @@ jobs:
   # A job that could not finish for standards' own reason (an outage, a lost runner) starts over on a
   # new runner, and waits there for the outage to end: 5, 10, 15 and 20 minutes between its tries.
   again:
-    name: ${{ matrix.job.id }} (again)
+    name: again
     needs: [plan, collect]
     if: ${{ !cancelled() && needs.collect.outputs.any == 'true' }}
     strategy:

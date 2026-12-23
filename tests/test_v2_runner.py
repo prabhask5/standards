@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "v2"))
-from standards_v2 import builtin, changes, config, discover, history, job, record, report  # noqa: E402
+from standards_v2 import builtin, changes, config, discover, history, job, record, report, runner  # noqa: E402
 from standards_v2.adapters import checks, image  # noqa: E402
 
 
@@ -304,6 +304,47 @@ class History(unittest.TestCase):
         for day in (1, 17):
             history.update(h, self.run_of("flaky", day, 2))
         self.assertEqual(history.quarantined(h), set())
+
+
+class Runners(unittest.TestCase):
+    """Which jobs share a runner, and what each runner is prepared with."""
+
+    @staticmethod
+    def job(suite, runner_="node-test", tier=1, **more):
+        return {"id": suite, "suite": suite, "runner": runner_, "dir": ".", "tier": tier, "runs_on": "ubuntu-24.04", "machines": {}, "services": [], "shard": [1, 1], "limit_s": 300, **more}
+
+    def packs(self, jobs, seconds=None):
+        return [[j["id"] for j in p] for p in runner.together(jobs, seconds or {})]
+
+    def test_before_anything_is_known_only_what_cannot_be_long_shares(self):
+        jobs = [self.job("hygiene", "hygiene"), self.job("secrets", "secrets"), self.job("sync", "sync"), self.job("js-unit"), self.job("rust-lint", "rust-lint")]
+        self.assertEqual(self.packs(jobs), [["sync", "hygiene", "secrets"], ["js-unit"], ["rust-lint"]])
+
+    def test_a_suite_joins_once_it_has_shown_that_it_is_quick(self):
+        jobs = [self.job("hygiene", "hygiene"), self.job("js-unit"), self.job("slow"), self.job("browser", tier=2), self.job("part", shard=[1, 2])]
+        self.assertEqual(self.packs(jobs, {"js-unit": 4, "slow": 200, "browser": 3, "part": 9}), [["js-unit", "hygiene"], ["slow"], ["browser"], ["part"]])
+
+    def test_a_full_runner_is_followed_by_another_and_systems_do_not_mix(self):
+        jobs = [self.job(f"s{i}") for i in range(5)] + [self.job("mac", runs_on="macos-15")]
+        self.assertEqual(self.packs(jobs, {**{f"s{i}": 60 for i in range(5)}, "mac": 5}), [["s0", "s1"], ["s2", "s3"], ["s4"], ["mac"]])
+
+    def test_a_shared_runner_has_what_each_of_its_jobs_needs(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "package.json").write_text("{}")
+            (root / "go.mod").write_text("module x\n")
+            m = runner.matrix(root, [self.job("js-unit"), self.job("go-unit", "go"), self.job("hygiene", "hygiene")], {"js-unit": 5, "go-unit": 6})
+        self.assertEqual(len(m), 1)
+        self.assertEqual((m[0]["id"], m[0]["jobs"], m[0]["node"], m[0]["go"]), ("quick", "js-unit go-unit hygiene", "package.json", "go.mod"))
+        self.assertIn("~/go/pkg/mod", m[0]["cache_paths"])
+        self.assertIn("~/.npm", m[0]["cache_paths"])
+
+    def test_the_history_learns_what_a_suite_takes(self):
+        data = {"version": 1, "tests": {}}
+        for s in (10.0, 12.0):
+            data = history.update(data, {"ended": "2026-12-01T00:00:00Z", "jobs": [{"suite": "a", "runner_seconds": s, "steps": [], "tests": [{"id": "x", "seconds": 4, "verdict": "passed"}]}]})
+        self.assertEqual(history.seconds(data), {"a": 12.0})
+        self.assertEqual(data["suites"]["a"]["fixed"], [6.0, 8.0])
 
 
 class Report(unittest.TestCase):

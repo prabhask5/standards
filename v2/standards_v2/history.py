@@ -10,7 +10,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .optimize import TestHistory
+from .optimize import TestHistory, percentile
 
 DURATIONS = 20
 FLAKY_DAYS = 14
@@ -37,6 +37,11 @@ def update(data: dict, record: dict) -> dict:
     now = record["ended"]
     since = _day(now) - timedelta(days=FLAKY_DAYS)
     for job in record["jobs"]:
+        if job.get("runner_seconds") and all(s["ok"] for s in job["steps"]):  # what a job of the suite took, and how much of it before its tests
+            took = data.setdefault("suites", {}).setdefault(job["suite"], {"s": [], "fixed": []})
+            took["s"] = [*took["s"], job["runner_seconds"]][-DURATIONS:]
+            took["fixed"] = [*took["fixed"], round(max(0.0, job["runner_seconds"] - sum(t["seconds"] for t in job["tests"])), 1)][-DURATIONS:]
+            took["seen"] = now
         for t in job["tests"]:
             if t["verdict"] == "skipped" or not t.get("id"):
                 continue
@@ -58,7 +63,13 @@ def update(data: dict, record: dict) -> dict:
                 h["flakes"] = []
     old = _day(now) - timedelta(days=FORGET_DAYS)
     data["tests"] = {k: v for k, v in data["tests"].items() if _day(v.get("seen", now)) >= old}
+    data["suites"] = {k: v for k, v in data.get("suites", {}).items() if _day(v["seen"]) >= old}
     return data
+
+
+def seconds(data: dict) -> dict[str, float]:
+    """What a job of each suite took lately (the 80th percentile), without the preparation of its runner."""
+    return {k: percentile(v["s"], 80) for k, v in data.get("suites", {}).items() if v["s"]}
 
 
 def tests(data: dict) -> dict[str, TestHistory]:

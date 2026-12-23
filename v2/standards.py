@@ -154,7 +154,7 @@ def cmd_plan(args) -> int:
     if args.out:
         Path(args.out).write_text(json.dumps(p))
         with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
-            f.write(f"jobs={json.dumps([runner.entry(root, j) for j in p['jobs']])}\n")
+            f.write(f"jobs={json.dumps(runner.matrix(root, p['jobs'], history.seconds(past)))}\n")
         print(f"{len(p['jobs'])} jobs: " + ", ".join(j["id"] for j in p["jobs"]))
         if p["not_touched"]:
             print("Not affected by this change: " + ", ".join(p["not_touched"]))
@@ -165,17 +165,32 @@ def cmd_plan(args) -> int:
 
 def cmd_job(args) -> int:
     root, plan = Path(args.root), json.loads(Path(args.plan).read_text())
-    j = next(x for x in plan["jobs"] if x["id"] == args.id)
-    suite = suites_of(root)[j["suite"]]
-    suite.whole_history = plan["mode"] in ("nightly", "release")
+    known, records = suites_of(root), []
     past = history.tests(history.load(Path(args.history) if args.history else None))
-    own = {k.removeprefix(f"{suite.name}::"): v for k, v in past.items() if k.startswith(f"{suite.name}::")}
-    r = job.run(root, j, suite, Path(args.out), history=own)
-    for line in report.annotations([r]):
-        print(line)
-    _say(r, r["runner_seconds"])
-    _finish([r])
-    return {"passed": 0, "failed": 1, "broken": job.FRAMEWORK}[job.state(r)]
+    done = {r["id"]: r for r in report.gather(Path(args.out))}
+    for id_ in args.ids:
+        if id_ in done and job.state(done[id_]) != "broken":  # this runner's try before this one had it
+            records.append(done[id_])
+            continue
+        j = next(x for x in plan["jobs"] if x["id"] == id_)
+        suite = known[j["suite"]]
+        suite.whole_history = plan["mode"] in ("nightly", "release")
+        own = {k.removeprefix(f"{suite.name}::"): v for k, v in past.items() if k.startswith(f"{suite.name}::")}
+        if len(args.ids) > 1:
+            print(f"::group::{id_}", flush=True)
+        r = job.run(root, j, suite, Path(args.out), history=own)
+        if len(args.ids) > 1:
+            print("::endgroup::", flush=True)
+        for line in report.annotations([r]):
+            print(line)
+        _say(r, r["runner_seconds"])
+        records.append(r)
+    _finish(records)
+    states = {job.state(r) for r in records}
+    if "broken" in states:
+        with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
+            f.write("again=true\n")
+    return 1 if "failed" in states else job.FRAMEWORK if "broken" in states else 0
 
 
 def cmd_again(args) -> int:
@@ -185,7 +200,7 @@ def cmd_again(args) -> int:
     states = {r["id"]: job.state(r) for r in report.gather(Path(args.results))}
     again = [j for j in plan["jobs"] if states.get(j["id"], "broken") == "broken"]
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
-        f.write(f"jobs={json.dumps([runner.entry(root, j) for j in again])}\nany={'true' if again else 'false'}\n")
+        f.write(f"jobs={json.dumps(runner.matrix(root, again))}\nany={'true' if again else 'false'}\n")
     print("Tried again on a new runner: " + ", ".join(j["id"] for j in again) if again else "Every job finished.")
     return 0
 
@@ -249,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(flag)
     p.add_argument("--untrusted", action="store_true")
     j = add("job", cmd_job)
-    j.add_argument("id")
+    j.add_argument("ids", nargs="+")
     j.add_argument("--plan", required=True)
     j.add_argument("--out", required=True)
     j.add_argument("--history")

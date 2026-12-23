@@ -10,6 +10,10 @@ inputs:
   patience:
     description: How often a job that fails for standards' own reason is tried again on this runner
     default: "0"
+outputs:
+  again:
+    description: "true when a suite could not finish for standards' own reason"
+    value: ${{ steps.run.outputs.again }}
 runs:
   using: composite
   steps:
@@ -73,15 +77,15 @@ runs:
     - id: run
       shell: bash
       env:
-        ID: ${{ fromJSON(inputs.job).id }}
+        IDS: ${{ fromJSON(inputs.job).jobs }}
         PATIENCE: ${{ inputs.patience }}
         STANDARDS_FORBID: ${{ env.STANDARDS_FORBID }}
       run: |
-        [ "$ID" = hygiene ] && { python3 -m pip install --quiet --user --break-system-packages actionlint-py==1.7.12.24 || true; echo "$HOME/.local/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.local/bin:$PATH"; }
+        [[ " $IDS " = *" hygiene "* ]] && { python3 -m pip install --quiet --user --break-system-packages actionlint-py==1.7.12.24 || true; echo "$HOME/.local/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.local/bin:$PATH"; }
         set +e
         for wait in 0 $(seq -s ' ' 1 "$PATIENCE"); do
           [ "$wait" = 0 ] || { echo "standards: trying again in $((wait * 5)) minutes"; sleep $((wait * 300)); }
-          python3 "$RUNNER_TEMP/standards/v2/standards.py" job "$ID" --plan "$RUNNER_TEMP/plan/plan.json" --history "$RUNNER_TEMP/plan/history.json" --out "$RUNNER_TEMP/results"
+          python3 "$RUNNER_TEMP/standards/v2/standards.py" job $IDS --plan "$RUNNER_TEMP/plan/plan.json" --history "$RUNNER_TEMP/plan/history.json" --out "$RUNNER_TEMP/results"
           code=$?
           [ "$code" = 3 ] || break
         done

@@ -5,11 +5,15 @@ repository; a repository says none of it."""
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import date
 from pathlib import Path
 
 from .providers import GO, NODE, RUST
 
+SHORT_S = 60    # a suite that takes no longer shares a runner
+PACK_S = 150.0  # and the ones that share take no longer together
+FIRST_GUESS = {"hygiene": 15, "sync": 5, "secrets": 45, "ruff": 10}
 TOOLS = {"nextest": "cargo-nextest@0.9.154", "cargo-deny": "cargo-deny@0.22.1"}
 NODE_FILES = (".node-version", ".nvmrc", ".tool-versions")
 LOCKS = {"node": ("package-lock.json", "pnpm-lock.yaml"), "rust": ("Cargo.lock", "Cargo.toml", "rust-toolchain.toml", "rust-toolchain"), "go": ("go.sum", "go.mod")}
@@ -39,8 +43,50 @@ def language(root: Path, job: dict) -> str:
     return ""
 
 
+def together(jobs: list[dict], seconds: dict[str, float]) -> list[list[dict]]:
+    """The jobs by runner: quick ones share one, because a runner takes longer to come than they take to
+    run. `seconds` is what each suite took lately; before anything is known, only what cannot be long shares."""
+    alone, shared = [], {}
+    for j in jobs:
+        took = seconds.get(j["suite"], FIRST_GUESS.get(j["runner"]))
+        if j["tier"] == 1 and took is not None and took <= SHORT_S and not j["machines"] and j["shard"][1] == 1:
+            shared.setdefault(json.dumps(j["runs_on"]), []).append((took, j))
+        else:
+            alone.append([j])
+    packs = []
+    for some in shared.values():
+        room = 0.0
+        for took, j in sorted(some, key=lambda x: (x[0], x[1]["id"])):
+            if room < took:
+                packs.append([])
+                room = PACK_S
+            packs[-1].append(j)
+            room -= took
+    return packs + alone
+
+
+def matrix(root: Path, jobs: list[dict], seconds: dict[str, float] | None = None, today: date | None = None) -> list[dict]:
+    """The workflow's matrix: one entry for each runner, with the jobs it runs one after another."""
+    out, quick = [], 0
+    packs = together(jobs, seconds or {})
+    several = sum(len(p) > 1 for p in packs) > 1
+    for pack in packs:
+        parts = [entry(root, j, today) for j in pack]
+        one = parts[0]
+        if len(parts) > 1:
+            quick += 1
+            keys = "".join(p["cache"] for p in parts)
+            one = {**one, "id": f"quick-{quick}" if several else "quick", "node": next((p["node"] for p in parts if p["node"]), ""),
+                   "go": next((p["go"] for p in parts if p["go"]), ""), "tools": ",".join(sorted({p["tools"] for p in parts} - {""})),
+                   "docker": any(p["docker"] for p in parts), "cache": f"{hashlib.sha256(keys.encode()).hexdigest()[:16]}" if keys else "",
+                   "cache_paths": "\n".join(dict.fromkeys(x for p in parts for x in p["cache_paths"].splitlines())),
+                   "minutes": sum(min(j["limit_s"], 300) for j in pack) // 60 + 15}
+        out.append({**one, "jobs": " ".join(j["id"] for j in pack)})
+    return out
+
+
 def entry(root: Path, job: dict, today: date | None = None) -> dict:
-    """The job's entry of the workflow's matrix."""
+    """What one job needs of its runner."""
     lang, folder = language(root, job), job["dir"]
     node = (_rel(root, folder, NODE_FILES) or _rel(root, folder, ("package.json",))) if lang == "node" else ""
     go = _rel(root, folder, ("go.mod",)) if lang == "go" else ""
