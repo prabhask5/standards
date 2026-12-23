@@ -20,7 +20,8 @@ from . import Context, Outcome, Test
 
 LINE = re.compile(r"^\s*([A-Za-z][\w.\-/]*)\s*[:=]?\s+(-?[\d,_]+(?:\.\d+)?)(?:\s+(\S+))?\s*$", re.M)
 WORSE = 0.10     # how much worse than the base is worse, and not the weather
-HEADROOM = 1.5   # where there is no base to compare with (main, a release), on a machine we do not know
+HEADROOM = 1.5   # where nothing can be compared: a size or a count this far over is no machine's fault
+TIMED = re.compile(r"(^|[^a-z])(ns|us|µs|ms|s|rps|mbps|percent|permille|cpu|%)$|/s$", re.I)  # depends on the machine
 MORE = 2         # further measurements of what is over, each of both commits, the best of all counts
 
 
@@ -85,8 +86,10 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
             if name in base:
                 if worse(b, head[name], base[name]):
                     t.verdict, t.message = "failed", f"{value}, over its budget; the base commit has {base[name]:,g} on the same machine"
+            elif TIMED.search(unit or name):
+                t.message = f"{value}, over its budget, and nothing to compare it with on this machine"
             elif over(b, head[name], HEADROOM):
-                t.verdict, t.message = "failed", f"{value}, over its budget by more than another machine explains"
+                t.verdict, t.message = "failed", f"{value}, over its budget"
         out.tests.append(t)
     return out
 
@@ -101,8 +104,9 @@ def _best(limits: dict[str, dict], a: dict[str, float], b: dict[str, float]) -> 
 
 
 def _base(ctx: Context) -> Path | None:
-    """The project at the commit the change starts from, in a checkout beside this one."""
-    sha = ctx.base
+    """The project at the commit the change starts from (outside a pull request, the one before), in a
+    checkout beside this one."""
+    sha = ctx.base or _parent(ctx)
     if not sha:
         return None
     if not changes.git(ctx.root, "cat-file", "-t", sha):
@@ -117,7 +121,18 @@ def _base(ctx: Context) -> Path | None:
     for name in ("node_modules",):
         if (ctx.dir / name).is_dir() and not (place / name).exists():
             (place / name).symlink_to(ctx.dir / name)
+    # What measures is this commit's, also where the base has no such program yet: one ruler for both.
+    for word in re.findall(r"[\w./-]+", ctx.suite.run or ""):
+        if "/" in word and (ctx.dir / word).is_file() and not (place / word).exists():
+            (place / word).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ctx.dir / word, place / word)
     return place
+
+
+def _parent(ctx: Context) -> str | None:
+    """The commit before this one: it is written in the commit itself, also in a checkout without history."""
+    m = re.search(r"^parent (\w+)$", changes.git(ctx.root, "cat-file", "-p", "HEAD"), re.M)
+    return m[1] if m else None
 
 
 def _root(place: Path, ctx: Context) -> Path:
