@@ -15,6 +15,7 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 | `agent-kit.toml`, `agents/` | The agent kit (format: `docs/agent-kit.md`): rules, skills, the command, the hook |
 | `webhook/` | Optional Cloudflare Worker: a GitHub App's events start the reconciler, and Cloudflare's cron starts the nights; `setup.mjs` sets it up |
 | `dashboard/`, `docs/dashboard.md` | The optional dashboard: one Go program (standard library only) with a Preact interface built in. It reads GitHub and the runs' records, presses GitHub's buttons, and decides nothing |
+| `install.sh` | Installs and updates the command on a computer; get.prabhas.io serves it from `main` |
 | `scripts/adopt.sh` | Repoints a fork at its new owner |
 | `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test, then the tag, the dashboard's image and the webhook |
 | `tests/` | Python's `unittest`, and `node:test` for the webhook |
