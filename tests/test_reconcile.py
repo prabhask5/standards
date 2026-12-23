@@ -234,6 +234,17 @@ class Files(unittest.TestCase):
         self.assertEqual((gh.sent[2][1], gh.sent[2][2]["force"]), ("/repos/prabhask5/x/git/refs/heads/standard/files", True))
         self.assertEqual(len(gh.sent), 3)
 
+    def test_a_branch_left_without_a_pull_request_starts_again_from_the_default_branch(self):
+        data = self.main_with(hook_mode="100644")
+        data["/repos/prabhask5/x/git/ref/heads/standard/files"] = {"object": {"sha": "old"}}
+        data["/repos/prabhask5/x/git/ref/heads/main"] = {"object": {"sha": "abc"}}
+        data["/repos/prabhask5/x/git/commits/abc"] = {"tree": {"sha": "t0"}}
+        gh = FakeGitHub(data)
+        reconcile.step_files(gh, repo(), STD)
+        self.assertEqual(gh.sent[1][2]["parents"], ["abc"])
+        self.assertTrue(gh.sent[2][2]["force"])
+        self.assertEqual(gh.sent[3][1], "/repos/prabhask5/x/pulls")
+
     def test_moot_pull_request_is_closed(self):
         gh = FakeGitHub(self.main_with(prs=[{"number": 9}]))
         reconcile.step_files(gh, repo(), STD)

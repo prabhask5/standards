@@ -1,4 +1,3 @@
-import "@fontsource-variable/overpass/wght.css";
 import { render } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
 import { call, listen, useData } from "./api";
@@ -11,7 +10,8 @@ import { RunPage, RunsPage } from "./pages/runs";
 import { SettingsPage } from "./pages/settings";
 import { StandardsPage } from "./pages/standards";
 import { TestPage, TestsPage } from "./pages/tests";
-import { Link, usePlace } from "./router";
+import { ICONS } from "./icons";
+import { go, Link, usePlace } from "./router";
 import "./style.css";
 import { Toast, Waiting } from "./ui";
 
@@ -21,10 +21,13 @@ const PLACES: [string, string][] = [
   ["/runs", "Runs"],
   ["/tests", "Tests"],
   ["/metrics", "Metrics"],
-  ["/repos", "Repos"],
+  ["/repos", "Repositories"],
   ["/standards", "Standards"],
   ["/settings", "Settings"],
 ];
+
+// On a phone four places are always there, and the others are one tap further.
+const CLOSE = ["/", "/pulls", "/runs", "/tests"];
 
 function Page({ at, github }: { at: URL; github: boolean }) {
   const [kind = "", owner = "", name = "", id = ""] = at.pathname.split("/").slice(1).map(decodeURIComponent);
@@ -66,6 +69,62 @@ function Page({ at, github }: { at: URL; github: boolean }) {
   );
 }
 
+/** The places on a phone: a bar that floats above the page, with what does not fit behind More. */
+function Bar({ here, count }: { here: string; count: Record<string, number> }) {
+  const [open, setOpen] = useState(false);
+  const rest = PLACES.filter(([to]) => !CLOSE.includes(to));
+  const among = rest.some(([to]) => to === here);
+  useEffect(() => setOpen(false), [here]);
+  useEffect(() => {
+    if (!open) return;
+    const on = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [open]);
+  return (
+    <>
+      {open && <div class="shade" onClick={() => setOpen(false)} />}
+      <nav class="bar" aria-label="Places">
+        {open && (
+          <div class="sheet" id="more">
+            {rest.map(([to, name]) => (
+              <Link key={to} to={to} aria-current={here === to ? "page" : undefined}>
+                {ICONS[to]}
+                <span>{name}</span>
+              </Link>
+            ))}
+          </div>
+        )}
+        {PLACES.filter(([to]) => CLOSE.includes(to)).map(([to, name]) => (
+          <a
+            key={to}
+            href={to}
+            aria-label={name + (count[to] ? `, ${count[to]}` : "")}
+            aria-current={here === to ? "page" : undefined}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+              e.preventDefault();
+              setOpen(false);
+              if (here === to && location.pathname === to) window.scrollTo({ top: 0, behavior: "smooth" });
+              go(to);
+            }}
+          >
+            <span class="mark">
+              {ICONS[to]}
+              {!!count[to] && <span class="count">{count[to]}</span>}
+            </span>
+            <span>{to === "/pulls" ? "PRs" : name}</span>
+          </a>
+        ))}
+        <button type="button" aria-expanded={open} aria-controls="more" class={among ? "on" : ""} onClick={() => setOpen(!open)}>
+          <span class="mark">{ICONS["more"]}</span>
+          <span>More</span>
+        </button>
+      </nav>
+    </>
+  );
+}
+
 function Frame({ session, left }: { session: Session; left: () => void }) {
   const at = usePlace();
   const home = useData<Home>("home");
@@ -80,16 +139,18 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
     <div class="frame">
       <nav class="rail" aria-label="Places">
         <p class="mark">
-          <img src="/icon.svg" alt="" width="22" height="22" />
-          standards
+          <img src="/icon.svg" alt="" width="24" height="24" />
+          <span>standards</span>
         </p>
         {PLACES.map(([to, name]) => (
           <Link key={to} to={to} aria-current={here === to ? "page" : undefined} class={to === "/settings" ? "last" : ""}>
-            <span>{name}</span>
+            {ICONS[to]}
+            <span class="name">{name}</span>
             {!!count[to] && <span class="count">{count[to]}</span>}
           </Link>
         ))}
       </nav>
+      <Bar here={here} count={count} />
       <main id="main">
         <Page at={at} github={session.github} />
         {here === "/settings" && (

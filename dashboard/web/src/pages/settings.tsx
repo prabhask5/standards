@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { call, type Notify, type Prefs, useData } from "../api";
-import { Act, Time, toast, Waiting } from "../ui";
+import { Act, Entry, Status, Time, toast, Waiting } from "../ui";
 import { Connect } from "./gate";
 
 const RULES: [string, string, string][] = [
@@ -53,16 +53,18 @@ export function SettingsPage({ github }: { github: boolean }) {
       <section>
         <h2>GitHub</h2>
         {prefs.app ? (
-          <div class="plate row">
-            <div>
-              <p class="title">Connected as {prefs.app}</p>
-              <p class="under">
-                It reads the repositories it is installed on, and does what is pressed here. Its number is {prefs.app_id}.
-              </p>
+          <div class="plate">
+            <div class="deck">
+              <div>
+                <p class="title">Connected as {prefs.app}</p>
+                <p class="under">
+                  It reads the repositories it is installed on, and does what is pressed here. Its number is {prefs.app_id}.
+                </p>
+              </div>
+              <a class="button" href={`https://github.com/apps/${prefs.app}/installations/new`}>
+                Choose repositories
+              </a>
             </div>
-            <a class="button" href={`https://github.com/apps/${prefs.app}/installations/new`}>
-              Choose repositories
-            </a>
           </div>
         ) : github ? (
           <p class="quiet">Connected with the token the server was started with.</p>
@@ -157,20 +159,15 @@ export function SettingsPage({ github }: { github: boolean }) {
         {!log.data?.length ? (
           <p class="quiet">Nothing yet. Every merge, rerun, release and change of a setting is written down here.</p>
         ) : (
-          <ul class="plate">
+          <ul class="plate entries">
             {log.data.map((e) => (
-              <li class="row" key={e.at + e.action}>
-                <div>
-                  <p class="title">{`${e.action[0]!.toUpperCase()}${e.action.slice(1).replace(/-/g, " ")}`}</p>
-                  <p class="under">
-                    <span>{e.target}</span>
-                    {e.error && <span class="is-failed state">{e.error}</span>}
-                  </p>
-                </div>
-                <span class="small quiet">
-                  <Time at={e.at} />
-                </span>
-              </li>
+              <Entry
+                key={e.at + e.action}
+                title={`${e.action[0]!.toUpperCase()}${e.action.slice(1).replace(/-/g, " ")}`}
+                lines={[e.target]}
+                state={<Status of={e.error ? "failed" : "passed"} text={e.error ?? "Done"} />}
+                when={<Time at={e.at} />}
+              />
             ))}
           </ul>
         )}

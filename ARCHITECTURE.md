@@ -225,6 +225,7 @@ Build output is what fills a development machine. CI builds Rust with line table
 ## The reconciler
 
 `reconcile/reconcile.py` holds every repository of `owner` (from `GET /user/repos?affiliation=owner`; forks and archived repositories excluded) to `standard.toml`. It runs from `reconcile.yml`:
+- when `v2` moves to a commit that changed `templates/`. The files it brings are the tag's, not main's: a `ci.yml` that names an input the tag's pipeline does not have cannot start, and GitHub reports no check at all then
 - every six hours (minute 17): from the webhook's Cloudflare cron, and from GitHub's own cron as a fallback. It was hourly: about 40 calls per repository, 480 an hour for twelve, on the owner's token, which their own `gh` and their agents' `gh pr checks --watch` share; what must be at once comes by event
 - on any merge touching the standard, the reconciler or the templates
 - on demand, for one repository or as a dry run
@@ -324,12 +325,21 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `state.go` | The watcher: reads every repository every five minutes, and one pull request or repository again when a webhook names it. Holds all of it in memory and in `cache.json`, so a restart shows what was known |
 | `github.go` | The GitHub client: App tokens, conditional requests (an unchanged answer costs no quota), artifacts, webhook signatures, the manifest that makes the App |
 | `api.go`, `actions.go` | What the page asks for, and what it can do. Every action reads its pull request again first, and is written into `audit.jsonl` with who asked and how it ended |
-| `numbers.go` | Tests and weekly metrics, worked out from the records when asked |
+| `numbers.go` | Tests and metrics, worked out from the records. An index of every test's runs is kept in memory and follows the records, so a search over many thousands of tests is one pass over names, and a page of them is all that leaves |
 | `notify.go` | Pushes through ntfy: three kinds, each at once, collected or never, with quiet hours |
 | `hub.go` | One event stream for each open page. It carries names ("this pull request changed"), not data: the page reads again what it shows |
 | `store.go`, `auth.go` | Files in `DATA_DIR`, each written whole and moved into place; the passcode (PBKDF2), sessions (kept as hashes), and the slowing down of guesses |
-| `web/` | The interface: Preact, no router or chart library, 52 KB gzip |
+| `web/` | The interface: Preact, no router or chart library, 45 KB gzip and its typeface |
 | `fakegithub/` | The invented GitHub of the tests |
+
+**What the interface keeps to.**
+
+- *One card.* Everything in a list is an `Entry`: on a wide screen what it is, how it stands and what can be done, each in the same column on every page; on a phone the same from the top, with a button as wide as the card. A pull request that cannot merge has its button too, greyed.
+- *Nothing is off centre.* The typeface's own measures put capitals above the middle of their line, so `style.css` overrides them (`ascent-override`); a test measures every button, tab and lamp on every page, and where the font puts a letter in its line.
+- *Large things cost what is seen of them.* A change is asked for when its tab opens, and only the lines near the screen are on the page (`diff.tsx`); a test opens one of 100,000 lines. Lists come a page at a time.
+- *A description is GitHub's own HTML* (asked for as such, so links, images and task lists are as on GitHub), cleaned once more in the browser; its images are signed by GitHub for minutes, so that answer is never cached.
+- *Charts draw themselves once*, when they come on the screen, and not at all for who asks for less motion. A week with nothing is bridged by a faint line, never drawn as zero. The same numbers are there as a table.
+- *The passcode is digits*, tapped on a keypad, so signing in takes one thumb. Guesses are slowed down by the server.
 
 **A run held up by standards is not red.** Its record says `pending`; the pull request then reads "Held up by standards", and "Merge anyway" merges it through the App's bypass of the ruleset, which reaches pull requests only and never a push. The dashboard refuses it when any job of the change itself failed.
 

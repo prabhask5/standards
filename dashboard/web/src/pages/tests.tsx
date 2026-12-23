@@ -1,26 +1,36 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { type TestLine, useData } from "../api";
 import { Link } from "../router";
-import { Act, lasted, short, Status, Time, Waiting } from "../ui";
+import { Act, Dotted, Entry, lasted, More, short, Status, Time, Waiting } from "../ui";
 import { RepoFilter } from "./runs";
 
+const PAGE = 60;
 const keyOf = (t: TestLine) => `${t.suite}::${t.id}`;
 
 export function TestsPage() {
   const [repo, setRepo] = useState("");
   const [find, setFind] = useState("");
   const [sort, setSort] = useState<"trouble" | "slow">("trouble");
-  const { data, error, again } = useData<TestLine[]>(`tests?repo=${repo}`);
-  const value = (t: TestLine) => (sort === "slow" ? t.seconds : (t.held ? 1000 : 0) + t.flakes * 3 + t.failures);
-  const shown = (data ?? [])
-    .filter((t) => (t.name + t.suite).toLowerCase().includes(find.toLowerCase()))
-    .sort((a, b) => value(b) - value(a));
+  const [asked, setAsked] = useState("");
+  const [most, setMost] = useState(PAGE);
+  // The server searches every test there is; it is asked once the typing pauses.
+  useEffect(() => {
+    const t = window.setTimeout(() => setAsked(find.trim()), 120);
+    return () => window.clearTimeout(t);
+  }, [find]);
+  useEffect(() => setMost(PAGE), [repo, asked, sort]);
+  const { data, error, again } = useData<{ total: number; tests: TestLine[] }>(
+    `tests?repo=${repo}&find=${encodeURIComponent(asked)}&order=${sort}&most=${most}`,
+    undefined,
+    true,
+  );
+  const shown = data?.tests ?? [];
   return (
     <>
       <header class="head">
         <div>
           <h1>Tests</h1>
-          <p>{repo ? "Every test of the last runs." : "Of every repository, the tests that made trouble and the slowest ones."}</p>
+          <p>{repo || asked ? "Every test of the last runs." : "What makes trouble, and the slowest. Search finds every test."}</p>
         </div>
         <div class="acts">
           <input
@@ -33,38 +43,39 @@ export function TestsPage() {
           />
           <RepoFilter value={repo} set={setRepo} />
           <select class="filter" aria-label="Order" value={sort} onChange={(e) => setSort(e.currentTarget.value as typeof sort)}>
-            <option value="trouble">Most trouble first</option>
-            <option value="slow">Slowest first</option>
+            <option value="trouble">Most trouble</option>
+            <option value="slow">Slowest</option>
           </select>
         </div>
       </header>
       {!data ? (
         <Waiting error={error} again={again} />
       ) : shown.length === 0 ? (
-        <p class="quiet">{find ? "No test has that in its name." : "No test has been recorded yet."}</p>
+        <p class="quiet">{asked ? "No test has that in its name." : "No test has been recorded yet."}</p>
       ) : (
-        <ul class="plate">
-          {shown.slice(0, 200).map((t) => (
-            <li class="row" key={t.repo + keyOf(t)}>
-              <div>
-                <Link to={`/tests/${t.repo}?test=${encodeURIComponent(keyOf(t))}`} class="plain title">
-                  {t.name}
-                </Link>
-                <p class="under">
-                  <span>{`${short(t.repo)}, ${t.suite}`}</span>
-                  <span>{lasted(t.seconds)}</span>
-                  <span>
+        <>
+          {(asked || repo) && <p class="small quiet found">{`${data.total.toLocaleString()} ${data.total === 1 ? "test" : "tests"}`}</p>}
+          <ul class="plate entries">
+            {shown.map((t) => (
+              <Entry
+                key={t.repo + keyOf(t)}
+                to={`/tests/${t.repo}?test=${encodeURIComponent(keyOf(t))}`}
+                title={t.name}
+                lines={[
+                  <Dotted>
+                    {`${short(t.repo)}, ${t.suite}`}
+                    {lasted(t.seconds)}
+                  </Dotted>,
+                  <>
                     Last ran <Time at={t.last} />
-                  </span>
-                </p>
-              </div>
-              <TestState t={t} />
-            </li>
-          ))}
-        </ul>
-      )}
-      {shown.length > 200 && (
-        <p class="small quiet">{`The first 200 of ${shown.length.toLocaleString()} are shown. Type part of a name to find another.`}</p>
+                  </>,
+                ]}
+                state={<TestState t={t} />}
+              />
+            ))}
+          </ul>
+          <More shown={shown.length} total={data.total} more={() => setMost((n) => Math.max(n, shown.length + PAGE))} />
+        </>
       )}
     </>
   );
@@ -99,7 +110,7 @@ export function TestPage({ repo, test }: { repo: string; test: string }) {
         </div>
       </header>
       <div class="plate">
-        <div class="row">
+        <div class="deck">
           <div>
             <TestState t={t} />
             {t.held && (
@@ -110,21 +121,23 @@ export function TestPage({ repo, test }: { repo: string; test: string }) {
               </p>
             )}
           </div>
-          {t.held ? (
-            <Act path={`tests/${repo}`} body={{ test, held: false }} done="It decides again from the next run on." after={again}>
-              Let it decide again
-            </Act>
-          ) : (
-            <Act
-              path={`tests/${repo}`}
-              body={{ test, held: true }}
-              done="Quarantined from the next run on."
-              after={again}
-              ask="It still runs and is still recorded, but its failure no longer stops a pull request. It comes back by itself once it has passed often enough."
-            >
-              Quarantine
-            </Act>
-          )}
+          <div class="acts">
+            {t.held ? (
+              <Act path={`tests/${repo}`} body={{ test, held: false }} done="It decides again from the next run on." after={again}>
+                Let it decide again
+              </Act>
+            ) : (
+              <Act
+                path={`tests/${repo}`}
+                body={{ test, held: true }}
+                done="Quarantined from the next run on."
+                after={again}
+                ask="It still runs and is still recorded, but its failure no longer stops a pull request. It comes back by itself once it has passed often enough."
+              >
+                Quarantine
+              </Act>
+            )}
+          </div>
         </div>
         <div class="pad">
           <div class="trail">

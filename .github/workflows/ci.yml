@@ -105,6 +105,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: write # to start the reconciler
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
@@ -115,6 +116,10 @@ jobs:
           ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq .status)
           [ "$ahead" = ahead ] || { echo "v2 is at $now, which is not behind this commit ($ahead): left there"; exit 0; }
           gh api -X PATCH "$ref/tags/v2" -f sha="$GITHUB_SHA" -F force=true --jq .ref
+          # The files every repository has come from the tag: when they changed, bring them now.
+          if gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq '.files[].filename' | grep -q '^templates/'; then
+            gh workflow run reconcile.yml -R "$GITHUB_REPOSITORY" --ref main
+          fi
 
   # The webhook Worker (webhook/), with the Cloudflare token `node webhook/setup.mjs` stored. Without
   # one the webhook is not set up in this copy, and there is nothing to deploy.

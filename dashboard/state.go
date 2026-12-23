@@ -422,7 +422,7 @@ func stateOf(status, conclusion string) string {
 func withRecord(r, was Run) Run {
 	state := r.State
 	r.Recorded, r.Tests, r.Failed, r.Flaky, r.Minutes, r.Incidents, r.FirstFail, r.State = true, was.Tests, was.Failed, was.Flaky, was.Minutes, was.Incidents, was.FirstFail, was.State
-	r.Mode = was.Mode
+	r.Mode, r.Sums = was.Mode, was.Sums
 	if state == "running" || state == "queued" {
 		r.State = state
 	}
@@ -466,8 +466,16 @@ func (w *Watcher) record(ctx context.Context, r Run) Run {
 		return r
 	}
 	r.Recorded, r.Tests, r.Failed, r.Flaky, r.Minutes, r.Incidents = true, 0, 0, 0, 0, nil
+	r.Sums = &Sums{Again: map[string]int{}, Suites: map[string]float64{}, Tiers: map[int]float64{}}
 	for _, j := range rec.Jobs {
 		r.Minutes += j.Seconds / 60
+		r.Sums.Queue = max(r.Sums.Queue, j.Queue)
+		r.Sums.Hits += j.Hits
+		r.Sums.Misses += j.Misses
+		r.Sums.Suites[j.Suite] += j.Seconds / 60
+		if j.EndedAt > 0 {
+			r.Sums.Tiers[j.Tier] = max(r.Sums.Tiers[j.Tier], j.EndedAt/60)
+		}
 		for _, t := range j.Tests {
 			r.Tests++
 			switch t.Verdict {
@@ -478,6 +486,9 @@ func (w *Watcher) record(ctx context.Context, r Run) Run {
 			}
 		}
 		for _, s := range j.Steps {
+			if !s.OK || s.Tries > 1 {
+				r.Sums.Again[s.Name]++
+			}
 			if !s.OK {
 				r.Incidents = append(r.Incidents, s.Name)
 			}

@@ -1,7 +1,7 @@
-import { useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { type Detail, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
-import { Act, lasted, RunBody, short, Status, Time, Waiting } from "../ui";
+import { Act, lasted, More, RunBody, short, Status, Time, Waiting } from "../ui";
 import { MODES, RunRow } from "./home";
 
 export function RepoFilter({ value, set, all = "Every repository" }: { value: string; set: (v: string) => void; all?: string }) {
@@ -22,10 +22,34 @@ export function RepoFilter({ value, set, all = "Every repository" }: { value: st
   );
 }
 
+const PAGE = 40;
+
+/** Runs come newest first; each day is a heading over its own. */
+function byDay(runs: Run[]): [string, Run[]][] {
+  const today = new Date().toDateString();
+  const yesterday = new Date(Date.now() - 86_400_000).toDateString();
+  const out: [string, Run[]][] = [];
+  for (const r of runs) {
+    const at = new Date(r.created);
+    const day =
+      at.toDateString() === today
+        ? "Today"
+        : at.toDateString() === yesterday
+          ? "Yesterday"
+          : at.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+    if (out.at(-1)?.[0] !== day) out.push([day, []]);
+    out.at(-1)![1].push(r);
+  }
+  return out;
+}
+
 export function RunsPage() {
   const [repo, setRepo] = useState("");
   const [state, setState] = useState("");
-  const { data, error, again } = useData<Run[]>(`runs?repo=${repo}&state=${state}`);
+  const [most, setMost] = useState(PAGE);
+  const { data, error, again } = useData<{ total: number; runs: Run[] }>(`runs?repo=${repo}&state=${state}&most=${most}`, undefined, true);
+  useEffect(() => setMost(PAGE), [repo, state]);
+  const days = useMemo(() => byDay(data?.runs ?? []), [data]);
   return (
     <>
       <header class="head">
@@ -33,7 +57,7 @@ export function RunsPage() {
         <div class="acts">
           <RepoFilter value={repo} set={setRepo} />
           <select class="filter" aria-label="How they ended" value={state} onChange={(e) => setState(e.currentTarget.value)}>
-            <option value="">However they ended</option>
+            <option value="">Any result</option>
             <option value="failed">Failed</option>
             <option value="standards">Held up by standards</option>
             <option value="passed">Passed</option>
@@ -43,14 +67,22 @@ export function RunsPage() {
       </header>
       {!data ? (
         <Waiting error={error} again={again} />
-      ) : data.length === 0 ? (
+      ) : data.runs.length === 0 ? (
         <p class="quiet">No run is like that.</p>
       ) : (
-        <ul class="plate">
-          {data.map((r) => (
-            <RunRow run={r} key={r.id} />
+        <>
+          {days.map(([day, runs]) => (
+            <section class="day" key={day}>
+              <h2>{day}</h2>
+              <ul class="plate entries">
+                {runs.map((r) => (
+                  <RunRow run={r} key={r.repo + r.id} />
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+          <More shown={data.runs.length} total={data.total} more={() => setMost((n) => Math.max(n, data.runs.length + PAGE))} />
+        </>
       )}
     </>
   );
@@ -81,8 +113,8 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
         </div>
       </header>
       <div class="plate">
-        <div class="row">
-          <div class="acts">
+        <div class="deck">
+          <div class="states">
             <Status of={r.state} />
             {r.ended && (
               <span class="small quiet">{`${lasted((new Date(r.ended).getTime() - new Date(r.created).getTime()) / 1000)}, ${Math.round(r.minutes ?? 0)} runner minutes`}</span>
