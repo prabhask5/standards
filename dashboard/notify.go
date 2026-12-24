@@ -71,7 +71,7 @@ func (n Notify) quietAt(now time.Time) bool {
 }
 
 type push struct {
-	kind, title, text, link string
+	Kind, Title, Text, Link string
 }
 
 // Notifier sends, holds back and batches.
@@ -83,11 +83,16 @@ type Notifier struct {
 	mu   sync.Mutex
 	held []push
 	next time.Time
-	said map[string]time.Time // so that one thing is said once
 }
 
 func newNotifier(store *Store, address string) *Notifier {
-	return &Notifier{store: store, address: address, client: &http.Client{Timeout: 15 * time.Second}, said: map[string]time.Time{}}
+	n := &Notifier{store: store, address: address, client: &http.Client{Timeout: 15 * time.Second}}
+	var w waiting
+	if err := store.load("held.json", &w); err != nil {
+		slog.Warn("the pushes that waited cannot be read", "error", err)
+	}
+	n.held, n.next = w.Held, w.Next
+	return n
 }
 
 func (n *Notifier) ready(p *Pull) {
@@ -123,14 +128,10 @@ func (n *Notifier) say(key string, p push) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if _, done := n.said[key]; done {
+	if !n.store.once(key) {
 		return
 	}
-	if len(n.said) > 5000 {
-		n.said = map[string]time.Time{}
-	}
-	n.said[key] = time.Now()
-	switch v.Notify.Rules[p.kind] {
+	switch v.Notify.Rules[p.Kind] {
 	case "instant":
 		if !v.Notify.quietAt(time.Now()) {
 			go n.send(v.Notify, p)
@@ -144,6 +145,20 @@ func (n *Notifier) say(key string, p push) {
 		n.next = time.Now().Add(time.Duration(v.Notify.Minute) * time.Minute)
 	}
 	n.held = append(n.held, p)
+	n.keep()
+}
+
+// waiting is what is held back, on the disk too: a restart at night must not lose what was to come in the
+// morning.
+type waiting struct {
+	Held []push    `json:"held"`
+	Next time.Time `json:"next"`
+}
+
+func (n *Notifier) keep() {
+	if err := n.store.save("held.json", waiting{n.held, n.next}); err != nil {
+		slog.Error("the pushes that wait could not be kept", "error", err)
+	}
 }
 
 // flush sends what was held back, as one push, once its time has come and the quiet hours are over.
@@ -159,21 +174,25 @@ func (n *Notifier) flush(now time.Time) {
 	}
 	held := n.held
 	n.held = nil
+	n.keep()
 	n.mu.Unlock()
+	if key, err := json.Marshal(held); err == nil && !n.store.once("batch "+string(key)) {
+		return // another dashboard on the same directory has sent them
+	}
 	if len(held) == 1 {
 		n.send(v.Notify, held[0])
 		return
 	}
 	lines := []string{}
 	for _, p := range held {
-		lines = append(lines, p.title)
+		lines = append(lines, p.Title)
 	}
-	n.send(v.Notify, push{held[0].kind, fmt.Sprintf("%d things from CI", len(held)), strings.Join(lines, "\n"), "/"})
+	n.send(v.Notify, push{held[0].Kind, fmt.Sprintf("%d things from CI", len(held)), strings.Join(lines, "\n"), "/"})
 }
 
 func (n *Notifier) send(to Notify, p push) {
 	if err := n.publish(to, p); err != nil {
-		slog.Warn("a push was not sent", "title", p.title, "error", err)
+		slog.Warn("a push was not sent", "title", p.Title, "error", err)
 	}
 }
 
@@ -183,8 +202,8 @@ func (n *Notifier) publish(to Notify, p push) error {
 		return errors.New("the address of the ntfy topic has no topic")
 	}
 	topic := strings.TrimRight(to.URL, "/")[i+1:]
-	body, err := json.Marshal(map[string]any{"topic": topic, "title": p.title, "message": p.text, "click": n.address + p.link,
-		"priority": map[string]int{"needs": 4, "ci": 3, "system": 3}[p.kind]})
+	body, err := json.Marshal(map[string]any{"topic": topic, "title": p.Title, "message": p.Text, "click": n.address + p.Link,
+		"priority": map[string]int{"needs": 4, "ci": 3, "system": 3}[p.Kind]})
 	if err != nil {
 		return err
 	}
