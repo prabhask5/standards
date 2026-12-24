@@ -46,6 +46,25 @@ async function to(page: Page, name: string) {
   await expect(page.getByText("Reading…")).toHaveCount(0);
 }
 
+/** What of the loading would make the browser paint while it runs: anything inside a drawing, and anything
+ *  but moving and fading. More than a few dozen at once cost as much. */
+const dear = (page: Page) =>
+  page.evaluate(() => {
+    const cheap = ["transform", "opacity", "scale", "rotate"];
+    const all = document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations === Infinity);
+    const out = all.flatMap((a) => {
+      const effect = a.effect as KeyframeEffect;
+      const what = effect
+        .getKeyframes()
+        .flatMap((k) => Object.keys(k).filter((x) => !/^(offset|computedOffset|easing|composite)$/.test(x)));
+      const inside = effect.target instanceof SVGElement && effect.target.ownerSVGElement !== null;
+      return inside || what.some((x) => !cheap.includes(x))
+        ? [`${(a as CSSAnimation).animationName} of ${effect.target?.outerHTML.slice(0, 80)}`]
+        : [];
+    });
+    return all.length > 45 ? [...out, `${all.length} at once`] : out;
+  });
+
 /** What stands off the middle by more than a pixel: words in what is pressed, and lamps beside their words. */
 const offCentre = (page: Page) =>
   page.evaluate(() => {
@@ -118,6 +137,7 @@ test("while it is read, every page shows its own shape, and what comes stands wh
     const shape = page.locator("main .waiting");
     await expect(shape, path).toBeVisible();
     expect(await shape.locator(".bone").count(), path).toBeGreaterThan(5);
+    expect(await dear(page), path).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(0);
     const left = () => page.evaluate(() => document.querySelector("main :is(.plate, .asked)")?.getBoundingClientRect().left);
     const before = await left();
@@ -146,6 +166,7 @@ test("the first reading of GitHub says how far it is, and makes way for the page
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Reading GitHub");
   await expect(page.getByText("lantern, 2 of 3.")).toBeVisible();
+  expect(await dear(page)).toEqual([]);
   read = 3;
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Reading GitHub");

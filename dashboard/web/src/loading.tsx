@@ -3,7 +3,12 @@ import { useLayoutEffect } from "preact/hooks";
 import "./loading.css";
 
 /* What is on the page while something is read: the page's own shape, with a train going over it. The
-   shapes follow the pages' own classes, so that nothing moves when the words come. */
+   shapes follow the pages' own classes, so that nothing moves when the words come.
+
+   It is seen while the browser is busy with the page itself, so it costs next to nothing: whatever
+   moves is an element of its own that is painted once and then only moved (the graphics card does that,
+   without the page), and there are few of them. Nothing inside a drawing moves: a browser paints the
+   whole drawing again for it, sixty times a second. */
 
 /** Words that are not there yet. `w` is how wide, in em or percent; `n` when it is its turn. */
 const Bone = ({ w, h = 0.75, n = 0 }: { w: number | string; h?: number; n?: number }) => (
@@ -121,8 +126,14 @@ const Chart = ({ across = false, i }: { across?: boolean; i: number }) => (
       <Bone w={14} n={i} />
     </figcaption>
     <div class="grows">
-      {some(across ? 40 : 14).map((k) => (
-        <span key={k} style={{ height: `${28 + ((k * 37 + i * 19) % 68)}%`, "--n": k * (across ? 0.6 : 1.4) }} />
+      {some(3).map((group) => (
+        <svg key={group} viewBox={`0 0 ${across ? 40 : 14} 100`} preserveAspectRatio="none" style={{ "--n": group }}>
+          {some(across ? 40 : 14)
+            .filter((k) => k % 3 === group)
+            .map((k) => (
+              <rect key={k} x={k + 0.08} y={72 - ((k * 37 + i * 19) % 68)} width="0.84" height="100" />
+            ))}
+        </svg>
       ))}
     </div>
   </figure>
@@ -218,10 +229,8 @@ const SHAPES = {
           <Pressed />
         </div>
         <div class="pad">
-          <div class="trail">
-            {some(40).map((i) => (
-              <span key={i} class="waits" style={{ "--n": i * 0.6 }} />
-            ))}
+          <div class="tries">
+            <span />
           </div>
         </div>
       </div>
@@ -242,9 +251,13 @@ const SHAPES = {
               <Bone w={2.6} h={0.75} n={i} />
             </p>
             <Bone w={10} n={i} />
-            <svg class="pulse" viewBox="0 0 200 40" preserveAspectRatio="none" style={{ "--n": i }}>
-              <path pathLength="1" d="M0 30 20 24 40 28 60 14 80 20 100 12 120 22 140 10 160 18 180 8 200 12" />
-            </svg>
+            <div class="pulse" style={{ "--n": i }}>
+              <div>
+                <svg viewBox="0 0 200 40" preserveAspectRatio="none">
+                  <path d="M0 30 20 24 40 28 60 14 80 20 100 12 120 22 140 10 160 18 180 8 200 12" />
+                </svg>
+              </div>
+            </div>
           </div>
         ))}
       </div>
@@ -313,51 +326,129 @@ const SHAPES = {
 };
 export type Shape = keyof typeof SHAPES;
 
-/** A train, drawn once and used at two sizes. It goes to the right; its wheels turn. */
-function Train({ coaches = 3 }: { coaches?: number }) {
-  return (
-    <g class="train">
-      <path class="light" d={`M${coaches * 128 + 8} 26 L${coaches * 128 + 210} 2 V58 L${coaches * 128 + 8} 38Z`} />
-      {some(coaches).map((c) => {
-        const first = c === coaches - 1;
-        const x = c * 128;
-        return (
-          <g key={c} style={{ "--n": c }} class="coach">
-            <path class="body" d={first ? `M${x + 4} 6h92q22 0 28 26v14h-120Z` : `M${x + 4} 6h116v40h-116Z`} />
-            <path class="stripe" d={`M${x + 4} 34h${first ? 119 : 116}`} />
-            {some(first ? 4 : 5).map((k) => (
-              <rect class="window" key={k} x={x + 14 + k * 20} y="14" width="14" height="13" rx="2" style={{ "--n": k + c * 5 }} />
-            ))}
-            {first && <path class="window" d={`M${x + 97} 14h4q9 1 12 13h-16Z`} />}
-            {[22, 100].map((at) => (
-              <g class="wheel" key={at} style={{ transformOrigin: `${x + at}px 50px` }}>
-                <circle cx={x + at} cy="50" r="8" />
-                <path d={`M${x + at - 6} 50h12M${x + at} 44v12`} />
-              </g>
-            ))}
-          </g>
-        );
-      })}
-    </g>
-  );
-}
+const COACH = 128; // how long one is, in the drawing's own units
+const COACHES = [0, 1, 2];
+const WHEELS = [22, 100];
 
-/** A signal beside the line, whose arm goes up as the train comes by. */
-const Signal = ({ x, n, foot }: { x: number; n: number; foot: number }) => (
-  <g class={n ? "signal next" : "signal"}>
-    <path class="post" d={`M${x} ${foot}v-62`} />
-    <path class="arm" d={`M${x} ${foot - 58}h26`} style={{ transformOrigin: `${x}px ${foot - 58}px` }} />
-    <circle class="knob" cx={x} cy={foot - 58} r="4" />
-  </g>
+const Coach = ({ first }: { first: boolean }) => (
+  <>
+    <path class="body" d={first ? "M4 6h92q22 0 28 26v14h-120Z" : "M4 6h116v40h-116Z"} />
+    <path class="stripe" d={`M4 34h${first ? 119 : 116}`} />
+    {some(first ? 4 : 5).map((k) => (
+      <rect class="window" key={k} x={14 + k * 20} y="14" width="14" height="13" rx="2" />
+    ))}
+    {first && <path class="window" d="M97 14h4q9 1 12 13h-16Z" />}
+  </>
 );
+const Wheel = () => (
+  <>
+    <circle r="8" />
+    <path d="M-6 0h12M0-6v12" />
+  </>
+);
+const LIGHT = "M392 26 594 2V58L392 38Z";
 
 /** Over the page, in the room above it: the train goes by, and lights what it passes. */
 const Passing = () => (
   <div class="passing" aria-hidden="true">
     <div class="rail-line" />
-    <svg viewBox="0 0 600 60" preserveAspectRatio="xMinYMid meet">
-      <Train />
+    <svg class="train" viewBox="0 0 594 60">
+      <path class="light" d={LIGHT} />
+      {COACHES.map((c) => (
+        <g key={c} transform={`translate(${c * COACH})`}>
+          <Coach first={c === 2} />
+          {WHEELS.map((at) => (
+            <g class="wheel" key={at} transform={`translate(${at} 50)`}>
+              <Wheel />
+            </g>
+          ))}
+        </g>
+      ))}
     </svg>
+  </div>
+);
+
+/** One layer of the scene: what of the drawing is in `box` (x, y, width, height), where it belongs. */
+function Layer({ is, box, children, n }: { is: string; box: [number, number, number, number]; children: ComponentChildren; n?: number }) {
+  const [x, y, w, h] = box;
+  return (
+    <svg class={is} viewBox={box.join(" ")} style={{ ...placed(x, y, w, h), "--n": n }}>
+      {children}
+    </svg>
+  );
+}
+const placed = (x: number, y: number, w: number, h: number) => ({
+  left: `${x / 6.4}%`,
+  top: `${y / 2.1}%`,
+  width: `${w / 6.4}%`,
+  height: `${h / 2.1}%`,
+});
+
+/** A signal beside the line. The arm of the next one goes up as the train comes by. */
+const Signal = ({ x, next = false }: { x: number; next?: boolean }) => (
+  <div class={`signal ${next ? "next" : ""}`} style={placed(x - 8, 100, 48, 72)}>
+    <svg viewBox="-8 -70 48 72">
+      <path class="post" d="M0 0v-62" />
+    </svg>
+    <svg class="arm" viewBox="-8 -70 48 72">
+      <path d="M0-58h26" />
+      <circle cy="-58" r="4" />
+    </svg>
+  </div>
+);
+
+const Scene = () => (
+  <div class="scene train" aria-hidden="true">
+    <Layer is="sky" box={[0, 0, 640, 210]}>
+      <circle cx="512" cy="58" r="24" />
+    </Layer>
+    <Layer is="clouds" box={[0, 0, 1280, 80]}>
+      <path
+        d={[90, 400]
+          .flatMap((x, i) =>
+            [0, 640].map((on) => `M${x + on} ${46 + i * 22}h84a11 11 0 0 0 0-22 20 20 0 0 0-36-8 15 15 0 0 0-26 6h-20a12 12 0 0 0-2 24Z`),
+          )
+          .join("")}
+      />
+    </Layer>
+    <Layer is="far" box={[0, 50, 1440, 130]}>
+      <path d="M0 150q80-62 160-30t160-8 160 18 160-34 160 54q80-62 160-30t160-8 160 18 160-34 160 54V210H0Z" />
+    </Layer>
+    <Layer is="near" box={[0, 120, 1280, 60]}>
+      <path d="M0 160q60-34 130-14t150-6 170 16 190 4q60-34 130-14t150-6 170 16 190 4V210H0Z" />
+    </Layer>
+    <Layer is="poles" box={[0, 80, 800, 92]}>
+      {some(5).map((i) => (
+        <path key={i} d={`M${i * 160 + 40} 168V84m-14 10h28m-28 12h28`} />
+      ))}
+      {some(6).map((i) => (
+        <path key={i} class="wire" d={`M${i * 160 - 120} 94q80 18 160 0m-160 12q80 18 160 0`} />
+      ))}
+    </Layer>
+    <Signal x={300} />
+    <Signal x={940} next />
+    <Layer is="bed" box={[0, 168, 640, 42]}>
+      <rect y="170" width="640" height="40" />
+      <path d="M0 171H640" />
+    </Layer>
+    <Layer is="sleepers" box={[0, 173, 672, 8]}>
+      <path d="M-40 177H672" />
+    </Layer>
+    <Layer is="light" box={[462, 113, 202, 60]}>
+      <path transform="translate(70 113)" d={LIGHT} />
+    </Layer>
+    {COACHES.map((c) => (
+      <div class="coach" key={c} style={{ ...placed(70 + c * COACH, 113, COACH, 60), "--n": c }}>
+        <svg viewBox="0 0 128 60">
+          <Coach first={c === 2} />
+        </svg>
+        {WHEELS.map((at) => (
+          <svg class="wheel" key={at} viewBox="-9 -9 18 18" style={{ left: `${(at - 9) / 1.28}%` }}>
+            <Wheel />
+          </svg>
+        ))}
+      </div>
+    ))}
   </div>
 );
 
@@ -412,47 +503,7 @@ export function UnderWay({ first }: { first?: FirstRead | undefined }) {
   const now = all.find((r) => !r.read);
   return (
     <div class="under-way" role="status">
-      <svg class="scene" viewBox="0 0 640 210" aria-hidden="true">
-        <defs>
-          <clipPath id="view">
-            <rect width="640" height="210" rx="14" />
-          </clipPath>
-        </defs>
-        <g clip-path="url(#view)">
-          <rect class="sky" width="640" height="210" />
-          <circle class="sun" cx="512" cy="58" r="24" />
-          <path
-            class="clouds"
-            d={[90, 400]
-              .flatMap((x, i) =>
-                [0, 640].map(
-                  (on) => `M${x + on} ${46 + i * 22}h84a11 11 0 0 0 0-22 20 20 0 0 0-36-8 15 15 0 0 0-26 6h-20a12 12 0 0 0-2 24Z`,
-                ),
-              )
-              .join("")}
-          />
-          <path class="far" d="M0 150q80-62 160-30t160-8 160 18 160-34 160 54q80-62 160-30t160-8 160 18 160-34 160 54V210H0Z" />
-          <path class="near" d="M0 160q60-34 130-14t150-6 170 16 190 4q60-34 130-14t150-6 170 16 190 4V210H0Z" />
-          <g class="poles">
-            {some(9).map((i) => (
-              <path key={i} d={`M${i * 160 + 40} 168V84m-14 10h28m-28 12h28`} />
-            ))}
-            {some(8).map((i) => (
-              <path key={i} class="wire" d={`M${i * 160 + 40} 94q80 18 160 0m-160 12q80 18 160 0`} />
-            ))}
-          </g>
-          <g class="signals">
-            <Signal x={300} n={0} foot={170} />
-            <Signal x={940} n={1} foot={170} />
-          </g>
-          <rect class="bed" y="170" width="640" height="40" />
-          <path class="sleepers" d="M-40 177H1320" />
-          <path class="rails" d="M0 171H640" />
-          <g transform="translate(70 113)">
-            <Train />
-          </g>
-        </g>
-      </svg>
+      <Scene />
       {first ? (
         <>
           <h1>Reading GitHub</h1>

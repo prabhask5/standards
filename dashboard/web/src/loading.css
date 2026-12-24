@@ -1,5 +1,6 @@
 /* While something is read (loading.tsx): the page's shape in enamel, a train over it, and its light
-   going across. Everything here moves by transform and opacity alone. */
+   going across. Everything here moves by transform and opacity alone, and is an element, never a part of
+   a drawing (loading.tsx says why). */
 .unseen {
   position: absolute;
   width: 1px;
@@ -48,15 +49,16 @@ main {
   background: color-mix(in srgb, var(--moving) 45%, var(--plate));
 }
 .grows {
-  display: flex;
-  align-items: end;
-  gap: 3px;
+  position: relative;
   height: 8.5rem;
+  overflow: hidden;
 }
-.grows span {
-  flex: 1;
-  border-radius: 2px 2px 0 0;
-  background: color-mix(in srgb, var(--moving) 28%, var(--plate));
+.grows svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: color-mix(in srgb, var(--moving) 28%, var(--plate));
   transform-origin: bottom;
 }
 .waiting .tile {
@@ -64,10 +66,15 @@ main {
   grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
 }
-.pulse {
+.pulse,
+.pulse div {
+  height: 2.5rem;
+  overflow: hidden;
+}
+.pulse svg {
   display: block;
   width: 100%;
-  height: 2.5rem;
+  height: 100%;
 }
 .pulse path {
   fill: none;
@@ -93,16 +100,31 @@ main {
 .waiting .code .new {
   background: var(--added);
 }
-.waiting .trail span {
+/* A test's last forty runs, and a light that goes over them. What is between them lies on top. */
+.tries {
   position: relative;
-  flex: 1 1 0;
-  max-width: 0.75rem;
-  border-radius: 2px;
+  height: 1.5rem;
+  max-width: 35rem;
+  overflow: hidden;
   background: color-mix(in srgb, var(--clear) 25%, var(--plate));
+}
+.tries::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(2.5% - 2px), var(--plate) calc(2.5% - 2px) 2.5%);
+}
+.tries span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 50%;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--clear) 85%, transparent);
 }
 .shape {
   position: relative;
   overflow: clip;
+  container-type: inline-size;
 }
 
 /* A lamp that waits is lit in its turn. */
@@ -113,9 +135,6 @@ main {
   border-radius: inherit;
   background: var(--moving);
   opacity: 0;
-}
-.trail .waits::after {
-  background: var(--clear);
 }
 
 /* The train. */
@@ -129,10 +148,10 @@ main {
 .train .window {
   fill: #f7e3ae;
 }
-.train .wheel circle {
+.train .wheel > circle {
   fill: #26352f;
 }
-.train .wheel path {
+.train .wheel > path {
   stroke: #9fb1aa;
   stroke-width: 1.5;
 }
@@ -146,12 +165,13 @@ main {
   height: 1.25rem;
   overflow: hidden;
   pointer-events: none;
+  container-type: inline-size;
 }
 .passing svg {
   display: block;
   height: 1.0625rem;
-  width: auto;
-  transform: translateX(40%);
+  aspect-ratio: 594 / 60;
+  transform: translateX(40cqw);
 }
 .passing .rail-line {
   position: absolute;
@@ -174,9 +194,12 @@ main {
   margin-top: 0.25rem;
 }
 .scene {
-  display: block;
+  position: relative;
   width: 100%;
-  height: auto;
+  aspect-ratio: 640 / 210;
+  border-radius: 14px;
+  overflow: hidden;
+  contain: strict;
   --sky: #d5e4ea;
   --sun: #fbf3d6;
   --cloud: #f2f7f8;
@@ -186,10 +209,18 @@ main {
   --wood: #7f7663;
   --iron: #4b5a55;
 }
-.scene .sky {
-  fill: var(--sky);
+.scene > *,
+.signal svg {
+  position: absolute;
 }
-.scene .sun {
+.signal svg,
+.coach > svg:first-child {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.scene .sky {
+  background: var(--sky);
   fill: var(--sun);
 }
 .scene .clouds {
@@ -209,7 +240,7 @@ main {
   stroke-width: 7;
   stroke-dasharray: 9 23;
 }
-.scene .rails,
+.scene .bed path,
 .scene .post,
 .scene .poles path {
   stroke: var(--iron);
@@ -224,13 +255,20 @@ main {
   stroke-width: 4;
 }
 .scene .arm {
+  fill: var(--iron);
+  transform-origin: calc(800% / 48) calc(1200% / 72);
+  transform: rotate(-28deg);
+}
+.scene .arm path {
   stroke: #1c9a5c;
   stroke-width: 8;
   stroke-linecap: round;
-  rotate: -28deg;
 }
-.scene .knob {
-  fill: var(--iron);
+.coach .wheel {
+  position: absolute;
+  top: calc(4100% / 60);
+  width: calc(1800% / 128);
+  height: 30%;
 }
 .gate.starts {
   padding: 1.5rem;
@@ -336,17 +374,16 @@ main {
       transform: scale(1.4);
     }
   }
-  .trail .waits::after {
-    animation-name: passed;
+  .tries span {
+    opacity: 1;
+    animation: passed 2.2s linear infinite;
   }
   @keyframes passed {
-    0%,
-    60%,
-    to {
-      opacity: 0;
+    from {
+      transform: translateX(-100%);
     }
-    15% {
-      opacity: 1;
+    to {
+      transform: translateX(200%);
     }
   }
   .lane {
@@ -366,27 +403,37 @@ main {
       opacity: 0;
     }
   }
-  .grows span {
-    animation: breathes 1.7s calc(var(--n) * 55ms) ease-in-out infinite alternate;
+  .grows svg {
+    animation: breathes 1.7s calc(var(--n) * -1.13s) ease-in-out infinite alternate;
   }
   @keyframes breathes {
     from {
       transform: scaleY(0.25);
     }
   }
-  .pulse path {
-    stroke-dasharray: 1 1;
-    animation: drawn 2.6s calc(var(--n) * 110ms) cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  /* The line is uncovered and covered again from the left: a window goes over it, and it stays in place
+     by going the other way in the window. */
+  .pulse div,
+  .pulse svg {
+    animation: over 2.6s calc(var(--n) * 110ms) cubic-bezier(0.4, 0, 0.2, 1) infinite both;
   }
-  @keyframes drawn {
+  .pulse div {
+    --from: -100%;
+    --to: 100%;
+  }
+  .pulse svg {
+    --from: 100%;
+    --to: -100%;
+  }
+  @keyframes over {
     from {
-      stroke-dashoffset: 1;
+      transform: translateX(var(--from));
     }
     50% {
-      stroke-dashoffset: 0;
+      transform: none;
     }
     to {
-      stroke-dashoffset: -1;
+      transform: translateX(var(--to));
     }
   }
   .waiting .tile {
@@ -395,33 +442,32 @@ main {
   .passing svg {
     animation: goes-by 2.6s linear infinite;
   }
-  .beam {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    animation: goes-by 2.6s linear infinite;
-  }
-  .passing svg {
-    width: 100%;
-  }
   @keyframes goes-by {
     from {
       transform: translateX(-12rem);
     }
     to {
-      transform: translateX(100%);
+      transform: translateX(100cqw);
     }
   }
-  .beam::before {
-    content: "";
+  .beam {
     position: absolute;
     inset: 0 auto 0 8rem;
     width: 14rem;
+    pointer-events: none;
     background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--plate) 82%, transparent) 30%, transparent);
-    transform: skewX(-14deg);
+    animation: shines 2.6s linear infinite;
+  }
+  @keyframes shines {
+    from {
+      transform: translateX(-12rem) skewX(-14deg);
+    }
+    to {
+      transform: translateX(100cqw) skewX(-14deg);
+    }
   }
 
-  .wheel {
+  .coach .wheel {
     animation: turns 0.7s linear infinite;
   }
   @keyframes turns {
@@ -434,7 +480,7 @@ main {
   }
   @keyframes rocks {
     to {
-      transform: translateY(1.2px);
+      transform: translateY(2%);
     }
   }
   .scene .light {
@@ -445,43 +491,39 @@ main {
       opacity: 0.3;
     }
   }
-  .scene .far {
-    animation: far 34s linear infinite;
+  /* Each goes on by the length after which it looks the same, as a part of its own width. */
+  .scene :is(.clouds, .far, .near, .poles, .sleepers, .signal) {
+    animation: goes-on var(--takes) linear infinite;
+    will-change: transform;
   }
-  @keyframes far {
+  @keyframes goes-on {
     to {
-      transform: translateX(-800px);
+      transform: translateX(var(--by));
     }
   }
   .scene .clouds {
-    animation: line 52s linear infinite;
+    --takes: 52s;
+    --by: -50%;
+  }
+  .scene .far {
+    --takes: 34s;
+    --by: calc(-80000% / 1440);
   }
   .scene .near {
-    animation: line 11s linear infinite;
-  }
-  .scene .signals {
-    animation: line 3.6s linear infinite;
-  }
-  @keyframes line {
-    to {
-      transform: translateX(-640px);
-    }
+    --takes: 11s;
+    --by: -50%;
   }
   .scene .poles {
-    animation: poles 1.4s linear infinite;
-  }
-  @keyframes poles {
-    to {
-      transform: translateX(-160px);
-    }
+    --takes: 1.4s;
+    --by: -20%;
   }
   .scene .sleepers {
-    animation: sleepers 0.18s linear infinite;
+    --takes: 0.18s;
+    --by: calc(-3200% / 672);
   }
-  @keyframes sleepers {
-    to {
-      transform: translateX(-32px);
-    }
+  .scene .signal {
+    --takes: 3.6s;
+    --by: calc(-64000% / 48);
   }
   .scene .next .arm {
     animation: raises 3.6s cubic-bezier(0.3, 1.6, 0.5, 1) infinite;
@@ -489,11 +531,11 @@ main {
   @keyframes raises {
     0%,
     44% {
-      rotate: 0deg;
+      transform: none;
     }
     56%,
     to {
-      rotate: -28deg;
+      transform: rotate(-28deg);
     }
   }
   .stops .now .lamp {
@@ -541,6 +583,11 @@ main {
   }
   main[data-arrives] :is(li, .said):nth-child(n + 8) {
     --n: 7;
+  }
+  /* A long list goes on far below the screen, and nobody sees it arrive there. */
+  main[data-arrives] :is(li, .said, .suite, .row, .prose > *):nth-child(n + 16),
+  main[data-arrives] :is(li, .said, .suite, .row):nth-child(n + 16) .lamp {
+    animation: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
