@@ -630,6 +630,24 @@ select {
   font-size: 1rem;
   width: 100%;
 }
+input[type="file"] {
+  padding: 0.35rem;
+  font-weight: 400;
+}
+input[type="file"]::file-selector-button {
+  min-height: calc(var(--tap) - 0.7rem - 2px);
+  margin-right: 0.75rem;
+  padding: 0 0.9rem;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--sunk);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+.known {
+  margin-top: 1rem;
+}
 input[type="checkbox"] {
   width: 1.25rem;
   height: 1.25rem;

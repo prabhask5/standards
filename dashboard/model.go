@@ -165,7 +165,11 @@ type Repo struct {
 	Since     int       `json:"since"` // commits on the default branch after the release
 	Issues    []Issue   `json:"issues"`
 	Suites    []Suite   `json:"suites"`
-	Releases  bool      `json:"releases"` // it says how it is released, so the dashboard can ask for one
+	Releases  bool      `json:"releases"`               // it says how it is released, so the dashboard can ask for one
+	OnMerge   bool      `json:"on_merge,omitempty"`     // each merge that changes what ships is a release
+	Releasing bool      `json:"releasing,omitempty"`    // one is being made, so no other can be asked for
+	MakingRun int64     `json:"making_run,omitempty"`   // the run that makes it, once GitHub has one
+	Asked     time.Time `json:"release_asked,omitzero"` // when one was asked for here
 	OpenPulls int       `json:"open_pulls"`
 	// What was put into quarantine or let out of it here, by test, for as long as no run has said so itself.
 	Hands    map[string]Hand `json:"hands,omitempty"`

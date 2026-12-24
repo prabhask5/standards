@@ -1400,6 +1400,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "making_run": {
+            "format": "int64",
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           },
@@ -1409,6 +1413,9 @@
           },
           "nightly": {
             "type": "string"
+          },
+          "on_merge": {
+            "type": "boolean"
           },
           "open_pulls": {
             "type": "integer"
@@ -1437,7 +1444,14 @@
           "release": {
             "$ref": "#/components/schemas/Release"
           },
+          "release_asked": {
+            "format": "date-time",
+            "type": "string"
+          },
           "releases": {
+            "type": "boolean"
+          },
+          "releasing": {
             "type": "boolean"
           },
           "since": {

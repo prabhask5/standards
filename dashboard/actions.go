@@ -153,7 +153,17 @@ func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args Re
 		if !repo.Releases {
 			return errors.New("this repository does not say how it is released ([release] in tests/ci.toml)")
 		}
-		return s.dispatch(ctx, repo.Name, "ci.yml", repo.Default, map[string]string{"mode": "release", "release": args.Kind})
+		if err := s.watch.claim(ctx, repo.Name); err != nil {
+			return err
+		}
+		err := s.dispatch(ctx, repo.Name, "ci.yml", repo.Default, map[string]string{"mode": "release", "release": args.Kind})
+		if err != nil {
+			s.watch.unclaim(repo.Name)
+			return err
+		}
+		s.watch.hub.tell("repo:" + repo.Name)
+		time.AfterFunc(askedFor+time.Second, func() { s.watch.hub.tell("repo:" + repo.Name) }) // should no run ever show up
+		return nil
 	case "withdraw":
 		// Installers and updaters no longer see it, and "latest" is the one before.
 		if repo.Release == nil || args.Tag != repo.Release.Tag {

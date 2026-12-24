@@ -415,6 +415,10 @@ What is on a page has four sources, each a net under the one before:
 
 **What the standard asks of a repository** is on its page from the variable `STANDARD_CHECKLIST`, which the reconciler writes when what it found changes.
 
+**One release at a time.** *Release* starts `ci.yml` with `mode: release`. GitHub takes any number of those and makes them one after the other, so a second press would release the same commits again under the next number. The dashboard therefore reads the repository's runs first and refuses (409, and a grey button) while one makes a release: a run that was asked for, a tag's, or, where every merge is a release (`when = "merge"`), `main`'s. Until GitHub shows the run, its own note that one was asked for counts, for two minutes at most.
+
+**The App outlives the data directory.** Its key does not, and GitHub shows a key once. `POST /auth/github` takes the App's number and a new key: the App must be one that may write contents, issues and pull requests, since its webhook is then pointed at this dashboard with a new secret (`PATCH /app/hook/config`), which must not happen to the webhook Worker's App. `GITHUB_APP_ID` and `GITHUB_APP_KEY` do the same at the start of a dashboard that has no App.
+
 **Quarantine by hand** is the repository variable `STANDARDS_QUARANTINE` (`{"add": [...], "release": [...], "at": {"suite::test": "when it was let out"}}`), which the dashboard writes and every run reads next to the history (`ci/standards_ci/history.py`). The page shows it at once, and goes by the runs' records again from the first run that began after it. A test a repository marks `never-quarantine` decides whatever the variable says.
 
 **Security.** The first visit needs a key from the container's log. A session is a random token in an `HttpOnly`, `SameSite` cookie, and a request that changes something must come from the dashboard's own page. Webhooks count only with GitHub's signature. The App's key stays in `DATA_DIR`. The image is the program alone, without a shell, as a user without rights.

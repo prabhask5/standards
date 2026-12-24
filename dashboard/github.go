@@ -392,6 +392,41 @@ func signed(secret string, body []byte, header string) bool {
 	return hmac.Equal(m.Sum(nil), want)
 }
 
+// known is an App that exists already, from its number and a key of its own. GitHub is told to send its
+// webhooks here, signed with a secret made now: the one it had cannot be read back.
+func (g *GitHub) known(ctx context.Context, id int64, key, address string) (*App, error) {
+	app := &App{ID: id, Key: strings.TrimSpace(strings.ReplaceAll(key, `\n`, "\n")) + "\n", WebhookSecret: random(32)}
+	jwt, err := app.jwt(time.Now())
+	if err != nil {
+		return nil, errors.New("that is not the key GitHub made for the App: it is a file that ends in .pem")
+	}
+	var self struct {
+		Slug  string `json:"slug"`
+		Owner struct {
+			Login string `json:"login"`
+		} `json:"owner"`
+		Permissions map[string]string `json:"permissions"`
+	}
+	var no *Refusal
+	if err := g.do(ctx, http.MethodGet, "app", jwt, nil, &self); errors.As(err, &no) && (no.Status == 401 || no.Status == 404) {
+		return nil, fmt.Errorf("GitHub has no App %d with this key", id)
+	} else if err != nil {
+		return nil, err
+	}
+	// Its webhook is about to be pointed here, which must not happen to an App of something else.
+	for _, name := range []string{"contents", "pull_requests", "issues"} {
+		if self.Permissions[name] != "write" {
+			return nil, fmt.Errorf("the App %s is not a dashboard's: it may not write %s", self.Slug, strings.ReplaceAll(name, "_", " "))
+		}
+	}
+	hook := map[string]string{"url": address + "/hooks/github", "content_type": "json", "insecure_ssl": "0", "secret": app.WebhookSecret}
+	if err := g.do(ctx, http.MethodPatch, "app/hook/config", jwt, hook, nil); err != nil {
+		return nil, fmt.Errorf("GitHub's webhooks could not be sent here: %w", err)
+	}
+	app.Slug, app.Owner = self.Slug, self.Owner.Login
+	return app, nil
+}
+
 // manifest is the App GitHub makes when the owner presses "Create" on its page. Each permission is
 // one the dashboard uses, and no more.
 func manifest(address string, name string) map[string]any {
