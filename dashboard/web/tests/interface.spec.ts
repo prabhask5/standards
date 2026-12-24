@@ -224,6 +224,24 @@ test("the metrics are there as charts and as numbers", async ({ page }) => {
   await expect(page.getByText("Runs of each week")).toBeVisible();
 });
 
+test("no line of a chart goes through a name, however long it is", async ({ page }) => {
+  await page.route("**/api/v1/metrics**", async (route) => {
+    const n = await (await route.fetch()).json();
+    n.repos[0] = "alex/a-weather-station-in-many-places";
+    await route.fulfill({ json: n });
+  });
+  await to(page, "Metrics");
+  const board = page.getByRole("figure").filter({ hasText: "The board" });
+  await expect(board).toBeVisible();
+  const names = board.locator("g:has(> .axis) > text");
+  if (!phone(page)) await expect(names.first()).toHaveText("a-weather-station-in-many-places");
+  const room = () =>
+    names.evaluateAll((all) =>
+      Math.min(...all.map((t) => t.nextElementSibling!.getBoundingClientRect().left - t.getBoundingClientRect().right), 99),
+    );
+  await expect.poll(room).toBeGreaterThan(8);
+});
+
 test("a failure is shown with where it is and how to run it", async ({ page }) => {
   await page.goto("/pulls/alex/atlas/212");
   await expect(page.getByText("The order matters to the export.")).toBeVisible();
