@@ -65,7 +65,7 @@ function SignIn({ done }: { done: () => void }) {
       {...{ error, tries, busy, length }}
       send={(passcode) =>
         void send(async () => {
-          await call("POST", "session", { passcode, app: false });
+          await call("POST", "/auth/session", { passcode });
           remember(passcode.length);
           done();
         })
@@ -87,7 +87,7 @@ function SetUp({ done }: { done: () => void }) {
         onSubmit={(e) => {
           e.preventDefault();
           void send(async () => {
-            await call("POST", "setup/key", { key: key.trim() });
+            await call("POST", "/auth/setup/key", { key: key.trim() });
             setStep("choose");
           });
         }}
@@ -135,7 +135,7 @@ function SetUp({ done }: { done: () => void }) {
           return;
         }
         void send(async () => {
-          await call("POST", "setup", { key: key.trim(), passcode: code });
+          await call("POST", "/auth/setup", { key: key.trim(), passcode: code });
           remember(code.length);
           done();
         });
@@ -161,7 +161,7 @@ export function Connect() {
         the repositories it may see. Its key comes back here by itself and stays on your server.
       </p>
       <div class="acts">
-        <Press kind="main" doing="Going to GitHub…" go={async () => setForm(await call("GET", "setup/github"))}>
+        <Press kind="main" doing="Going to GitHub…" go={async () => setForm(await call("GET", "/auth/github"))}>
           Connect GitHub
         </Press>
       </div>

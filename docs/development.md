@@ -51,6 +51,7 @@ cd dashboard
 PORT=8081 go run ./fakegithub/serve &
 DATA_DIR=/tmp/dashboard GITHUB_API=http://localhost:8081 GITHUB_TOKEN=FAKE go run .   # http://localhost:8080; the setup key is in its log
 go test ./...                       # the server
+UPDATE_GOLDEN=1 go test -run TheDescription .   # openapi.json, after a change to the API: look at what changes for apps
 (cd web && npx playwright test)     # the interface, on a desktop and a phone
 ```
 

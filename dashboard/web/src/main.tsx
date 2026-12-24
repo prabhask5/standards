@@ -4,6 +4,7 @@ import { call, listen, useData } from "./api";
 import { Connect, Gate, type Session } from "./pages/gate";
 import { type Home, HomePage } from "./pages/home";
 import { MetricsPage } from "./pages/metrics";
+import { PairPage } from "./pages/pair";
 import { PullPageView, PullsPage } from "./pages/pulls";
 import { RepoPage, ReposPage } from "./pages/repos";
 import { RunPage, RunsPage } from "./pages/runs";
@@ -156,7 +157,7 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
         {home.data?.first && here !== "/settings" ? <UnderWay first={home.data.first} /> : <Page at={at} github={session.github} />}
         {here === "/settings" && (
           <p style={{ marginTop: "2.5rem" }}>
-            <Press doing="Signing out…" go={() => call("DELETE", "session").finally(left)}>
+            <Press doing="Signing out…" go={() => call("DELETE", "/auth/session").finally(left)}>
               Sign out
             </Press>
           </p>
@@ -171,7 +172,7 @@ function App() {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
   const ask = useCallback(() => {
-    call<Session>("GET", "session").then(
+    call<Session>("GET", "/auth/session").then(
       (s) => {
         setError("");
         setSession(s);
@@ -195,6 +196,7 @@ function App() {
         <UnderWay />
       </main>
     );
+  if (session.signed_in && location.pathname === "/pair") return <PairPage at={new URL(location.href)} />;
   return session.signed_in ? <Frame session={session} left={ask} /> : <Gate session={session} done={ask} />;
 }
 

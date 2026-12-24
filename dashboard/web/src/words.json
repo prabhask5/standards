@@ -1,0 +1,45 @@
+{
+  "state": {
+    "passed": "Passed",
+    "failed": "Failed",
+    "running": "Running",
+    "queued": "Waiting for a runner",
+    "held": "Waiting for its turn",
+    "standards": "Held up by standards",
+    "cancelled": "Cancelled",
+    "none": "No CI yet",
+    "ready": "Ready to merge",
+    "conflicts": "Conflicts",
+    "failing": "CI failed",
+    "behind": "Behind its base",
+    "waiting": "CI is running",
+    "checking": "GitHub is checking",
+    "stopping": "Being cancelled",
+    "draft": "Draft",
+    "open": "Open",
+    "merged": "Merged",
+    "closed": "Closed",
+    "reviewed": "Reviewed by an agent",
+    "due": "Review is due",
+    "skipped": "Skipped",
+    "timed-out": "Ran out of time",
+    "flaky": "Flaky",
+    "quarantined": "Quarantined"
+  },
+  "not_yet": {
+    "conflicts": "It conflicts with its base",
+    "failing": "Its CI failed",
+    "behind": "It is behind its base",
+    "waiting": "Its CI is running",
+    "checking": "GitHub is working out whether it can",
+    "standards": "Standards could not finish its CI",
+    "draft": "It is a draft"
+  },
+  "mode": {
+    "pr": "Pull request",
+    "main": "Main",
+    "nightly": "Nightly",
+    "release": "Release",
+    "one": "One suite"
+  }
+}

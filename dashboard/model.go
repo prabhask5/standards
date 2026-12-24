@@ -33,7 +33,7 @@ type Test struct {
 	ID       string  `json:"id,omitempty"`
 	Name     string  `json:"name"`
 	Seconds  float64 `json:"seconds"`
-	Verdict  string  `json:"verdict"`
+	Verdict  string  `json:"verdict" one:"passed,failed,flaky,quarantined,skipped,timed-out"`
 	Attempts int     `json:"attempts"`
 	File     string  `json:"file,omitempty"`
 	Line     int     `json:"line,omitempty"`
@@ -73,8 +73,8 @@ type Run struct {
 	Branch   string    `json:"branch"`
 	Commit   string    `json:"commit"`
 	Event    string    `json:"event"`
-	Mode     string    `json:"mode"`  // pr, main, nightly, release, one
-	State    string    `json:"state"` // queued, running, passed, failed, standards, cancelled
+	Mode     string    `json:"mode" one:"pr,main,nightly,release,one"`
+	State    string    `json:"state" one:"queued,running,passed,failed,standards,cancelled"`
 	Created  time.Time `json:"created"`
 	Started  time.Time `json:"started"`
 	Ended    time.Time `json:"ended,omitzero"`
@@ -124,7 +124,7 @@ type Pull struct {
 	Author  string    `json:"author"`
 	Bot     bool      `json:"bot"`
 	Draft   bool      `json:"draft"`
-	State   string    `json:"state"` // open, closed, merged
+	State   string    `json:"state" one:"open,closed,merged"`
 	Branch  string    `json:"branch"`
 	Base    string    `json:"base"`
 	Commit  string    `json:"commit"`
@@ -135,9 +135,9 @@ type Pull struct {
 	Removed int       `json:"removed"`
 	Files   int       `json:"files"`
 	URL     string    `json:"url"`
-	Merge   string    `json:"merge"`  // ready, checking, conflicts, behind, waiting, failing, standards, draft
-	CI      string    `json:"ci"`     // none, running, passed, failed, standards
-	Review  string    `json:"review"` // reviewed, due, none
+	Merge   string    `json:"merge" one:"ready,checking,conflicts,behind,waiting,failing,standards,draft"`
+	CI      string    `json:"ci" one:"none,running,passed,failed,standards"`
+	Review  string    `json:"review" one:"reviewed,due,none"`
 	Checks  []Check   `json:"checks,omitempty"`
 	How     string    `json:"how,omitempty"` // GitHub's own word on whether it can merge
 }
@@ -156,8 +156,8 @@ type Repo struct {
 	Private   bool      `json:"private"`
 	Default   string    `json:"default"`
 	Pushed    time.Time `json:"pushed"`
-	Pipeline  string    `json:"pipeline"` // standards, none
-	Main      string    `json:"main"`     // the state of the default branch's last run
+	Pipeline  string    `json:"pipeline" one:"standards,none"`
+	Main      string    `json:"main"` // the state of the default branch's last run
 	MainRun   int64     `json:"main_run,omitempty"`
 	Nightly   string    `json:"nightly,omitempty"`
 	NightRun  int64     `json:"night_run,omitempty"`

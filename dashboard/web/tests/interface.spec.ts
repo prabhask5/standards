@@ -195,6 +195,7 @@ test("where there is nothing to show, the page says why", async ({ page }) => {
     [/\/metrics\?/, (j) => ({ ...j, runs: [], suites: [], again: [], tiers: [] })],
     [/\/standards$/, (j) => ({ ...j, channel: null, incidents: [] })],
     [/\/audit$/, () => []],
+    [/\/devices$/, () => []],
     [/\/repos$/, (j) => j.map((r: any) => ({ ...r, suites: [], standard: [], nightly: undefined }))],
     [/\/files$/, () => []],
     [/\/pulls\/alex\/atlas\/\d+$/, (j) => ({ ...j, body: "", talk: [], run: undefined })],
@@ -466,6 +467,39 @@ test("a test is quarantined after a question", async ({ page }) => {
   await expect(page.getByRole("status")).toContainText("Quarantined");
   await page.getByRole("button", { name: "Let it decide again" }).click(); // the page knows at once
   await expect(page.getByRole("button", { name: "Quarantine" })).toBeVisible();
+});
+
+test("an app is let in after a question, and removed again", async ({ page, request }) => {
+  await page.goto("/pair?name=DevRex&back=https://evil.example.com");
+  await expect(page.getByRole("heading", { name: "Let DevRex in?" })).toBeVisible();
+  expect(await offCentre(page)).toEqual([]);
+  await page.getByRole("button", { name: "Let it in" }).click();
+  await expect(page.getByRole("alert")).toContainText("start again in the app");
+
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Make a code for an app" }).click();
+  const code = await page.locator(".command code").textContent();
+  const got = await request.post("/api/v1/pair", { data: { code, name: "DevRex's gateway" } });
+  expect(got.ok()).toBe(true);
+  const row = page
+    .getByRole("listitem")
+    .filter({ hasText: "DevRex's gateway" })
+    .filter({ has: page.getByRole("button") });
+  await expect(row).toBeVisible();
+  await expect(page.locator(".command"), "a code that was used is gone").toHaveCount(0);
+  await row.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText("No app has been let in")).toBeVisible();
+
+  // Last, because Chrome then asks whether to open the app, and takes no click until it is answered.
+  await page.goto(`/pair?name=DevRex&challenge=${"a".repeat(43)}&back=${encodeURIComponent("devrex://paired")}&state=s1`);
+  await page.getByRole("button", { name: "Let it in" }).click();
+  await expect(page.getByRole("heading", { name: "DevRex is let in" })).toBeVisible();
+  const back = new URL((await page.getByRole("link", { name: "open it here" }).getAttribute("href"))!);
+  expect(back.protocol + back.searchParams.get("state")).toBe("devrex:s1");
+  expect(back.searchParams.get("code")!.length).toBeGreaterThan(30);
+  wrong = wrong.filter((m) => !m.includes("devrex:")); // (no program answers that address here)
 });
 
 test("settings are kept", async ({ page }) => {

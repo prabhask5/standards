@@ -357,6 +357,8 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `numbers.go` | Tests and metrics, worked out from the records. An index of every test's runs is kept in memory and follows the records, so a search over many thousands of tests is one pass over names, and a page of them is all that leaves |
 | `notify.go` | Pushes through ntfy: three kinds, each at once, collected or never, with quiet hours. What was said and what waits is on the disk, so a restart loses none and two copies on one directory (a new version while the old one still runs) say a thing once |
 | `hub.go` | One event stream for each open page. It carries names ("this pull request changed"), not data: the page reads again what it shows |
+| `describe.go`, `openapi.json` | Every route is made with the type it answers (`serve`), and the description of the API is read from those types; a test holds the committed file to it |
+| `apps.go`, `notices.go` | Letting other programs in, and what is worth telling the owner, kept for them |
 | `store.go`, `auth.go` | Files in `DATA_DIR`, each written whole and moved into place; the passcode (PBKDF2), sessions (kept as hashes), and the slowing down of guesses |
 | `web/` | The interface: Preact, no router or chart library, 45 KB gzip and its typeface |
 | `fakegithub/` | The invented GitHub of the tests |
@@ -373,6 +375,17 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 - *What is read has a shape meanwhile* (`loading.tsx`). Every page waits in its own layout, made of the page's own classes, so what comes stands where its place was held (a test compares the two); a train goes over it and its light across. The train and the light are all that moves, two elements that are painted once; the shapes stand still but for the metrics page's charts, and what arrives comes in its few large parts. Nothing inside a drawing moves while a page waits: *it runs while the browser is busiest, and a part that moves in a drawing has the whole drawing painted again for every frame* (a test looks at every animation that runs). An answer within a tenth of a second is not announced. All of it moves by `transform` and `opacity`, and stands still for who asks for less motion. The first reading of GitHub takes minutes, so it has a screen of its own that says which repository it is at: the server tells of each one it has read (`first` in the answer to `home`), and of no later round.
 - *Charts draw themselves once*, when they come on the screen, and not at all for who asks for less motion: lamps light along their line, runs fall into place, bars grow, lines are drawn. The marks there are hundreds of are played on one canvas over the drawing (`cast.ts`), which reads their places and colours from the drawing and goes when they have arrived: *as animations of the drawing's own parts, 640 runs kept a slow computer busy for longer than they moved.* A chart is drawn when the reader comes near it. A day or week with nothing is bridged by a faint line, never drawn as zero. The time shown is the shortest of 7 days, 30 days and 12 weeks that has a good part of the runs, by the day where it is short, and a chart begins where its measure does: *twelve weeks for everything pressed a repository's first busy week into the last centimetre.* The few runs that took far longer than the rest stand on the top edge as open rings, and the card says so. The same numbers are there as a table.
 - *The passcode is digits*, tapped on a keypad, so signing in takes one thumb. Guesses are slowed down by the server.
+
+#### Other programs
+
+The page and an app have the same API, `/api/v1`, and it may be open to the internet while everything else has a sign-in in front of it. So:
+
+- *The passcode is nowhere under `/api/v1`.* It has six digits or more, and one count of wrong tries for everybody: open to all, a stranger could guess, and lock the owner out by guessing. Signing in, and everything that says who may come in, is under `/auth`, for the owner's browser only: an app cannot let in another. A test asks every route as a stranger and as an app.
+- *An app is let in from the page* (`apps.go`), as OAuth does it for programs on a phone: a page asks the owner, and hands a code to an address only the app answers; the code works once, with a secret only the app has (PKCE). *Tokens made at Cloudflare would have to be copied into the phone, and would let in nobody without Cloudflare.* The app needs to know nothing of what stands in front.
+- *The description cannot be wrong*: a handler's type is what `openapi.json` says it answers. Lists of words are open in it, because they grow.
+- *Notices are kept whatever ntfy is told to* (`notices.go`): who pushes them has rules of its own. They are added to a file, line by line, because two containers share the directory during a deployment.
+- *An answer nothing changed in is the same to the byte*, so its `ETag` holds; times that only say "now" are to the minute.
+- *A merge can name the commit that was shown.* Between a push on a phone and the thumb on it there may be another commit.
 
 #### How it stays current
 
