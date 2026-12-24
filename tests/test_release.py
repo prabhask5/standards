@@ -84,12 +84,12 @@ class TheVersion(Repo):
         self.commit(tag="v2.1.0")
         self.commit(tag="v1.2.0")
         self.commit(src__a_rs="2")
-        self.assertEqual(self.next("release", "major"), ("v3.0.0", "1.2.0"), "2 was counted once before")
+        self.assertEqual(self.next("release", "major"), ("v2.2.0", "1.2.0"), "2.0.0 and 2.1.0 were counted once before")
         self.commit(Cargo_toml='[workspace.package]\nversion = "2.0.0"\n')
-        self.assertEqual(self.next(), ("v3.0.0", "1.2.0"))
-        self.commit(tag="v3.0.0")
+        self.assertEqual(self.next(), ("v2.2.0", "1.2.0"))
+        self.commit(tag="v2.2.0")
         self.commit(src__a_rs="3")
-        self.assertEqual(self.next(), ("v3.1.0", "3.0.0"))
+        self.assertEqual(self.next(), ("v2.3.0", "2.2.0"))
 
     def test_two_releases_at_once_have_two_numbers(self):
         self.commit(tag="v1.4.0", src__a_rs="1")

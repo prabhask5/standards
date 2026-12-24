@@ -70,12 +70,9 @@ def last(root: Path) -> str | None:
 
 
 def free(root: Path, version: str, kind: str) -> str:
-    """The version, or the next one no tag has. A tag and a published crate are for ever, so a major whose
-    number was used in an earlier count is left out whole, rather than gone on in the middle of it."""
+    """The version, or the next one no tag has: a tag and a published crate are for ever. Its major stays,
+    also where that was used in an earlier count: it is the one that was asked for."""
     used = {t[1:] for t in _git(root, "tag", "--list", "v*").split() if FINAL.match(t)}
-    if version.endswith(".0.0"):
-        while any(u.split(".")[0] == version.split(".")[0] for u in used):
-            version = bumped(version, "major")
     while version in used:
         version = bumped(version, "patch" if kind == "patch" else "minor")
     return version
