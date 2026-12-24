@@ -194,7 +194,13 @@ test("the metrics are there as charts and as numbers", async ({ page }) => {
   await expect(page.getByRole("figure")).toHaveCount(10);
   await expect(page.locator(".tile")).toHaveCount(8);
   await page.getByRole("button", { name: "Show numbers" }).click();
-  await expect(page.getByRole("row")).toHaveCount(13);
+  await page.getByLabel("How far back").selectOption({ label: "Last 7 days" });
+  await expect(page.getByRole("columnheader").first()).toHaveText("Day");
+  await expect(page.getByRole("row")).toHaveCount(8);
+  await page.getByRole("button", { name: "Show charts" }).click();
+  await expect(page.getByRole("figure")).toHaveCount(10);
+  await page.getByLabel("How far back").selectOption({ label: "Last 12 weeks" });
+  await expect(page.getByText("Runs of each week")).toBeVisible();
 });
 
 test("a failure is shown with where it is and how to run it", async ({ page }) => {
@@ -204,6 +210,11 @@ test("a failure is shown with where it is and how to run it", async ({ page }) =
   const failure = page.getByRole("article").filter({ hasText: "import::keeps_the_order" }).first();
   await expect(failure).toContainText("tests/import.rs:58");
   await expect(failure).toContainText("standards run unit 'import::keeps_the_order'");
+  const [left, right] = await failure.locator(".command").evaluate((box) => {
+    const at = (el: Element) => el.getBoundingClientRect();
+    return [at(box.firstElementChild!).left - at(box).left, at(box).right - at(box.lastElementChild!).right];
+  });
+  expect(right, "as much room at the right as at the left").toBeCloseTo(left!, 0);
   await page.getByRole("tab", { name: "2 changed files" }).click();
   await expect(page.locator(".diff .add").first()).toContainText("let mut out: Vec<Row> = rows");
   await expect(page.getByRole("button", { name: "Merge", exact: true })).toBeDisabled();

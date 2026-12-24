@@ -20,7 +20,14 @@ interface Named {
   value: number;
 }
 interface Numbers {
+  /** How far back it looks. */
+  days: number;
+  /** The days of each point: 1, or 7. */
+  step: number;
   weeks: Week[];
+  /** The last seven days, and the seven before them. */
+  now: Week;
+  before: Week;
   repos: string[];
   runs: Point[];
   again: Named[];
@@ -34,7 +41,7 @@ const minutes = (v: number) => (v < 10 ? `${v.toFixed(1)} min` : `${Math.round(v
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 const whole = (v: number) => Math.round(v).toLocaleString();
 
-/** The week in eight numbers, each with its twelve weeks. `down` is for those that are better when small. */
+/** The last seven days in eight numbers, each with its line over the time that is shown. `down` is for those that are better when small. */
 const TILES: { id: Key; name: string; says: string; as: (v: number) => string; down?: boolean }[] = [
   { id: "main", name: "Main passed", says: "of the default branches' runs", as: percent },
   { id: "answer", name: "Until the first failure", says: "from the push", as: minutes, down: true },
@@ -47,20 +54,53 @@ const TILES: { id: Key; name: string; says: string; as: (v: number) => string; d
 ];
 
 const day = (s: string | number) => new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const when = (w: Week, step: number) =>
+  step === 7
+    ? `Week of ${day(w.start)}`
+    : new Date(w.start).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+
+const SPANS: [number, string][] = [
+  [7, "Last 7 days"],
+  [30, "Last 30 days"],
+  [84, "Last 12 weeks"],
+];
+
+/** Without the empty start: a measure that began last week is not a clump at the end of a chart. */
+function begun(weeks: Week[], has: (w: Week) => boolean): Week[] {
+  const first = weeks.findIndex(has);
+  return first < 0 ? weeks : weeks.slice(Math.max(0, Math.min(first, weeks.length - 5)));
+}
 
 export function MetricsPage() {
   const [repo, setRepo] = useState("");
   const [table, setTable] = useState(false);
-  const { data, error, again } = useData<Numbers>(`metrics?repo=${repo}`, (w) => w.startsWith("run:"));
+  const [days, setDays] = useState(0); // the server picks what suits the runs
+  const { data, error, again } = useData<Numbers>(`metrics?repo=${repo}&days=${days}&zone=${-new Date().getTimezoneOffset()}`, (w) =>
+    w.startsWith("run:"),
+  );
   return (
     <>
       <header class="head">
         <div>
           <h1>Metrics</h1>
-          <p>The last twelve weeks{data ? `, ${data.runs.length.toLocaleString()} runs` : ""}. Times are the middle one of the week.</p>
+          <p>
+            {data ? `${data.runs.length.toLocaleString()} runs. ` : ""}The numbers are of the last seven days, and times are the middle one.
+          </p>
         </div>
         <div class="acts">
           <RepoFilter value={repo} set={setRepo} />
+          <select
+            class="filter"
+            aria-label="How far back"
+            value={days || (data?.days ?? 84)}
+            onChange={(e) => setDays(Number(e.currentTarget.value))}
+          >
+            {SPANS.map(([n, name]) => (
+              <option key={n} value={n}>
+                {name}
+              </option>
+            ))}
+          </select>
           <button type="button" class="button" aria-pressed={table} onClick={() => setTable(!table)}>
             {table ? "Show charts" : "Show numbers"}
           </button>
@@ -69,9 +109,9 @@ export function MetricsPage() {
       {!data ? (
         <Waiting like="metrics" error={error} again={again} />
       ) : table ? (
-        <Table weeks={data.weeks} />
+        <Table weeks={data.weeks} step={data.step} />
       ) : (
-        <Charts n={data} key={repo} />
+        <Charts n={data} key={`${repo} ${data.days}`} />
       )}
     </>
   );
@@ -82,14 +122,14 @@ function Charts({ n }: { n: Numbers }) {
     <>
       <div class="tiles">
         {TILES.map((t, i) => (
-          <Tile key={t.id} weeks={n.weeks} at={i} {...t} />
+          <Tile key={t.id} n={n} at={i} {...t} />
         ))}
       </div>
       <div class="charts">
         <Board n={n} />
         <Scatter n={n} />
-        <Ends weeks={n.weeks} />
-        <Band weeks={n.weeks} />
+        <Ends weeks={n.weeks} step={n.step} />
+        <Band weeks={begun(n.weeks, (w) => w.whole !== null)} step={n.step} />
         <Targets tiers={n.tiers} />
         <Hours runs={n.runs} />
         <Bars title="Where the minutes go" says="Machine time by suite" list={n.suites} as={minutes} />
@@ -99,25 +139,40 @@ function Charts({ n }: { n: Numbers }) {
           list={n.again}
           as={(v) => `${v} ${v === 1 ? "time" : "times"}`}
         />
-        <Weekly weeks={n.weeks} id="minutes" title="Machine minutes" says="Of every run" as={minutes} />
-        <Weekly weeks={n.weeks} id="checks" title="Checks on main" says="The most a run had" as={whole} />
+        <Amount
+          weeks={begun(n.weeks, (w) => w.minutes > 0)}
+          step={n.step}
+          id="minutes"
+          title="Machine minutes"
+          says="Of every run"
+          as={minutes}
+        />
+        <Amount
+          weeks={begun(n.weeks, (w) => !!w.checks)}
+          step={n.step}
+          id="checks"
+          title="Checks on main"
+          says="The most a run had"
+          as={whole}
+        />
       </div>
     </>
   );
 }
 
-function Tile({ weeks, id: key, name, says, as, down, at }: { weeks: Week[]; at: number } & (typeof TILES)[number]) {
+function Tile({ n, id: key, name, says, as, down, at }: { n: Numbers; at: number } & (typeof TILES)[number]) {
   const stage = useStage();
+  const weeks = begun(n.weeks, (w) => !!w[key]);
   const values = weeks.map((w) => w[key]);
   const known = values.filter((v): v is number => v !== null);
-  const now = values.at(-1) ?? null;
-  const before = values.slice(0, -1).findLast((v) => v !== null) ?? null;
+  const now = n.now[key];
+  const before = n.before[key];
   const change = now !== null && before ? (now - before) / before : 0;
   const better = down ? change < 0 : change > 0;
   const most = Math.max(...known, 1e-9);
   const least = Math.min(...known, most * 0.6);
   const W = Math.max(stage.width, 1);
-  const x = (i: number) => 3 + (i / (weeks.length - 1)) * (W - 6);
+  const x = (i: number) => 3 + (i / Math.max(1, weeks.length - 1)) * (W - 6);
   const y = (v: number) => 33 - ((v - least) / (most - least || 1)) * 28;
   const { solid, bridges } = lines(values, x, y);
   const lastAt = values.findLastIndex((v) => v !== null);
@@ -141,16 +196,15 @@ function Tile({ weeks, id: key, name, says, as, down, at }: { weeks: Week[]; at:
         {Math.abs(change) >= 0.01 ? (
           <span
             class={better ? "good" : "worse"}
-          >{`${change > 0 ? "Up" : "Down"} ${Math.round(Math.abs(change) * 100)}% on last week`}</span>
+          >{`${change > 0 ? "Up" : "Down"} ${Math.round(Math.abs(change) * 100)}% on the week before`}</span>
         ) : (
-          <span class="quiet">As last week</span>
+          <span class="quiet">{before === null || now === null ? "Nothing to compare with yet" : "As the week before"}</span>
         )}
       </p>
     </div>
   );
 }
 
-const DAYS = 84;
 const ENDS: [string, string][] = [
   ["passed", "Passed"],
   ["failed", "Failed"],
@@ -160,12 +214,15 @@ const ENDS: [string, string][] = [
 /** The signal box's own board: a row for each repository, a lamp for each day. */
 function Board({ n }: { n: Numbers }) {
   const [tip, setTip] = useState<Tipped>();
-  const until = new Date(n.until);
-  const today = Math.floor(until.getTime() / 86_400_000);
+  const ahead = new Date().getTimezoneOffset() * -60;
+  const dayOf = (t: number) => Math.floor((t + ahead) / 86_400);
+  const today = dayOf(+new Date(n.until) / 1000);
+  // From the first day that has a run, and a week at least.
+  const DAYS = n.runs.length ? Math.max(7, Math.min(n.days, today - dayOf(n.runs[0]!.t) + 1)) : n.days;
   const rows = useMemo(() => {
     const all = n.repos.map(() => Array.from({ length: DAYS }, () => ({ passed: 0, failed: 0, standards: 0 })));
     for (const p of n.runs) {
-      const at = DAYS - 1 - (today - Math.floor(p.t / 86_400));
+      const at = DAYS - 1 - (today - dayOf(p.t));
       const cell = all[p.r]?.[at];
       if (cell && p.s in cell) cell[p.s as "passed"]++;
     }
@@ -183,9 +240,9 @@ function Board({ n }: { n: Numbers }) {
       >
         {(W) => {
           const left = W < 560 ? 0 : 110;
-          const span = W < 560 ? 42 : DAYS; // a phone has room for half of them
+          const span = W < 560 ? Math.min(42, DAYS) : DAYS; // a phone has room for half of them
           const each = (W - left) / span;
-          const r = Math.min(5, each * 0.36);
+          const r = Math.min(7, each * 0.36);
           return (
             <>
               {rows.map((cells, y) => (
@@ -202,7 +259,7 @@ function Board({ n }: { n: Numbers }) {
                     const cy = top + (y + 0.5) * rowH;
                     if (!all) return null;
                     const how = c.failed ? "failed" : c.standards ? "standards" : "passed";
-                    const when = day((today - (span - 1 - i)) * 86_400_000);
+                    const date = day(((today - (span - 1 - i)) * 86_400 - ahead) * 1000);
                     return (
                       <g key={i} class={`lit is-${how}`} style={{ "--d": `${i * (900 / span)}ms` }}>
                         <circle cx={cx} cy={cy} r={r + Math.min(2.5, all * 0.35)} />
@@ -216,7 +273,7 @@ function Board({ n }: { n: Numbers }) {
                             setTip({
                               x: cx,
                               y: cy - 10,
-                              text: `${short(n.repos[y]!)}, ${when}: ${[c.passed && `${c.passed} passed`, c.failed && `${c.failed} failed`, c.standards && `${c.standards} held up`].filter(Boolean).join(", ")}`,
+                              text: `${short(n.repos[y]!)}, ${date}: ${[c.passed && `${c.passed} passed`, c.failed && `${c.failed} failed`, c.standards && `${c.standards} held up`].filter(Boolean).join(", ")}`,
                             })
                           }
                         />
@@ -226,7 +283,7 @@ function Board({ n }: { n: Numbers }) {
                 </g>
               ))}
               <text x={left} y={top + rows.length * rowH + 15}>
-                {day((today - span + 1) * 86_400_000)}
+                {day(((today - span + 1) * 86_400 - ahead) * 1000)}
               </text>
               <text x={W} y={top + rows.length * rowH + 15} text-anchor="end">
                 Today
@@ -245,13 +302,22 @@ function Scatter({ n }: { n: Numbers }) {
   const [tip, setTip] = useState<Tipped>();
   const runs = n.runs.filter((p) => p.m === "pr");
   const H = 220;
-  const from = +new Date(n.weeks[0]!.start) / 1000;
   const to = +new Date(n.until) / 1000;
+  // From the first of them on, so that they have the whole width; a day at least.
+  const from = Math.min(runs[0]?.t ?? to, to - 86_400);
+  // The few that took far longer than the rest stand on the top edge: drawn to their height they would
+  // press all the others onto the bottom.
   const sorted = runs.map((p) => p.d).sort((a, b) => a - b);
-  const most = Math.max(4, (sorted[Math.floor(sorted.length * 0.99)] ?? 4) * 1.15);
+  const most = Math.max(4, Math.min(sorted.at(-1) ?? 4, (sorted[Math.floor(sorted.length * 0.95)] ?? 4) * 1.25));
   const y = (v: number) => H - 22 - (Math.min(v, most) / most) * (H - 34);
+  const over = runs.filter((p) => p.d > most).length;
   return (
-    <Card title="Every pull request's run" says="How long each took; press one to open it" wide key_={ENDS}>
+    <Card
+      title="Every pull request's run"
+      says={`Minutes each took; press one to open it${over ? `. ${over === 1 ? "One" : over} at the top edge took longer than ${minutes(most)}` : ""}`}
+      wide
+      key_={ENDS}
+    >
       <Stage
         height={H}
         label={`${runs.length} runs of pull requests by day and minutes`}
@@ -273,7 +339,7 @@ function Scatter({ n }: { n: Numbers }) {
               {runs.map((p) => (
                 <circle
                   key={p.i}
-                  class={`drop is-${p.s}`}
+                  class={`drop is-${p.s} ${p.d > most ? "over" : ""}`}
                   style={{ "--d": `${((p.t - from) / (to - from)) * 1000}ms` }}
                   cx={x(p.t)}
                   cy={y(p.d)}
@@ -284,12 +350,7 @@ function Scatter({ n }: { n: Numbers }) {
                   onClick={() => go(`/runs/${n.repos[p.r]}/${p.i}`)}
                 />
               ))}
-              <text x="34" y={H - 4}>
-                {day(from * 1000)}
-              </text>
-              <text x={W} y={H - 4} text-anchor="end">
-                minutes, until today
-              </text>
+              <Dates at={[from, from + (to - from) / 3, from + ((to - from) * 2) / 3, to].map((t) => [x(t), t * 1000])} W={W} y={H - 4} />
             </>
           );
         }}
@@ -300,6 +361,8 @@ function Scatter({ n }: { n: Numbers }) {
 
 const PH = 170;
 const BASE = PH - 20;
+
+const bar = (each: number) => Math.min(each * 0.68, 64);
 
 function useWeek(weeks: Week[]) {
   const [over, setOver] = useState<number>();
@@ -330,34 +393,47 @@ const Rungs = ({ most, y, W, unit = "" }: { most: number; y: (v: number) => numb
   </>
 );
 
-const Weeks = ({ weeks, W }: { weeks: Week[]; W: number }) => (
+/** Dates under a chart, each below its place and the outer ones inside the edges. A date is said once. */
+const Dates = ({ at, W, y }: { at: [x: number, when: string | number][]; W: number; y: number }) => (
   <>
-    <line class="axis" x1="0" x2={W} y1={BASE} y2={BASE} />
-    <text x="0" y={PH - 4}>
-      {weeks[0] && day(weeks[0].start)}
-    </text>
-    <text x={W} y={PH - 4} text-anchor="end">
-      {weeks.length > 0 && day(weeks.at(-1)!.start)}
-    </text>
+    {at
+      .filter(([, t], i) => i === 0 || day(t) !== day(at[i - 1]![1]))
+      .map(([x, t]) => (
+        <text key={x} x={Math.max(20, Math.min(x, W - 20))} y={y} text-anchor="middle">
+          {day(t)}
+        </text>
+      ))}
   </>
 );
 
-/** How each week's runs ended, one on top of the other. */
-function Ends({ weeks }: { weeks: Week[] }) {
+const Weeks = ({ weeks, W }: { weeks: Week[]; W: number }) => {
+  const last = weeks.length - 1;
+  const each = W / weeks.length;
+  const shown = last < 4 ? weeks.map((_, i) => i) : [0, Math.round(last / 3), Math.round((last * 2) / 3), last];
+  return (
+    <>
+      <line class="axis" x1="0" x2={W} y1={BASE} y2={BASE} />
+      <Dates at={shown.map((i) => [each * (i + 0.5), weeks[i]!.start])} W={W} y={PH - 4} />
+    </>
+  );
+};
+
+/** How the runs of each day or week ended, one on top of the other. */
+function Ends({ weeks, step }: { weeks: Week[]; step: number }) {
   const { over, at, on } = useWeek(weeks);
   const most = Math.max(1, ...weeks.map((w) => w.passed + w.failed + w.standards));
   const tip = over === undefined ? undefined : { i: over, w: weeks[over]! };
   const [width, setWidth] = useState(0);
   return (
-    <Card title="How runs ended" says="Runs of each week" key_={ENDS}>
+    <Card title="How runs ended" says={step === 7 ? "Runs of each week" : "Runs of each day"} key_={ENDS}>
       <Stage
         height={PH}
-        label="Runs of each week by how they ended"
+        label="Runs by how they ended, over time"
         tip={
           tip && {
             x: at(width).x(tip.i),
             y: 8,
-            text: `Week of ${day(tip.w.start)}: ${tip.w.passed} passed, ${tip.w.failed} failed, ${tip.w.standards} held up`,
+            text: `${when(tip.w, step)}: ${tip.w.passed} passed, ${tip.w.failed} failed, ${tip.w.standards} held up`,
           }
         }
         {...on}
@@ -380,9 +456,9 @@ function Ends({ weeks }: { weeks: Week[] }) {
                         <rect
                           key={k}
                           class={`fill is-${k}`}
-                          x={x(i) - each * 0.34}
+                          x={x(i) - bar(each) / 2}
                           y={foot + 1}
-                          width={each * 0.68}
+                          width={bar(each)}
                           height={Math.max(1, h - 2)}
                           rx="2"
                         />
@@ -401,7 +477,7 @@ function Ends({ weeks }: { weeks: Week[] }) {
 }
 
 /** The middle run and the slowest tenth: what a pull request can count on. */
-function Band({ weeks }: { weeks: Week[] }) {
+function Band({ weeks, step }: { weeks: Week[]; step: number }) {
   const { over, at, on } = useWeek(weeks);
   const [width, setWidth] = useState(0);
   const most = Math.max(1, ...weeks.map((w) => w.slow ?? 0)) * 1.1;
@@ -411,15 +487,15 @@ function Band({ weeks }: { weeks: Week[] }) {
     <Card title="How long a run takes" says="The middle one, and up to where nine of ten stay">
       <Stage
         height={PH}
-        label="Minutes a pull request's run took, by week"
+        label="Minutes a pull request's run took, over time"
         tip={
           w && {
             x: at(width).x(over!),
             y: w.slow === null ? BASE : y(w.slow) - 6,
             text:
               w.whole === null
-                ? `Week of ${day(w.start)}: no run`
-                : `Week of ${day(w.start)}: ${minutes(w.whole)}, nine of ten under ${minutes(w.slow!)}`,
+                ? `${when(w, step)}: no run`
+                : `${when(w, step)}: ${minutes(w.whole)}, nine of ten under ${minutes(w.slow!)}`,
           }
         }
         {...on}
@@ -447,6 +523,7 @@ function Band({ weeks }: { weeks: Week[] }) {
                 <path key={d} class="bridge" d={d} />
               ))}
               <path class="series drawn" d={solid} pathLength={1} />
+              {known.length === 1 && <circle class="dot" cx={x(known[0]!.i)} cy={y(known[0]!.a!)} r="4" />}
               {w && w.whole !== null && <circle class="dot" cx={x(over!)} cy={y(w.whole)} r="4" />}
               <Weeks weeks={weeks} W={W} />
             </>
@@ -554,7 +631,7 @@ function Bars({ title, says, list, as }: { title: string; says: string; list: Na
   return (
     <Card title={title} says={says}>
       <div ref={at} class={`stage ${seen ? "in" : ""}`}>
-        {list.length === 0 && <p class="quiet">Nothing, in twelve weeks.</p>}
+        {list.length === 0 && <p class="quiet">Nothing in this time.</p>}
         <ul class="lengths">
           {list.slice(0, 8).map((x, i) => (
             <li key={(x.repo ?? "") + x.name} style={{ "--i": i }}>
@@ -569,7 +646,22 @@ function Bars({ title, says, list, as }: { title: string; says: string; list: Na
   );
 }
 
-function Weekly({ weeks, id, title, says, as }: { weeks: Week[]; id: Key; title: string; says: string; as: (v: number) => string }) {
+/** One bar for each day or week. */
+function Amount({
+  weeks,
+  step,
+  id,
+  title,
+  says,
+  as,
+}: {
+  weeks: Week[];
+  step: number;
+  id: Key;
+  title: string;
+  says: string;
+  as: (v: number) => string;
+}) {
   const { over, at, on } = useWeek(weeks);
   const [width, setWidth] = useState(0);
   const most = Math.max(1, ...weeks.map((w) => w[id] ?? 0));
@@ -579,14 +671,14 @@ function Weekly({ weeks, id, title, says, as }: { weeks: Week[]; id: Key; title:
     <Card title={title} says={says}>
       <Stage
         height={PH}
-        label={`${title}, by week`}
+        label={`${title}, over time`}
         tip={
           over === undefined
             ? undefined
             : {
                 x: at(width).x(over),
                 y: y(v ?? 0) - 6,
-                text: `Week of ${day(weeks[over]!.start)}: ${v === null || v === undefined ? "none" : as(v)}`,
+                text: `${when(weeks[over]!, step)}: ${v === null || v === undefined ? "none" : as(v)}`,
               }
         }
         {...on}
@@ -604,9 +696,9 @@ function Weekly({ weeks, id, title, says, as }: { weeks: Week[]; id: Key; title:
                     key={w.start}
                     class="grow fill"
                     style={{ "--i": i }}
-                    x={x(i) - each * 0.34}
+                    x={x(i) - bar(each) / 2}
                     y={y(n)}
-                    width={each * 0.68}
+                    width={bar(each)}
                     height={BASE - y(n)}
                     rx="3"
                     opacity={over === undefined || over === i ? 1 : 0.5}
@@ -622,7 +714,7 @@ function Weekly({ weeks, id, title, says, as }: { weeks: Week[]; id: Key; title:
   );
 }
 
-function Table({ weeks }: { weeks: Week[] }) {
+function Table({ weeks, step }: { weeks: Week[]; step: number }) {
   const columns = [
     ...TILES,
     { id: "minutes" as Key, name: "Machine minutes", as: whole },
@@ -633,7 +725,7 @@ function Table({ weeks }: { weeks: Week[] }) {
       <table class="list">
         <thead>
           <tr>
-            <th>Week of</th>
+            <th>{step === 7 ? "Week of" : "Day"}</th>
             {columns.map((c) => (
               <th class="num" key={c.id}>
                 {c.name}

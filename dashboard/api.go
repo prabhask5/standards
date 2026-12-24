@@ -446,7 +446,7 @@ func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (any, error) {
 	s.watch.state.mu.RLock()
 	synced, first, deaf := s.watch.state.Synced, slices.Clone(s.watch.first), s.watch.deaf
 	s.watch.state.mu.RUnlock()
-	out := map[string]any{"needs": needs, "going": going, "repos": repos, "week": metrics(runs, 2, time.Now()), "synced": synced, "deaf": deaf}
+	out := map[string]any{"needs": needs, "going": going, "repos": repos, "week": weekly(runs, 2, time.Now().UTC()), "synced": synced, "deaf": deaf}
 	if first != nil {
 		out["first"] = map[string]any{"repos": first}
 	}
@@ -823,7 +823,10 @@ func (s *Server) metrics(_ http.ResponseWriter, r *http.Request) (any, error) {
 			runs = append(runs, x)
 		}
 	}
-	return numbers(runs, weeksShown, time.Now()), nil
+	// Days are the reader's: `zone` is how many minutes they are ahead of UTC.
+	ahead, _ := strconv.Atoi(r.URL.Query().Get("zone"))
+	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+	return numbers(runs, days, time.Now().In(time.FixedZone("", max(-14*60, min(ahead, 14*60))*60))), nil
 }
 
 func (s *Server) standards(_ http.ResponseWriter, r *http.Request) (any, error) {

@@ -448,7 +448,7 @@ func TestMetricsLeaveAWeekWithoutRunsEmpty(t *testing.T) {
 		{Mode: "pr", State: "failed", Pull: 1, Repo: "a", Created: now.Add(-3 * time.Hour), Ended: now.Add(-170 * time.Minute), FirstFail: 2},
 		{Mode: "pr", State: "passed", Pull: 1, Repo: "a", Created: now.Add(-100 * time.Minute), Ended: now.Add(-80 * time.Minute)},
 	}
-	weeks := metrics(runs, 3, now)
+	weeks := weekly(runs, 3, now)
 	last := weeks[2]
 	if len(weeks) != 3 || last.Main == nil || *last.Main != 0.5 || last.Answer == nil || *last.Answer != 2 || last.Minutes != 20 || last.Rounds == nil || *last.Rounds != 2 {
 		t.Errorf("%+v", last)
@@ -458,10 +458,46 @@ func TestMetricsLeaveAWeekWithoutRunsEmpty(t *testing.T) {
 	}
 }
 
+func TestTheMetricsShowTheTimeTheRunsAreFrom(t *testing.T) {
+	east := time.FixedZone("", 9*3600)
+	now := time.Date(2026, 12, 23, 6, 0, 0, 0, east)
+	ago := func(n int, days float64) (out []Run) {
+		for range n {
+			at := now.Add(-time.Duration(days * 24 * float64(time.Hour)))
+			out = append(out, Run{Repo: "a", Mode: "main", State: "passed", Created: at, Ended: at.Add(time.Minute), Minutes: 3})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		why  string
+		runs []Run
+		days int
+	}{{"most of this week", append(ago(60, 1), ago(80, 20)...), 7}, {"most of this month", append(ago(10, 1), ago(80, 20)...), 30},
+		{"spread out", append(ago(20, 1), ago(200, 70)...), 84}, {"hardly any", ago(3, 1), 84}, {"none", nil, 84}} {
+		if got := numbers(c.runs, 0, now).Days; got != c.days {
+			t.Errorf("%s: %d days", c.why, got)
+		}
+	}
+	n := numbers(append(ago(2, 0.5), ago(5, 9)...), 30, now)
+	if n.Step != 1 || len(n.Weeks) != 10 || n.Weeks[0].Runs != 5 {
+		t.Errorf("the empty start is shown: %d days from %+v", len(n.Weeks), n.Weeks[0])
+	}
+	// Twelve hours ago was yesterday there, and is today in UTC.
+	if n.Weeks[9].Runs != 0 || n.Weeks[8].Runs != 2 || n.Weeks[9].Start.Hour() != 0 {
+		t.Errorf("a day is not the reader's: %+v", n.Weeks[8:])
+	}
+	if n.Now.Runs != 2 || n.Before.Runs != 5 {
+		t.Errorf("the last seven days have %d runs, those before %d", n.Now.Runs, n.Before.Runs)
+	}
+	if n := numbers(ago(5, 9), 84, now); n.Step != 7 || len(n.Weeks) != 7 {
+		t.Errorf("twelve weeks: %d points of %d days", len(n.Weeks), n.Step)
+	}
+}
+
 func TestTheMetricsSayWhereTheTimeWent(t *testing.T) {
 	w := signedIn(t)
 	var n Numbers
-	w.ask("GET", "metrics", nil, &n)
+	w.ask("GET", "metrics?days=84", nil, &n)
 	last := n.Weeks[len(n.Weeks)-1]
 	if len(n.Runs) < 30 || len(n.Repos) != 3 || n.Runs[0].At > n.Runs[1].At || last.Queue == nil || last.Cached == nil || last.Checks == nil || last.Slow == nil {
 		t.Errorf("%d runs of %v, this week %+v", len(n.Runs), n.Repos, last)
@@ -472,7 +508,7 @@ func TestTheMetricsSayWhereTheTimeWent(t *testing.T) {
 	if len(n.Suites) == 0 || n.Suites[0].Value < n.Suites[1].Value || !slices.ContainsFunc(n.Again, func(x Named) bool { return x.Name == "download base images" }) {
 		t.Errorf("suites %+v, again %+v", n.Suites, n.Again)
 	}
-	w.ask("GET", "metrics?repo=alex/harbor", nil, &n)
+	w.ask("GET", "metrics?days=84&repo=alex/harbor", nil, &n)
 	if len(n.Repos) != 1 || n.Repos[0] != "alex/harbor" {
 		t.Errorf("one repository's: %v", n.Repos)
 	}

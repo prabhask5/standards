@@ -624,7 +624,7 @@ form.stack,
   align-items: center;
   background: var(--sunk);
   border-radius: 6px;
-  padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+  padding: 0.5rem 0.75rem;
 }
 .command code {
   flex: 1;
@@ -1126,6 +1126,11 @@ table.list {
 .stage .drop:hover {
   fill-opacity: 1;
   stroke: var(--ink);
+}
+/* It took longer than the chart is high: an open ring on the top edge. */
+.stage .drop.over {
+  fill-opacity: 0.2;
+  stroke: var(--c);
 }
 .stage .cell {
   fill: var(--moving);
