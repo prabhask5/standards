@@ -20,7 +20,7 @@ on:
         type: string
         default: ""
       suite:
-        description: One suite to run instead of all of them (`name`, or `name@system`)
+        description: One suite to run instead of all of them (`name`, or `name@system`), or several with commas between them
         type: string
         default: ""
       tests:

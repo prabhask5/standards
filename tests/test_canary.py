@@ -25,13 +25,16 @@ def said(mode, *failed, broken=()):
 class GitHub:
     """One private repository, `o/app`, whose runs' records are given."""
 
-    def __init__(self, now, before=None, conclusion="failure"):
+    def __init__(self, now, before=None, conclusion="failure", again=None):
         self.now, self.before, self.conclusion, self.sent = now, before, conclusion, []
+        self.again = again or now  # what the second run says
         self.runs = [{"id": 1, "conclusion": "failure", "head_sha": "head"}, {"id": 0, "conclusion": "success", "head_sha": "older"}]
 
     def every(self, path, key=None, **q):
         if path == "user/repos":
             return [{"full_name": n, "archived": False, "fork": False, "default_branch": "main", "private": True} for n in ("o/app", "o/notes", "o/standards")]
+        if "/runs/2/" in path and self.tries() > 1:
+            self.now = self.again
         kept = self.now if "/runs/2/" in path else self.before
         return [{"name": "standards-record", "id": 2 if kept is self.now else 1, "expired": False}] if kept else []
 
@@ -45,6 +48,9 @@ class GitHub:
         if path.endswith("/actions/runs"):
             return {"workflow_runs": [{"id": 2, "status": "completed", "conclusion": self.conclusion, "html_url": "https://github.com/o/app/actions/runs/2"}]}
         return {"object": {"sha": "head"}} if "/ref/" in path else {"tree": {"sha": "t"}}
+
+    def tries(self):
+        return sum(m == "POST" and p == "refs" for m, p, _ in self.sent)
 
     def call(self, method, path, body=None, raw=False):
         self.sent.append((method, path.rsplit("/git/", 1)[-1], body))
@@ -97,6 +103,21 @@ class Canary(unittest.TestCase):
     def test_what_fails_only_now_holds_the_tag(self):
         self.assertEqual(self.go(GitHub(said("canary", "adds"), said("main"))), 1)
         self.assertEqual(self.go(GitHub(said("canary", broken=["packages"]), said("main"))), 1)
+
+    def test_what_fails_once_and_not_again_holds_nothing(self):
+        """A test that now and then fails is not this version's; its suite alone is run a second time."""
+        gh = GitHub(said("canary", "adds"), said("main"), again=said("one"))
+        self.assertEqual(self.go(gh), 0)
+        first, second = [b["tree"][0]["content"] for _, p, b in gh.sent if p == "trees"]
+        self.assertIn('suite: ""', first)
+        self.assertIn('suite: "unit"', second)
+        self.assertEqual(self.go(GitHub(said("canary", "adds"), said("main"), again=said("one", "takes"))), 0)
+        self.assertEqual(self.go(GitHub(said("canary", "adds", "takes"), said("main"), again=said("one", "takes"))), 1)
+
+    def test_a_run_that_said_nothing_is_run_again_whole(self):
+        gh = GitHub(None, said("main"), again=said("one", "adds"))
+        self.assertEqual(self.go(gh), 1)
+        self.assertEqual(['suite: ""' in b["tree"][0]["content"] for _, p, b in gh.sent if p == "trees"], [True, True])
 
     def test_what_fails_there_already_is_theirs(self):
         self.assertEqual(self.go(GitHub(said("canary", "adds"), said("main", "adds"))), 0)
