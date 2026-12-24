@@ -89,7 +89,7 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 | Runs | Every run, live. One of them: its jobs over time, each test as it ends, each failure with its place and the command that runs it alone, logs | Run again, cancel |
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let it decide again |
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
-| Repositories | Each repository: main, nightly, latest release, suites, and what the standard asks of it that is not so yet | Release, withdraw a release, run the nightly, run one suite on a branch, check its settings |
+| Repositories | Each repository: main, nightly, latest release, suites, and what the standard asks of it that is not so yet | Release (it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
 | Settings | GitHub, pushes, whether patch updates merge by themselves, and the log of everything done here | |
 

@@ -17,7 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ci"))
 from standards_ci import adapters, builtin, changes, config, coverage, discover, github, history, job, plan as planner, providers, record, report, runner, shell  # noqa: E402
-from standards_ci.adapters import bench, checks, cmake, image  # noqa: E402
+from standards_ci.adapters import bench, checks, cmake, image, javascript  # noqa: E402
 
 
 def repo(files: dict[str, str], commit: bool = True) -> Path:
@@ -270,6 +270,25 @@ class Builtin(unittest.TestCase):
     def test_a_test_file_nobody_runs(self):
         self.assertEqual([f.file for f in builtin.sync(repo({"src/a.spec.ts": "", "tests/fixtures/b.test.ts": ""}))], ["src/a.spec.ts"])
         self.assertEqual(builtin.sync(repo({"package.json": '{"devDependencies": {"vitest": "5"}}', "src/a.spec.ts": ""})), [])
+
+    def test_a_script_that_nobody_can_run(self):
+        root = repo({"tests/ci.toml": 'version = 2\n[suite.phone]\nrun = "tests/phone.sh --all"\nnightly = "only"\n', "tests/phone.sh": "#!/bin/sh\n"})
+        found = builtin.sync(root)
+        self.assertEqual([f.file for f in found], ["tests/phone.sh"])
+        self.assertIn("git update-index --chmod=+x tests/phone.sh", found[0].message)
+        (root / "tests/phone.sh").chmod(0o755)
+        self.assertEqual(builtin.sync(root), [])
+
+    def test_a_failure_says_what_it_was_and_not_only_that_it_differed(self):
+        said = javascript.said
+        self.assertEqual(said("Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 3\nReceived: 2\n\n  10 | x\n"),
+                         "Error: expect(received).toBe(expected) // Object.is equality\nExpected: 3\nReceived: 2")
+        self.assertEqual(said("Error: expect(received).toEqual(expected)\n\n- Expected  - 1\n+ Received  + 1\n\n  Array [\n-   \"a\",\n+   \"b\",\n  ]\n"),
+                         'Error: expect(received).toEqual(expected)\nExpected: "a"\nReceived: "b"')
+        self.assertEqual(said("Test timeout of 60000ms exceeded.\n\nError: locator.click: Test timeout of 60000ms exceeded.\nCall log:\n  - waiting for getByRole('button')\n"),
+                         "Test timeout of 60000ms exceeded.\nError: locator.click: Test timeout of 60000ms exceeded.\nwaiting for getByRole('button')")
+        self.assertEqual(said("Error: boom\n    at a.ts:3\n"), "Error: boom")
+        self.assertEqual(said(""), "")
 
 
 class Places(unittest.TestCase):

@@ -256,6 +256,7 @@ def cmd_release(args) -> int:
         elif args.what == "collect":
             print("\n".join(p.name for p in release.collect(root, cfg, about["tag"], out)))
         else:
+            release.can_publish(root, cfg, about["version"])
             files = sorted(p for p in out.iterdir() if p.is_file())
             release.draft(args.repo, about, files)
             print(release.publish_crates(root, cfg, about["version"]))
@@ -272,6 +273,23 @@ def cmd_release(args) -> int:
     return 0
 
 
+def _releasing(cfg: dict) -> list[str]:
+    """The releases other runs are making now. Not known is none: a number that is taken stops the release later."""
+    repo, me = os.environ.get("GITHUB_REPOSITORY"), int(os.environ.get("GITHUB_RUN_ID") or 0)
+    if not cfg or not repo or not me:
+        return []
+
+    def planned(run: int) -> bool:
+        jobs = github.every(f"repos/{repo}/actions/runs/{run}/jobs", "jobs")
+        return any(j["name"].endswith("plan") and j["status"] == "completed" for j in jobs)
+    try:
+        runs = github.every(f"repos/{repo}/actions/workflows/ci.yml/runs", "workflow_runs", status="in_progress")
+        return release.under_way(runs, me, cfg.get("when", "asked"), planned)
+    except github.Error as e:
+        print(f"What else is being released is not known: {e}")
+        return []
+
+
 def cmd_plan(args) -> int:
     root = Path(args.root)
     base = changes.base(root) if args.mode == "pr" else None
@@ -284,7 +302,7 @@ def cmd_plan(args) -> int:
         p["changed"] = changed
     cfg = config.load(root).release
     try:
-        p["release"] = release.wanted(root, cfg, args.mode, args.release, args.ref)
+        p["release"] = release.wanted(root, cfg, args.mode, args.release, args.ref, _releasing(cfg) if args.out and args.mode in ("main", "release") else [])
     except release.Refused as e:
         print(f"::error::{e}")
         return 1

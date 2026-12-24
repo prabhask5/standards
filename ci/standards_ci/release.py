@@ -58,11 +58,27 @@ def manifest_version(root: Path) -> str | None:
         return None
 
 
-def last(root: Path, major: int | None = None) -> str | None:
-    """The highest final release before this commit, of one major when the manifest says which."""
-    tags = [m for t in _git(root, "tag", "--list", "v*", "--merged", "HEAD").split() if (m := FINAL.match(t))]
-    known = sorted((int(m[1]), int(m[2]), int(m[3])) for m in tags if major is None or int(m[1]) <= major)
-    return ".".join(map(str, known[-1])) if known else None
+def last(root: Path) -> str | None:
+    """The final release this commit comes after: the nearest one in its history, not the highest number.
+    A repository that began to count again has higher numbers behind it, and after a major that a button
+    made the manifest still says the one before."""
+    for line in _git(root, "log", "--topo-order", "--simplify-by-decoration", "--decorate=full", "--format=%D", "HEAD").split("\n"):
+        here = [t for ref in line.split(", ") if FINAL.match(t := ref.removeprefix("tag: refs/tags/"))]
+        if here:
+            return max((t[1:] for t in here), key=numbers)
+    return None
+
+
+def free(root: Path, version: str, kind: str) -> str:
+    """The version, or the next one no tag has. A tag and a published crate are for ever, so a major whose
+    number was used in an earlier count is left out whole, rather than gone on in the middle of it."""
+    used = {t[1:] for t in _git(root, "tag", "--list", "v*").split() if FINAL.match(t)}
+    if version.endswith(".0.0"):
+        while any(u.split(".")[0] == version.split(".")[0] for u in used):
+            version = bumped(version, "major")
+    while version in used:
+        version = bumped(version, "patch" if kind == "patch" else "minor")
+    return version
 
 
 def bumped(version: str, kind: str) -> str:
@@ -75,9 +91,10 @@ def shipped(root: Path, since: str) -> list[str]:
     return [f for f in _git(root, "diff", "--name-only", f"v{since}", "HEAD").split("\n") if f and not NOT_SHIPPED.search(f)]
 
 
-def wanted(root: Path, release: dict, mode: str, kind: str | None = None, ref: str = "") -> dict:
+def wanted(root: Path, release: dict, mode: str, kind: str | None = None, ref: str = "", under_way: list[str] = ()) -> dict:
     """The release a run makes, or {}: {version, tag, last, pre, commit}. A tag somebody pushed is
-    released as it is; `when = "merge"` releases what a merge changed; else one is asked for."""
+    released as it is; `when = "merge"` releases what a merge changed; else one is asked for. `under_way`
+    is the kinds of the releases that others are making now: their numbers are theirs."""
     if not release:
         return {}
     tag = re.fullmatch(r"refs/tags/(.+)", ref or "")
@@ -92,19 +109,38 @@ def wanted(root: Path, release: dict, mode: str, kind: str | None = None, ref: s
     if kind not in KINDS:
         raise Refused(f"a release is one of {', '.join(KINDS)}, not {kind!r}")
     floor = manifest_version(root)
-    before = last(root, numbers(floor)[0] if floor else None)
+    before = last(root)
     if mode == "main":
         if not before:
             return {}  # the first release is asked for
         if not shipped(root, before):
             return {}
-    version = bumped(before, kind) if before else (floor or "0.1.0")
+    from_ = before
+    for other in under_way if before else ():
+        from_ = bumped(from_, other)
+    version = bumped(from_, kind) if from_ else (floor or "0.1.0")
     if floor and numbers(floor) > numbers(version):
         version = floor.split("-")[0]
+    version = free(root, version, kind)
     if kind == "pre":
         n = max([int(m[1]) for t in _git(root, "tag", "--list", f"v{version}-rc.*").split() if (m := re.search(r"-rc\.(\d+)$", t))] or [0])
         version = f"{version}-rc.{n + 1}"
     return {"version": version, "tag": f"v{version}", "last": before, "pre": kind == "pre", "commit": commit}
+
+
+RELEASES = re.compile(r"^Release \((\w+)\)$")  # what templates/ci.yml calls a run that was asked for
+
+
+def under_way(runs: list[dict], me: int, when: str, planned) -> list[str]:
+    """The kinds of the releases that runs of now make beside this one. Of two that begin together the
+    older run is first; one that has `planned` already has its number, whichever is older."""
+    out = []
+    for r in sorted(runs, key=lambda r: r["id"]):
+        asked = RELEASES.match(r.get("display_title") or "")
+        kind = asked[1] if asked else "minor" if when == "merge" and r.get("event") == "push" else None
+        if kind in KINDS and r["id"] != me and (r["id"] < me or planned(r["id"])):
+            out.append(kind)
+    return out
 
 
 def last_before(root: Path, tag: str) -> str | None:
@@ -351,14 +387,23 @@ def rehearse(root: Path, release: dict) -> None:
         _run(copy, ["cargo", "publish", "--dry-run", "--allow-dirty", *locked, "--target-dir", str(root / "target/crates"), *[x for n in names for x in ("-p", n)]])
 
 
+def can_publish(root: Path, release: dict, version: str) -> None:
+    """Before anything of the release exists: a release that says it has crates and cannot publish them would
+    be out without them, and nobody would notice."""
+    if not release.get("crates") or "-" in version or os.environ.get("CARGO_REGISTRY_TOKEN"):
+        return
+    new, _ = crates(root, release, version)
+    if new:
+        raise Refused(f"{', '.join(new)} cannot be published: there is no secret CARGO_REGISTRY_TOKEN. Make a token on https://crates.io/settings/tokens "
+                      "(scopes publish-new and publish-update), add it on GitHub under the repository's Settings, Environments, crates-io, and run the failed jobs again. Nothing was released.")
+
+
 def publish_crates(root: Path, release: dict, version: str) -> str:
-    """What was published, in a sentence. A pre-release and a repository without a token publish none."""
+    """What was published, in a sentence. A pre-release publishes none."""
     if not release.get("crates"):
         return "no crates"
     if "-" in version:
         return "a pre-release publishes no crates"
-    if not os.environ.get("CARGO_REGISTRY_TOKEN"):
-        return "no crate was published: the repository has no secret CARGO_REGISTRY_TOKEN"
     new, now = crates(root, release, version)
     if not new:
         return "no crate changed"
@@ -406,7 +451,10 @@ def draft(repo: str, about: dict, files: list[Path]) -> None:
 def publish(repo: str, about: dict, files: list[Path]) -> None:
     """Public, and then looked at as a stranger sees it."""
     tag = about["tag"]
-    _gh("release", "edit", tag, "-R", repo, "--draft=false", *(["--prerelease"] if about["pre"] else ["--latest"]))
+    # Two releases can be made at once, and the one of the newer commit is the latest whichever ends last.
+    latest = json.loads(_gh("release", "view", "-R", repo, "--json", "tagName", ok=False) or "{}").get("tagName")
+    newer = latest and _gh("api", f"repos/{repo}/compare/{about['commit']}...{latest}", "--jq", ".status", ok=False) == "ahead"
+    _gh("release", "edit", tag, "-R", repo, "--draft=false", *(["--prerelease"] if about["pre"] else ["--latest=false"] if newer else ["--latest"]))
     with tempfile.TemporaryDirectory() as d:
         _gh("release", "download", tag, "-R", repo, "-D", d)
         wrong = [p.name for p in files if not (Path(d) / p.name).is_file() or digest(Path(d) / p.name) != digest(p)]

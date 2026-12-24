@@ -333,6 +333,12 @@ def sync(root: Path) -> list[Finding]:
     except config.ConfigError as e:
         return [Finding(p, "tests/ci.toml") for p in e.problems]
     out = []
+    # A script a suite is run by, and that nobody can run: it fails on every machine, and at night first.
+    for s in suites.values():
+        script = re.split(r"\s", s.run or "", maxsplit=1)[0]
+        at = root / (s.dir or ".") / script
+        if "/" in script and at.is_file() and not os.access(at, os.X_OK):
+            out.append(Finding(f"the suite {s.name} runs this file, which is not executable: `git update-index --chmod=+x {script}`", os.path.relpath(at, root)))
     runners = {(s.dir, s.runner) for s in suites.values()}
     ignore = settings(root).get("not-tests", [])
     # A project in a folder whose runner's settings send it to the repository's own tests/.

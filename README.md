@@ -15,7 +15,7 @@ jobs:
 - **One round, every failure.** One comment on the pull request lists each failed test with its file, line, message, output and the command that runs it alone. `standards wait` prints them in your terminal as they happen.
 - **Fast by itself.** It learns how long each test takes, runs only what a change can affect, splits slow suites over several machines and puts quick ones together on one. Nobody tunes it.
 - **Flaky tests are handled honestly.** A failed test runs once more, alone. If it passes, it is reported as flaky and doesn't block; after two flakes in two weeks it is quarantined until it has been clean for twenty runs.
-- **Releases with one command**: binaries, `.deb` and `.rpm`, crates, checksums and attestations. The version is worked out, never typed.
+- **Releases with one button or one command**: binaries, `.deb` and `.rpm`, crates, checksums and attestations. The version is worked out, never typed.
 - **Made for coding agents.** The rules, skills and hooks that teach an agent the loop come [with it](#for-coding-agents).
 
 There is also a **reconciler**, which keeps the settings of every repository you own the same (squash merges, a protected `main`, security features, these workflow files), and an optional **[dashboard](docs/dashboard.md)** for everything after a push.
@@ -122,7 +122,7 @@ crates = ["mytool"]
 
 A release that lacks a file the last one had is refused, because installers look for files by name. A tag `v1.2.3` you push yourself is released too. Every key: [`[release]`](docs/ci-toml.md#release).
 
-Crates need the secret `CARGO_REGISTRY_TOKEN` (best in an environment named `crates-io`). Without it the rest is released and the log says so.
+Crates need the secret `CARGO_REGISTRY_TOKEN` (best in an environment named `crates-io`). A release that has a crate to publish and no secret stops before anything is out, and its issue says how to make one.
 
 **Deployments** are your host's: most of them build from the repository on a push to `main`, which only a pull request that passed can reach.
 

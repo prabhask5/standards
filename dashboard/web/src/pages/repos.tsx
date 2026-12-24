@@ -54,7 +54,10 @@ const TIERS = ["At once", "On every pull request", "On every pull request", "On 
 export function RepoPage({ repo }: { repo: string }) {
   const { data, error, again } = useData<Repo[]>("repos");
   const runs = useData<{ runs: Run[] }>(`runs?repo=${repo}&most=15`);
+  const pulls = useData<Pull[]>("pulls").data ?? [];
   const [kind, setKind] = useState("minor");
+  // What a release goes out without, if nobody says so: a dependency's newer version that waits to be merged.
+  const updates = pulls.filter((p) => p.repo === repo && p.bot && p.state === "open").map((p) => p.title);
   const r = data?.find((x) => x.name === repo);
   if (!r)
     return data ? (
@@ -140,7 +143,7 @@ export function RepoPage({ repo }: { repo: string }) {
                     done="The release run starts."
                     after={again}
                     kind="main"
-                    ask={`Everything on ${r.default} is checked, built and published as the next ${kind === "pre" ? "pre-release" : `${kind} version`}. A failed check publishes nothing.`}
+                    ask={`Everything on ${r.default} is checked, built and published as the next ${kind === "pre" ? "pre-release" : `${kind} version`}. A failed check publishes nothing.${updates.length ? ` Not in it, because ${updates.length === 1 ? "it is" : "they are"} not merged yet: ${updates.join("; ")}.` : ""}`}
                   >
                     Release
                   </Act>
