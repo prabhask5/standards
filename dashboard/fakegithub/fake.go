@@ -29,33 +29,35 @@ const Owner = "alex"
 
 // GitHub is the whole fake: what it holds is in plain maps, shaped as GitHub answers them.
 type GitHub struct {
-	mu        sync.Mutex
-	Now       time.Time
-	repos     []M
-	files     map[string]string // owner/name/path → text
-	runs      map[string][]M
-	jobs      map[int64][]M
-	artifacts map[int64]map[string][]byte // run → artifact's name → its JSON file
-	pulls     map[string][]M
-	issues    map[string][]M
-	talk      map[string][]M // "owner/name#7/comments", …/reviews, …/line
-	diffs     map[string][]M
-	checks    map[string][]M // commit → its check runs
-	review    map[string]string
-	release   map[string]M
-	variables map[string]string
-	Going     int64 // the run that is going on
-	commits   []M
-	Channel   string
-	Calls     []string          // every change that was asked for: "PUT repos/…/merge"
-	Asked     []string          // everything that was read: "GET repos/…/pulls/7"
-	Before    func(path string) // runs before something is read, as if it happened meanwhile
-	Sent      []M               // what became of the App's webhooks, the newest first
-	Events    []string          // what the App is subscribed to
-	Broken    bool              // answers 502 to everything
-	mux       *http.ServeMux
-	ids       int64
-	rnd       *rand.Rand
+	mu          sync.Mutex
+	Now         time.Time
+	repos       []M
+	files       map[string]string // owner/name/path → text
+	runs        map[string][]M
+	jobs        map[int64][]M
+	artifacts   map[int64]map[string][]byte // run → artifact's name → its JSON file
+	pulls       map[string][]M
+	issues      map[string][]M
+	talk        map[string][]M // "owner/name#7/comments", …/reviews, …/line
+	diffs       map[string][]M
+	checks      map[string][]M // commit → its check runs
+	review      map[string]string
+	release     map[string]M
+	variables   map[string]string
+	Going       int64 // the run that is going on
+	commits     []M
+	Channel     string
+	Calls       []string          // every change that was asked for: "PUT repos/…/merge"
+	Asked       []string          // everything that was read: "GET repos/…/pulls/7"
+	Before      func(path string) // runs before something is read, as if it happened meanwhile
+	Sent        []M               // what became of the App's webhooks, the newest first
+	Events      []string          // what the App is subscribed to
+	Permissions M                 // and what it may do
+	Hook        M                 // where its webhooks go
+	Broken      bool              // answers 502 to everything
+	mux         *http.ServeMux
+	ids         int64
+	rnd         *rand.Rand
 }
 
 func (g *GitHub) id() int64 { g.ids++; return g.ids }
@@ -143,7 +145,13 @@ func (g *GitHub) routes() {
 	m.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, 201, M{"token": "FAKE-installation", "expires_at": time.Now().Add(time.Hour)})
 	})
-	m.HandleFunc("GET /app", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, M{"slug": "dash", "events": g.Events}) })
+	m.HandleFunc("GET /app", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, 200, M{"slug": "dash", "events": g.Events, "owner": M{"login": Owner}, "permissions": g.Permissions})
+	})
+	m.HandleFunc("PATCH /app/hook/config", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&g.Hook)
+		answer(w, 200, g.Hook)
+	})
 	m.HandleFunc("GET /app/hook/deliveries", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, append([]M{}, g.Sent...)) })
 	const base = "/repos/{o}/{n}/"
 	m.HandleFunc("GET "+base+"contents/{path...}", func(w http.ResponseWriter, r *http.Request) {
@@ -167,6 +175,9 @@ func (g *GitHub) routes() {
 			id, title := g.id()+7000, "CI"
 			if s := in.Inputs["suite"]; s != "" {
 				title = "One suite, " + s
+			}
+			if s := in.Inputs["release"]; s != "" {
+				title = "Release (" + s + ")"
 			}
 			now := time.Now().UTC().Truncate(time.Second)
 			g.runs[name] = append([]M{{"id": id, "run_attempt": 1, "display_title": title, "head_branch": in.Ref, "head_sha": g.sha(), "event": "workflow_dispatch", "status": "queued",

@@ -70,6 +70,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, open, "POST /auth/setup", about{}, s.setPasscode)
 	serve(s, m, pages, "DELETE /auth/session", about{}, s.signOut)
 	serve(s, m, pages, "GET /auth/github", about{}, s.connect)
+	serve(s, m, pages, "POST /auth/github", about{}, s.connectKnown)
 	serve(s, m, pages, "POST /auth/pair", about{}, s.pairAsk)
 	serve(s, m, pages, "POST /auth/pair/code", about{}, s.pairCode)
 	serve(s, m, pages, "GET /auth/devices", about{}, s.devices)
@@ -403,6 +404,37 @@ func (s *Server) connect(_ http.ResponseWriter, _ *http.Request) (Connect, error
 	return Connect{"https://github.com/settings/apps/new", manifest(s.address, "Standards dashboard "+random(3))}, nil
 }
 
+// connectKnown takes an App that exists: its number, and a key the owner made on its page. GitHub shows a key
+// once, when it is made, so a dashboard that lost its data cannot be given the old one again.
+func (s *Server) connectKnown(_ http.ResponseWriter, r *http.Request) (Done, error) {
+	var in struct {
+		ID  int64  `json:"id"`
+		Key string `json:"key"`
+	}
+	if err := read(r, &in); err != nil {
+		return Done{}, err
+	}
+	err := s.useApp(r.Context(), in.ID, in.Key)
+	s.done(r, "connect GitHub", "the dashboard", err)
+	if err != nil {
+		return Done{}, refused(err)
+	}
+	return Done{true}, nil
+}
+
+func (s *Server) useApp(ctx context.Context, id int64, key string) error {
+	app, err := s.gh.known(ctx, id, key, s.address)
+	if err != nil {
+		return err
+	}
+	if err := s.store.Change(func(v *Settings) error { v.App = app; return nil }); err != nil {
+		return err
+	}
+	s.gh.reconnect()
+	s.watch.poke("*")
+	return nil
+}
+
 // connected is where GitHub sends the browser back to, with a code that is good once.
 func (s *Server) connected(w http.ResponseWriter, r *http.Request) {
 	if !s.signedIn(r) {
@@ -452,7 +484,9 @@ func (s *Server) repoList() []Repo {
 	defer s.watch.state.mu.RUnlock()
 	out := []Repo{}
 	for _, r := range s.watch.state.Repos {
-		out = append(out, *r)
+		one := *r
+		one.Releasing = r.releasing()
+		out = append(out, one)
 	}
 	slices.SortFunc(out, func(a, b Repo) int { return b.Pushed.Compare(a.Pushed) })
 	return out

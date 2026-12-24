@@ -399,6 +399,7 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 			if w.gh.Get(ctx, "repos/"+name+"/contents/tests/ci.toml", &ci) == nil {
 				text, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(ci.Content, "\n", ""))
 				next.Releases = regexp.MustCompile(`(?m)^\[release\]`).Match(text)
+				next.OnMerge = next.Releases && regexp.MustCompile(`(?m)^when\s*=\s*"merge"`).Match(text)
 			}
 		}
 		return nil
@@ -461,7 +462,8 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 	}
 	w.state.mu.Lock()
 	if r := w.state.Repos[name]; r != nil && !w.late(name+keyAbout, asked) {
-		r.Pipeline, r.Releases, r.Standard, r.Release, r.Since, r.Issues = next.Pipeline, next.Releases, next.Standard, next.Release, next.Since, next.Issues
+		r.Pipeline, r.Releases, r.OnMerge, r.Standard, r.Release, r.Since, r.Issues = next.Pipeline, next.Releases, next.OnMerge, next.Standard, next.Release, next.Since, next.Issues
+		w.headline(name) // whether a merge is a release is known now
 	}
 	w.state.mu.Unlock()
 	w.dirty.Store(true)

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -55,6 +56,7 @@ func run() error {
 		return err
 	}
 	go s.watch.run(ctx)
+	go s.connectGiven(ctx, os.Getenv("GITHUB_APP_ID"), os.Getenv("GITHUB_APP_KEY"))
 	go func() {
 		for t := range time.Tick(30 * time.Second) {
 			s.notify.flush(t)
@@ -102,6 +104,32 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 		return nil, err
 	}
 	return &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), guard: &Guard{now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}, nil
+}
+
+// connectGiven connects a dashboard that has no App to the one its settings name, so that an empty data
+// directory is no reason to make another.
+func (s *Server) connectGiven(ctx context.Context, id, key string) {
+	if v, err := s.store.Settings(); err != nil || v.App != nil || id == "" || key == "" {
+		return
+	}
+	number, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		slog.Error("GITHUB_APP_ID is not a number")
+		return
+	}
+	for wait := 5 * time.Second; wait < 10*time.Minute; wait *= 3 {
+		if err := s.useApp(ctx, number, key); err == nil {
+			slog.Info("connected to the GitHub App of GITHUB_APP_ID", "app", number)
+			return
+		} else {
+			slog.Warn("not connected to the GitHub App of GITHUB_APP_ID", "error", err, "again in", wait)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
 }
 
 // first says in the log how to set a passcode, until there is one.

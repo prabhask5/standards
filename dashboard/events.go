@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -392,7 +394,7 @@ func (w *Watcher) headline(repo string) {
 	if r == nil {
 		return
 	}
-	r.Main, r.MainRun, r.Nightly, r.NightRun = "", 0, "", 0
+	r.Main, r.MainRun, r.Nightly, r.NightRun, r.MakingRun = "", 0, "", 0, 0
 	for _, x := range w.state.Runs[repo] {
 		if x.State == "cancelled" {
 			continue
@@ -403,8 +405,43 @@ func (w *Watcher) headline(repo string) {
 		if x.Mode == "nightly" && r.Nightly == "" {
 			r.Nightly, r.NightRun = x.State, x.ID
 		}
+		if x.Mode == "release" || x.Mode == "main" && r.OnMerge {
+			if x.Ended.IsZero() {
+				r.MakingRun = x.ID // the first of them, where one waits for another
+			}
+			if x.Mode == "release" && x.Created.After(r.Asked.Add(-time.Minute)) {
+				r.Asked = time.Time{} // it is the one that was asked for
+			}
+		}
 	}
 }
+
+// askedFor is how long a release that was asked for may take to show up among GitHub's runs.
+const askedFor = 2 * time.Minute
+
+func (r *Repo) releasing() bool { return r.MakingRun != 0 || time.Since(r.Asked) < askedFor }
+
+// claim takes a repository's release for one press of the button: a second press, here or in an app, is
+// refused until that release has ended. GitHub would take both, and make the same thing twice under two numbers.
+func (w *Watcher) claim(ctx context.Context, repo string) error {
+	if err := w.runs(ctx, repo); err != nil { // one may have been started somewhere else
+		return err
+	}
+	w.state.mu.Lock()
+	defer w.state.mu.Unlock()
+	r := w.state.Repos[repo]
+	if r == nil {
+		return errNotThere
+	}
+	if r.releasing() {
+		return errors.New("a release of " + short(repo) + " is being made already: wait until it has ended")
+	}
+	r.Asked = time.Now()
+	return nil
+}
+
+// unclaim gives it back when GitHub did not take it.
+func (w *Watcher) unclaim(repo string) { w.set(repo, func(r *Repo) { r.Asked = time.Time{} }) }
 
 // ---- what was done here ----------------------------------------------------------------------------
 

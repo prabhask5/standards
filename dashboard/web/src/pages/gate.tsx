@@ -165,6 +165,58 @@ export function Connect() {
           Connect GitHub
         </Press>
       </div>
+      <details>
+        <summary>I have an App for this dashboard already</summary>
+        <KnownApp />
+      </details>
     </div>
+  );
+}
+
+/** Goes back to an App that exists, for a dashboard that lost its data. GitHub shows a key once, so it takes a new one. */
+function KnownApp() {
+  const [id, setId] = useState("");
+  const [key, setKey] = useState("");
+  const { error, busy, send } = useSend();
+  return (
+    <form
+      class="stack known"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send(async () => {
+          await call("POST", "/auth/github", { id: Number(id), key });
+          location.assign("/");
+        });
+      }}
+    >
+      <p>
+        Open <a href="https://github.com/settings/apps">your Apps on GitHub</a> and press Edit beside the dashboard's. Its App ID is at the
+        top. Under Private keys, press Generate a private key: your browser downloads a file. The App keeps its repositories, and its
+        webhooks are sent here from now on.
+      </p>
+      <label class="field">
+        App ID
+        <input required inputMode="numeric" pattern="[0-9]+" autocomplete="off" value={id} onInput={(e) => setId(e.currentTarget.value)} />
+      </label>
+      <label class="field">
+        The file with its key
+        <input
+          required
+          type="file"
+          accept=".pem"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            void file?.text().then(setKey);
+          }}
+        />
+        <small>It ends in .pem. It stays on your server, and you can delete the download afterwards.</small>
+      </label>
+      <div role="alert">{error && <p class="refusal">{error}</p>}</div>
+      <div class="acts">
+        <button class={`button main ${busy ? "busy" : ""}`} disabled={busy || !key} aria-busy={busy}>
+          {busy ? "Connecting…" : "Connect this App"}
+        </button>
+      </div>
+    </form>
   );
 }

@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -49,6 +53,14 @@ func start(t *testing.T) *world {
 	t.Cleanup(web.Close)
 	jar, _ := cookiejar.New(nil)
 	return &world{t, fake, s, web, &http.Client{Jar: jar}}
+}
+
+// repo is one repository as the API has it.
+func (w *world) repo(name string) Repo {
+	w.t.Helper()
+	var all []Repo
+	w.ask("GET", "repos", nil, &all)
+	return all[slices.IndexFunc(all, func(r Repo) bool { return r.Name == name })]
 }
 
 func signedIn(t *testing.T) *world {
@@ -431,10 +443,96 @@ func TestReleases(t *testing.T) {
 	w.must(409, "POST", "repos/alex/atlas/release", map[string]string{"kind": "enormous"}, "a patch, a minor")
 	w.must(409, "POST", "repos/alex/harbor/release", map[string]string{"kind": "minor"}, "does not say how it is released")
 	w.must(200, "POST", "repos/alex/atlas/release", map[string]string{"kind": "minor"}, "ok")
+	// A second press, before GitHub shows the run and after: one release at a time.
+	released := func() (n int) {
+		for _, c := range w.fake.Calls {
+			if c == "POST repos/alex/atlas/actions/workflows/ci.yml/dispatches" {
+				n++
+			}
+		}
+		return n
+	}
+	w.must(409, "POST", "repos/alex/atlas/release", map[string]string{"kind": "minor"}, "is being made already")
+	if err := w.s.watch.runs(context.Background(), "alex/atlas"); err != nil {
+		t.Fatal(err)
+	}
+	w.must(409, "POST", "repos/alex/atlas/release", map[string]string{"kind": "patch"}, "is being made already")
+	if r := w.repo("alex/atlas"); !r.Releasing || r.MakingRun == 0 || released() != 1 {
+		t.Errorf("while a release is made: %+v, asked for %d times", r, released())
+	}
+	w.fake.Set(func() {
+		run := w.fake.Run("alex/atlas", w.repo("alex/atlas").MakingRun)
+		run["status"], run["conclusion"], run["updated_at"] = "completed", "failure", time.Now().UTC()
+	})
+	w.must(200, "POST", "repos/alex/atlas/release", map[string]string{"kind": "minor"}, "ok")
+	if released() != 2 {
+		t.Errorf("after one that failed another can be made: %d", released())
+	}
 	w.must(409, "POST", "repos/alex/atlas/withdraw", map[string]string{"tag": "v1.3.0"}, "not the latest")
 	w.must(200, "POST", "repos/alex/atlas/withdraw", map[string]string{"tag": "v1.4.0"}, "ok")
 	if !w.fake.Did("POST repos/alex/atlas/actions/workflows/ci.yml/dispatches") || !w.fake.Did("PATCH repos/alex/atlas/releases/77") {
 		t.Errorf("%v", w.fake.Calls)
+	}
+}
+
+func TestAReleaseThatGitHubDidNotTakeCanBeAskedForAgain(t *testing.T) {
+	w := signedIn(t)
+	if err := w.s.watch.claim(context.Background(), "alex/atlas"); err != nil {
+		t.Fatal(err)
+	}
+	if w.s.watch.claim(context.Background(), "alex/atlas") == nil {
+		t.Error("claimed twice")
+	}
+	w.s.watch.unclaim("alex/atlas")
+	if err := w.s.watch.claim(context.Background(), "alex/atlas"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAMergeThatIsReleasedIsARelease(t *testing.T) {
+	w := signedIn(t)
+	for _, onMerge := range []bool{false, true} {
+		w.s.watch.state.mu.Lock()
+		w.s.watch.state.Repos["alex/atlas"].OnMerge = onMerge
+		w.s.watch.state.Runs["alex/atlas"] = []Run{{Repo: "alex/atlas", ID: 5, Mode: "main", State: "running", Created: time.Now()}}
+		w.s.watch.headline("alex/atlas")
+		w.s.watch.state.mu.Unlock()
+		if r := w.repo("alex/atlas"); r.Releasing != onMerge {
+			t.Errorf("released on merge %v: releasing %v", onMerge, r.Releasing)
+		}
+	}
+}
+
+// A dashboard whose data is gone has no key of its App any more, and GitHub does not show one twice.
+func TestAnAppThatExistsIsUsedAgain(t *testing.T) {
+	w := signedIn(t)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	w.must(409, "POST", "/auth/github", M{"id": 42, "key": "no key"}, "ends in .pem")
+	w.fake.Permissions = M{"contents": "read", "actions": "write"}
+	w.must(409, "POST", "/auth/github", M{"id": 42, "key": text}, "not a dashboard's")
+	if w.fake.Hook != nil {
+		t.Errorf("the webhook of another App was changed: %v", w.fake.Hook)
+	}
+	w.fake.Permissions = M{"contents": "write", "issues": "write", "pull_requests": "write"}
+	w.must(200, "POST", "/auth/github", M{"id": 42, "key": text}, "ok")
+	v, _ := w.s.store.Settings()
+	if v.App == nil || v.App.ID != 42 || v.App.Slug != "dash" || w.fake.Hook["url"] != "https://ci.example.com/hooks/github" || w.fake.Hook["secret"] != v.App.WebhookSecret || len(v.App.WebhookSecret) < 32 {
+		t.Errorf("%+v, its webhook %v", v.App, w.fake.Hook)
+	}
+
+	// The same from the server's settings, as one line; an App that is there already is left alone.
+	_ = w.s.store.Change(func(v *Settings) error { v.App = nil; return nil })
+	w.s.connectGiven(context.Background(), "42", strings.ReplaceAll(text, "\n", `\n`))
+	if v, _ := w.s.store.Settings(); v.App == nil || v.App.ID != 42 {
+		t.Errorf("not connected by itself: %+v", v.App)
+	}
+	w.s.connectGiven(context.Background(), "43", text)
+	if v, _ := w.s.store.Settings(); v.App.ID != 42 {
+		t.Errorf("another App took its place: %+v", v.App)
 	}
 }
 

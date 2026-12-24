@@ -634,3 +634,21 @@ test("a wrong passcode says so, and signing out ends it", async ({ page }) => {
   await page.goto("/runs");
   await expect(page.getByText("Enter your passcode")).toBeVisible();
 });
+
+test("a release that is being made cannot be asked for again", async ({ page }) => {
+  await page.goto("/repos/alex/atlas");
+  const release = page.getByRole("button", { name: "Release", exact: true });
+  const making = page.getByRole("button", { name: "Releasing…" });
+  await expect(release.or(making)).toBeVisible();
+  // (On the phone the desktop's press is still being made: the server is the same one.)
+  if (await release.count()) {
+    await release.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Release", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("The release starts.");
+  }
+  await expect(making).toBeDisabled();
+  await expect(page.getByLabel("Which number goes up")).toBeDisabled();
+  await expect(page.getByRole("link", { name: "Its run" })).toBeVisible();
+  await page.reload();
+  await expect(making).toBeDisabled();
+});

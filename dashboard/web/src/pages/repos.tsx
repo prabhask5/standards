@@ -127,6 +127,12 @@ export function RepoPage({ repo }: { repo: string }) {
                   <a href={r.release.url}>Its notes</a>
                 </p>
               )}
+              {r.releasing && (
+                <p class="under">
+                  <span>The next one is being made</span>
+                  {!!r.making_run && <Link to={`/runs/${repo}/${r.making_run}`}>Its run</Link>}
+                </p>
+              )}
             </div>
             <div class="acts">
               {r.release && (
@@ -144,7 +150,13 @@ export function RepoPage({ repo }: { repo: string }) {
               )}
               {r.releases && (
                 <>
-                  <select class="filter" aria-label="Which number goes up" value={kind} onChange={(e) => setKind(e.currentTarget.value)}>
+                  <select
+                    class="filter"
+                    aria-label="Which number goes up"
+                    disabled={r.releasing}
+                    value={kind}
+                    onChange={(e) => setKind(e.currentTarget.value)}
+                  >
                     <option value="patch">Patch</option>
                     <option value="minor">Minor</option>
                     <option value="major">Major</option>
@@ -157,9 +169,10 @@ export function RepoPage({ repo }: { repo: string }) {
                     done="The release starts. It is among its last runs in a moment."
                     after={again}
                     kind="main"
+                    off={r.releasing ? "A release is being made. The next one can start when it has ended." : undefined}
                     ask={`Everything on ${r.default} is checked, built and published as the next ${kind === "pre" ? "pre-release" : `${kind} version`}. A failed check publishes nothing.${updates.length ? ` Not in it, because ${updates.length === 1 ? "it is" : "they are"} not merged yet: ${updates.join("; ")}.` : ""}`}
                   >
-                    Release
+                    {r.releasing ? "Releasing…" : "Release"}
                   </Act>
                 </>
               )}

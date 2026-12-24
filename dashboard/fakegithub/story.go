@@ -293,5 +293,6 @@ func New(now time.Time) *GitHub {
 	}
 	g.variables[Owner+"/atlas/STANDARD_CHECKLIST"] = `[{"name":"How pull requests are merged","ok":true,"says":""},{"name":"Alerts and secret scanning","ok":true,"says":""},{"name":"What the default branch takes","ok":true,"says":""},{"name":"The files every repository has","ok":false,"says":".githooks/pre-push: pull request #209 brings it"},{"name":"README.md","ok":true,"says":""},{"name":"LICENSE","ok":true,"says":""},{"name":"SECURITY.md","ok":false,"says":"missing"},{"name":"ARCHITECTURE.md","ok":true,"says":""},{"name":"tests/ci.toml","ok":true,"says":""}]`
 	g.Channel = g.commits[1]["sha"].(string)
+	g.Permissions = M{"contents": "write", "issues": "write", "pull_requests": "write"}
 	return g
 }

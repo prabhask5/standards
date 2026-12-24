@@ -44,13 +44,25 @@ health: /health
 ## Set it up
 
 1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once.
-2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself.
+2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself. If you made one before, see [An App you have already](#an-app-you-have-already).
 3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**.
 4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it, if the branch rule lets its App through. Copy the App's number from Settings into `standard.toml` of your standards repository, `[ruleset] bypass_apps = [123456]`; the reconciler does the rest. Without it GitHub refuses the merge and the dashboard says so.
 
 5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
 
 For trying it, or where no App can be made, `GITHUB_TOKEN` (a fine-grained token over your repositories) works instead of an App. There are no webhooks then: while a page is open GitHub is asked for changes every 7 seconds instead.
+
+### An App you have already
+
+The App's key is in `/data`. A dashboard whose data is gone (a volume with another name is a new, empty one: look for the old one with `docker volume ls` first) does not need another App. GitHub shows a key only when it is made, so give it a new one:
+
+1. Open [your Apps](https://github.com/settings/apps), press **Edit** beside the dashboard's. Its **App ID** is at the top.
+2. Under **Private keys**, press **Generate a private key**. Your browser downloads a file that ends in `.pem`.
+3. In the dashboard: **Connect GitHub**, *I have an App for this dashboard already*, the App ID, the file.
+
+The App keeps its number and its repositories, and the dashboard has GitHub send the webhooks to its address. Delete an App that was made by mistake on its own page, under **Advanced**.
+
+**To never do this again**, set `GITHUB_APP_ID` and `GITHUB_APP_KEY` (the text of the `.pem` file; `\n` for a new line works too) on the server. A dashboard without an App then connects to that one by itself.
 
 ### Is it live?
 
@@ -64,6 +76,7 @@ Home says **Live** while what GitHub says and what you press reaches the page as
 | `PORT` | `8080` | What it listens on |
 | `DATA_DIR` | `/data` | Its settings, the App's key, the records of 90 days, the log |
 | `GITHUB_TOKEN` | | A token to use instead of an App |
+| `GITHUB_APP_ID`, `GITHUB_APP_KEY` | | The App to connect to when the data directory has none |
 | `STANDARDS_REPOSITORY` | read from the repositories | The standards repository, `owner/name` |
 | `GITHUB_API` | `https://api.github.com` | Another GitHub's API (GitHub Enterprise) |
 
@@ -91,7 +104,7 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 | Runs | Every run, live. One of them: its jobs over time, each test as it ends, each failure with its place and the command that runs it alone, logs | Run again, cancel |
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let one or all decide again |
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
-| Repositories | Each repository: main, nightly, latest release, suites, and what the standard asks of it that is not so yet | Release (it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings |
+| Repositories | Each repository: main, nightly, latest release, suites, and what the standard asks of it that is not so yet | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
 | Settings | GitHub, pushes, the apps you let in, whether patch updates merge by themselves, and the log of everything done here | |
 

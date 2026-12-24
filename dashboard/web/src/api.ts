@@ -157,6 +157,9 @@ export interface Repo {
   suites: { name: string; tier: number; tests: number; seconds: number; systems?: string[] }[];
   standard: { name: string; ok: boolean; says?: string }[];
   releases: boolean;
+  /** One is being made: no other can be asked for. `making_run` is its run, once GitHub has one. */
+  releasing?: boolean;
+  making_run?: number;
   open_pulls: number;
 }
 export interface Need {
