@@ -24,6 +24,7 @@ const WORDS: Record<string, string> = {
   checking: "GitHub is checking",
   stopping: "Being cancelled",
   draft: "Draft",
+  open: "Open",
   merged: "Merged",
   closed: "Closed",
   reviewed: "Reviewed by an agent",

@@ -229,6 +229,14 @@ test("what was merged or closed has a tab of its own, the last first, for one re
   await expect.poll(shown).toEqual([0, 1, 2, 3, 4]);
   await expect(page.locator(".entry").filter({ hasText: "Bump rayon" }).locator(".state")).toHaveText("Closed");
   await expect(page.locator(".entry").filter({ hasText: "Drafts are" }).locator(".state")).toHaveText("Merged");
+  const lamp = (row: string) =>
+    page
+      .locator(".entry")
+      .filter({ hasText: row })
+      .locator(".lamp")
+      .evaluate((l) => getComputedStyle(l).backgroundColor);
+  expect(await lamp("Drafts are"), "merged is GitHub's purple").toBe("rgb(130, 80, 223)");
+  expect(await lamp("Bump rayon"), "closed is red").toBe("rgb(179, 38, 30)");
   expect(await offCentre(page)).toEqual([]);
 
   await page.getByLabel("Repository").selectOption({ label: "atlas" });
