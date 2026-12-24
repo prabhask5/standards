@@ -192,7 +192,7 @@ func (s *Server) hookRun(w http.ResponseWriter, r *http.Request) {
 	s.watch.state.mu.RLock()
 	known := s.watch.state.Repos[c.Repository]
 	s.watch.state.mu.RUnlock()
-	if known == nil || (s.watch.standard != "" && !strings.HasPrefix(c.Workflow, s.watch.standard+"/.github/workflows/standards.yml@")) {
+	if known == nil || (s.watch.whose() != "" && !strings.HasPrefix(c.Workflow, s.watch.whose()+"/.github/workflows/standards.yml@")) {
 		plain(w, 403, "not a run of standards in a repository that is watched")
 		return
 	}

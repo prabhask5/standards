@@ -570,14 +570,14 @@ func TestAWebhookIsTakenOnlyWithGitHubsSignature(t *testing.T) {
 		_ = res.Body.Close()
 		return res.StatusCode
 	}
-	if got := send("guess"); got != 401 || len(w.s.watch.wake) != 0 {
+	if got := send("guess"); got != 401 || w.s.watch.queue.waits("alex/atlas#212") {
 		t.Errorf("a forged webhook was answered %d", got)
 	}
 	if got := send("FAKE-secret"); got != 202 {
 		t.Errorf("GitHub's webhook was answered %d", got)
 	}
-	if got := <-w.s.watch.wake; got != "alex/atlas#212" {
-		t.Errorf("it had %q read again", got)
+	if !w.s.watch.queue.waits("alex/atlas#212") {
+		t.Error("the pull request is not read again")
 	}
 }
 

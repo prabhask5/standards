@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { call, type Notify, type Prefs, useData } from "../api";
+import { call, type Hooks, type Notify, type Prefs, useData } from "../api";
 import { Act, Entry, Status, Time, toast } from "../ui";
 import { Connect } from "./gate";
 import { Waiting } from "../loading";
@@ -16,6 +16,35 @@ interface Entry {
   target: string;
   from?: string;
   error?: string;
+}
+
+/** Whether GitHub's webhooks reach the dashboard, and what to do where they do not. */
+function Webhooks({ app }: { app: string }) {
+  const { data } = useData<Hooks>("settings/hooks", () => false);
+  if (!data) return null;
+  return (
+    <div class="deck">
+      <div>
+        <Status
+          of={data.trouble ? "standards" : "passed"}
+          text={data.trouble ? "GitHub's webhooks need a look" : "GitHub says what changes as it does"}
+        />
+        <p class="under">
+          {data.trouble ? `${data.trouble} Meanwhile GitHub is asked every ${data.every} seconds.` : ""}
+          {data.heard && (
+            <>
+              {data.trouble && " "}The last webhook came <Time at={data.heard} />.
+            </>
+          )}
+        </p>
+      </div>
+      {data.trouble && (
+        <a class="button" href={`https://github.com/settings/apps/${app}/advanced`}>
+          What GitHub sent
+        </a>
+      )}
+    </div>
+  );
 }
 
 export function SettingsPage({ github }: { github: boolean }) {
@@ -66,6 +95,7 @@ export function SettingsPage({ github }: { github: boolean }) {
                 Choose repositories
               </a>
             </div>
+            <Webhooks app={prefs.app} />
           </div>
         ) : github ? (
           <p class="quiet">Connected with the token the server was started with.</p>
@@ -150,7 +180,7 @@ export function SettingsPage({ github }: { github: boolean }) {
           <button class="button main" disabled={busy}>
             Save settings
           </button>
-          <Act path="settings/test-push" done="A test push is on its way.">
+          <Act path="settings/test-push" doing="Sending…" done="A test push is on its way.">
             Send a test push
           </Act>
         </div>

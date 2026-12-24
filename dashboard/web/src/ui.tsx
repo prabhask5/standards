@@ -19,6 +19,8 @@ const WORDS: Record<string, string> = {
   failing: "CI failed",
   behind: "Behind its base",
   waiting: "CI is running",
+  checking: "GitHub is checking",
+  stopping: "Being cancelled",
   draft: "Draft",
   merged: "Merged",
   closed: "Closed",
@@ -91,12 +93,13 @@ export function Toast() {
   );
 }
 
-/** A button that does something on GitHub: asks first where that cannot be taken back, says what
- *  happened, and cannot be pressed twice. */
-export function Act({
+/** A button that does something on GitHub: asks first where that cannot be taken back, says that it is being
+ *  done and what happened, and cannot be pressed twice. */
+export function Act<T>({
   path,
   body,
   method = "POST",
+  doing,
   done,
   ask,
   after,
@@ -107,11 +110,14 @@ export function Act({
   path: string;
   body?: unknown;
   method?: string;
+  /** What the button says until GitHub has answered. */
+  doing: string;
   /** What is said once it is done. */
   done: string;
   /** What will happen, when that is worth a second look. */
   ask?: string;
-  after?: () => void;
+  /** Gets what the dashboard answered: how the thing is now. */
+  after?: (now: T) => void;
   kind?: "main" | "danger" | "";
   /** Why it cannot be pressed now: it stays in its place, greyed out. */
   off?: string;
@@ -123,9 +129,9 @@ export function Act({
     dialog.current?.close();
     setBusy(true);
     try {
-      await call(method, path, body);
+      const now = await call<T>(method, path, body);
       toast(done);
-      after?.();
+      after?.(now);
     } catch (e) {
       toast((e as Error).message);
     } finally {
@@ -136,12 +142,13 @@ export function Act({
     <>
       <button
         type="button"
-        class={`button ${kind}`}
+        class={`button ${kind} ${busy ? "busy" : ""}`}
         disabled={busy || !!off}
+        aria-busy={busy}
         title={off}
         onClick={() => (ask ? dialog.current?.showModal() : void go())}
       >
-        {children}
+        {busy ? doing : children}
       </button>
       {ask && (
         <dialog ref={dialog}>

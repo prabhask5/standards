@@ -402,6 +402,33 @@ main > .plate + .plate {
   cursor: default;
 }
 
+/* What was pressed is being done: it keeps its colour, and a light runs along its foot. */
+.button.busy {
+  position: relative;
+  overflow: hidden;
+  border-color: var(--moving);
+  color: var(--ink);
+  cursor: progress;
+}
+.button.busy::after {
+  content: "";
+  position: absolute;
+  inset: auto auto 0 0;
+  width: 40%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--moving);
+  animation: along 0.9s ease-in-out infinite alternate;
+}
+@keyframes along {
+  from {
+    translate: 0;
+  }
+  to {
+    translate: 150%;
+  }
+}
+
 /* A state is a lamp and a word, never the colour alone. */
 .state {
   display: inline-flex;
@@ -438,10 +465,12 @@ main > .plate + .plate {
 .is-quarantined {
   --c: var(--caution);
 }
-.is-running {
+.is-running,
+.is-checking,
+.is-stopping {
   --c: var(--moving);
 }
-.is-running .lamp {
+:is(.is-running, .is-checking, .is-stopping) .lamp {
   animation: breathe 1.8s ease-in-out infinite;
 }
 .is-queued .lamp,
@@ -563,6 +592,9 @@ form.stack,
   border-radius: 8px;
   background: var(--sunk);
   border: 1px solid var(--rule);
+}
+.head + .note {
+  margin-bottom: 1.25rem;
 }
 .note.bad {
   border-color: var(--danger);

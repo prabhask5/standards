@@ -37,8 +37,12 @@ const looked = 40 // runs of each repository that the tests' numbers are taken f
 // tests reads the last records of a repository into one line a test. `only` keeps one, with its trail.
 func (s *Server) tests(repo, only string) []TestLine {
 	s.watch.state.mu.RLock()
-	runs := slices.Clone(s.watch.state.Runs[repo])
+	runs, hands := slices.Clone(s.watch.state.Runs[repo]), map[string]Hand{}
+	if r := s.watch.state.Repos[repo]; r != nil && r.Hands != nil {
+		hands = r.Hands
+	}
 	s.watch.state.mu.RUnlock()
+	var told time.Time // when the run began that last said what is quarantined
 	lines, times := map[string]*TestLine{}, map[string][]float64{}
 	n := 0
 	var held []Held
@@ -54,7 +58,7 @@ func (s *Server) tests(repo, only string) []TestLine {
 			continue
 		}
 		if held == nil && r.Mode != "pr" {
-			held = append([]Held{}, rec.Quarantine...)
+			held, told = append([]Held{}, rec.Quarantine...), r.Created
 		}
 		for _, j := range rec.Jobs {
 			for _, t := range j.Tests {
@@ -88,6 +92,13 @@ func (s *Server) tests(repo, only string) []TestLine {
 		for _, h := range held {
 			if h.Test == key {
 				l.Held = &h
+			}
+		}
+		if by, ok := hands[key]; ok && by.At.After(told) { // no run has begun since that knows of it
+			if !by.In {
+				l.Held = nil
+			} else if l.Held == nil {
+				l.Held = &Held{Test: key}
 			}
 		}
 		out = append(out, *l)
@@ -314,6 +325,7 @@ func numbers(runs []Run, weeks int, now time.Time) *Numbers {
 
 // index is a repository's tests ready to be searched, kept until it has another run.
 type index struct {
+	hand     time.Time // when something of it was put into quarantine here, or let out
 	last     int64
 	runs     int
 	lines    []TestLine
@@ -323,7 +335,14 @@ type index struct {
 
 func (s *Server) index(repo string) *index {
 	s.watch.state.mu.RLock()
-	runs, last := s.watch.state.Runs[repo], int64(0)
+	runs, last, hand := s.watch.state.Runs[repo], int64(0), time.Time{}
+	if r := s.watch.state.Repos[repo]; r != nil {
+		for _, h := range r.Hands {
+			if h.At.After(hand) {
+				hand = h.At
+			}
+		}
+	}
 	n := 0
 	for _, r := range runs {
 		if r.Recorded {
@@ -335,10 +354,10 @@ func (s *Server) index(repo string) *index {
 	s.watch.state.mu.RUnlock()
 	s.tested.Lock()
 	defer s.tested.Unlock()
-	if had := s.indexes[repo]; had != nil && had.last == last && had.runs == n {
+	if had := s.indexes[repo]; had != nil && had.last == last && had.runs == n && had.hand.Equal(hand) {
 		return had
 	}
-	made := &index{last: last, runs: n, lines: s.tests(repo, "")}
+	made := &index{last: last, runs: n, hand: hand, lines: s.tests(repo, "")}
 	order := make([]int, len(made.lines))
 	for i, l := range made.lines {
 		order[i] = i

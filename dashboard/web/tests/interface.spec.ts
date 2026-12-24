@@ -251,6 +251,8 @@ test("a test is quarantined after a question", async ({ page }) => {
   await page.getByRole("button", { name: "Quarantine" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Quarantine" }).click();
   await expect(page.getByRole("status")).toContainText("Quarantined");
+  await page.getByRole("button", { name: "Let it decide again" }).click(); // the page knows at once
+  await expect(page.getByRole("button", { name: "Quarantine" })).toBeVisible();
 });
 
 test("settings are kept", async ({ page }) => {
@@ -267,9 +269,43 @@ test("settings are kept", async ({ page }) => {
 test("what is ready is merged from the first page, and is gone from it", async ({ page }, info) => {
   test.skip(info.project.name === "phone", "there is one such pull request, and the desktop merged it");
   const row = page.getByRole("listitem").filter({ hasText: "Retries wait longer each time" });
+  let answer = () => {};
+  await page.route("**/harbor/41/merge", async (route) => {
+    await new Promise<void>((go) => (answer = go));
+    await route.continue();
+  });
   await row.getByRole("button", { name: "Merge" }).click();
+  await expect(row.getByRole("button", { name: "Merging…" })).toBeDisabled();
+  answer();
   await expect(page.getByRole("status")).toContainText("Merged harbor #41.");
   await expect(row).toHaveCount(0);
+});
+
+test("what happens on GitHub shows on an open page by itself", async ({ page, request }) => {
+  const onGitHub = (state: string) =>
+    request.patch("http://localhost:8093/repos/alex/atlas/pulls/211", { headers: { Authorization: "Bearer FAKE" }, data: { state } });
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+  await to(page, "Pull requests");
+  const row = page.getByRole("listitem").filter({ hasText: "Bump serde" });
+  await expect(row).toBeVisible();
+  await onGitHub("closed");
+  await expect(row).toHaveCount(0, { timeout: 12_000 });
+  await onGitHub("open");
+  await expect(row).toBeVisible({ timeout: 12_000 });
+});
+
+test("a page that was away catches up when it is looked at again", async ({ page }) => {
+  const seen = (hidden: boolean) =>
+    page.evaluate((h) => {
+      Object.defineProperty(document, "hidden", { value: h, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+  await page.clock.install();
+  await seen(true);
+  await page.clock.fastForward(60_000);
+  const [asked] = await Promise.all([page.waitForRequest("**/api/v1/home"), seen(false)]);
+  expect(asked.method()).toBe("GET");
 });
 
 test("a wrong passcode says so, and signing out ends it", async ({ page }) => {

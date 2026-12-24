@@ -15,13 +15,24 @@ type Hub struct {
 
 func newHub() *Hub { return &Hub{ears: map[chan string]bool{}} }
 
+// pages is how many are open.
+func (h *Hub) pages() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.ears)
+}
+
 func (h *Hub) tell(what string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.ears {
 		select {
 		case c <- what:
-		default: // a page that does not keep up gets the next one
+		default: // a page that does not keep up reads all of it once
+			for len(c) > 0 {
+				<-c
+			}
+			c <- "all"
 		}
 	}
 }
@@ -42,7 +53,7 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	fmt.Fprint(w, "retry: 3000\n\n")
 	_ = out.Flush()
-	beat := time.NewTicker(25 * time.Second)
+	beat := time.NewTicker(15 * time.Second)
 	defer beat.Stop()
 	for {
 		_ = out.SetWriteDeadline(time.Now().Add(20 * time.Second))
@@ -50,7 +61,7 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-beat.C:
-			fmt.Fprint(w, ": here\n\n")
+			fmt.Fprint(w, "data: here\n\n") // (a page that hears nothing for longer connects anew)
 		case what := <-c:
 			fmt.Fprintf(w, "data: %s\n\n", what)
 		}

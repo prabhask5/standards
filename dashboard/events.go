@@ -1,0 +1,472 @@
+package main
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+)
+
+// What GitHub's webhooks say is taken as it is said: a webhook carries the thing that changed, so the pages
+// have it before GitHub is asked anything. What a webhook does not carry (whether a pull request can merge
+// now, a run's record) is asked for right after.
+
+const ciFile = ".github/workflows/ci.yml"
+
+// take is one webhook. It only touches memory, so GitHub is answered at once.
+func (w *Watcher) take(kind string, body []byte) error {
+	var e struct {
+		Repository struct {
+			Full string `json:"full_name"`
+		} `json:"repository"`
+		Pull  json.RawMessage `json:"pull_request"`
+		Issue *struct {
+			Number int       `json:"number"`
+			Pull   *struct{} `json:"pull_request"`
+		} `json:"issue"`
+		Check *struct {
+			ghCheck
+			SHA string `json:"head_sha"`
+		} `json:"check_run"`
+		Job *struct {
+			Run    int64  `json:"run_id"`
+			Status string `json:"status"`
+		} `json:"workflow_job"`
+		Run *ghRun `json:"workflow_run"`
+		SHA string `json:"sha"` // of a status
+		At  string `json:"context"`
+		Is  string `json:"state"`
+		Ref string `json:"ref"` // of a push
+	}
+	if err := json.Unmarshal(body, &e); err != nil {
+		return err
+	}
+	w.taking.Lock() // one after the other: each builds on what the one before left
+	defer w.taking.Unlock()
+	w.state.mu.Lock()
+	w.state.Heard = time.Now()
+	w.deaf = ""
+	known := w.state.Repos[e.Repository.Full]
+	branch := "main"
+	if known != nil && known.Default != "" {
+		branch = known.Default
+	}
+	w.state.mu.Unlock()
+	repo := e.Repository.Full
+	switch {
+	case kind == "installation" || kind == "installation_repositories" || kind == "repository":
+		w.poke("*")
+	case known == nil: // the first round has not come to it, or it is none of ours (a fork, an archive)
+	case kind == "pull_request":
+		var g ghPull
+		if err := json.Unmarshal(e.Pull, &g); err != nil {
+			return err
+		}
+		w.sawPull(repo, g)
+		w.poke(pullKey(repo, g.Number))
+	case len(e.Pull) > 0: // a review, a comment on a line
+		var g struct {
+			Number int `json:"number"`
+		}
+		_ = json.Unmarshal(e.Pull, &g)
+		w.hub.tell("pull:" + pullKey(repo, g.Number))
+		w.poke(pullKey(repo, g.Number))
+	case e.Issue != nil && e.Issue.Pull != nil:
+		w.hub.tell("pull:" + pullKey(repo, e.Issue.Number))
+	case e.Run != nil:
+		if strings.HasPrefix(e.Run.Path, ciFile) {
+			w.sawRun(repo, branch, *e.Run)
+		}
+	case e.Job != nil:
+		w.sawJob(repo, e.Job.Run, e.Job.Status)
+	case e.Check != nil:
+		w.sawCheck(repo, e.Check.SHA, e.Check.ghCheck)
+	case kind == "status":
+		if e.At == reviewContext {
+			w.change(repo, e.SHA, func(p *Pull) { p.Review = reviewWord(e.Is) })
+		}
+	case kind == "push":
+		if e.Ref == "refs/heads/"+branch {
+			w.pushed(repo)
+		}
+	case kind == "release" || kind == "issues":
+		w.poke(repo + keyAbout)
+	case kind == "ping":
+	default:
+		w.poke(repo)
+	}
+	return nil
+}
+
+// sawPull is a pull request as a webhook has it: everything but its checks, and often not whether it can
+// merge.
+func (w *Watcher) sawPull(repo string, g ghPull) {
+	p := pullOf(repo, g)
+	w.state.mu.RLock()
+	was := w.state.Pulls[pullKey(repo, g.Number)]
+	w.state.mu.RUnlock()
+	if was != nil {
+		if g.Updated.Before(was.Updated) {
+			return // webhooks do not always come in order
+		}
+		if was.Commit == p.Commit {
+			p.Checks, p.Review = was.Checks, was.Review
+			if p.How == "" || p.How == "unknown" {
+				p.How = was.How
+			}
+		}
+	}
+	w.put(p, time.Now())
+}
+
+// change applies something to the open pull requests whose last commit it is about.
+func (w *Watcher) change(repo, commit string, how func(*Pull)) {
+	asked := time.Now()
+	w.state.mu.RLock()
+	those := []*Pull{}
+	for _, p := range w.state.Pulls {
+		if p.Repo == repo && p.Commit == commit {
+			next := *p
+			next.Checks = slices.Clone(p.Checks)
+			those = append(those, &next)
+		}
+	}
+	w.state.mu.RUnlock()
+	for _, p := range those {
+		how(p)
+		w.put(p, asked)
+	}
+}
+
+// judge says anew of a repository's pull requests whose failure theirs is, which the runs' records say.
+func (w *Watcher) judge(repo string) {
+	w.taking.Lock()
+	defer w.taking.Unlock()
+	w.state.mu.RLock()
+	those := []string{}
+	for _, p := range w.state.Pulls {
+		if p.Repo == repo && (p.CI == "failed" || p.CI == "standards") {
+			those = append(those, p.Commit)
+		}
+	}
+	w.state.mu.RUnlock()
+	for _, commit := range those {
+		w.change(repo, commit, func(*Pull) {})
+	}
+}
+
+// sawCheck puts one check on the pull requests it belongs to. Once the last one is there GitHub is asked
+// whether it can merge, which no webhook says.
+func (w *Watcher) sawCheck(repo, commit string, g ghCheck) {
+	c := checkOf(g)
+	w.change(repo, commit, func(p *Pull) {
+		at := slices.IndexFunc(p.Checks, func(x Check) bool { return x.Name == c.Name })
+		switch {
+		case at < 0 && c.State != "skipped":
+			p.Checks = append(p.Checks, c)
+		case at < 0 || p.Checks[at].ID > c.ID || p.Checks[at].ID == c.ID && !p.Checks[at].Ended.IsZero() && c.Ended.IsZero():
+			return // the run before's, or late
+		case c.State == "skipped":
+			p.Checks = slices.Delete(p.Checks, at, at+1)
+		default:
+			p.Checks[at] = c
+		}
+		if !c.Ended.IsZero() && (strings.HasSuffix(c.Name, "/ required") || w.ci(repo, p) != "running") {
+			w.poke(pullKey(repo, p.Number))
+		}
+	})
+}
+
+// sawRun is a run as a webhook has it. One that failed is not said to have failed yet: whether it was the
+// change or standards itself is in its record, which is read at once.
+func (w *Watcher) sawRun(repo, branch string, g ghRun) {
+	if strings.HasPrefix(g.Branch, canaries) {
+		return
+	}
+	r := runOf(repo, branch, g)
+	if r.State == "failed" {
+		w.poke(repo + keyRuns)
+		return
+	}
+	if w.putRun(r) && !r.Ended.IsZero() {
+		w.poke(repo + keyRuns)
+	}
+}
+
+func (w *Watcher) sawJob(repo string, run int64, status string) {
+	if status == "in_progress" {
+		for _, r := range w.runsOf(repo) {
+			if r.ID == run && r.State == "queued" {
+				r.State = "running"
+				w.putRun(r)
+				return
+			}
+		}
+	}
+	w.hub.tell("run:" + runKey(repo, run))
+}
+
+// pushed: the default branch has moved, so its open pull requests may be behind it or conflict now. GitHub
+// works that out when it is asked.
+func (w *Watcher) pushed(repo string) {
+	w.state.mu.Lock()
+	if r := w.state.Repos[repo]; r != nil {
+		r.Pushed = time.Now().UTC()
+	}
+	those := []string{}
+	for k, p := range w.state.Pulls {
+		if p.Repo == repo {
+			those = append(those, k)
+		}
+	}
+	w.state.mu.Unlock()
+	w.hub.tell("repo:" + repo)
+	w.poke(repo + keyAbout)
+	for _, k := range those {
+		w.soon(k, time.Second)
+	}
+}
+
+// ---- what is known, changed ------------------------------------------------------------------------
+
+func runKey(repo string, id int64) string { return repo + "/" + itoa(id) }
+
+// late says whether something known from the time `asked` is older than what was put there since. Call it
+// with the state locked.
+func (w *Watcher) late(key string, asked time.Time) bool { return w.touched[key].After(asked) }
+
+func (w *Watcher) touch(key string) {
+	if len(w.touched) > 5000 {
+		for k, at := range w.touched {
+			if time.Since(at) > time.Hour {
+				delete(w.touched, k)
+			}
+		}
+	}
+	w.touched[key] = time.Now()
+}
+
+// put is the one place a pull request's state is changed: by an answer of GitHub's that was asked for at
+// `asked`, a webhook, or something that was done here. It works out the two words, tells the pages, and
+// asks again where GitHub does not know yet whether it can merge.
+func (w *Watcher) put(p *Pull, asked time.Time) *Pull {
+	key := pullKey(p.Repo, p.Number)
+	p.CI = w.ci(p.Repo, p)
+	p.Merge = mergeWord(p)
+	w.state.mu.Lock()
+	was := w.state.Pulls[key]
+	if d, ok := w.did[key]; ok { // GitHub's own copies are behind for a moment after a change
+		if time.Now().After(d.until) {
+			delete(w.did, key)
+		} else if p.State != d.state {
+			p.State = d.state
+			p.Merge = mergeWord(p)
+		}
+	}
+	if w.late(key, asked) {
+		w.state.mu.Unlock()
+		w.poke(key)
+		if was == nil {
+			return p
+		}
+		return was
+	}
+	if was == nil || !reflect.DeepEqual(was, p) {
+		w.touch(key)
+	}
+	if p.State == "open" {
+		w.state.Pulls[key] = p
+	} else {
+		delete(w.state.Pulls, key)
+	}
+	if r := w.state.Repos[p.Repo]; r != nil && (was == nil) != (p.State != "open") {
+		w.count(r)
+	}
+	unsure := p.State == "open" && !p.Draft && (p.How == "unknown" || p.How == "" || p.CI == "passed" && p.Merge == "waiting")
+	try := 0
+	if unsure {
+		if w.tries[key].commit != p.Commit {
+			w.tries[key] = tried{commit: p.Commit}
+		}
+		t := w.tries[key]
+		try = t.n
+		if time.Since(t.at) > 500*time.Millisecond<<try { // (one ladder, whoever else asks meanwhile)
+			w.tries[key] = tried{p.Commit, try + 1, time.Now()}
+		} else {
+			try = 99
+		}
+	} else {
+		delete(w.tries, key)
+	}
+	w.state.mu.Unlock()
+	w.dirty.Store(true)
+	if unsure && try < 6 {
+		w.soon(key, time.Second<<try)
+	}
+	if was == nil && p.State != "open" {
+		return p
+	}
+	if was == nil || !reflect.DeepEqual(was, p) {
+		w.hub.tell("pull:" + key)
+	}
+	if was != nil && was.Merge != "ready" && p.Merge == "ready" {
+		go w.ready(p)
+	}
+	return p
+}
+
+// count is how many pull requests a repository has open. Call it with the state locked.
+func (w *Watcher) count(r *Repo) {
+	r.OpenPulls = 0
+	for _, p := range w.state.Pulls {
+		if p.Repo == r.Name {
+			r.OpenPulls++
+		}
+	}
+}
+
+// putRun changes or adds one run, and says whether it did: what is older than what is known is left out.
+func (w *Watcher) putRun(r Run) bool {
+	w.state.mu.Lock()
+	all := slices.Clone(w.state.Runs[r.Repo])
+	at := slices.IndexFunc(all, func(x Run) bool { return x.ID == r.ID })
+	if at >= 0 {
+		was := all[at]
+		if w.before(r, was) {
+			w.state.mu.Unlock()
+			return false
+		}
+		if was.Attempt == r.Attempt && r.Ended.IsZero() {
+			r.Stopping = r.Stopping || was.Stopping
+		}
+		if was.Attempt == r.Attempt && was.Recorded && !r.Recorded {
+			r = withRecord(r, was)
+		}
+		all[at] = r
+	} else {
+		all = append(all, r)
+		slices.SortFunc(all, func(a, b Run) int { return b.Created.Compare(a.Created) })
+		all = all[:min(len(all), keptRuns)]
+	}
+	w.touch(runKey(r.Repo, r.ID))
+	w.state.Runs[r.Repo] = all
+	w.headline(r.Repo)
+	w.state.mu.Unlock()
+	w.dirty.Store(true)
+	w.hub.tell("run:" + runKey(r.Repo, r.ID))
+	return true
+}
+
+// before says whether what is said of a run is from earlier than what is known: an attempt that has ended
+// does not go on, and an attempt before the one that was just asked for is GitHub being a moment behind.
+// Call it with the state locked.
+func (w *Watcher) before(said, known Run) bool {
+	switch {
+	case said.Attempt < known.Attempt:
+		return time.Since(w.touched[runKey(known.Repo, known.ID)]) < time.Minute
+	case said.Attempt == known.Attempt:
+		return !known.Ended.IsZero() && said.Ended.IsZero()
+	}
+	return false
+}
+
+// headline is how a repository's default branch and night stand, from its runs. Call it with the state
+// locked.
+func (w *Watcher) headline(repo string) {
+	r := w.state.Repos[repo]
+	if r == nil {
+		return
+	}
+	r.Main, r.MainRun, r.Nightly, r.NightRun = "", 0, "", 0
+	for _, x := range w.state.Runs[repo] {
+		if x.State == "cancelled" {
+			continue
+		}
+		if x.Mode == "main" && r.Main == "" {
+			r.Main, r.MainRun = x.State, x.ID
+		}
+		if x.Mode == "nightly" && r.Nightly == "" {
+			r.Nightly, r.NightRun = x.State, x.ID
+		}
+	}
+}
+
+// ---- what was done here ----------------------------------------------------------------------------
+
+// after is what the pages show of a pull request once GitHub has taken what was asked: they do not wait
+// until GitHub is read again, which happens behind it.
+func (w *Watcher) after(action string, p *Pull) *Pull {
+	w.taking.Lock()
+	defer w.taking.Unlock()
+	next := *p
+	next.Checks = slices.Clone(p.Checks)
+	key := pullKey(p.Repo, p.Number)
+	look := []time.Duration{time.Second, 4 * time.Second}
+	switch action {
+	case "merge", "merge-anyway":
+		next.State = "merged"
+		w.soon(p.Repo+keyLook, 2*time.Second, 6*time.Second) // the default branch's run
+	case "close":
+		next.State = "closed"
+	case "reopen":
+		next.State, next.How = "open", ""
+	case "update": // a new commit is on its way
+		next.How = "unknown"
+	case "rerun":
+		for i := range next.Checks {
+			if next.Checks[i].State == "failed" {
+				next.Checks[i].State, next.Checks[i].Ended = "queued", time.Time{}
+			}
+		}
+	case "revert":
+		w.soon(p.Repo+keyLook, 500*time.Millisecond, 3*time.Second)
+		return p
+	default:
+		return p
+	}
+	if next.State != p.State {
+		w.state.mu.Lock()
+		w.did[key] = did{next.State, time.Now().Add(15 * time.Second)}
+		w.state.mu.Unlock()
+	}
+	w.soon(key, look...)
+	return w.put(&next, time.Now())
+}
+
+// afterRun is the same for a run that was asked to go again or to stop.
+func (w *Watcher) afterRun(action string, r Run) Run {
+	if action == "cancel" {
+		r.Stopping = true
+	} else {
+		r = Run{Repo: r.Repo, ID: r.ID, Attempt: r.Attempt + 1, Title: r.Title, Branch: r.Branch, Commit: r.Commit, Event: r.Event, Mode: r.Mode,
+			State: "queued", Created: r.Created, Started: time.Now().UTC(), URL: r.URL, Pull: r.Pull}
+	}
+	w.putRun(r)
+	w.soon(r.Repo+keyRuns, 2*time.Second, 6*time.Second, 15*time.Second)
+	return r
+}
+
+// set changes what is known of a repository, once GitHub has taken it.
+func (w *Watcher) set(repo string, change func(*Repo)) {
+	w.state.mu.Lock()
+	if r := w.state.Repos[repo]; r != nil {
+		change(r)
+		w.touch(repo + keyAbout)
+	}
+	w.state.mu.Unlock()
+	w.dirty.Store(true)
+	w.hub.tell("repo:" + repo)
+	w.soon(repo+keyAbout, 5*time.Second)
+}
+
+type did struct {
+	state string
+	until time.Time
+}
+
+type tried struct {
+	commit string
+	n      int
+	at     time.Time
+}

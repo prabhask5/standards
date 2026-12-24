@@ -345,9 +345,11 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 
 | File | What |
 |---|---|
-| `state.go` | The watcher: reads every repository every five minutes, and one pull request or repository again when a webhook names it. Holds all of it in memory and in `cache.json`, so a restart shows what was known |
+| `state.go` | The watcher: what is read of GitHub, and when ([How it stays current](#how-it-stays-current)). Holds all of it in memory and in `cache.json`, so a restart shows what was known |
+| `events.go` | What a webhook said and what was done here, put into the state at once, and which of two answers is the newer |
+| `queue.go` | What is to be read again: each thing once, by six readers |
 | `github.go` | The GitHub client: App tokens, conditional requests (an unchanged answer costs no quota), artifacts, webhook signatures, the manifest that makes the App |
-| `api.go`, `actions.go` | What the page asks for, and what it can do. Every action reads its pull request again first, and is written into `audit.jsonl` with who asked and how it ended |
+| `api.go`, `actions.go` | What the page asks for, and what it can do. Every action is written into `audit.jsonl` with who asked and how it ended |
 | `progress.go` | What the tests of a run that goes on have done so far ([Live results](#live-results)): in memory, for the last 60 runs, and checked against GitHub's keys |
 | `numbers.go` | Tests and metrics, worked out from the records. An index of every test's runs is kept in memory and follows the records, so a search over many thousands of tests is one pass over names, and a page of them is all that leaves |
 | `notify.go` | Pushes through ntfy: three kinds, each at once, collected or never, with quiet hours |
@@ -361,10 +363,29 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 - *One card.* Everything in a list is an `Entry`: on a wide screen what it is, how it stands and what can be done, each in the same column on every page; on a phone the same from the top, with a button as wide as the card. A pull request that cannot merge has its button too, greyed.
 - *Nothing is off centre.* The typeface's own measures put capitals above the middle of their line, so `style.css` overrides them (`ascent-override`); a test measures every button, tab and lamp on every page, and where the font puts a letter in its line.
 - *Large things cost what is seen of them.* A change is asked for when its tab opens, and only the lines near the screen are on the page (`diff.tsx`); a test opens one of 100,000 lines. Lists come a page at a time.
-- *A description is GitHub's own HTML* (asked for as such, so links, images and task lists are as on GitHub), cleaned once more in the browser; its images are signed by GitHub for minutes, so that answer is never cached.
+- *A description is GitHub's own HTML* (asked for as such, so links, images and task lists are as on GitHub), cleaned once more in the browser; its images are signed by GitHub for minutes, so that answer is used again for two at most.
 - *What is read has a shape meanwhile* (`loading.tsx`). Every page waits in its own layout, made of the page's own classes, so what comes stands where its place was held (a test compares the two); a train goes over it and its light across. What was waited for then comes in row by row. An answer within a tenth of a second is not announced. All of it moves by `transform` and `opacity`, and stands still for who asks for less motion. The first reading of GitHub takes minutes, so it has a screen of its own that says which repository it is at: the server tells of each one it has read (`first` in the answer to `home`), and of no later round.
 - *Charts draw themselves once*, when they come on the screen, and not at all for who asks for less motion. A week with nothing is bridged by a faint line, never drawn as zero. The same numbers are there as a table.
 - *The passcode is digits*, tapped on a keypad, so signing in takes one thumb. Guesses are slowed down by the server.
+
+#### How it stays current
+
+What is on a page has four sources, each a net under the one before:
+
+1. **What was pressed here.** Once GitHub has accepted an action, the state is changed as the action changes it (`after`, `afterRun`), the button's request is answered, and every open page is told. GitHub is read again behind that. A merge alone reads its pull request first, because the App may pass the ruleset and so GitHub's own refusal is not enough; the other actions go by what is known, and GitHub refuses what is no longer so. A button says what it is doing until then ("Merging…"), never that it is done.
+2. **What a webhook carries.** GitHub sends the thing that changed, so it goes into the state as it is (`take`), without a request. Only what no webhook has is asked for: whether a pull request can merge now, and a run's record. A run that failed is not shown as failed until its record is read, which says whether it was the change's failure or standards' own.
+3. **A look**: two questions for each repository (its runs, its open pull requests), then the pull requests that changed or are not settled. Every 7 seconds while a page is open and no webhook arrived for ten minutes, every 20 with webhooks, every minute with nobody there. *GitHub answers "not changed" at no cost to the hourly limit, so this costs next to nothing;* below half of the limit it looks once a minute, and below a fifth every five minutes, so that what is pressed still goes through.
+4. **A full round** every five minutes, four repositories at a time: also their files, releases and issues, and what became of the last webhooks.
+
+*It used to be one reader for all four: an event waited behind a full round, which takes a minute or two, and an action read its pull request twice.* Now nothing waits for another: six readers take from the queue, what is read in the background has at most 12 requests under way, and what a page or a button asks is not among those.
+
+**The newer answer wins.** An answer that was asked for before something changed is late: it is dropped, and the thing is read once more (`late`). Webhooks come out of order, so a pull request goes by its `updated_at`, a check by its number, and a run by its attempt; an attempt that has ended does not go on. GitHub's own copies are behind for some seconds after a change, so for 15 seconds a pull request that was merged here is not open again, and for a minute a run that was asked to go again is not at its old attempt.
+
+**Whether it can merge** GitHub works out only when asked, anew after each push to the base, and says `unknown` meanwhile. The page says "GitHub is checking", and it is asked again after 1, 2, 4… seconds, six times.
+
+**The page** reads again at the first event, and takes what comes while it reads together afterwards. It reads everything again when it is looked at after a while, and connects anew when it heard nothing for 40 seconds (the server says something every 15), because a phone that slept does not notice that its connection is dead. While a run goes on its page also asks every ten seconds.
+
+**When webhooks do not arrive** the dashboard knows from GitHub, which keeps what each was answered (`GET /app/hook/deliveries`). Home and Settings then say why: a sign-in in front of `/hooks`, another secret, an address that cannot be reached, an event the App does not hear of.
 
 **A run held up by standards is not red.** Its record says `pending`; the pull request then reads "Held up by standards", and "Merge anyway" merges it through the App's bypass of the ruleset, which reaches pull requests only and never a push. The dashboard refuses it when any job of the change itself failed.
 
@@ -372,7 +393,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 
 **What the standard asks of a repository** is on its page from the variable `STANDARD_CHECKLIST`, which the reconciler writes when what it found changes.
 
-**Quarantine by hand** is the repository variable `STANDARDS_QUARANTINE` (`{"add": [...], "release": [...]}`), which the dashboard writes and every run reads next to the history (`ci/standards_ci/history.py`). A test a repository marks `never-quarantine` decides whatever the variable says.
+**Quarantine by hand** is the repository variable `STANDARDS_QUARANTINE` (`{"add": [...], "release": [...]}`), which the dashboard writes and every run reads next to the history (`ci/standards_ci/history.py`). The page shows it at once, and goes by the runs' records again from the first run that began after it. A test a repository marks `never-quarantine` decides whatever the variable says.
 
 **Security.** The first visit needs a key from the container's log. A session is a random token in an `HttpOnly`, `SameSite` cookie, and a request that changes something must come from the dashboard's own page. Webhooks count only with GitHub's signature. The App's key stays in `DATA_DIR`. The image is the program alone, without a shell, as a user without rights.
 

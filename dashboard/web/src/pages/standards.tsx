@@ -74,6 +74,7 @@ export function StandardsPage() {
                   <Act
                     path="standards/channel"
                     body={{ commit: x.sha }}
+                    doing="Moving…"
                     done={`Every repository's CI runs ${x.sha.slice(0, 7)} from its next run on.`}
                     after={again}
                     off={x.current ? "It is in use" : undefined}

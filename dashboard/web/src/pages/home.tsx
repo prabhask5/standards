@@ -1,4 +1,4 @@
-import { type Need, type Repo, type Run, useData, type Week } from "../api";
+import { goes, type Need, type Repo, type Run, useData, useLine, type Week } from "../api";
 import { Link } from "../router";
 import { Act, Dotted, Entry, lasted, short, Status, Time } from "../ui";
 import { type FirstRead, Waiting } from "../loading";
@@ -9,6 +9,8 @@ export interface Home {
   repos: Repo[];
   week: Week[];
   synced: string;
+  /** Why GitHub's webhooks do not arrive, where they do not. */
+  deaf?: string;
   /** Only while GitHub is read for the first time. */
   first?: FirstRead;
 }
@@ -19,6 +21,20 @@ function headline(needs: number, first: boolean): string {
   if (first) return "Nothing is watched yet";
   if (!needs) return "The line is clear";
   return needs === 1 ? "One thing needs you" : `${needs} things need you`;
+}
+
+const FRESH = 7 * 60_000; // GitHub is read whole every five minutes, and asked for changes far more often
+
+/** Whether what is on the page is how GitHub has it. */
+function Now({ synced }: { synced: string }) {
+  const line = useLine();
+  if (!line) return <Status of="queued" text="Connecting again" />;
+  if (Date.now() - new Date(synced).getTime() < FRESH) return <Status of="passed" text="Live" />;
+  return (
+    <p class="small quiet">
+      GitHub was last read <Time at={synced} />
+    </p>
+  );
 }
 
 export function HomePage() {
@@ -41,10 +57,13 @@ export function HomePage() {
             {week?.main != null && ` This week ${Math.round(week.main * 100)}% of main's runs passed.`}
           </p>
         </div>
-        <p class="small quiet">
-          Read <Time at={data.synced} />
-        </p>
+        <Now synced={data.synced} />
       </header>
+      {data.deaf && (
+        <p class="note">
+          {data.deaf} Until then GitHub is asked every few seconds instead. <Link to="/settings">Settings</Link>
+        </p>
+      )}
       {data.needs.length > 0 && (
         <ul class="plate entries">
           {data.needs.map((n) => (
@@ -59,6 +78,8 @@ export function HomePage() {
                 n.kind === "merge" && n.pull ? (
                   <Act
                     path={`pulls/${n.repo}/${n.pull.number}/merge`}
+                    doing="Merging…"
+                    off={n.pull.merge === "checking" ? "GitHub is working out whether it can be merged" : undefined}
                     done={`Merged ${short(n.repo)} #${n.pull.number}.`}
                     after={again}
                     kind="main"
@@ -120,7 +141,7 @@ export const MODES: Record<string, string> = { pr: "Pull request", main: "Main",
 
 export function RunRow({ run }: { run: Run }) {
   const long = ((run.ended ? new Date(run.ended).getTime() : Date.now()) - new Date(run.created).getTime()) / 1000;
-  const live = run.state === "running" || run.state === "queued";
+  const live = goes(run);
   const checks = (run.tests ?? 0).toLocaleString();
   return (
     <Entry
@@ -136,7 +157,7 @@ export function RunRow({ run }: { run: Run }) {
           {run.recorded && `, with ${checks} ${checks === "1" ? "check" : "checks"}`}
         </>,
       ]}
-      state={<Status of={run.state} text={run.failed ? `${run.failed} failed` : undefined} />}
+      state={<Status of={run.stopping ? "stopping" : run.state} text={run.failed ? `${run.failed} failed` : undefined} />}
     />
   );
 }

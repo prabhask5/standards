@@ -72,10 +72,10 @@ export function RepoPage({ repo }: { repo: string }) {
           </p>
         </div>
         <div class="acts">
-          <Act path={`repos/${repo}/reconcile`} done="Its settings are being checked against the standard.">
+          <Act path={`repos/${repo}/reconcile`} doing="Asking GitHub…" done="Its settings are being checked against the standard.">
             Check its settings
           </Act>
-          <Act path={`repos/${repo}/nightly`} done="The nightly run starts." after={again}>
+          <Act path={`repos/${repo}/nightly`} doing="Starting…" done="The nightly run starts." after={again}>
             Run the nightly now
           </Act>
         </div>
@@ -116,6 +116,7 @@ export function RepoPage({ repo }: { repo: string }) {
                 <Act
                   path={`repos/${repo}/withdraw`}
                   body={{ tag: r.release.tag }}
+                  doing="Withdrawing…"
                   done={`${r.release.tag} is withdrawn.`}
                   after={again}
                   kind="danger"
@@ -135,6 +136,7 @@ export function RepoPage({ repo }: { repo: string }) {
                   <Act
                     path={`repos/${repo}/release`}
                     body={{ kind }}
+                    doing="Starting…"
                     done="The release run starts."
                     after={again}
                     kind="main"
@@ -159,7 +161,7 @@ export function RepoPage({ repo }: { repo: string }) {
       {r.suites.length > 0 && (
         <section>
           <h2>Suites</h2>
-          <OneSuite repo={r} after={runs.again} />
+          <OneSuite repo={r} />
           <div class="plate">
             <table class="list">
               <thead>
@@ -198,7 +200,7 @@ export function RepoPage({ repo }: { repo: string }) {
 }
 
 /** One suite by itself, on the default branch or on a pull request's. */
-function OneSuite({ repo, after }: { repo: Repo; after: () => void }) {
+function OneSuite({ repo }: { repo: Repo }) {
   const pulls = (useData<Pull[]>("pulls").data ?? []).filter((p) => p.repo === repo.name && p.state === "open");
   const [what, setWhat] = useState("");
   const [ref, setRef] = useState("");
@@ -228,8 +230,8 @@ function OneSuite({ repo, after }: { repo: Repo; after: () => void }) {
       <Act
         path={`repos/${repo.name}/suite`}
         body={{ suite, system, ref }}
+        doing="Starting…"
         done={`${suite} starts. It is among the runs in a moment.`}
-        after={() => window.setTimeout(after, 4000)}
         kind="main"
       >
         Run it

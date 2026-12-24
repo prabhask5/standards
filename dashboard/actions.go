@@ -9,10 +9,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
-// What the owner can do. Each is one or two calls to GitHub, is written into the audit log, and is
-// followed by reading again what it changed.
+// What the owner can do. Each is one or two calls to GitHub and is written into the audit log. Once GitHub has
+// taken it the pages show what it changed (events.go, after), and GitHub is read again behind that.
 
 var errNotThere = errors.New("there is nothing like that here")
 
@@ -24,6 +25,13 @@ func branchPath(p *Pull) string { return "repos/" + p.Repo + "/git/refs/heads/" 
 
 var pullActions = map[string]pullAction{
 	"merge": func(ctx context.Context, s *Server, p *Pull) error {
+		for try := 0; p.Merge == "checking" && try < 4; try++ { // GitHub works it out within a second or two
+			time.Sleep(700 * time.Millisecond)
+			var err error
+			if p, err = s.watch.pull(ctx, p.Repo, p.Number); err != nil {
+				return err
+			}
+		}
 		if p.Merge != "ready" {
 			return fmt.Errorf("it cannot merge now: %s", why(p.Merge))
 		}
@@ -83,7 +91,7 @@ var pullActions = map[string]pullAction{
 	"rerun": func(ctx context.Context, s *Server, p *Pull) error {
 		for _, r := range s.watch.runsOf(p.Repo) {
 			if r.Commit == p.Commit {
-				return s.runAction(ctx, p.Repo, r.ID, "rerun-failed")
+				return s.runAction(ctx, r, "rerun-failed")
 			}
 		}
 		return errNotThere
@@ -92,7 +100,7 @@ var pullActions = map[string]pullAction{
 
 func why(word string) string {
 	return map[string]string{"conflicts": "it conflicts with its base", "failing": "its CI failed", "standards": "its CI waits for standards", "behind": "it is behind its base",
-		"draft": "it is a draft", "waiting": "its CI is not done"}[word]
+		"draft": "it is a draft", "waiting": "its CI is not done", "checking": "GitHub is still working out whether it can"}[word]
 }
 
 func (s *Server) merge(ctx context.Context, p *Pull) error {
@@ -105,12 +113,16 @@ func (w *Watcher) runsOf(repo string) []Run {
 	return slices.Clone(w.state.Runs[repo])
 }
 
-func (s *Server) runAction(ctx context.Context, repo string, id int64, what string) error {
+func (s *Server) runAction(ctx context.Context, r Run, what string) error {
 	path := map[string]string{"rerun": "rerun", "rerun-failed": "rerun-failed-jobs", "cancel": "cancel"}[what]
 	if path == "" {
 		return errNotThere
 	}
-	return s.gh.Send(ctx, http.MethodPost, "repos/"+repo+"/actions/runs/"+itoa(id)+"/"+path, nil, nil)
+	err := s.gh.Send(ctx, http.MethodPost, "repos/"+r.Repo+"/actions/runs/"+itoa(r.ID)+"/"+path, nil, nil)
+	if err == nil {
+		s.watch.afterRun(what, r)
+	}
+	return err
 }
 
 func (s *Server) dispatch(ctx context.Context, repo, workflow, branch string, inputs map[string]string) error {
@@ -126,7 +138,7 @@ func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args ma
 	case "suite":
 		return s.oneSuite(ctx, repo, args["suite"], args["system"], args["ref"])
 	case "reconcile":
-		return s.dispatch(ctx, s.watch.standard, "reconcile.yml", "main", map[string]string{"repo": short(repo.Name)})
+		return s.dispatch(ctx, s.watch.whose(), "reconcile.yml", "main", map[string]string{"repo": short(repo.Name)})
 	case "release":
 		if !slices.Contains(releaseKinds, args["kind"]) {
 			return errors.New("a release is a patch, a minor, a major or a pre-release")
@@ -140,7 +152,11 @@ func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args ma
 		if repo.Release == nil || args["tag"] != repo.Release.Tag {
 			return errors.New("that is not the latest release any more")
 		}
-		return s.gh.Send(ctx, http.MethodPatch, "repos/"+repo.Name+"/releases/"+itoa(repo.Release.ID), map[string]bool{"draft": true}, nil)
+		err := s.gh.Send(ctx, http.MethodPatch, "repos/"+repo.Name+"/releases/"+itoa(repo.Release.ID), map[string]bool{"draft": true}, nil)
+		if err == nil {
+			s.watch.set(repo.Name, func(r *Repo) { r.Release, r.Since = nil, 0 })
+		}
+		return err
 	}
 	return errNotThere
 }
@@ -186,21 +202,29 @@ type Hold struct {
 
 const holdVariable = "STANDARDS_QUARANTINE"
 
-func (s *Server) quarantine(ctx context.Context, repo, test string, in bool) error {
+// held reads it, and says whether there is such a variable yet.
+func (w *Watcher) held(ctx context.Context, repo string) (h Hold, there bool, err error) {
 	var v struct {
 		Value string `json:"value"`
 	}
-	path := "repos/" + repo + "/actions/variables"
-	err := s.gh.Get(ctx, path+"/"+holdVariable, &v)
-	if err != nil && !missing(err) {
-		return err
+	h = Hold{Add: []string{}, Release: []string{}}
+	if err := w.gh.Get(ctx, "repos/"+repo+"/actions/variables/"+holdVariable, &v); missing(err) {
+		return h, false, nil
+	} else if err != nil {
+		return h, false, err
 	}
-	fresh := err != nil
-	h := Hold{Add: []string{}, Release: []string{}}
 	if v.Value != "" {
 		if err := json.Unmarshal([]byte(v.Value), &h); err != nil {
-			return fmt.Errorf("the variable %s of %s is not JSON: %w", holdVariable, repo, err)
+			return h, true, fmt.Errorf("the variable %s of %s is not JSON: %w", holdVariable, repo, err)
 		}
+	}
+	return h, true, nil
+}
+
+func (s *Server) quarantine(ctx context.Context, repo, test string, in bool) error {
+	h, there, err := s.watch.held(ctx, repo)
+	if err != nil {
+		return err
 	}
 	out := func(l []string) []string {
 		return slices.DeleteFunc(slices.Clone(l), func(x string) bool { return x == test })
@@ -215,11 +239,24 @@ func (s *Server) quarantine(ctx context.Context, repo, test string, in bool) err
 	if err != nil {
 		return err
 	}
-	body := map[string]string{"name": holdVariable, "value": string(value)}
-	if fresh {
-		return s.gh.Send(ctx, http.MethodPost, path, body, nil)
+	path, body := "repos/"+repo+"/actions/variables", map[string]string{"name": holdVariable, "value": string(value)}
+	if there {
+		err = s.gh.Send(ctx, http.MethodPatch, path+"/"+holdVariable, body, nil)
+	} else {
+		err = s.gh.Send(ctx, http.MethodPost, path, body, nil)
 	}
-	return s.gh.Send(ctx, http.MethodPatch, path+"/"+holdVariable, body, nil)
+	if err == nil {
+		s.watch.set(repo, func(r *Repo) {
+			hands := map[string]Hand{test: {in, time.Now().UTC()}}
+			for k, v := range r.Hands {
+				if k != test && time.Since(v.At) < 7*24*time.Hour {
+					hands[k] = v
+				}
+			}
+			r.Hands = hands
+		})
+	}
+	return err
 }
 
 // Channel is the tag every repository calls standards at.
@@ -245,10 +282,6 @@ func (s *Server) channel(ctx context.Context) (*Channel, error) {
 		} `json:"object"`
 	}
 	c := &Channel{Tag: "v2", Past: []Commit{}}
-	if err := s.gh.Get(ctx, "repos/"+s.watch.standard+"/git/ref/tags/v2", &ref); err != nil {
-		return nil, err
-	}
-	c.Commit = ref.Object.SHA
 	var list []struct {
 		SHA    string `json:"sha"`
 		Commit struct {
@@ -258,35 +291,48 @@ func (s *Server) channel(ctx context.Context) (*Channel, error) {
 			} `json:"committer"`
 		} `json:"commit"`
 	}
-	if err := s.gh.Get(ctx, "repos/"+s.watch.standard+"/commits?per_page=30", &list); err != nil {
+	if err := together(func() error { return s.gh.Get(ctx, "repos/"+s.watch.whose()+"/git/ref/tags/v2", &ref) },
+		func() error { return s.gh.Get(ctx, "repos/"+s.watch.whose()+"/commits?per_page=30", &list) }); err != nil {
 		return nil, err
 	}
-	newer := true
 	for _, g := range list {
-		if g.SHA == c.Commit {
-			newer = false
-		}
-		if newer {
+		title, _, _ := strings.Cut(g.Commit.Message, "\n")
+		c.Past = append(c.Past, Commit{SHA: g.SHA, Title: title, At: g.Commit.Committer.Date})
+	}
+	return c.at(ref.Object.SHA), nil
+}
+
+// at is the same list with the tag on another commit of it.
+func (c *Channel) at(commit string) *Channel {
+	c.Commit, c.Behind = commit, 0
+	newer := true
+	for i := range c.Past {
+		x := &c.Past[i]
+		x.Current = x.SHA == commit
+		newer = newer && !x.Current
+		if x.Newer = newer; newer {
 			c.Behind++
 		}
-		title, _, _ := strings.Cut(g.Commit.Message, "\n")
-		c.Past = append(c.Past, Commit{g.SHA, title, g.Commit.Committer.Date, g.SHA == c.Commit, newer})
 	}
-	return c, nil
+	return c
 }
 
 var sha = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // moveChannel puts the tag on another commit of main: back when a change of standards did harm.
-func (s *Server) moveChannel(ctx context.Context, to string) error {
+func (s *Server) moveChannel(ctx context.Context, to string) (*Channel, error) {
 	c, err := s.channel(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !sha.MatchString(to) || !slices.ContainsFunc(c.Past, func(x Commit) bool { return x.SHA == to }) {
-		return errors.New("that is not one of the last commits of standards' main")
+		return nil, errors.New("that is not one of the last commits of standards' main")
 	}
-	return s.gh.Send(ctx, http.MethodPatch, "repos/"+s.watch.standard+"/git/refs/tags/v2", map[string]any{"sha": to, "force": true}, nil)
+	err = s.gh.Send(ctx, http.MethodPatch, "repos/"+s.watch.whose()+"/git/refs/tags/v2", map[string]any{"sha": to, "force": true}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.at(to), nil
 }
 
 var bump = regexp.MustCompile(`(?i)\bfrom v?(\d+)\.(\d+)\.(\d+)\S* to v?(\d+)\.(\d+)\.(\d+)\b`)

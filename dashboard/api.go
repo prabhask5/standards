@@ -33,8 +33,9 @@ type Server struct {
 	web      http.Handler
 	started  time.Time
 
-	tested  sync.Mutex // indexes
+	tested  sync.Mutex // indexes, parts
 	indexes map[string]*index
+	parts   map[int64]*JobRec // by artifact: what the ended jobs of a run that goes on left
 }
 
 type handler func(w http.ResponseWriter, r *http.Request) (any, error)
@@ -92,6 +93,7 @@ func (s *Server) routes() http.Handler {
 	mine("POST /api/v1/standards/channel", s.channelDo)
 	mine("GET /api/v1/settings", s.settings)
 	mine("PUT /api/v1/settings", s.changeSettings)
+	mine("GET /api/v1/settings/hooks", func(_ http.ResponseWriter, r *http.Request) (any, error) { return s.watch.hooks(r.Context()), nil })
 	mine("POST /api/v1/settings/test-push", s.testPush)
 	mine("GET /api/v1/audit", func(_ http.ResponseWriter, _ *http.Request) (any, error) { return s.store.Audit(200), nil })
 	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, say{404, "there is nothing at this address"}) })
@@ -354,54 +356,9 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		plain(w, 401, "not signed by GitHub")
 		return
 	}
-	var e struct {
-		Repository struct {
-			Full string `json:"full_name"`
-		} `json:"repository"`
-		Pull *struct {
-			Number int `json:"number"`
-		} `json:"pull_request"`
-		Issue *struct {
-			Number int       `json:"number"`
-			Pull   *struct{} `json:"pull_request"`
-		} `json:"issue"`
-		Check *struct {
-			Pulls []struct {
-				Number int `json:"number"`
-			} `json:"pull_requests"`
-		} `json:"check_run"`
-		Job *struct {
-			Run int64 `json:"run_id"`
-		} `json:"workflow_job"`
-		SHA string `json:"sha"`
-	}
-	if json.Unmarshal(body, &e) != nil {
+	if s.watch.take(r.Header.Get("X-GitHub-Event"), body) != nil {
 		plain(w, 400, "not JSON")
 		return
-	}
-	repo := e.Repository.Full
-	switch kind := r.Header.Get("X-GitHub-Event"); {
-	case kind == "installation" || kind == "installation_repositories" || kind == "repository":
-		s.watch.poke("*")
-	case repo == "":
-	case e.Pull != nil:
-		s.watch.poke(pullKey(repo, e.Pull.Number))
-	case e.Issue != nil && e.Issue.Pull != nil:
-		s.hub.tell("pull:" + pullKey(repo, e.Issue.Number))
-	case e.Job != nil:
-		s.hub.tell(fmt.Sprintf("run:%s/%d", repo, e.Job.Run))
-	case e.Check != nil:
-		for _, p := range e.Check.Pulls {
-			s.watch.poke(pullKey(repo, p.Number))
-		}
-	case kind == "status":
-		for _, p := range s.pullList() {
-			if p.Repo == repo && p.Commit == e.SHA {
-				s.watch.poke(pullKey(repo, p.Number))
-			}
-		}
-	default:
-		s.watch.poke(repo)
 	}
 	plain(w, 202, "ok")
 }
@@ -473,7 +430,7 @@ func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (any, error) {
 		}
 	}
 	for _, p := range pulls {
-		if p.Merge == "ready" {
+		if p.Merge == "ready" || p.Merge == "checking" {
 			needs = append(needs, Need{"merge", p.Repo, p.Title, "Everything passed.", fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), &p, p.Updated})
 		}
 		if p.Merge == "standards" {
@@ -482,14 +439,14 @@ func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (any, error) {
 	}
 	going := []Run{}
 	for _, r := range runs {
-		if r.State == "running" || r.State == "queued" {
+		if r.Ended.IsZero() && r.State != "cancelled" {
 			going = append(going, r)
 		}
 	}
 	s.watch.state.mu.RLock()
-	synced, first := s.watch.state.Synced, slices.Clone(s.watch.first)
+	synced, first, deaf := s.watch.state.Synced, slices.Clone(s.watch.first), s.watch.deaf
 	s.watch.state.mu.RUnlock()
-	out := map[string]any{"needs": needs, "going": going, "repos": repos, "week": metrics(runs, 2, time.Now()), "synced": synced}
+	out := map[string]any{"needs": needs, "going": going, "repos": repos, "week": metrics(runs, 2, time.Now()), "synced": synced, "deaf": deaf}
 	if first != nil {
 		out["first"] = map[string]any{"repos": first}
 	}
@@ -542,23 +499,25 @@ func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var body struct {
 		HTML string `json:"body_html"`
 	}
-	if err := s.gh.Get(asHTML(ctx), pullPath(p), &body); err != nil {
-		return nil, err
-	}
-	talk, err := s.conversation(ctx, p)
-	if err != nil {
+	var talk []Said
+	var run *Detail
+	if err := together(
+		func() error { return s.gh.Get(asHTML(ctx), pullPath(p), &body) },
+		func() (err error) { talk, err = s.conversation(ctx, p); return err },
+		func() (err error) {
+			for _, r := range s.watch.runsOf(repo.Name) {
+				if r.Commit == p.Commit && r.State != "cancelled" {
+					run, err = s.detail(ctx, r)
+					break
+				}
+			}
+			return err
+		}); err != nil {
 		return nil, err
 	}
 	out := map[string]any{"pull": p, "body": body.HTML, "talk": talk}
-	for _, run := range s.watch.runsOf(repo.Name) {
-		if run.Commit == p.Commit && run.State != "cancelled" {
-			detail, err := s.detail(ctx, run)
-			if err != nil {
-				return nil, err
-			}
-			out["run"] = detail
-			break
-		}
+	if run != nil {
+		out["run"] = run
 	}
 	return out, nil
 }
@@ -601,12 +560,17 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 		URL   string    `json:"html_url"`
 	}
 	out := []Said{}
-	for kind, path := range map[string]string{"comment": "repos/" + p.Repo + "/issues/" + itoa(int64(p.Number)) + "/comments", "review": pullPath(p) + "/reviews", "line": pullPath(p) + "/comments"} {
-		notes, err := Pages[note](asHTML(ctx), s.gh, path, "", 300)
-		if err != nil {
-			return nil, err
-		}
-		for _, n := range notes {
+	kinds := []string{"comment", "review", "line"}
+	paths := []string{"repos/" + p.Repo + "/issues/" + itoa(int64(p.Number)) + "/comments", pullPath(p) + "/reviews", pullPath(p) + "/comments"}
+	notes, asks := make([][]note, len(kinds)), []func() error{}
+	for i := range kinds {
+		asks = append(asks, func() (err error) { notes[i], err = Pages[note](asHTML(ctx), s.gh, paths[i], "", 300); return err })
+	}
+	if err := together(asks...); err != nil {
+		return nil, err
+	}
+	for i, kind := range kinds {
+		for _, n := range notes[i] {
 			k, text := kind, n.Body
 			if rest, ok := strings.CutPrefix(text, "<!-- standards:report -->"); ok {
 				k, text = "standards", rest
@@ -637,19 +601,23 @@ type Detail struct {
 }
 
 func (s *Server) detail(ctx context.Context, run Run) (*Detail, error) {
-	jobs, err := s.watch.jobs(ctx, run.Repo, run.ID)
-	if err != nil {
+	var jobs []Job
+	parts := map[string]*JobRec{}
+	if err := together(
+		func() (err error) { jobs, err = s.watch.jobs(ctx, run.Repo, run.ID); return err },
+		func() (err error) {
+			if rec := s.store.Record(run.Repo, run.ID); rec != nil && !run.Ended.IsZero() {
+				for i := range rec.Jobs {
+					parts[rec.Jobs[i].ID] = &rec.Jobs[i]
+				}
+				return nil
+			}
+			parts, err = s.live(ctx, run)
+			return err
+		}); err != nil {
 		return nil, err
 	}
 	d := &Detail{Run: run, Jobs: jobs, Failures: []Failure{}, Flakes: []Failure{}, Broken: []Step{}}
-	parts := map[string]*JobRec{}
-	if rec := s.store.Record(run.Repo, run.ID); rec != nil && !run.Ended.IsZero() {
-		for i := range rec.Jobs {
-			parts[rec.Jobs[i].ID] = &rec.Jobs[i]
-		}
-	} else if parts, err = s.live(ctx, run); err != nil {
-		return nil, err
-	}
 	ids := []string{}
 	for id := range parts {
 		ids = append(ids, id)
@@ -712,16 +680,30 @@ func (s *Server) live(ctx context.Context, run Run) (map[string]*JobRec, error) 
 			if !strings.HasPrefix(a.Name, "standards-job-") {
 				continue
 			}
-			files, err := s.gh.Artifact(ctx, run.Repo, a.ID)
-			if err != nil {
-				slog.Warn("a job's record could not be read", "run", run.URL, "error", err)
-				continue
-			}
-			for _, data := range files {
-				var j JobRec
-				if json.Unmarshal(data, &j) == nil && j.ID != "" {
-					out[j.ID] = &j
+			s.tested.Lock()
+			j, have := s.parts[a.ID]
+			s.tested.Unlock()
+			if !have {
+				files, err := s.gh.Artifact(ctx, run.Repo, a.ID)
+				if err != nil {
+					slog.Warn("a job's record could not be read", "run", run.URL, "error", err)
+					continue
 				}
+				for _, data := range files {
+					var one JobRec
+					if json.Unmarshal(data, &one) == nil && one.ID != "" {
+						j = &one
+					}
+				}
+				s.tested.Lock()
+				if len(s.parts) > 500 || s.parts == nil {
+					s.parts = map[int64]*JobRec{}
+				}
+				s.parts[a.ID] = j // an artifact never changes, and the page asks after each job that ends
+				s.tested.Unlock()
+			}
+			if j != nil {
+				out[j.ID] = j
 			}
 		}
 	}
@@ -859,7 +841,7 @@ func (s *Server) standards(_ http.ResponseWriter, r *http.Request) (any, error) 
 	for _, repo := range s.repoList() {
 		on[repo.Pipeline]++
 	}
-	return map[string]any{"channel": c, "incidents": broke, "repos": on, "repository": s.watch.standard}, nil
+	return map[string]any{"channel": c, "incidents": broke, "repos": on, "repository": s.watch.whose()}, nil
 }
 
 // ---- what the owner does --------------------------------------------------------------------------
@@ -887,18 +869,29 @@ func (s *Server) pullDo(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if number, err = strconv.Atoi(r.PathValue("number")); err != nil || act == nil {
 		return nil, errNotThere
 	}
-	p, err := s.watch.pull(r.Context(), repo.Name, number) // as it is now, not as the page had it
+	p, err := s.pullNow(r.Context(), repo.Name, number, strings.HasPrefix(r.PathValue("action"), "merge"))
 	if err != nil {
 		return nil, err
 	}
 	err = act(r.Context(), s, p)
 	s.done(r, r.PathValue("action"), pullKey(repo.Name, number), err)
 	if err != nil {
+		s.watch.poke(pullKey(repo.Name, number)) // the page showed something that is not so
 		return nil, refused(err)
 	}
-	after, err := s.watch.pull(r.Context(), repo.Name, number)
-	s.watch.poke(repo.Name)
-	return after, err
+	return s.watch.after(r.PathValue("action"), p), nil
+}
+
+// pullNow is a pull request as it is known, or as GitHub has it at this moment: for a merge, and for one that
+// is not open and so not kept.
+func (s *Server) pullNow(ctx context.Context, repo string, number int, ask bool) (*Pull, error) {
+	s.watch.state.mu.RLock()
+	p := s.watch.state.Pulls[pullKey(repo, number)]
+	s.watch.state.mu.RUnlock()
+	if p == nil || ask {
+		return s.watch.pull(ctx, repo, number)
+	}
+	return p, nil
 }
 
 // refused makes a plain error the owner's to read, and leaves GitHub's own as it is.
@@ -916,10 +909,13 @@ func (s *Server) runDo(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = s.runAction(r.Context(), run.Repo, run.ID, r.PathValue("action"))
+	err = s.runAction(r.Context(), run, r.PathValue("action"))
 	s.done(r, r.PathValue("action"), fmt.Sprintf("%s run %d", run.Repo, run.ID), err)
-	s.watch.poke(run.Repo)
-	return map[string]bool{"ok": true}, err
+	if err != nil {
+		s.watch.poke(run.Repo + keyRuns)
+		return nil, refused(err)
+	}
+	return s.runOf(r) // as it is shown from now on
 }
 
 func (s *Server) testDo(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -962,7 +958,8 @@ func (s *Server) repoDo(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, refused(err)
 	}
-	s.watch.poke(repo.Name)
+	// GitHub makes the run in its own time, and does not say which it is.
+	s.watch.soon(repo.Name+keyRuns, time.Second, 2*time.Second, 4*time.Second, 8*time.Second, 15*time.Second)
 	return map[string]bool{"ok": true}, nil
 }
 
@@ -973,12 +970,12 @@ func (s *Server) channelDo(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err := read(r, &in); err != nil {
 		return nil, err
 	}
-	err := s.moveChannel(r.Context(), in.Commit)
+	c, err := s.moveChannel(r.Context(), in.Commit)
 	s.done(r, "move v2", in.Commit, err)
 	if err != nil {
 		return nil, refused(err)
 	}
-	return s.channel(r.Context())
+	return c, nil
 }
 
 // Prefs is what the settings page shows and changes. The push token is only ever said to be there.

@@ -80,7 +80,8 @@ type Run struct {
 	Ended    time.Time `json:"ended,omitzero"`
 	URL      string    `json:"url"`
 	Pull     int       `json:"pull,omitempty"`
-	Recorded bool      `json:"recorded"` // the run's record is here
+	Recorded bool      `json:"recorded"`           // the run's record is here
+	Stopping bool      `json:"stopping,omitempty"` // it was asked to stop, and still goes on
 	// From the record: what the lists and the numbers need, without opening it.
 	Tests     int      `json:"tests,omitempty"`
 	Failed    int      `json:"failed,omitempty"`
@@ -116,30 +117,31 @@ type Job struct {
 
 // Pull is an open pull request, or one that was looked at.
 type Pull struct {
-	Repo      string    `json:"repo"`
-	Number    int       `json:"number"`
-	Title     string    `json:"title"`
-	Author    string    `json:"author"`
-	Bot       bool      `json:"bot"`
-	Draft     bool      `json:"draft"`
-	State     string    `json:"state"` // open, closed, merged
-	Branch    string    `json:"branch"`
-	Base      string    `json:"base"`
-	Commit    string    `json:"commit"`
-	Created   time.Time `json:"created"`
-	Updated   time.Time `json:"updated"`
-	Added     int       `json:"added"`
-	Removed   int       `json:"removed"`
-	Files     int       `json:"files"`
-	URL       string    `json:"url"`
-	Merge     string    `json:"merge"`  // ready, conflicts, behind, waiting, failing, standards, draft
-	CI        string    `json:"ci"`     // none, running, passed, failed, standards
-	Review    string    `json:"review"` // reviewed, due, none
-	Checks    []Check   `json:"checks,omitempty"`
-	MergeInto string    `json:"-"`
+	Repo    string    `json:"repo"`
+	Number  int       `json:"number"`
+	Title   string    `json:"title"`
+	Author  string    `json:"author"`
+	Bot     bool      `json:"bot"`
+	Draft   bool      `json:"draft"`
+	State   string    `json:"state"` // open, closed, merged
+	Branch  string    `json:"branch"`
+	Base    string    `json:"base"`
+	Commit  string    `json:"commit"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+	Added   int       `json:"added"`
+	Removed int       `json:"removed"`
+	Files   int       `json:"files"`
+	URL     string    `json:"url"`
+	Merge   string    `json:"merge"`  // ready, checking, conflicts, behind, waiting, failing, standards, draft
+	CI      string    `json:"ci"`     // none, running, passed, failed, standards
+	Review  string    `json:"review"` // reviewed, due, none
+	Checks  []Check   `json:"checks,omitempty"`
+	How     string    `json:"how,omitempty"` // GitHub's own word on whether it can merge
 }
 
 type Check struct {
+	ID    int64     `json:"id"`
 	Name  string    `json:"name"`
 	State string    `json:"state"`
 	URL   string    `json:"url,omitempty"`
@@ -163,7 +165,9 @@ type Repo struct {
 	Suites    []Suite   `json:"suites"`
 	Releases  bool      `json:"releases"` // it says how it is released, so the dashboard can ask for one
 	OpenPulls int       `json:"open_pulls"`
-	Standard  []Asked   `json:"standard"` // what of it is as the standard has it, as the reconciler last found it
+	// What was put into quarantine or let out of it here, by test, for as long as no run has said so itself.
+	Hands    map[string]Hand `json:"hands,omitempty"`
+	Standard []Asked         `json:"standard"` // what of it is as the standard has it, as the reconciler last found it
 }
 
 type Suite struct {
@@ -196,4 +200,9 @@ type Issue struct {
 	Title   string    `json:"title"`
 	URL     string    `json:"url"`
 	Created time.Time `json:"created"`
+}
+
+type Hand struct {
+	In bool      `json:"in"`
+	At time.Time `json:"at"`
 }

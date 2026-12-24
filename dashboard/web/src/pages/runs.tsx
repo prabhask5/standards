@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { type Detail, type Repo, type Run, useData } from "../api";
+import { goes, type Detail, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
 import { Act, lasted, More, RunBody, short, Status, Time } from "../ui";
 import { MODES, RunRow } from "./home";
@@ -48,7 +48,9 @@ export function RunsPage() {
   const [repo, setRepo] = useState("");
   const [state, setState] = useState("");
   const [most, setMost] = useState(PAGE);
-  const { data, error, again } = useData<{ total: number; runs: Run[] }>(`runs?repo=${repo}&state=${state}&most=${most}`, undefined, true);
+  const { data, error, again } = useData<{ total: number; runs: Run[] }>(`runs?repo=${repo}&state=${state}&most=${most}`, undefined, {
+    keep: true,
+  });
   useEffect(() => setMost(PAGE), [repo, state]);
   const days = useMemo(() => byDay(data?.runs ?? []), [data]);
   return (
@@ -90,9 +92,13 @@ export function RunsPage() {
 }
 
 export function RunPage({ repo, id }: { repo: string; id: string }) {
-  const { data: r, error, again } = useData<Detail>(`runs/${repo}/${id}`, (w) => w === `run:${repo}/${id}` || w === `repo:${repo}`);
+  const { data: r, error, again, put } = useData<Detail>(`runs/${repo}/${id}`, (w) => w === `run:${repo}/${id}`, { going: goes });
   if (!r) return <Waiting like="run" error={error} again={again} />;
-  const live = r.state === "running" || r.state === "queued";
+  const live = goes(r);
+  const acted = (now: Run) => {
+    put(({ jobs, failures, flakes, broken }) => ({ jobs, failures, flakes, broken, ...now }));
+    again();
+  };
   const at = `runs/${repo}/${id}`;
   return (
     <>
@@ -116,7 +122,7 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
       <div class="plate">
         <div class="deck">
           <div class="states">
-            <Status of={r.state} />
+            <Status of={r.stopping ? "stopping" : r.state} />
             {r.ended && (
               <span class="small quiet">{`${lasted((new Date(r.ended).getTime() - new Date(r.created).getTime()) / 1000)}, ${Math.round(r.minutes ?? 0)} runner minutes`}</span>
             )}
@@ -125,8 +131,10 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
             {live ? (
               <Act
                 path={`${at}/cancel`}
+                doing="Cancelling…"
                 done="It is being cancelled."
-                after={again}
+                off={r.stopping ? "It is being cancelled" : undefined}
+                after={acted}
                 ask="Its jobs stop where they are. It can be run again."
                 kind="danger"
               >
@@ -134,11 +142,11 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
               </Act>
             ) : (
               <>
-                <Act path={`${at}/rerun`} done="All of it runs again." after={again}>
+                <Act path={`${at}/rerun`} doing="Asking GitHub…" done="All of it runs again." after={acted}>
                   Run everything again
                 </Act>
                 {r.state !== "passed" && (
-                  <Act path={`${at}/rerun-failed`} done="The failed jobs run again." after={again} kind="main">
+                  <Act path={`${at}/rerun-failed`} doing="Asking GitHub…" done="The failed jobs run again." after={acted} kind="main">
                     Run failed jobs again
                   </Act>
                 )}

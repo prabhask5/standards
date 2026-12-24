@@ -95,7 +95,7 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 		state = newState()
 	}
 	hub, notify := newHub(), newNotifier(store, address)
-	watch := &Watcher{gh: gh, store: store, state: state, hub: hub, notify: notify, standard: standard, wake: make(chan string, 256)}
+	watch := newWatcher(gh, store, state, hub, notify, standard)
 	files, err := fs.Sub(dist, "dist")
 	if err != nil {
 		return nil, err
