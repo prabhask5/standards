@@ -810,6 +810,7 @@ func TestWhatKindOfRunItIs(t *testing.T) {
 		{ghRun{Event: "workflow_dispatch", Branch: "main", Title: "CI"}, "main"},
 		{ghRun{Event: "push", Branch: "v1.2.0"}, "release"},
 		{ghRun{Event: "workflow_dispatch", Branch: "main", Title: "Release (minor)"}, "release"},
+		{ghRun{Event: "workflow_dispatch", Branch: "main", Title: "Nightly"}, "nightly"},
 	} {
 		if got := runOf("o/r", "main", c.g).Mode; got != c.mode {
 			t.Errorf("%+v is %q, want %q", c.g, got, c.mode)

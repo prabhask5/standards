@@ -619,7 +619,7 @@ func runOf(repo, branch string, g ghRun) Run {
 		r.Mode = "one"
 	case g.Event == "pull_request":
 		r.Mode = "pr"
-	case g.Event == "schedule":
+	case g.Event == "schedule" || g.Event == "workflow_dispatch" && g.Title == "Nightly":
 		r.Mode = "nightly"
 	case g.Event == "workflow_dispatch" && strings.HasPrefix(g.Title, "Release ("): // (templates/ci.yml, run-name)
 		r.Mode = "release"
