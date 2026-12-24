@@ -88,7 +88,7 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 | Pull requests | Every open one, in every repository. One of them: its description as GitHub shows it, its conversation with the agent's review among it, its CI, its changes | Merge, merge anyway, update the branch, run failed jobs again, close, reopen, revert, delete the branch |
 | Runs | Every run, live. One of them: its jobs over time, each test as it ends, each failure with its place and the command that runs it alone, logs | Run again, cancel |
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let it decide again |
-| Metrics | Twelve weeks: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
+| Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
 | Repositories | Each repository: main, nightly, latest release, suites, and what the standard asks of it that is not so yet | Release, withdraw a release, run the nightly, run one suite on a branch, check its settings |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
 | Settings | GitHub, pushes, whether patch updates merge by themselves, and the log of everything done here | |

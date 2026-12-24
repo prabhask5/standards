@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -120,7 +121,8 @@ func percentile(v []float64, p float64) float64 {
 	return v[min(len(v)-1, int(float64(len(v))*p))]
 }
 
-// Week is one point of the metrics. A number nobody measured that week is absent, not zero.
+// Week is one point of the metrics: a week, or a day where a shorter time is shown. A number nobody measured
+// then is absent, not zero.
 type Week struct {
 	Start     time.Time `json:"start"`
 	Main      *float64  `json:"main"`      // share of the default branch's runs that passed
@@ -140,10 +142,34 @@ type Week struct {
 	Pulls     int       `json:"pulls"` // pull requests that had a run
 }
 
-// metrics are weekly, over the last weeks, for one repository or all of them.
-func metrics(runs []Run, weeks int, now time.Time) []Week {
-	start := now.UTC().Truncate(24 * time.Hour)
-	start = start.AddDate(0, 0, -int(start.Weekday()+6)%7-7*(weeks-1)) // a Monday
+// midnight is when the day of a moment began, where that moment is.
+func midnight(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+}
+
+// weekly are the metrics of the last weeks, each from its Monday.
+func weekly(runs []Run, weeks int, now time.Time) []Week {
+	today := midnight(now)
+	monday := today.AddDate(0, 0, -int(today.Weekday()+6)%7)
+	edges := []time.Time{}
+	for i := weeks - 1; i >= -1; i-- {
+		edges = append(edges, monday.AddDate(0, 0, -7*i))
+	}
+	return metrics(runs, edges)
+}
+
+// daily are those of the last days, today being the last.
+func daily(runs []Run, days int, now time.Time) []Week {
+	edges := []time.Time{}
+	for i := days - 1; i >= -1; i-- {
+		edges = append(edges, midnight(now).AddDate(0, 0, -i))
+	}
+	return metrics(runs, edges)
+}
+
+// metrics are one point between each two of the edges, for one repository or all of them.
+func metrics(runs []Run, edges []time.Time) []Week {
+	weeks := len(edges) - 1
 	out := make([]Week, weeks)
 	type sums struct {
 		mains, green  float64
@@ -154,12 +180,12 @@ func metrics(runs []Run, weeks int, now time.Time) []Week {
 	}
 	all := make([]sums, weeks)
 	for i := range out {
-		out[i].Start = start.AddDate(0, 0, 7*i)
+		out[i].Start = edges[i]
 		all[i].tries = map[string]float64{}
 	}
 	for _, r := range runs {
-		i := int(r.Created.Sub(start).Hours() / (7 * 24))
-		if r.Created.Before(start) || i >= weeks || r.Ended.IsZero() || r.State == "cancelled" || r.Mode == "one" {
+		i := sort.Search(len(edges), func(i int) bool { return edges[i].After(r.Created) }) - 1
+		if i < 0 || i >= weeks || r.Ended.IsZero() || r.State == "cancelled" || r.Mode == "one" {
 			continue
 		}
 		w, s := &out[i], &all[i]
@@ -232,11 +258,36 @@ func metrics(runs []Run, weeks int, now time.Time) []Week {
 	return out
 }
 
-const weeksShown = 12
+// How far back the page looks: a week or a month by the day, or twelve weeks.
+var spans = []int{7, 30, 84}
+
+// spanOf is the shortest of them that has a good part of the runs, so that a repository that began last week
+// is not a clump at the end of three months.
+func spanOf(runs []Run, now time.Time) int {
+	last := spans[len(spans)-1]
+	in := func(days int) (n int) {
+		for _, r := range runs {
+			if now.Sub(r.Created) < time.Duration(days)*24*time.Hour {
+				n++
+			}
+		}
+		return n
+	}
+	for _, days := range spans {
+		if n := in(days); n >= 20 && float64(n) >= 0.4*float64(in(last)) {
+			return days
+		}
+	}
+	return last
+}
 
 // Numbers is everything the metrics page draws.
 type Numbers struct {
+	Days   int       `json:"days"` // how far back it looks
+	Step   int       `json:"step"` // the days of each point of Weeks
 	Weeks  []Week    `json:"weeks"`
+	Now    Week      `json:"now"`    // the last seven days
+	Before Week      `json:"before"` // and the seven before them
 	Repos  []string  `json:"repos"`
 	Runs   []Point   `json:"runs"` // oldest first
 	Again  []Named   `json:"again"`
@@ -272,9 +323,24 @@ type Tier struct {
 
 var targets = map[int]float64{1: 5, 2: 15, 3: 30} // ci/standards_ci/plan.py, TIERS
 
-func numbers(runs []Run, weeks int, now time.Time) *Numbers {
-	out := &Numbers{Weeks: metrics(runs, weeks, now), Repos: []string{}, Runs: []Point{}, Again: []Named{}, Suites: []Named{}, Tiers: []Tier{}, Until: now.UTC()}
+// numbers looks back over `days`, or over what suits the runs where that is none of the spans. Days begin
+// where `now` is.
+func numbers(runs []Run, days int, now time.Time) *Numbers {
+	if !slices.Contains(spans, days) {
+		days = spanOf(runs, now)
+	}
+	out := &Numbers{Days: days, Step: 1, Repos: []string{}, Runs: []Point{}, Again: []Named{}, Suites: []Named{}, Tiers: []Tier{}, Until: now.UTC()}
+	if days == 84 {
+		out.Step, out.Weeks = 7, weekly(runs, days/7, now)
+	} else {
+		out.Weeks = daily(runs, days, now)
+	}
+	week := metrics(runs, []time.Time{now.AddDate(0, 0, -14), now.AddDate(0, 0, -7), now.Add(time.Second)})
+	out.Before, out.Now = week[0], week[1]
 	from := out.Weeks[0].Start
+	for len(out.Weeks) > 7 && out.Weeks[0].Runs == 0 { // nothing had begun yet
+		out.Weeks = out.Weeks[1:]
+	}
 	place, again, suites, tiers := map[string]int{}, map[string]float64{}, map[[2]string]float64{}, map[int][]float64{}
 	for _, r := range runs {
 		if r.Created.Before(from) || r.Ended.IsZero() || r.State == "cancelled" || r.Mode == "one" {
