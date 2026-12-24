@@ -1,9 +1,9 @@
 import { useId, useState } from "preact/hooks";
 import { type Pull, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
-import { Act, Entry, lasted, short, Status, Time } from "../ui";
+import { Act, Empty, Entry, lasted, short, Status, Time } from "../ui";
 import { RunRow } from "./home";
-import { Waiting } from "../loading";
+import { Reading, Waiting } from "../loading";
 
 export function ReposPage() {
   const { data, error, again } = useData<Repo[]>("repos");
@@ -15,7 +15,13 @@ export function ReposPage() {
       <header class="head">
         <h1>Repositories</h1>
       </header>
-      <ul class="plate entries">
+      {!on.length && (
+        <Empty title="No repository uses standards yet">
+          One shows here once its workflow calls standards. If one is missing, the dashboard's GitHub App may not be allowed to see it:{" "}
+          <Link to="/settings">Settings</Link>, Choose repositories.
+        </Empty>
+      )}
+      <ul class="plate entries" hidden={!on.length}>
         {on.map((r) => (
           <Entry
             key={r.name}
@@ -61,7 +67,10 @@ export function RepoPage({ repo }: { repo: string }) {
   const r = data?.find((x) => x.name === repo);
   if (!r)
     return data ? (
-      <p class="quiet">That repository is not among those the dashboard can read.</p>
+      <Empty title="The dashboard cannot see this repository">
+        It was renamed or deleted, or the dashboard's GitHub App is not allowed to see it: <Link to="/settings">Settings</Link>, Choose
+        repositories.
+      </Empty>
     ) : (
       <Waiting like="repo" error={error} again={again} />
     );
@@ -78,7 +87,12 @@ export function RepoPage({ repo }: { repo: string }) {
           <Act path={`repos/${repo}/reconcile`} doing="Asking GitHub…" done="Its settings are being checked against the standard.">
             Check its settings
           </Act>
-          <Act path={`repos/${repo}/nightly`} doing="Starting…" done="The nightly run starts." after={again}>
+          <Act
+            path={`repos/${repo}/nightly`}
+            doing="Starting…"
+            done="The nightly starts. It is among its last runs in a moment."
+            after={again}
+          >
             Run the nightly now
           </Act>
         </div>
@@ -140,7 +154,7 @@ export function RepoPage({ repo }: { repo: string }) {
                     path={`repos/${repo}/release`}
                     body={{ kind }}
                     doing="Starting…"
-                    done="The release run starts."
+                    done="The release starts. It is among its last runs in a moment."
                     after={again}
                     kind="main"
                     ask={`Everything on ${r.default} is checked, built and published as the next ${kind === "pre" ? "pre-release" : `${kind} version`}. A failed check publishes nothing.${updates.length ? ` Not in it, because ${updates.length === 1 ? "it is" : "they are"} not merged yet: ${updates.join("; ")}.` : ""}`}
@@ -161,6 +175,14 @@ export function RepoPage({ repo }: { repo: string }) {
           </div>
         ))}
       </div>
+      {!r.suites.length && r.pipeline === "standards" && (
+        <section>
+          <h2>Suites</h2>
+          <Empty title="Its suites are not known yet">
+            They are read from its first run on {r.default} that ends. After that, one can be started by itself from here.
+          </Empty>
+        </section>
+      )}
       {r.suites.length > 0 && (
         <section>
           <h2>Suites</h2>
@@ -189,14 +211,33 @@ export function RepoPage({ repo }: { repo: string }) {
           </div>
         </section>
       )}
-      {r.standard?.length > 0 && <Standard repo={r} />}
+      {r.standard?.length > 0 ? (
+        <Standard repo={r} />
+      ) : (
+        <section>
+          <h2>Its settings and files</h2>
+          <Empty title="They have not been compared with the standard yet">
+            That happens every night. Check its settings, above, does it now.
+          </Empty>
+        </section>
+      )}
       <section>
         <h2>Its last runs</h2>
-        <ul class="plate entries">
-          {(runs.data?.runs ?? []).map((x) => (
-            <RunRow run={x} key={x.id} />
-          ))}
-        </ul>
+        {!runs.data ? (
+          runs.error ? (
+            <Empty title="Its runs cannot be read">{runs.error}</Empty>
+          ) : (
+            <Reading rows={4} />
+          )
+        ) : runs.data.runs.length === 0 ? (
+          <Empty title="It has not run yet">Its first push or pull request starts a run, which shows here.</Empty>
+        ) : (
+          <ul class="plate entries">
+            {runs.data.runs.map((x) => (
+              <RunRow run={x} key={x.id} />
+            ))}
+          </ul>
+        )}
       </section>
     </>
   );

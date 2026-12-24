@@ -1,7 +1,7 @@
 // The drawings of the metrics page. Each draws itself once, when it comes on the screen, and again when it is
 // about something else; with reduced motion it is simply there.
 import type { ComponentChildren, JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 export const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -10,30 +10,38 @@ export function useStage() {
   const at = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [seen, setSeen] = useState(false);
+  const [near, setNear] = useState(false);
   useEffect(() => {
     const el = at.current!;
     const size = new ResizeObserver(() => setWidth(el.clientWidth));
     const eye = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && setSeen(true), { threshold: 0.2 });
+    // Ten charts at once are a long moment for a browser: one is drawn when the reader comes near it.
+    const soon = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && setNear(true), { rootMargin: "400px 0px" });
     size.observe(el);
+    soon.observe(el);
     eye.observe(el);
     return () => {
       size.disconnect();
+      soon.disconnect();
       eye.disconnect();
     };
   }, []);
-  return { at, width, seen };
+  return { at, width: near ? width : 0, seen };
 }
 
 /** A number that counts up to what it is. */
 export function Count({ to, as, go }: { to: number; as: (v: number) => string; go: boolean }) {
-  const [v, setV] = useState(still() ? to : 0);
-  useEffect(() => {
-    if (!go || still()) return setV(to);
+  const at = useRef<HTMLSpanElement>(null);
+  // Written straight into the page: nothing else of it has to be worked out for each step.
+  useLayoutEffect(() => {
+    const say = (v: number) => (at.current!.textContent = as(v));
+    if (still()) return void say(to);
+    if (!go) return void say(0);
     const began = performance.now();
     let frame = 0;
     const step = (now: number) => {
-      const t = Math.min(1, (now - began) / 1100);
-      setV(to * (1 - (1 - t) ** 4));
+      const t = Math.min(1, (now - began) / 700);
+      say(to * (1 - (1 - t) ** 4));
       if (t < 1) frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
@@ -46,7 +54,7 @@ export function Count({ to, as, go }: { to: number; as: (v: number) => string; g
       <span aria-hidden="true" class="ghost">
         {as(to)}
       </span>
-      <span aria-hidden="true">{as(v)}</span>
+      <span aria-hidden="true" ref={at} />
     </span>
   );
 }
@@ -95,22 +103,31 @@ export function Stage({
   height,
   label,
   tip,
+  none,
   children,
   ...rest
 }: {
   height: number;
   label: string;
   tip?: Tipped | undefined;
+  /** What to say in place of a chart that would have nothing in it. */
+  none?: string | false;
   children: (width: number) => ComponentChildren;
 } & Omit<JSX.IntrinsicElements["svg"], "children" | "height" | "label">) {
   const { at, width, seen } = useStage();
   const side = tip ? Math.min(Math.max(tip.x, 70), Math.max(70, width - 70)) : 0;
   return (
     <div ref={at} class={`stage ${seen ? "in" : ""}`} style={{ height: `${height}px` }}>
-      {width > 0 && (
-        <svg {...rest} width={width} height={height} role="img" aria-label={label}>
-          {children(width)}
-        </svg>
+      {none ? (
+        <p class="none">{none}</p>
+      ) : (
+        width > 0 && (
+          <div class="window">
+            <svg {...rest} width={width} height={height} role="img" aria-label={label}>
+              {children(width)}
+            </svg>
+          </div>
+        )
       )}
       {tip && (
         <p class="tip" style={{ left: `${side}px`, top: `${tip.y}px` }}>

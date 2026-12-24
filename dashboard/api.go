@@ -502,7 +502,7 @@ func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var body struct {
 		HTML string `json:"body_html"`
 	}
-	var talk []Said
+	talk := []Said{}
 	var run *Detail
 	if err := together(
 		func() error { return s.gh.Get(asHTML(ctx), pullPath(p), &body) },
@@ -604,7 +604,7 @@ type Detail struct {
 }
 
 func (s *Server) detail(ctx context.Context, run Run) (*Detail, error) {
-	var jobs []Job
+	jobs := []Job{}
 	parts := map[string]*JobRec{}
 	if err := together(
 		func() (err error) { jobs, err = s.watch.jobs(ctx, run.Repo, run.ID); return err },

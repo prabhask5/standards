@@ -32,11 +32,11 @@ ROOT = Path(__file__).resolve().parent.parent
 # repository running the reconciler, so a fork needs no edit here.
 STANDARDS_REPO = os.environ.get("STANDARDS_REPO") or os.environ.get("GITHUB_REPOSITORY") or "prabhask5/standards"
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-STEPS = ("settings", "security", "ruleset", "secrets", "files", "leftovers", "audit")
+STEPS = ("settings", "people", "security", "ruleset", "secrets", "files", "leftovers", "audit")
 ISSUE_TITLE = "Repository standards"
 BRANCH = "standard/files"
 CHECKLIST = "STANDARD_CHECKLIST"
-NAMES = {"settings": "How pull requests are merged", "security": "Alerts and secret scanning", "ruleset": "What the default branch takes",
+NAMES = {"settings": "How pull requests are merged", "people": "Who can open, close and merge", "security": "Alerts and secret scanning", "ruleset": "What the default branch takes",
          "secrets": "The secrets every repository has", "files": "The files every repository has"}
 
 
@@ -44,6 +44,10 @@ class GitHubError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
+
+
+class Trouble(Exception):
+    """What the reconciler finds and leaves to the owner: it fails the run, so that it is seen."""
 
 
 class GitHub:
@@ -114,6 +118,24 @@ def step_settings(gh: GitHub, repo: dict, std: dict) -> None:
     for k in [k for k in diff if got and k in got and got[k] != diff[k]]:
         print(f"    ! settings: GitHub kept {k}={got[k]} (not offered here); "
               f'add it to leave = [...] under [repos.{repo["name"]}] in standard.toml')
+
+
+def step_people(gh: GitHub, repo: dict, std: dict) -> None:
+    """Whoever can write can open, close and merge pull requests: the owner, whose agents and Apps act for
+    him, and nobody else but who standard.toml names. Somebody's access is never taken away here: the owner
+    gave it, and may have meant to."""
+    name, meant = repo["full_name"], {repo["owner"]["login"], *std.get("people", {}).get("may_write", [])}
+    there = [c["login"] for c in gh.pages(f"/repos/{name}/collaborators?affiliation=all")
+             if any(c.get("permissions", {}).get(p) for p in ("triage", "push", "maintain", "admin"))]
+    asked = [i["invitee"]["login"] for i in gh.pages(f"/repos/{name}/invitations") if i.get("invitee") and i.get("permissions") != "read"]
+    others = sorted({p for p in there + asked if p not in meant})
+    if not others:
+        gh.note(NAMES["people"], True, "only you, and what acts for you: your agents and the dashboard")
+        return
+    # (the run's log is public, the note is not)
+    gh.note(NAMES["people"], False, f"{', '.join(others)} can too: remove them under Settings, Collaborators, or name them in standard.toml, [people]")
+    raise Trouble(f"{len(others)} {'account' if len(others) == 1 else 'accounts'} besides the owner can write to it: see its page on the dashboard, "
+                  "or its Settings, Collaborators. Who is meant to goes into standard.toml, [people] may_write")
 
 
 def step_security(gh: GitHub, repo: dict, std: dict, skip: set[str]) -> None:
@@ -449,6 +471,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             try:
                 {"settings": lambda: step_settings(gh, repo, std),
+                 "people": lambda: step_people(gh, repo, std),
                  "security": lambda: step_security(gh, repo, std, skip),
                  "ruleset": lambda: step_ruleset(gh, repo, std),
                  "secrets": lambda: step_secrets(gh, repo, std),
@@ -457,9 +480,10 @@ def main(argv: list[str] | None = None) -> int:
                  "audit": lambda: step_audit(gh, repo, std)}[step]()
                 if step in NAMES and not any(x["name"] == NAMES[step] for x in gh.said):
                     gh.note(NAMES[step], True)
-            except GitHubError as e:
+            except (GitHubError, Trouble) as e:
                 failures += 1
-                gh.note(NAMES.get(step, step), False, str(e))
+                if not any(x["name"] == NAMES.get(step) and not x["ok"] for x in gh.said):
+                    gh.note(NAMES.get(step, step), False, str(e))
                 print(f"::error title={repo['name']}: {step}::{e}")
         if steps == list(STEPS):
             try:

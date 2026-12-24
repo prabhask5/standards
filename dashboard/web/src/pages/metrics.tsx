@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { type State, useData, type Week } from "../api";
 import { Card, Count, lines, Stage, ticks, type Tipped, useStage } from "../charts";
 import { go } from "../router";
-import { short } from "../ui";
+import { Empty, short } from "../ui";
 import { RepoFilter } from "./runs";
 import { Waiting } from "../loading";
 
@@ -111,13 +111,19 @@ export function MetricsPage() {
       ) : table ? (
         <Table weeks={data.weeks} step={data.step} />
       ) : (
-        <Charts n={data} key={`${repo} ${data.days}`} />
+        <Charts n={data} of={repo} key={`${repo} ${data.days}`} />
       )}
     </>
   );
 }
 
-function Charts({ n }: { n: Numbers }) {
+function Charts({ n, of }: { n: Numbers; of: string }) {
+  if (!n.runs.length)
+    return (
+      <Empty title="There is nothing to measure here yet">
+        {`No run${of ? ` of ${short(of)}` : ""} has ended in this time. Choose a longer time or another repository above; the charts draw themselves from the first run on.`}
+      </Empty>
+    );
   return (
     <>
       <div class="tiles">
@@ -132,11 +138,18 @@ function Charts({ n }: { n: Numbers }) {
         <Band weeks={begun(n.weeks, (w) => w.whole !== null)} step={n.step} />
         <Targets tiers={n.tiers} />
         <Hours runs={n.runs} />
-        <Bars title="Where the minutes go" says="Machine time by suite" list={n.suites} as={minutes} />
+        <Bars
+          title="Where the minutes go"
+          says="Machine time by suite"
+          list={n.suites}
+          as={minutes}
+          none="No suite has been measured in this time."
+        />
         <Bars
           title="What had to be tried again"
           says="By what failed: standards' part, never a repository's"
           list={n.again}
+          none="Nothing: no download, machine or answer of GitHub had to be asked for twice in this time."
           as={(v) => `${v} ${v === 1 ? "time" : "times"}`}
         />
         <Amount
@@ -187,7 +200,7 @@ function Tile({ n, id: key, name, says, as, down, at }: { n: Numbers; at: number
             {bridges.map((d) => (
               <path key={d} class="bridge" d={d} />
             ))}
-            <path class="series drawn" d={solid} pathLength={1} />
+            <path class="series" d={solid} />
             <circle class="dot pop" cx={x(lastAt)} cy={y(values[lastAt]!)} r="3.5" />
           </svg>
         )}
@@ -269,7 +282,7 @@ function Board({ n }: { n: Numbers }) {
                     const how = c.failed ? "failed" : c.standards ? "standards" : "passed";
                     const date = day(((today - (span - 1 - i)) * 86_400 - ahead) * 1000);
                     return (
-                      <g key={i} class={`lit is-${how}`} style={{ "--d": `${i * (900 / span)}ms` }}>
+                      <g key={i} class={`lit is-${how}`}>
                         <circle cx={cx} cy={cy} r={r + Math.min(2.5, all * 0.35)} />
                         <rect
                           x={cx - each / 2}
@@ -329,6 +342,7 @@ function Scatter({ n }: { n: Numbers }) {
       <Stage
         height={H}
         label={`${runs.length} runs of pull requests by day and minutes`}
+        none={!runs.length && "No pull request has run in this time."}
         tip={tip}
         onPointerLeave={() => setTip(undefined)}
       >
@@ -348,7 +362,6 @@ function Scatter({ n }: { n: Numbers }) {
                 <circle
                   key={p.i}
                   class={`drop is-${p.s} ${p.d > most ? "over" : ""}`}
-                  style={{ "--d": `${((p.t - from) / (to - from)) * 1000}ms` }}
                   cx={x(p.t)}
                   cy={y(p.d)}
                   r="4.5"
@@ -437,6 +450,7 @@ function Ends({ weeks, step }: { weeks: Week[]; step: number }) {
       <Stage
         height={PH}
         label="Runs by how they ended, over time"
+        none={!weeks.some((w) => w.passed + w.failed + w.standards) && "Nothing has run in this time."}
         tip={
           tip && {
             x: at(width).x(tip.i),
@@ -455,7 +469,7 @@ function Ends({ weeks, step }: { weeks: Week[]; step: number }) {
               {weeks.map((w, i) => {
                 let foot = BASE;
                 return (
-                  <g key={w.start} class="grow" style={{ "--i": i }} opacity={over === undefined || over === i ? 1 : 0.5}>
+                  <g key={w.start} opacity={over === undefined || over === i ? 1 : 0.5}>
                     {(["passed", "standards", "failed"] as const).map((k) => {
                       const h = (w[k] / most) * (BASE - 24);
                       if (!h) return null;
@@ -496,6 +510,7 @@ function Band({ weeks, step }: { weeks: Week[]; step: number }) {
       <Stage
         height={PH}
         label="Minutes a pull request's run took, over time"
+        none={!weeks.some((w) => w.whole !== null) && "No pull request's run has been measured in this time."}
         tip={
           w && {
             x: at(width).x(over!),
@@ -521,7 +536,7 @@ function Band({ weeks, step }: { weeks: Week[]; step: number }) {
             <>
               <Rungs most={most} y={y} W={W} unit=" min" />
               <path
-                class="area wipe"
+                class="area"
                 d={`M${known.map((v) => `${x(v.i)} ${y(v.b!)}`).join("L")}L${known
                   .toReversed()
                   .map((v) => `${x(v.i)} ${y(v.a!)}`)
@@ -530,7 +545,7 @@ function Band({ weeks, step }: { weeks: Week[]; step: number }) {
               {bridges.map((d) => (
                 <path key={d} class="bridge" d={d} />
               ))}
-              <path class="series drawn" d={solid} pathLength={1} />
+              <path class="series" d={solid} />
               {known.length === 1 && <circle class="dot" cx={x(known[0]!.i)} cy={y(known[0]!.a!)} r="4" />}
               {w && w.whole !== null && <circle class="dot" cx={x(over!)} cy={y(w.whole)} r="4" />}
               <Weeks weeks={weeks} W={W} />
@@ -550,7 +565,7 @@ function Targets({ tiers }: { tiers: Numbers["tiers"] }) {
   return (
     <Card title="Against the targets" says="When each group of suites has answered on a pull request">
       <div ref={at} class={`gauges stage ${seen ? "in" : ""}`}>
-        {tiers.length === 0 && <p class="quiet">No run has been measured yet.</p>}
+        {tiers.length === 0 && <p class="quiet">No pull request's run has been measured yet. Its suites are, once one has ended.</p>}
         {tiers.map((t, i) => {
           const most = Math.max(t.target * 1.25, t.slow * 1.05);
           return (
@@ -607,7 +622,7 @@ function Hours({ runs }: { runs: Point[] }) {
                     <rect
                       key={i}
                       class="cell"
-                      style={{ "--d": `${(d + i) * 26}ms`, "--o": n ? 0.18 + 0.82 * (n / most) : 0.05 }}
+                      style={{ "--o": n ? 0.18 + 0.82 * (n / most) : 0.05 }}
                       x={left + i * w + 1}
                       y={d * h + 1}
                       width={Math.max(1, w - 2)}
@@ -633,13 +648,13 @@ function Hours({ runs }: { runs: Point[] }) {
   );
 }
 
-function Bars({ title, says, list, as }: { title: string; says: string; list: Named[]; as: (v: number) => string }) {
+function Bars({ title, says, list, as, none }: { title: string; says: string; list: Named[]; as: (v: number) => string; none: string }) {
   const { at, seen } = useStage();
   const most = Math.max(...list.map((x) => x.value), 1e-9);
   return (
     <Card title={title} says={says}>
       <div ref={at} class={`stage ${seen ? "in" : ""}`}>
-        {list.length === 0 && <p class="quiet">Nothing in this time.</p>}
+        {list.length === 0 && <p class="quiet">{none}</p>}
         <ul class="lengths">
           {list.slice(0, 8).map((x, i) => (
             <li key={(x.repo ?? "") + x.name} style={{ "--i": i }}>
@@ -680,6 +695,7 @@ function Amount({
       <Stage
         height={PH}
         label={`${title}, over time`}
+        none={!weeks.some((w) => w[id]) && "Nothing to count in this time."}
         tip={
           over === undefined
             ? undefined
@@ -702,8 +718,7 @@ function Amount({
                 return n > 0 ? (
                   <rect
                     key={w.start}
-                    class="grow fill"
-                    style={{ "--i": i }}
+                    class="fill"
                     x={x(i) - bar(each) / 2}
                     y={y(n)}
                     width={bar(each)}

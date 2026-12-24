@@ -816,4 +816,27 @@ func TestWhatKindOfRunItIs(t *testing.T) {
 			t.Errorf("%+v is %q, want %q", c.g, got, c.mode)
 		}
 	}
+	night := runOf("o/r", "main", ghRun{Event: "schedule", Branch: "main", Title: "CI", Status: "pending"})
+	if night.Title != "Nightly" || night.State != "queued" || !night.Held {
+		t.Errorf("a night that waits for another run is %+v", night)
+	}
+	if push := runOf("o/r", "main", ghRun{Event: "push", Branch: "main", Title: "CI", Status: "queued"}); push.Title != "CI" || push.Held {
+		t.Errorf("a commit called CI is %+v", push)
+	}
+}
+
+// A page takes nothing for an answer that has not come, and would wait for it for ever.
+func TestAnEmptyListIsAnAnswer(t *testing.T) {
+	w := signedIn(t)
+	for _, path := range []string{"audit", "pulls", "runs?repo=alex/none", "tests?find=nothinglikethis", "repos", "standards", "pulls/alex/atlas/212", "runs/alex/atlas/" + itoa(w.s.watch.runsOf("alex/atlas")[0].ID)} {
+		_, text := w.ask("GET", path, nil, nil)
+		if strings.TrimSpace(text) == "null" {
+			t.Errorf("%s answers nothing at all", path)
+		}
+		for _, list := range []string{"runs", "tests", "talk", "jobs", "failures", "flakes", "broken", "incidents", "suites", "issues"} {
+			if strings.Contains(text, `"`+list+`":null`) {
+				t.Errorf("%s has no list of %s, not an empty one", path, list)
+			}
+		}
+	}
 }

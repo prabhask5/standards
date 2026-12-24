@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { goes, type Detail, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
-import { Act, lasted, More, RunBody, short, Status, Time } from "../ui";
-import { MODES, RunRow } from "./home";
+import { Act, Asking, Empty, lasted, More, RunBody, short, Status, Time } from "../ui";
+import { MODES, RunRow, standing } from "./home";
 import { Waiting } from "../loading";
 
 export function RepoFilter({ value, set, all = "Every repository" }: { value: string; set: (v: string) => void; all?: string }) {
@@ -24,6 +24,7 @@ export function RepoFilter({ value, set, all = "Every repository" }: { value: st
 }
 
 const PAGE = 40;
+const ENDED: Record<string, string> = { failed: "failed", standards: "was held up by standards", passed: "passed", running: "is running" };
 
 /** Runs come newest first; each day is a heading over its own. */
 function byDay(runs: Run[]): [string, Run[]][] {
@@ -48,7 +49,7 @@ export function RunsPage() {
   const [repo, setRepo] = useState("");
   const [state, setState] = useState("");
   const [most, setMost] = useState(PAGE);
-  const { data, error, again } = useData<{ total: number; runs: Run[] }>(`runs?repo=${repo}&state=${state}&most=${most}`, undefined, {
+  const { data, error, again, old } = useData<{ total: number; runs: Run[] }>(`runs?repo=${repo}&state=${state}&most=${most}`, undefined, {
     keep: true,
   });
   useEffect(() => setMost(PAGE), [repo, state]);
@@ -70,10 +71,18 @@ export function RunsPage() {
       </header>
       {!data ? (
         <Waiting like="runs" error={error} again={again} />
-      ) : data.runs.length === 0 ? (
-        <p class="quiet">No run is like that.</p>
       ) : (
-        <>
+        <Asking {...{ old, error, again }}>
+          {data.runs.length === 0 &&
+            (repo || state ? (
+              <Empty title="No run is like that">
+                {`None of the last runs${repo ? ` of ${short(repo)}` : ""} ${ENDED[state] ?? "is here"}. Choose another repository or result above.`}
+              </Empty>
+            ) : (
+              <Empty title="No run has been seen yet">
+                Every CI run of your repositories shows here, from the first push or pull request on.
+              </Empty>
+            ))}
           {days.map(([day, runs]) => (
             <section class="day" key={day}>
               <h2>{day}</h2>
@@ -84,8 +93,8 @@ export function RunsPage() {
               </ul>
             </section>
           ))}
-          <More shown={data.runs.length} total={data.total} more={() => setMost((n) => Math.max(n, data.runs.length + PAGE))} />
-        </>
+          <More shown={data.runs.length} total={data.total} more={() => setMost((n) => Math.max(n, data.runs.length + PAGE))} busy={old} />
+        </Asking>
       )}
     </>
   );
@@ -122,8 +131,8 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
       <div class="plate">
         <div class="deck">
           <div class="states">
-            <Status of={r.stopping ? "stopping" : r.state} />
-            {r.ended && (
+            <Status of={standing(r)} />
+            {r.ended && r.jobs.length > 0 && (
               <span class="small quiet">{`${lasted((new Date(r.ended).getTime() - new Date(r.created).getTime()) / 1000)}, ${Math.round(r.minutes ?? 0)} runner minutes`}</span>
             )}
           </div>
@@ -145,7 +154,7 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
                 <Act path={`${at}/rerun`} doing="Asking GitHub…" done="All of it runs again." after={acted}>
                   Run everything again
                 </Act>
-                {r.state !== "passed" && (
+                {r.state !== "passed" && r.jobs.length > 0 && (
                   <Act path={`${at}/rerun-failed`} doing="Asking GitHub…" done="The failed jobs run again." after={acted} kind="main">
                     Run failed jobs again
                   </Act>

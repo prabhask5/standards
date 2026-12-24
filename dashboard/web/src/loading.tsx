@@ -10,17 +10,17 @@ import "./loading.css";
    without the page), and there are few of them. Nothing inside a drawing moves: a browser paints the
    whole drawing again for it, sixty times a second. */
 
-/** Words that are not there yet. `w` is how wide, in em or percent; `n` when it is its turn. */
-const Bone = ({ w, h = 0.75, n = 0 }: { w: number | string; h?: number; n?: number }) => (
-  <span class="bone" style={{ width: typeof w === "number" ? `${w}em` : w, height: `${h}em`, "--n": n }} />
+/** Words that are not there yet. `w` is how wide, in em or percent. */
+const Bone = ({ w, h = 0.75 }: { w: number | string; h?: number }) => (
+  <span class="bone" style={{ width: typeof w === "number" ? `${w}em` : w, height: `${h}em` }} />
 );
-const Lamp = ({ n = 0, w = 5 }: { n?: number; w?: number }) => (
+const Lamp = ({ w = 5 }: { w?: number }) => (
   <span class="state">
-    <span class="lamp waits" style={{ "--n": n }} />
-    <Bone w={w} n={n} />
+    <span class="lamp" />
+    <Bone w={w} />
   </span>
 );
-const Pressed = ({ n = 0, w = "6.5rem" }: { n?: number; w?: string }) => <span class="bone pressed" style={{ width: w, "--n": n }} />;
+const Pressed = ({ w = "6.5rem" }: { w?: string }) => <span class="bone pressed" style={{ width: w }} />;
 
 // Widths that look like words and not like a pattern. The same ones each time: a page that is asked
 // for twice does not look different.
@@ -34,20 +34,20 @@ function Rows({ n, act = false, from = 0, lines = 1 }: { n: number; act?: boolea
         <li class={`entry ${act ? "has-act" : ""}`} key={i}>
           <div class="what">
             <p class="title">
-              <Bone w={WIDE[(i + from) % 10]!} h={0.875} n={i + from} />
+              <Bone w={WIDE[(i + from) % 10]!} h={0.875} />
             </p>
             {some(lines).map((l) => (
               <p class="under" key={l}>
-                <Bone w={WIDE[(i + from + l + 3) % 10]! * 0.8} n={i + from} />
+                <Bone w={WIDE[(i + from + l + 3) % 10]! * 0.8} />
               </p>
             ))}
           </div>
           <div class="how">
-            <Lamp n={i + from} w={4 + ((i * 3) % 4)} />
+            <Lamp w={4 + ((i * 3) % 4)} />
           </div>
           {act && (
             <div class="act">
-              <Pressed n={i + from} w="100%" />
+              <Pressed w="100%" />
             </div>
           )}
         </li>
@@ -64,23 +64,23 @@ const Head = ({ under = true, acts = 0 }: { under?: boolean; acts?: number }) =>
       </h1>
       {under && (
         <p>
-          <Bone w={24} n={1} />
+          <Bone w={24} />
         </p>
       )}
     </div>
     {acts > 0 && (
       <div class="acts">
         {some(acts).map((i) => (
-          <Pressed key={i} n={i} w="9rem" />
+          <Pressed key={i} w="9rem" />
         ))}
       </div>
     )}
   </header>
 );
-const Part = ({ children, w = 9, n = 2 }: { children: ComponentChildren; w?: number; n?: number }) => (
+const Part = ({ children, w = 9 }: { children: ComponentChildren; w?: number }) => (
   <section>
     <h2>
-      <Bone w={w} h={0.8} n={n} />
+      <Bone w={w} h={0.8} />
     </h2>
     {children}
   </section>
@@ -90,19 +90,19 @@ const Deck = () => (
     <div class="deck">
       <div class="states">
         <Lamp w={5} />
-        <Lamp n={1} w={7} />
+        <Lamp w={7} />
       </div>
       <div class="acts">
         <Pressed />
-        <Pressed n={1} />
+        <Pressed />
       </div>
     </div>
   </div>
 );
-const Words = ({ lines, from = 0 }: { lines: number; from?: number }) => (
+const Words = ({ lines }: { lines: number }) => (
   <div class="words">
     {some(lines).map((i) => (
-      <Bone key={i} w={`${i === lines - 1 ? 44 : 78 + ((i * 7) % 20)}%`} n={i + from} />
+      <Bone key={i} w={`${i === lines - 1 ? 44 : 78 + ((i * 7) % 20)}%`} />
     ))}
   </div>
 );
@@ -115,27 +115,21 @@ const Lanes = () => (
       [20, 58],
       [24, 74],
     ].map(([from, long], i) => (
-      <span class="lane" key={i} style={{ marginLeft: `${from}%`, width: `${long}%`, "--n": i }} />
+      <span class="lane" key={i} style={{ marginLeft: `${from}%`, width: `${long}%` }} />
     ))}
   </div>
 );
 const Chart = ({ across = false, i }: { across?: boolean; i: number }) => (
   <figure class={`plate pad chart ${across ? "across" : ""}`}>
     <figcaption>
-      <Bone w={8 + (i % 3) * 2} h={0.875} n={i} />
-      <Bone w={14} n={i} />
+      <Bone w={8 + (i % 3) * 2} h={0.875} />
+      <Bone w={14} />
     </figcaption>
-    <div class="grows">
-      {some(3).map((group) => (
-        <svg key={group} viewBox={`0 0 ${across ? 40 : 14} 100`} preserveAspectRatio="none" style={{ "--n": group }}>
-          {some(across ? 40 : 14)
-            .filter((k) => k % 3 === group)
-            .map((k) => (
-              <rect key={k} x={k + 0.08} y={72 - ((k * 37 + i * 19) % 68)} width="0.84" height="100" />
-            ))}
-        </svg>
+    <svg class="grows" viewBox={`0 0 ${across ? 40 : 14} 100`} preserveAspectRatio="none">
+      {some(across ? 40 : 14).map((k) => (
+        <rect key={k} x={k + 0.08} y={72 - ((k * 37 + i * 19) % 68)} width="0.84" height="100" />
       ))}
-    </div>
+    </svg>
   </figure>
 );
 
@@ -147,7 +141,7 @@ const SHAPES = {
       <Part>
         <Rows n={1} from={3} />
       </Part>
-      <Part n={4}>
+      <Part>
         <Rows n={5} from={4} />
       </Part>
     </>
@@ -169,7 +163,7 @@ const SHAPES = {
       </section>
       <section class="day">
         <h2>
-          <Bone w={6} n={6} />
+          <Bone w={6} />
         </h2>
         <Rows n={3} from={6} />
       </section>
@@ -182,7 +176,7 @@ const SHAPES = {
       <div class="tabs">
         {[7, 5, 8].map((w, i) => (
           <span class="tab" key={i}>
-            <Bone w={w} n={i} />
+            <Bone w={w} />
           </span>
         ))}
       </div>
@@ -191,9 +185,9 @@ const SHAPES = {
           <Words lines={7} />
         </div>
       </Part>
-      <Part w={6} n={6}>
+      <Part w={6}>
         <div class="plate pad">
-          <Words lines={3} from={6} />
+          <Words lines={3} />
         </div>
       </Part>
     </>
@@ -202,8 +196,8 @@ const SHAPES = {
     <div class="plate pad code">
       {some(22).map((i) => (
         <p key={i} class={i % 9 === 3 || i % 9 === 4 ? "gone" : i % 9 > 4 && i % 9 < 8 ? "new" : ""}>
-          <Bone w={1.5} h={0.625} n={i / 2} />
-          <Bone w={`${22 + ((i * 29) % 47)}%`} h={0.625} n={i / 2} />
+          <Bone w={1.5} h={0.625} />
+          <Bone w={`${22 + ((i * 29) % 47)}%`} h={0.625} />
         </p>
       ))}
     </div>
@@ -215,7 +209,7 @@ const SHAPES = {
       <Part w={0}>
         <Lanes />
       </Part>
-      <Part w={5} n={4}>
+      <Part w={5}>
         <Rows n={5} from={4} />
       </Part>
     </>
@@ -246,18 +240,14 @@ const SHAPES = {
       <div class="tiles">
         {some(8).map((i) => (
           <div class="plate tile" key={i} style={{ "--i": i }}>
-            <Bone w={8} h={0.875} n={i} />
+            <Bone w={8} h={0.875} />
             <p class="big">
-              <Bone w={2.6} h={0.75} n={i} />
+              <Bone w={2.6} h={0.75} />
             </p>
-            <Bone w={10} n={i} />
-            <div class="pulse" style={{ "--n": i }}>
-              <div>
-                <svg viewBox="0 0 200 40" preserveAspectRatio="none">
-                  <path d="M0 30 20 24 40 28 60 14 80 20 100 12 120 22 140 10 160 18 180 8 200 12" />
-                </svg>
-              </div>
-            </div>
+            <Bone w={10} />
+            <svg class="pulse" viewBox="0 0 200 40" preserveAspectRatio="none">
+              <path d="M0 30 20 24 40 28 60 14 80 20 100 12 120 22 140 10 160 18 180 8 200 12" />
+            </svg>
           </div>
         ))}
       </div>
@@ -279,15 +269,15 @@ const SHAPES = {
     <>
       <Head acts={2} />
       <Rows n={3} />
-      <Part w={4} n={3}>
+      <Part w={4}>
         <Rows n={5} from={3} />
       </Part>
-      <Part w={10} n={6}>
+      <Part w={10}>
         <ul class="asked">
           {some(9).map((i) => (
             <li key={i}>
               <span class="cell">
-                <Lamp n={i + 5} w={6 + ((i * 3) % 5)} />
+                <Lamp w={6 + ((i * 3) % 5)} />
               </span>
             </li>
           ))}
@@ -301,7 +291,7 @@ const SHAPES = {
       <Part>
         <Rows n={2} />
       </Part>
-      <Part w={14} n={3}>
+      <Part w={14}>
         <Rows n={6} act from={3} />
       </Part>
     </>
@@ -310,12 +300,12 @@ const SHAPES = {
     <>
       <Head under={false} />
       {[1, 5, 2].map((fields, i) => (
-        <Part key={i} n={i * 2}>
+        <Part key={i}>
           <div class="plate pad words">
             {some(fields).map((f) => (
               <div class="words" key={f}>
-                <Bone w={9} n={i + f} />
-                <Pressed w="100%" n={i + f} />
+                <Bone w={9} />
+                <Pressed w="100%" />
               </div>
             ))}
           </div>
@@ -369,10 +359,10 @@ const Passing = () => (
 );
 
 /** One layer of the scene: what of the drawing is in `box` (x, y, width, height), where it belongs. */
-function Layer({ is, box, children, n }: { is: string; box: [number, number, number, number]; children: ComponentChildren; n?: number }) {
+function Layer({ is, box, children }: { is: string; box: [number, number, number, number]; children: ComponentChildren }) {
   const [x, y, w, h] = box;
   return (
-    <svg class={is} viewBox={box.join(" ")} style={{ ...placed(x, y, w, h), "--n": n }}>
+    <svg class={is} viewBox={box.join(" ")} style={{ ...placed(x, y, w, h) }}>
       {children}
     </svg>
   );
@@ -485,6 +475,24 @@ export function Skeleton({ like }: { like: Shape }) {
       <Passing />
       <div class="shape" aria-hidden="true">
         <Shape />
+        <div class="beam" />
+      </div>
+    </div>
+  );
+}
+
+/** A part of a page that is read by itself: rows of a list, or lines of a log. */
+export function Reading({ rows = 0, lines = 0 }: { rows?: number; lines?: number }) {
+  return (
+    <div class="waiting" role="status">
+      <span class="unseen">Reading…</span>
+      <div class="shape" aria-hidden="true">
+        {rows > 0 && <Rows n={rows} />}
+        {lines > 0 && (
+          <div class="plate pad">
+            <Words lines={lines} />
+          </div>
+        )}
         <div class="beam" />
       </div>
     </div>

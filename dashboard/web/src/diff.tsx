@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { type File, useData } from "./api";
 import { Waiting } from "./loading";
+import { Empty } from "./ui";
 
 // Only the lines near the screen are on the page: a change of a hundred thousand lines scrolls like one
 // of a hundred. The rest is blank room of the height it had, or will have.
@@ -118,6 +119,12 @@ function OneFile({ f }: { f: File }) {
 export function Diff({ at }: { at: string }) {
   const { data, error, again } = useData<File[]>(`${at}/files`, (w) => w === `pull:${at.slice(6).replace(/\/(\d+)$/, "#$1")}`);
   if (!data) return <Waiting like="diff" error={error} again={again} />;
+  if (!data.length)
+    return (
+      <Empty title="It changes nothing">
+        Its branch has the same files as its base: everything in it was merged already, or taken back again.
+      </Empty>
+    );
   return (
     <div class="files">
       {data.map((f) => (

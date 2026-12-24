@@ -628,10 +628,14 @@ func runOf(repo, branch string, g ghRun) Run {
 	default:
 		r.Mode = "main"
 	}
+	// GitHub calls a run that nobody pushed for by its workflow's name, which says nothing in a list.
+	if name := map[string]string{"nightly": "Nightly", "main": "Everything, started by hand", "one": "One suite"}[r.Mode]; g.Title == "CI" && g.Event != "push" && name != "" {
+		r.Title = name
+	}
 	if len(g.Pulls) > 0 {
 		r.Pull = g.Pulls[0].Number
 	}
-	r.State = stateOf(g.Status, g.Conclusion)
+	r.State, r.Held = stateOf(g.Status, g.Conclusion), g.Status == "pending"
 	if g.Status == "completed" {
 		r.Ended = g.Updated
 	}

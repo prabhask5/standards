@@ -82,6 +82,7 @@ type Run struct {
 	Pull     int       `json:"pull,omitempty"`
 	Recorded bool      `json:"recorded"`           // the run's record is here
 	Stopping bool      `json:"stopping,omitempty"` // it was asked to stop, and still goes on
+	Held     bool      `json:"held,omitempty"`     // it waits for another run of the same branch, not for a machine
 	// From the record: what the lists and the numbers need, without opening it.
 	Tests     int      `json:"tests,omitempty"`
 	Failed    int      `json:"failed,omitempty"`

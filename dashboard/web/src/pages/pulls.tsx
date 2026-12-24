@@ -1,7 +1,8 @@
 import { useRef, useState } from "preact/hooks";
 import { goes, type Pull, type PullPage, type Said, useData } from "../api";
 import { Diff } from "../diff";
-import { Act, Dotted, Entry, Prose, RunBody, short, Status, Time } from "../ui";
+import { Act, Dotted, Empty, Entry, Prose, RunBody, short, Status, Time } from "../ui";
+import { Link } from "../router";
 import { Waiting } from "../loading";
 
 export function PullsPage() {
@@ -20,7 +21,11 @@ export function PullsPage() {
         </select>
       </header>
       {shown.length === 0 ? (
-        <p class="quiet">No pull request is open.</p>
+        <Empty title={who === "bots" ? "No dependency update is open" : "No pull request is open"}>
+          {who !== "all" && data.length > 0
+            ? `${data.length === 1 ? "One pull request is" : `${data.length} pull requests are`} open, but not of that kind.`
+            : "One shows here as soon as it is opened in any of your repositories, and leaves when it is merged or closed."}
+        </Empty>
       ) : (
         <ul class="plate entries">
           {shown.map((p) => (
@@ -128,11 +133,25 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
         ))}
       </div>
       {tab === "talk" && <Talk body={data.body} talk={data.talk} />}
-      {tab === "ci" && (data.run ? <RunBody run={data.run} /> : <p class="quiet">There is no run for the last commit yet.</p>)}
+      {tab === "ci" && (data.run ? <RunBody run={data.run} /> : <NoRun p={p} />)}
       {tab === "diff" && <Diff at={at} />}
     </>
   );
 }
+
+/** A pull request without a run: what that means depends on whether one can still come. */
+const NoRun = ({ p }: { p: Pull }) =>
+  p.state === "open" ? (
+    <Empty title="Its CI has not begun">
+      GitHub starts a run for the last commit within a minute, and it shows here by itself. None comes while the branch conflicts with its
+      base, because there is nothing GitHub could check then. One that was cancelled is under <Link to="/runs">Runs</Link>, where it can be
+      started again.
+    </Empty>
+  ) : (
+    <Empty title="No run is known for its last commit">
+      It was merged or closed before the dashboard was there to see one, or the run is older than what is kept. GitHub may still have it.
+    </Empty>
+  );
 
 function PullActs({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) => void }) {
   if (p.state === "merged")
@@ -218,14 +237,14 @@ function Talk({ body, talk }: { body: string; talk: Said[] }) {
     <>
       <section class="first">
         <h2>Description</h2>
-        <div class="plate pad">{body ? <Prose html={body} /> : <p class="quiet">It has no description.</p>}</div>
+        <div class="plate pad">{body ? <Prose html={body} /> : <p class="quiet">Whoever opened it wrote no description.</p>}</div>
       </section>
       <section>
         <h2>
           Comments <span class="quiet">{talk.length || ""}</span>
         </h2>
         {talk.length === 0 ? (
-          <p class="quiet">Nobody has said anything yet.</p>
+          <Empty title="Nobody has said anything yet">Comments, reviews and what standards reports about its CI show here.</Empty>
         ) : (
           <div class="plate">
             {talk.map((s) => (

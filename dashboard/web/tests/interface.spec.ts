@@ -172,6 +172,122 @@ test("the first reading of GitHub says how far it is, and makes way for the page
   await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Reading GitHub");
 });
 
+/** Boxes with nothing in them, and headings with nothing under them: what looks like a mistake to a reader. */
+const blank = (page: Page) =>
+  page.evaluate(() => {
+    const seen = (e: Element) => e.checkVisibility() && e.getBoundingClientRect().height > 0;
+    const has = (e: Element) => (e as HTMLElement).innerText?.trim() || e.querySelector("svg, input, img, .bone");
+    const boxes = [...document.querySelectorAll("main :is(.plate, ul, table, .stage, section, .pad)")].filter((e) => seen(e) && !has(e));
+    const bare = [...document.querySelectorAll("main :is(h1, h2)")].filter((h) => {
+      const next = (h.closest(".head") ?? h).nextElementSibling;
+      return seen(h) && !(next && has(next));
+    });
+    return [...boxes, ...bare].map((e) => e.outerHTML.slice(0, 120));
+  });
+
+test("where there is nothing to show, the page says why", async ({ page }) => {
+  const none: [RegExp, (j: any) => unknown][] = [
+    [/\/home$/, (j) => ({ ...j, needs: [], going: [], repos: [] })],
+    [/\/pulls$/, () => []],
+    [/\/runs\?/, () => ({ total: 0, runs: [] })],
+    [/\/tests\?/, () => ({ total: 0, tests: [] })],
+    [/\/metrics\?/, (j) => ({ ...j, runs: [], suites: [], again: [], tiers: [] })],
+    [/\/standards$/, (j) => ({ ...j, channel: null, incidents: [] })],
+    [/\/audit$/, () => []],
+    [/\/repos$/, (j) => j.map((r: any) => ({ ...r, suites: [], standard: [], nightly: undefined }))],
+    [/\/files$/, () => []],
+    [/\/pulls\/alex\/atlas\/\d+$/, (j) => ({ ...j, body: "", talk: [], run: undefined })],
+    [/\/tests\/alex/, (j) => ({ ...j, trail: [] })],
+  ];
+  await page.route(/\/api\/v1\//, async (route) => {
+    const how = none.find(([at]) => at.test(route.request().url()));
+    if (!how) return route.continue();
+    const res = await route.fetch();
+    await route.fulfill({ json: how[1](await res.json()) });
+  });
+  for (const path of ["/", "/pulls", "/runs", "/tests", "/metrics", "/repos", "/standards", "/settings", ...INSIDE]) {
+    await page.goto(path);
+    await expect(page.locator("main .waiting"), path).toHaveCount(0);
+    await expect(page.locator("main :is(.empty, .quiet, .none)").first(), path).toBeVisible();
+    expect(await blank(page), path).toEqual([]);
+  }
+  await page.goto(INSIDE.find((x) => x.startsWith("/pulls/"))!);
+  await page.getByRole("tab", { name: "CI" }).click();
+  await expect(page.locator(".empty")).toBeVisible();
+  await page.getByRole("tab", { name: /changed/ }).click();
+  await expect(page.getByText("It changes nothing")).toBeVisible();
+});
+
+test("a run with no suites says what that means, however it stands", async ({ page }) => {
+  let how: object = {};
+  await page.route(/\/api\/v1\/runs\/[^?]+\/\d+$/, async (route) => {
+    const j = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...j, jobs: [], failures: [], flakes: [], broken: [], ended: undefined, ...how } });
+  });
+  await to(page, "Runs");
+  const run = (await page.locator(".entry a.title").first().getAttribute("href"))!;
+  for (const [now, says] of [
+    [{ state: "queued", held: true }, "It waits for the run before it"],
+    [{ state: "queued" }, "It has not started yet"],
+    [{ state: "running" }, "It is being planned"],
+    [{ state: "cancelled" }, "It was stopped before anything ran"],
+    [{ state: "failed" }, "It ended without running anything"],
+  ] as const) {
+    how = now;
+    await page.goto(run);
+    await expect(page.getByText(says)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Suites" })).toHaveCount(0);
+    expect(await blank(page), says).toEqual([]);
+  }
+});
+
+test("a button that takes its time says so from the press on", async ({ page }) => {
+  await to(page, "Runs");
+  await page.getByLabel("How they ended").selectOption("failed");
+  await page.locator(".entry a.title").first().click();
+  let go = () => {};
+  const held = new Promise<void>((r) => (go = r));
+  await page.route(/\/log$|\/rerun$/, async (route) => {
+    await held;
+    if (route.request().method() === "GET") return route.continue();
+    // (the run itself stays as the other tests find it)
+    await route.fulfill({
+      json: await (
+        await page.request.get(
+          route
+            .request()
+            .url()
+            .replace(/\/rerun$/, ""),
+        )
+      ).json(),
+    });
+  });
+  await page.locator("details.file summary").last().click();
+  await page.getByRole("button", { name: "Show the log" }).last().click();
+  const log = page.getByRole("button", { name: "Reading the log…" });
+  await expect(log).toHaveAttribute("aria-busy", "true", { timeout: 500 });
+  await expect(page.locator(".log .waiting")).toBeVisible();
+  await page.getByRole("button", { name: "Run everything again" }).click();
+  await expect(page.getByRole("button", { name: "Asking GitHub…" })).toBeDisabled({ timeout: 500 });
+  go();
+  await expect(log).toHaveCount(0);
+  await expect(page.locator(".log .waiting")).toHaveCount(0);
+});
+
+test("a list that is asked something else shows that it is looking", async ({ page }) => {
+  await to(page, "Runs");
+  let go = () => {};
+  const held = new Promise<void>((r) => (go = r));
+  await page.route(/\/runs\?.*state=failed/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByLabel("How they ended").selectOption("failed");
+  await expect(page.locator(".asking")).toBeVisible({ timeout: 500 });
+  go();
+  await expect(page.locator(".asking")).toHaveCount(0);
+});
+
 test("the letters stand in the middle of their line", async ({ page }) => {
   // The other test compares boxes; this one, where the font puts a capital in its box.
   const off = await page.evaluate(async () => {
@@ -308,6 +424,16 @@ test("a test is quarantined after a question", async ({ page }) => {
 test("settings are kept", async ({ page }) => {
   await page.goto("/settings");
   await page.getByLabel("The ntfy topic's address").fill("https://ntfy.example.com/topic");
+  // The page connects anew and reads everything again, while somebody is typing.
+  const again = page.waitForResponse(/\/api\/v1\/settings$/);
+  await page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() + 60_000;
+    document.dispatchEvent(new Event("visibilitychange"));
+    Date.now = now;
+  });
+  await again;
+  await expect(page.getByLabel("The ntfy topic's address")).toHaveValue("https://ntfy.example.com/topic");
   await page.getByLabel("Hold pushes at night").check();
   await page.getByRole("button", { name: "Save settings" }).click();
   await expect(page.getByRole("status")).toContainText("Saved.");

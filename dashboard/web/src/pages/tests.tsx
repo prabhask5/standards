@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { type TestLine, useData } from "../api";
 import { Link } from "../router";
-import { Act, Dotted, Entry, lasted, More, short, Status, Time } from "../ui";
+import { Act, Asking, Dotted, Empty, Entry, lasted, More, short, Status, Time } from "../ui";
 import { RepoFilter } from "./runs";
 import { Waiting } from "../loading";
 
@@ -20,7 +20,7 @@ export function TestsPage() {
     return () => window.clearTimeout(t);
   }, [find]);
   useEffect(() => setMost(PAGE), [repo, asked, sort]);
-  const { data, error, again } = useData<{ total: number; tests: TestLine[] }>(
+  const { data, error, again, old } = useData<{ total: number; tests: TestLine[] }>(
     `tests?repo=${repo}&find=${encodeURIComponent(asked)}&order=${sort}&most=${most}`,
     undefined,
     { keep: true },
@@ -52,9 +52,19 @@ export function TestsPage() {
       {!data ? (
         <Waiting like="list" error={error} again={again} />
       ) : shown.length === 0 ? (
-        <p class="quiet">{asked ? "No test has that in its name." : "No test has been recorded yet."}</p>
+        <Asking {...{ old, error, again }}>
+          {asked ? (
+            <Empty title="No test has that in its name">
+              {`Every test${repo ? ` of ${short(repo)}` : ""} that ran lately was searched for “${asked}”. A part of a word is enough; try fewer.`}
+            </Empty>
+          ) : (
+            <Empty title="No test has been recorded yet">
+              Tests are known from the runs that recorded them. They show here once a run {repo ? `of ${short(repo)} ` : ""}has ended.
+            </Empty>
+          )}
+        </Asking>
       ) : (
-        <>
+        <Asking {...{ old, error, again }}>
           {(asked || repo) && <p class="small quiet found">{`${data.total.toLocaleString()} ${data.total === 1 ? "test" : "tests"}`}</p>}
           <ul class="plate entries">
             {shown.map((t) => (
@@ -75,8 +85,8 @@ export function TestsPage() {
               />
             ))}
           </ul>
-          <More shown={shown.length} total={data.total} more={() => setMost((n) => Math.max(n, shown.length + PAGE))} />
-        </>
+          <More shown={shown.length} total={data.total} more={() => setMost((n) => Math.max(n, shown.length + PAGE))} busy={old} />
+        </Asking>
       )}
     </>
   );
@@ -147,7 +157,8 @@ export function TestPage({ repo, test }: { repo: string; test: string }) {
             )}
           </div>
         </div>
-        <div class="pad">
+        {!marks.length && <p class="pad quiet">None of the runs that are kept has it. It shows its runs again once one has.</p>}
+        <div class="pad" hidden={!marks.length}>
           <div class="trail">
             {marks.map((m) => (
               <Link
@@ -164,6 +175,12 @@ export function TestPage({ repo, test }: { repo: string; test: string }) {
           <p class="small quiet" style={{ marginTop: "0.5rem" }}>{`The last ${marks.length} runs it was in, newest at the right.`}</p>
         </div>
       </div>
+      {!bad.length && marks.length > 0 && (
+        <section>
+          <h2>What it said</h2>
+          <Empty title="It has not failed">In none of these runs. When it does, what it said is kept here.</Empty>
+        </section>
+      )}
       {bad.length > 0 && (
         <section>
           <h2>What it said</h2>

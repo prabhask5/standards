@@ -21,6 +21,8 @@ export interface Run {
   recorded: boolean;
   /** It was asked to stop, and still goes on. */
   stopping?: boolean;
+  /** It waits for another run of the same branch, not for a machine. */
+  held?: boolean;
   tests?: number;
   failed?: number;
   flaky?: number;
@@ -348,7 +350,8 @@ const LOOK = 10_000;
 /** What an address answers, shown at once as it was last seen, and read again when a name it
  *  depends on is told. With `keep`, what is there stays until the answer to another question comes: for a
  *  list that is searched or grows. While `going` says so it is also read every few seconds: not everything a
- *  run does is told by GitHub. `put` shows something before it is read. */
+ *  run does is told by GitHub. `put` shows something before it is read. `old` is true while what is there
+ *  answers another question than the one that was asked last. */
 export function useData<T>(
   path: string,
   on: (what: string) => boolean = (what) => !what.startsWith("live:"),
@@ -356,6 +359,7 @@ export function useData<T>(
 ) {
   const [data, setData] = useState<T | undefined>(known.get(path) as T | undefined);
   const [error, setError] = useState("");
+  const [answered, setAnswered] = useState(path);
   const latest = useRef(path);
   latest.current = path;
   const asked = useRef(0);
@@ -367,6 +371,7 @@ export function useData<T>(
       known.set(path, got);
       if (latest.current === path) {
         setData(got);
+        setAnswered(path);
         setError("");
       }
     } catch (e) {
@@ -385,7 +390,10 @@ export function useData<T>(
   );
   useEffect(() => {
     const had = known.get(path) as T | undefined;
-    if (had !== undefined || !keep) setData(had);
+    if (had !== undefined || !keep) {
+      setData(had);
+      setAnswered(path);
+    }
     setError("");
     let timer = 0;
     let reading = false;
@@ -416,7 +424,7 @@ export function useData<T>(
       window.clearInterval(look);
     };
   }, [path, again]);
-  return { data, error, again, put };
+  return { data, error, again, put, old: answered !== path };
 }
 
 export const goes = (r: { state: State } | undefined) => r?.state === "running" || r?.state === "queued";
