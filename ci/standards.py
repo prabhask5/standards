@@ -374,7 +374,8 @@ def cmd_report(args) -> int:
     env = os.environ
     about = {"repository": env.get("GITHUB_REPOSITORY", ""), "run_id": env.get("GITHUB_RUN_ID", ""), "commit": args.commit or env.get("GITHUB_SHA", ""),
              "ref": env.get("GITHUB_REF", ""), "started": args.started or history.now(), "ended": history.now()}
-    apart = history.quarantined(past, plan.get("never_quarantine", []), history.hold(env.get("STANDARDS_QUARANTINE")))
+    said = history.hold(env.get("STANDARDS_QUARANTINE"))
+    apart = history.quarantined(past, plan.get("never_quarantine", []), said)
     jobs = report.gather(Path(args.results))
     try:
         report.times(jobs, github.every(f"repos/{about['repository']}/actions/runs/{about['run_id']}/jobs", "jobs"), about["started"])
@@ -387,7 +388,7 @@ def cmd_report(args) -> int:
     (out / "record.json").write_text(json.dumps(run))
     (out / "failures.json").write_text(json.dumps(report.failures(run), indent=2))
     if args.new_history:
-        Path(args.new_history).write_text(json.dumps(history.update(past, run)))
+        Path(args.new_history).write_text(json.dumps(history.update(past, run, said)))
     url = f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{about['repository']}/actions/runs/{about['run_id']}"
     text = report.comment(run, url)
     if env.get("GITHUB_STEP_SUMMARY"):

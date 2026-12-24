@@ -200,6 +200,7 @@ export interface TestLine {
   runs: number;
   failures: number;
   flakes: number;
+  clean: number;
   seconds: number;
   last: string;
   held?: Held;

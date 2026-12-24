@@ -391,6 +391,21 @@ main > .plate + .plate {
   margin-bottom: 0.75rem;
 }
 
+.plate.apart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  padding: 1rem 1.125rem;
+  margin-bottom: 1rem;
+}
+.apart > p {
+  flex: 1 1 20rem;
+}
+.apart > .acts {
+  border: 0;
+}
+
 /* How one thing stands and what can be done with it, at the top of its page. */
 .deck {
   display: flex;

@@ -357,7 +357,21 @@ class History(unittest.TestCase):
         self.assertEqual(history.quarantined(h, ["u::b"], said), set())  # a test the repository says must always decide
         self.assertEqual(history.held(h, {"u::b"}), [{"test": "u::b", "since": "", "clean": 0, "needs": 20}])
         for text in (None, "", "not json", "[]", '{"add": 1}'):
-            self.assertEqual(history.hold(text), {"add": [], "release": []}, text)
+            self.assertEqual(history.hold(text), {"add": [], "release": [], "at": {}}, text)
+        for text in ('{"at": 1}', '{"at": {"u::a": "soon"}}', '{"at": {"u::a": "2026-12-01"}}'):
+            self.assertEqual(history.hold(text)["at"], {}, text)
+
+    def test_a_test_that_was_let_out_begins_anew_and_can_come_back(self):
+        h = history.load(None)
+        for day in (1, 2):
+            history.update(h, self.run_of("flaky", day, 2))
+        said = history.hold('{"release": ["u::a"], "at": {"u::a": "2026-12-03T00:00:00Z"}}')
+        self.assertEqual(history.quarantined(h), {"u::a"})
+        self.assertEqual(history.quarantined(h, [], said), set(), "at once, before any run has said so")
+        history.update(h, self.run_of("flaky", 4, 2), said)
+        self.assertEqual(history.quarantined(h, [], said), set(), "one flake since: the two before it do not count")
+        history.update(h, self.run_of("flaky", 5, 2), said)
+        self.assertEqual(history.quarantined(h, [], said), {"u::a"}, "two since: it is not steady")
 
     def test_two_flakes_in_two_weeks_quarantine_and_twenty_clean_runs_release(self):
         h = history.load(None)

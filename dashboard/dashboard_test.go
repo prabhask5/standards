@@ -377,8 +377,15 @@ func TestQuarantineIsWrittenWhereEveryRunReadsIt(t *testing.T) {
 		t.Errorf("held: %s", v)
 	}
 	w.must(200, "POST", "tests/alex/atlas", map[string]any{"test": test, "held": false}, "ok")
-	if v := w.fake.Variable("alex/atlas", name); v != `{"add":[],"release":["`+test+`"]}` {
+	if v := w.fake.Variable("alex/atlas", name); !strings.HasPrefix(v, `{"add":[],"release":["`+test+`"],"at":{"`+test+`":"20`) {
 		t.Errorf("released: %s", v)
+	}
+	w.must(200, "POST", "tests/alex/atlas", map[string]any{"test": test, "held": true}, "ok")
+	w.must(200, "POST", "tests", M{"repo": "alex/atlas"}, "ok")
+	w.must(200, "GET", "tests?repo=alex/atlas", nil, `"held":0`)
+	var h Hold
+	if err := json.Unmarshal([]byte(w.fake.Variable("alex/atlas", name)), &h); err != nil || len(h.Add) != 0 || len(h.Release) != 2 || len(h.At) != 2 {
+		t.Errorf("all let out: %+v, %v", h, err)
 	}
 }
 

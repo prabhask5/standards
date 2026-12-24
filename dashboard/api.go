@@ -110,6 +110,7 @@ func (s *Server) routes() http.Handler {
 		path: []param{{name: "action", one: names(runActions)}}}, s.runDo)
 	serve(s, m, mine, "GET /api/v1/tests", about{id: "tests", says: "Tests, the ones that make trouble first.",
 		asks: []param{ofRepo, {name: "find", says: "Words that are all in its repository, suite or name."}, {name: "order", says: "slow: the slowest first.", one: []string{"slow"}}, most("100")}}, s.testList)
+	serve(s, m, mine, "POST /api/v1/tests", about{id: "releaseTests", says: "Lets every quarantined test decide again, of one repository or of all.", takes: TestsDo{}}, s.testsDo)
 	serve(s, m, mine, "GET /api/v1/tests/{owner}/{name}", about{id: "test", says: "One test with its last runs.", asks: []param{{name: "test", says: "Its suite and its `id`, as suite::id."}}}, s.test)
 	serve(s, m, mine, "POST /api/v1/tests/{owner}/{name}", about{id: "holdTest", says: "Puts a test into quarantine or lets it out. `test` is its suite and its `id`, as suite::id.", takes: TestDo{}}, s.testDo)
 	serve(s, m, mine, "GET /api/v1/metrics", about{id: "metrics", says: "How fast and how reliable CI is.",
@@ -907,6 +908,7 @@ const listed = 100 // tests in one answer; more are asked for
 // TestPage is a part of the tests that were found.
 type TestPage struct {
 	Total int        `json:"total"`
+	Held  int        `json:"held"` // of all that were found, how many are in quarantine
 	Tests []TestLine `json:"tests"`
 }
 
@@ -930,7 +932,7 @@ func (s *Server) testList(_ http.ResponseWriter, r *http.Request) (TestPage, err
 			slow = 8
 		}
 		for i, l := range all.lines {
-			if all.slowness[i] >= slow && l.Flakes+l.Failures == 0 && l.Held == nil {
+			if all.slowness[i] >= slow && (l.Flakes+l.Failures == 0 || l.Clean >= steady) && l.Held == nil {
 				continue
 			}
 			if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(all.names[i], w) }) {
@@ -940,6 +942,9 @@ func (s *Server) testList(_ http.ResponseWriter, r *http.Request) (TestPage, err
 	}
 	trouble := func(l TestLine) int {
 		n := l.Flakes*3 + l.Failures
+		if l.Clean >= steady {
+			n = 0
+		}
 		if l.Held != nil {
 			n += 1000
 		}
@@ -952,7 +957,13 @@ func (s *Server) testList(_ http.ResponseWriter, r *http.Request) (TestPage, err
 		}
 		return cmp.Or(cmp.Compare(trouble(b), trouble(a)), slower, cmp.Compare(a.Name, b.Name))
 	})
-	return TestPage{len(found), found[:min(most, len(found))]}, nil
+	held := 0
+	for _, l := range found {
+		if l.Held != nil {
+			held++
+		}
+	}
+	return TestPage{len(found), held, found[:min(most, len(found))]}, nil
 }
 
 func (s *Server) test(_ http.ResponseWriter, r *http.Request) (TestLine, error) {
@@ -1110,13 +1121,46 @@ func (s *Server) testDo(_ http.ResponseWriter, r *http.Request) (Done, error) {
 	if in.Test == "" {
 		return Done{}, say{400, "which test?"}
 	}
-	err = s.quarantine(r.Context(), repo.Name, in.Test, in.Held)
+	err = s.quarantine(r.Context(), repo.Name, in.Held, in.Test)
 	action := "release from quarantine"
 	if in.Held {
 		action = "quarantine"
 	}
 	s.done(r, action, repo.Name+" "+in.Test, err)
 	return Done{err == nil}, err
+}
+
+// TestsDo is where quarantined tests are let out: one repository, or none named for all.
+type TestsDo struct {
+	Repo string `json:"repo,omitempty"`
+}
+
+// testsDo lets every quarantined test decide again: after their causes were fixed, there is no reason to
+// wait for twenty runs of each. One that still flakes is back after two.
+func (s *Server) testsDo(_ http.ResponseWriter, r *http.Request) (Done, error) {
+	var in TestsDo
+	if err := read(r, &in); err != nil {
+		return Done{}, err
+	}
+	var failed error
+	for _, repo := range s.repoList() {
+		if in.Repo != "" && repo.Name != in.Repo {
+			continue
+		}
+		tests := []string{}
+		for _, l := range s.index(repo.Name).lines {
+			if l.Held != nil {
+				tests = append(tests, l.Suite+"::"+l.ID)
+			}
+		}
+		if len(tests) == 0 {
+			continue
+		}
+		err := s.quarantine(r.Context(), repo.Name, false, tests...)
+		s.done(r, "release from quarantine", fmt.Sprintf("%s, all %d", repo.Name, len(tests)), err)
+		failed = cmp.Or(failed, err)
+	}
+	return Done{failed == nil}, failed
 }
 
 // RepoDo is what an action needs: `kind` for a release, `tag` for one that is withdrawn, the others for one suite.

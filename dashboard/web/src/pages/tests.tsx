@@ -6,6 +6,7 @@ import { RepoFilter } from "./runs";
 import { Waiting } from "../loading";
 
 const PAGE = 60;
+const STEADY = 20; // clean runs after which a test is no trouble any more
 const keyOf = (t: TestLine) => `${t.suite}::${t.id}`;
 
 export function TestsPage() {
@@ -20,7 +21,7 @@ export function TestsPage() {
     return () => window.clearTimeout(t);
   }, [find]);
   useEffect(() => setMost(PAGE), [repo, asked, sort]);
-  const { data, error, again, old } = useData<{ total: number; tests: TestLine[] }>(
+  const { data, error, again, old } = useData<{ total: number; held: number; tests: TestLine[] }>(
     `tests?repo=${repo}&find=${encodeURIComponent(asked)}&order=${sort}&most=${most}`,
     undefined,
     { keep: true },
@@ -65,6 +66,27 @@ export function TestsPage() {
         </Asking>
       ) : (
         <Asking {...{ old, error, again }}>
+          {data.held > 0 && !asked && (
+            <div class="plate apart">
+              <p>
+                {data.held === 1
+                  ? "1 test is in quarantine: it runs without deciding, and comes back by itself after 20 clean runs of main."
+                  : `${data.held} tests are in quarantine: they run without deciding, and each comes back by itself after 20 clean runs of main.`}
+              </p>
+              <div class="acts">
+                <Act
+                  path="tests"
+                  body={repo ? { repo } : {}}
+                  doing="Letting go…"
+                  done="They decide again from the next run on."
+                  after={again}
+                  ask="Right once what made them flaky is fixed. Their old flakes are forgotten; one that flakes twice again is back in quarantine."
+                >
+                  {data.held === 1 ? "Let it decide again" : "Let all decide again"}
+                </Act>
+              </div>
+            </div>
+          )}
           {(asked || repo) && <p class="small quiet found">{`${data.total.toLocaleString()} ${data.total === 1 ? "test" : "tests"}`}</p>}
           <ul class="plate entries">
             {shown.map((t) => (
@@ -94,8 +116,10 @@ export function TestsPage() {
 
 function TestState({ t }: { t: TestLine }) {
   if (t.held) return <Status of="quarantined" />;
-  if (t.flakes) return <Status of="flaky" text={`Flaky in ${t.flakes} of ${t.runs}`} />;
-  if (t.failures) return <Status of="failed" text={`Failed in ${t.failures} of ${t.runs}`} />;
+  if (t.clean >= STEADY) return <Status of="passed" />;
+  const since = t.clean > 1 ? `, not in the last ${t.clean}` : "";
+  if (t.flakes) return <Status of="flaky" text={`Flaky in ${t.flakes} of ${t.runs}${since}`} />;
+  if (t.failures) return <Status of={t.clean ? "flaky" : "failed"} text={`Failed in ${t.failures} of ${t.runs}${since}`} />;
   return <Status of="passed" />;
 }
 
