@@ -201,8 +201,30 @@ func (s *Store) Record(repo string, run int64) *Record {
 	return &r
 }
 
-// forget removes records nobody will look at: older than what GitHub keeps itself.
+// once says whether this is the first time something is said, and remembers it. The file is made or found in
+// one step, so of two dashboards on the same directory (the old one and the new, while it is deployed anew)
+// only one says it.
+func (s *Store) once(key string) bool {
+	path := filepath.Join(s.dir, "said", fingerprint(key))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return true
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return !errors.Is(err, fs.ErrExist) // (better said twice than not at all)
+	}
+	_ = f.Close()
+	return true
+}
+
+// forget removes records nobody will look at: older than what GitHub keeps itself. And what was said then.
 func (s *Store) forget(before time.Time) {
+	old, _ := filepath.Glob(filepath.Join(s.dir, "said", "*"))
+	for _, path := range old {
+		if info, err := os.Stat(path); err == nil && info.ModTime().Before(before) {
+			_ = os.Remove(path)
+		}
+	}
 	_ = filepath.WalkDir(filepath.Join(s.dir, "records"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil

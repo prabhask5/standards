@@ -574,6 +574,60 @@ func TestPushes(t *testing.T) {
 	}
 }
 
+func TestTwoCopiesOnOneDirectorySayAThingOnceAndARestartLosesNone(t *testing.T) {
+	var mu sync.Mutex
+	got := []string{}
+	topic := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, string(body))
+	}))
+	defer topic.Close()
+	store, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Change(func(v *Settings) error {
+		v.Notify.URL, v.Notify.Rules = topic.URL+"/topic", map[string]string{"needs": "instant", "ci": "batched"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	count := func(want int, why string) {
+		t.Helper()
+		for range 200 {
+			mu.Lock()
+			n := len(got)
+			mu.Unlock()
+			if n >= want {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		defer mu.Unlock()
+		if len(got) != want {
+			t.Errorf("%s: %d pushes, not %d: %q", why, len(got), want, got)
+		}
+	}
+	p := &Pull{Repo: "alex/harbor", Number: 41, Commit: "abc", Title: "Retries wait longer each time"}
+	before, after := newNotifier(store, ""), newNotifier(store, "") // the old container and the new
+	before.ready(p)
+	after.ready(p)
+	newNotifier(store, "").ready(p)
+	count(1, "ready, seen by three")
+	before.run(Run{Repo: "alex/atlas", ID: 7, Mode: "pr", State: "failed", Branch: "legend"})
+	later := time.Now().Add(20 * time.Minute)
+	one, two := newNotifier(store, ""), newNotifier(store, "")
+	one.flush(later)
+	two.flush(later)
+	count(2, "what was held back before the restart")
+	newNotifier(store, "").flush(later)
+	count(2, "and once more")
+}
+
 func TestPatchUpdatesMergeByThemselvesOnlyWhereTheOwnerSaidSo(t *testing.T) {
 	for title, want := range map[string]bool{
 		"Bump serde from 1.0.219 to 1.0.221": true, "Bump serde from 1.0.219 to 1.1.0": false, "Bump serde from 1.0.219 to 2.0.0": false, "Bump the all group with 4 updates": false,

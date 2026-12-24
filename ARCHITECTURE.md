@@ -352,7 +352,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `api.go`, `actions.go` | What the page asks for, and what it can do. Every action is written into `audit.jsonl` with who asked and how it ended |
 | `progress.go` | What the tests of a run that goes on have done so far ([Live results](#live-results)): in memory, for the last 60 runs, and checked against GitHub's keys |
 | `numbers.go` | Tests and metrics, worked out from the records. An index of every test's runs is kept in memory and follows the records, so a search over many thousands of tests is one pass over names, and a page of them is all that leaves |
-| `notify.go` | Pushes through ntfy: three kinds, each at once, collected or never, with quiet hours |
+| `notify.go` | Pushes through ntfy: three kinds, each at once, collected or never, with quiet hours. What was said and what waits is on the disk, so a restart loses none and two copies on one directory (a new version while the old one still runs) say a thing once |
 | `hub.go` | One event stream for each open page. It carries names ("this pull request changed"), not data: the page reads again what it shows |
 | `store.go`, `auth.go` | Files in `DATA_DIR`, each written whole and moved into place; the passcode (PBKDF2), sessions (kept as hashes), and the slowing down of guesses |
 | `web/` | The interface: Preact, no router or chart library, 45 KB gzip and its typeface |
