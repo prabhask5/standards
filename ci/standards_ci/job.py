@@ -54,7 +54,7 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
             raise providers.Failed(f"standards has no adapter for {suite.runner!r} yet")
         providers.provide(ctx, bench, install)
         first = adapter(ctx, only)
-        tests = _verdicts(ctx, adapter, first)
+        tests = _verdicts(ctx, adapter, first, only)
         if any(t["verdict"] in ("failed", "timed-out", "flaky") for t in tests):
             logs = providers.service_logs(ctx)
             if logs:
@@ -118,7 +118,10 @@ FIRST = [
     # docker build: what the step that failed said, else which it was
     re.compile(r"^#\d+ [\d.]+ (?P<said>.*(?:\b[Ee]rror\b|ERR!|\bERROR\b).+)(?P<file>(?!))?(?P<line>(?!))?$", re.M),
     re.compile(r"^ERROR: (?P<said>failed to .+)(?P<file>(?!))?(?P<line>(?!))?$", re.M),
+    # playwright: the last words of a server that did not start (npm and go add how it ended)
+    re.compile(r"^\[WebServer\] (?P<said>(?!exit status).+)(?P<file>(?!))?(?P<line>(?!))?(?=(?:\n\[WebServer\] (?:exit status \d+)?)*\s*\Z)", re.M),
 ]
+STARTED = ("vitest", "jest", "playwright")  # what begins to run without a build: it did not start, or its code is wrong
 
 
 def first_error(output: str) -> tuple[str | None, int | None, str | None]:
@@ -132,8 +135,15 @@ def first_error(output: str) -> tuple[str | None, int | None, str | None]:
     return None, None, None
 
 
-def _verdicts(ctx: adapters.Context, adapter, first: adapters.Outcome) -> list[dict]:
-    """The tests' records, each failed one run once more by itself: one that passes then is flaky."""
+def _verdicts(ctx: adapters.Context, adapter, first: adapters.Outcome, only: list[str] | None = None) -> list[dict]:
+    """The tests' records, each failed one run once more by itself: one that passes then is flaky. Tests that
+    did not start are started once more: a server of theirs may have found its port taken."""
+    if first.broken and not first.tests and ctx.suite.runner in STARTED:
+        print("standards: the tests did not start; they are started once more", flush=True)
+        second = adapter(ctx, only)
+        if not second.broken:
+            late = {**_broken("the tests did not start", first.broken, first.broken_command), "verdict": "flaky", "attempts": 2}
+            return [late, *_verdicts(ctx, adapter, second)]
     tests = {i: _record(t) for i, t in enumerate(first.tests)}
     failed = [(i, t) for i, t in enumerate(first.tests) if t.verdict in ("failed", "timed-out")]
     checks = ctx.suite.runner in plan.QUICK or ctx.suite.runner in ("command", "bench")  # the same input gives the same answer
@@ -147,7 +157,7 @@ def _verdicts(ctx: adapters.Context, adapter, first: adapters.Outcome) -> list[d
                 tests[i]["verdict"] = "flaky"
     out = list(tests.values())
     if first.broken:
-        out.insert(0, _broken("the code does not build" if ctx.suite.runner not in ("vitest", "jest", "playwright") else "the tests did not start",
+        out.insert(0, _broken("the code does not build" if ctx.suite.runner not in STARTED else "the tests did not start",
                               first.broken, first.broken_command))
     return out
 

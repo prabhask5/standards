@@ -320,6 +320,8 @@ def _playwright(ctx: Context, command: list[str], report: Path) -> Outcome:
                 test.message, test.output = said(errors) or status, shell.tail(errors)
             out.tests.append(test)
     if data.get("errors") and not out.tests:
-        out.broken = shell.tail("\n".join(shell.clean(e.get("message", "")) for e in data["errors"]), 80, 8000)
+        # A server of the tests that did not start is only "exit code 1" in the report. What it said is in the output.
+        servers = re.findall(r"^\[WebServer\] .*$", shell.clean(done.output), re.M)
+        out.broken = shell.tail("\n".join([shell.clean(e.get("message", "")) for e in data["errors"]] + servers[-40:]), 80, 8000)
         out.broken_command = ctx.where() + shlex.join(command)
     return out
