@@ -91,8 +91,14 @@ export function Keypad({
           {ICONS["back"]}
         </button>
       </div>
-      <button type="button" class="button main" disabled={busy || code.length < LEAST} onClick={() => press("send")}>
-        {word}
+      <button
+        type="button"
+        class={`button main ${busy ? "busy" : ""}`}
+        aria-busy={busy}
+        disabled={busy || code.length < LEAST}
+        onClick={() => press("send")}
+      >
+        {busy ? "Checking…" : word}
       </button>
     </div>
   );

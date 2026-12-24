@@ -13,7 +13,7 @@ import { TestPage, TestsPage } from "./pages/tests";
 import { ICONS } from "./icons";
 import { go, Link, usePlace } from "./router";
 import "./style.css";
-import { Toast } from "./ui";
+import { Press, Toast } from "./ui";
 import { UnderWay, Waiting } from "./loading";
 
 const PLACES: [string, string][] = [
@@ -156,9 +156,9 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
         {home.data?.first && here !== "/settings" ? <UnderWay first={home.data.first} /> : <Page at={at} github={session.github} />}
         {here === "/settings" && (
           <p style={{ marginTop: "2.5rem" }}>
-            <button type="button" class="button" onClick={() => call("DELETE", "session").finally(left)}>
+            <Press doing="Signing out…" go={() => call("DELETE", "session").finally(left)}>
               Sign out
-            </button>
+            </Press>
           </p>
         )}
       </main>

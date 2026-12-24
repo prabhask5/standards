@@ -17,6 +17,12 @@ squash_merge_commit_message = "PR_BODY"
 # Only collaborators (people with write access) can open pull requests.
 pull_request_creation_policy = "collaborators_only"
 
+[people]
+# Who may open, close and merge pull requests besides the owner: agents work with the owner's own sign-in, and
+# Apps (the dashboard, Dependabot) with what they were given. Anybody else who can write fails the reconciler's
+# run and is named on the repository's page of the dashboard.
+may_write = []
+
 [security]
 private_vulnerability_reporting = true   # public repositories only
 vulnerability_alerts = true

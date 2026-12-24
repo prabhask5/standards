@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { call } from "../api";
 import { Keypad, LEAST } from "../keypad";
-import { toast } from "../ui";
+import { Press } from "../ui";
 
 export interface Session {
   passcode: boolean;
@@ -101,8 +101,8 @@ function SetUp({ done }: { done: () => void }) {
         <p role="alert" class="refusal">
           {error}
         </p>
-        <button class="button main" disabled={busy}>
-          Continue
+        <button class={`button main ${busy ? "busy" : ""}`} disabled={busy} aria-busy={busy}>
+          {busy ? "Checking…" : "Continue"}
         </button>
       </form>
     );
@@ -161,13 +161,9 @@ export function Connect() {
         the repositories it may see. Its key comes back here by itself and stays on your server.
       </p>
       <div class="acts">
-        <button
-          type="button"
-          class="button main"
-          onClick={() => call<{ action: string; manifest: unknown }>("GET", "setup/github").then(setForm, (e: Error) => toast(e.message))}
-        >
+        <Press kind="main" doing="Going to GitHub…" go={async () => setForm(await call("GET", "setup/github"))}>
           Connect GitHub
-        </button>
+        </Press>
       </div>
     </div>
   );

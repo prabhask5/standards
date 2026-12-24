@@ -1,8 +1,8 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { call, type Hooks, type Notify, type Prefs, useData } from "../api";
-import { Act, Entry, Status, Time, toast } from "../ui";
+import { Act, Empty, Entry, Status, Time, toast } from "../ui";
 import { Connect } from "./gate";
-import { Waiting } from "../loading";
+import { Reading, Waiting } from "../loading";
 
 const RULES: [string, string, string][] = [
   ["needs", "Something needs you", "A pull request is ready to merge, main turned red, a release failed"],
@@ -20,8 +20,19 @@ interface Entry {
 
 /** Whether GitHub's webhooks reach the dashboard, and what to do where they do not. */
 function Webhooks({ app }: { app: string }) {
-  const { data } = useData<Hooks>("settings/hooks", () => false);
-  if (!data) return null;
+  const { data, error } = useData<Hooks>("settings/hooks", () => false);
+  if (!data)
+    return (
+      <div class="deck">
+        <div>
+          <Status
+            of="queued"
+            text={error ? "Whether GitHub's webhooks arrive is not known" : "Asking GitHub whether its webhooks arrive…"}
+          />
+          {error && <p class="under">{error}</p>}
+        </div>
+      </div>
+    );
   return (
     <div class="deck">
       <div>
@@ -50,9 +61,17 @@ function Webhooks({ app }: { app: string }) {
 export function SettingsPage({ github }: { github: boolean }) {
   const { data, error, again } = useData<Prefs>("settings", () => false);
   const log = useData<Entry[]>("audit");
-  const [prefs, setPrefs] = useState<Prefs>();
+  const [prefs, keepPrefs] = useState<Prefs>();
+  // The settings are read again whenever the page connects anew. That must not undo what is being typed.
+  const typing = useRef(false);
+  const setPrefs = (now: Prefs) => {
+    typing.current = true;
+    keepPrefs(now);
+  };
   const [busy, setBusy] = useState(false);
-  useEffect(() => data && setPrefs(data), [data]);
+  useEffect(() => {
+    if (data && !typing.current) keepPrefs(data);
+  }, [data]);
   const refused = new URLSearchParams(location.search).get("error");
   if (!prefs) return <Waiting like="settings" error={error} again={again} />;
   const n = prefs.notify;
@@ -61,12 +80,9 @@ export function SettingsPage({ github }: { github: boolean }) {
     e.preventDefault();
     setBusy(true);
     try {
-      setPrefs(
-        await call<Prefs>("PUT", "settings", {
-          ...prefs,
-          notify: { ...n, zone: n.zone || Intl.DateTimeFormat().resolvedOptions().timeZone },
-        }),
-      );
+      const zone = n.zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+      keepPrefs(await call<Prefs>("PUT", "settings", { ...prefs, notify: { ...n, zone } }));
+      typing.current = false;
       toast("Saved.");
     } catch (x) {
       toast((x as Error).message);
@@ -177,8 +193,8 @@ export function SettingsPage({ github }: { github: boolean }) {
           </div>
         </section>
         <div class="acts" style={{ marginTop: "1.5rem" }}>
-          <button class="button main" disabled={busy}>
-            Save settings
+          <button class={`button main ${busy ? "busy" : ""}`} disabled={busy} aria-busy={busy}>
+            {busy ? "Saving…" : "Save settings"}
           </button>
           <Act path="settings/test-push" doing="Sending…" done="A test push is on its way.">
             Send a test push
@@ -187,8 +203,14 @@ export function SettingsPage({ github }: { github: boolean }) {
       </form>
       <section>
         <h2>What was done here</h2>
-        {!log.data?.length ? (
-          <p class="quiet">Nothing yet. Every merge, rerun, release and change of a setting is written down here.</p>
+        {!log.data ? (
+          log.error ? (
+            <Empty title="The log cannot be read">{log.error}</Empty>
+          ) : (
+            <Reading rows={4} />
+          )
+        ) : log.data.length === 0 ? (
+          <Empty title="Nothing yet">Every merge, rerun, release and change of a setting is written down here.</Empty>
         ) : (
           <ul class="plate entries">
             {log.data.map((e) => (

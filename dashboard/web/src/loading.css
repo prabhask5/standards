@@ -49,39 +49,27 @@ main {
   background: color-mix(in srgb, var(--moving) 45%, var(--plate));
 }
 .grows {
-  position: relative;
-  height: 8.5rem;
-  overflow: hidden;
-}
-.grows svg {
-  position: absolute;
-  inset: 0;
+  display: block;
   width: 100%;
-  height: 100%;
+  height: 8.5rem;
   fill: color-mix(in srgb, var(--moving) 28%, var(--plate));
-  transform-origin: bottom;
 }
 .waiting .tile {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
 }
-.pulse,
-.pulse div {
-  height: 2.5rem;
-  overflow: hidden;
-}
-.pulse svg {
+.pulse {
   display: block;
   width: 100%;
-  height: 100%;
-}
-.pulse path {
+  height: 2.5rem;
   fill: none;
   stroke: var(--moving);
   stroke-width: 2;
-  vector-effect: non-scaling-stroke;
   opacity: 0.6;
+}
+.pulse path {
+  vector-effect: non-scaling-stroke;
 }
 .waiting .code {
   display: grid;
@@ -125,16 +113,6 @@ main {
   position: relative;
   overflow: clip;
   container-type: inline-size;
-}
-
-/* A lamp that waits is lit in its turn. */
-.waits::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--moving);
-  opacity: 0;
 }
 
 /* The train. */
@@ -348,31 +326,10 @@ main {
       opacity: 0;
     }
   }
-  .waiting .bone {
-    animation: laid 0.55s calc(0.12s + var(--n) * 45ms) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-    transform-origin: left;
-  }
-  @keyframes laid {
-    from {
-      opacity: 0;
-      transform: scaleX(0.15);
-    }
-  }
-  .waits::after {
-    animation: waits-its-turn 1.5s calc(var(--n) * 130ms) infinite;
-  }
-  @keyframes waits-its-turn {
-    0%,
-    70%,
-    to {
-      opacity: 0;
-      transform: none;
-    }
-    15%,
-    35% {
-      opacity: 1;
-      transform: scale(1.4);
-    }
+  /* The shapes themselves stand still: a page waits for less than a second, while the browser is busiest,
+     and every piece that moves is one more thing to put together for each frame. */
+  .waiting .tile {
+    animation: none;
   }
   .tries span {
     opacity: 1;
@@ -385,59 +342,6 @@ main {
     to {
       transform: translateX(200%);
     }
-  }
-  .lane {
-    transform-origin: left;
-    animation: grows 2.6s calc(var(--n) * 160ms) cubic-bezier(0.3, 0, 0.1, 1) infinite;
-  }
-  @keyframes grows {
-    from {
-      transform: scaleX(0);
-    }
-    55%,
-    80% {
-      transform: none;
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
-    }
-  }
-  .grows svg {
-    animation: breathes 1.7s calc(var(--n) * -1.13s) ease-in-out infinite alternate;
-  }
-  @keyframes breathes {
-    from {
-      transform: scaleY(0.25);
-    }
-  }
-  /* The line is uncovered and covered again from the left: a window goes over it, and it stays in place
-     by going the other way in the window. */
-  .pulse div,
-  .pulse svg {
-    animation: over 2.6s calc(var(--n) * 110ms) cubic-bezier(0.4, 0, 0.2, 1) infinite both;
-  }
-  .pulse div {
-    --from: -100%;
-    --to: 100%;
-  }
-  .pulse svg {
-    --from: 100%;
-    --to: -100%;
-  }
-  @keyframes over {
-    from {
-      transform: translateX(var(--from));
-    }
-    50% {
-      transform: none;
-    }
-    to {
-      transform: translateX(var(--to));
-    }
-  }
-  .waiting .tile {
-    animation: none;
   }
   .passing svg {
     animation: goes-by 2.6s linear infinite;
@@ -452,8 +356,9 @@ main {
   }
   .beam {
     position: absolute;
-    inset: 0 auto 0 8rem;
+    inset: 0 auto auto 8rem;
     width: 14rem;
+    height: min(100%, 100dvh);
     pointer-events: none;
     background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--plate) 82%, transparent) 30%, transparent);
     animation: shines 2.6s linear infinite;
@@ -556,38 +461,15 @@ main {
     }
   }
 
-  /* What was waited for arrives row by row, and its lamps light. */
-  main[data-arrives] :is(.entry, .deck, .said, .head, h2, .cell, .suite, .prose > *, .row) {
-    animation: arrive 0.45s calc(var(--n, 0) * 40ms) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  /* What was waited for arrives in its few large parts, not row by row. */
+  main[data-arrives] > :not(.waiting) {
+    animation: arrive 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
-  main[data-arrives] :is(.entry, .cell) .lamp {
-    animation: pops 0.45s calc(0.15s + var(--n, 0) * 40ms) cubic-bezier(0.3, 2, 0.5, 1) backwards;
+  main[data-arrives] > :nth-child(2) {
+    animation-delay: 40ms;
   }
-  main[data-arrives] :is(li, .said):nth-child(2) {
-    --n: 1;
-  }
-  main[data-arrives] :is(li, .said):nth-child(3) {
-    --n: 2;
-  }
-  main[data-arrives] :is(li, .said):nth-child(4) {
-    --n: 3;
-  }
-  main[data-arrives] :is(li, .said):nth-child(5) {
-    --n: 4;
-  }
-  main[data-arrives] :is(li, .said):nth-child(6) {
-    --n: 5;
-  }
-  main[data-arrives] :is(li, .said):nth-child(7) {
-    --n: 6;
-  }
-  main[data-arrives] :is(li, .said):nth-child(n + 8) {
-    --n: 7;
-  }
-  /* A long list goes on far below the screen, and nobody sees it arrive there. */
-  main[data-arrives] :is(li, .said, .suite, .row, .prose > *):nth-child(n + 16),
-  main[data-arrives] :is(li, .said, .suite, .row):nth-child(n + 16) .lamp {
-    animation: none;
+  main[data-arrives] > :nth-child(n + 3) {
+    animation-delay: 80ms;
   }
 }
 @media (prefers-reduced-motion: reduce) {

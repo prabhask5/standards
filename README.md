@@ -168,6 +168,7 @@ What the reconciler does to each repository you own (not forks, not archived), e
 | Step | Effect |
 |---|---|
 | settings | squash merges only, branches deleted after a merge, auto-merge allowed, pull requests only from collaborators |
+| people | checks that nobody but you, and what acts for you, can write: open, close or merge a pull request. `[people]` names who else may |
 | security | Dependabot alerts, secret scanning with push protection, private vulnerability reports (public repositories) |
 | ruleset | the default branch takes only pull requests whose `ci / required` passed, squashed; no force pushes, nobody bypasses it. Applied only once the repository calls standards, so nothing is locked out on the way |
 | secrets | copies the secrets that `standard.toml` names |

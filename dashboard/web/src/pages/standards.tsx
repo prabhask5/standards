@@ -1,5 +1,5 @@
 import { type Run, useData } from "../api";
-import { Act, Dotted, Entry, Status, Time } from "../ui";
+import { Act, Dotted, Empty, Entry, Status, Time } from "../ui";
 import { RunRow } from "./home";
 import { Waiting } from "../loading";
 
@@ -35,7 +35,9 @@ export function StandardsPage() {
       <section>
         <h2>Runs it held up</h2>
         {data.incidents.length === 0 ? (
-          <p class="quiet">None on record. A run counts here when it ended for a reason its repository could not fix.</p>
+          <Empty title="None on record">
+            A run counts here when it ended for a reason its repository could not fix: a download, a machine, GitHub itself.
+          </Empty>
         ) : (
           <ul class="plate entries">
             {data.incidents.map((r) => (
@@ -44,6 +46,16 @@ export function StandardsPage() {
           </ul>
         )}
       </section>
+      {!c && (
+        <section>
+          <h2>The version of standards in use</h2>
+          <Empty title="The tag every repository follows cannot be read">
+            {data.repository
+              ? `The dashboard looked for it in ${data.repository}. If its GitHub App may not see that repository, allow it under Settings, Choose repositories.`
+              : "No repository that calls standards has been read yet, so it is not known where standards itself is."}
+          </Empty>
+        </section>
+      )}
       {c && (
         <section>
           <h2>The version of standards in use</h2>

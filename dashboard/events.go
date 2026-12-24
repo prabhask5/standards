@@ -198,7 +198,7 @@ func (w *Watcher) sawJob(repo string, run int64, status string) {
 	if status == "in_progress" {
 		for _, r := range w.runsOf(repo) {
 			if r.ID == run && r.State == "queued" {
-				r.State = "running"
+				r.State, r.Held = "running", false
 				w.putRun(r)
 				return
 			}

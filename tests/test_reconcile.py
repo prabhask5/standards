@@ -9,6 +9,7 @@ import sys
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "reconcile"))
@@ -45,6 +46,34 @@ def repo(**kw) -> dict:
          "owner": {"login": "prabhask5"}, **{k: v for k, v in STD["settings"].items()}}
     r.update(kw)
     return r
+
+
+class People(unittest.TestCase):
+    ME = {"login": "prabhask5", "permissions": {"admin": True, "push": True}}
+    ALEX = {"login": "alex", "permissions": {"admin": False, "push": True}}
+    READER = {"login": "sam", "permissions": {"pull": True, "push": False}}
+
+    def look(self, people, invited=(), std=STD):
+        gh = FakeGitHub({"/repos/prabhask5/x/collaborators": people, "/repos/prabhask5/x/invitations": list(invited)})
+        reconcile.step_people(gh, repo(), std)
+        return gh
+
+    def test_the_owner_alone_can_write(self):
+        gh = self.look([self.ME, self.READER])
+        self.assertEqual((gh.sent, gh.said[0]["ok"]), ([], True))
+        self.assertFalse(self.look([self.ME, self.ALEX], std={**STD, "people": {"may_write": ["alex"]}}).sent)
+
+    def test_anybody_else_fails_the_run_and_is_named_only_where_the_owner_looks(self):
+        invited = [{"invitee": {"login": "robin"}, "permissions": "write"}, {"invitee": {"login": "sam"}, "permissions": "read"}]
+        gh = FakeGitHub({"/user/repos": [repo()], "/repos/prabhask5/x": repo(),
+                         "/repos/prabhask5/x/collaborators": [self.ME, self.ALEX], "/repos/prabhask5/x/invitations": invited})
+        with mock.patch.object(reconcile, "GitHub", lambda token, apply: gh), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(reconcile.main(["--apply", "--only", "people"]), 1)
+        self.assertEqual(len(gh.said), 1)
+        self.assertTrue(gh.said[0]["says"].startswith("alex, robin can too"), gh.said)
+        self.assertIn("2 accounts besides the owner", out.getvalue())
+        self.assertNotIn("alex", out.getvalue())
+        self.assertEqual(gh.sent, [], "nobody's access is taken away")
 
 
 class Settings(unittest.TestCase):

@@ -154,7 +154,7 @@ func (s *Store) audit(e Entry) error {
 func (s *Store) Audit(limit int) []Entry {
 	data, err := os.ReadFile(filepath.Join(s.dir, "audit.jsonl"))
 	if err != nil {
-		return nil
+		return []Entry{} // (nobody has done anything yet: a list with nothing in it, not nothing)
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	out := []Entry{}

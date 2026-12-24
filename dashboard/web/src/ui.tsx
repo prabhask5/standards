@@ -2,7 +2,8 @@ import DOMPurify from "dompurify";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Link } from "./router";
-import { call, type Detail, type Failure, type Going, type Job, type State, useData, useNewer } from "./api";
+import { call, type Detail, type Failure, type Going, type Job, type Run, type State, useData, useNewer } from "./api";
+import { Reading } from "./loading";
 
 export const short = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
 
@@ -11,6 +12,7 @@ const WORDS: Record<string, string> = {
   failed: "Failed",
   running: "Running",
   queued: "Waiting for a runner",
+  held: "Waiting for its turn",
   standards: "Held up by standards",
   cancelled: "Cancelled",
   none: "No CI yet",
@@ -100,6 +102,66 @@ export function Toast() {
         </p>
       )}
     </div>
+  );
+}
+
+/** Where something would be and is not: what that means, and what makes it come. A page is never blank, because
+ *  a blank page looks broken. */
+export function Empty({ title, children }: { title: string; children?: ComponentChildren }) {
+  return (
+    <div class="plate pad empty">
+      <p class="title">{title}</p>
+      {children && <p class="quiet">{children}</p>}
+    </div>
+  );
+}
+
+/** A list that is asked another question keeps what it had, and shows at once that the answer is on its way. */
+export function Asking({ old, error, again, children }: { old: boolean; error: string; again: () => void; children: ComponentChildren }) {
+  return (
+    <>
+      {old && error && (
+        <div class="note bad">
+          <p>{error}</p>
+          <Press go={async () => again()} doing="Asking…">
+            Try again
+          </Press>
+        </div>
+      )}
+      <div class={old && !error ? "asking" : undefined} aria-busy={old && !error}>
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** A button whose work takes a moment: it says so from the press on, and cannot be pressed twice. */
+export function Press({
+  go,
+  doing,
+  kind = "",
+  children,
+}: {
+  go: () => Promise<unknown>;
+  doing: string;
+  kind?: "main" | "danger" | "";
+  children: ComponentChildren;
+}) {
+  const [busy, setBusy] = useState(false);
+  const press = async () => {
+    setBusy(true);
+    try {
+      await go();
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button type="button" class={`button ${kind} ${busy ? "busy" : ""}`} disabled={busy} aria-busy={busy} onClick={() => void press()}>
+      {busy ? doing : children}
+    </button>
   );
 }
 
@@ -251,7 +313,7 @@ export function Entry({
 }
 
 /** The end of a list that has more: it is asked for before the reader gets there. */
-export function More({ shown, total, more }: { shown: number; total: number; more: () => void }) {
+export function More({ shown, total, more, busy }: { shown: number; total: number; more: () => void; busy: boolean }) {
   const at = useRef<HTMLButtonElement>(null);
   const next = useRef(more);
   next.current = more;
@@ -264,8 +326,8 @@ export function More({ shown, total, more }: { shown: number; total: number; mor
   if (shown >= total) return null;
   return (
     <p class="more">
-      <button type="button" class="button" ref={at} onClick={more}>
-        {`Show more: ${(total - shown).toLocaleString()} left`}
+      <button type="button" class={`button ${busy ? "busy" : ""}`} aria-busy={busy} ref={at} onClick={more}>
+        {busy ? "Reading more…" : `Show more: ${(total - shown).toLocaleString()} left`}
       </button>
     </p>
   );
@@ -413,11 +475,22 @@ export function RunBody({ run }: { run: Detail }) {
   const now = useData<Going[]>(`runs/${at}/live`, (w) => live && w === `live:${at}`).data ?? NOTHING;
   const known = new Set(run.failures.map((f) => f.name));
   const early = live ? now.flatMap((g) => g.broken.map((b) => ({ ...b, suite: g.suite }))).filter((b) => !known.has(b.name)) : [];
+  if (!run.jobs.length) return <NoJobs run={run} />;
+  const why = run.failures.length || run.broken.length || run.state !== "failed";
   return (
     <>
       <div class="plate pad">
         <Line jobs={run.jobs} live={live} tall />
       </div>
+      {!why && (
+        <section>
+          <Empty title="It failed, and no test is named for it">
+            {run.recorded
+              ? "Something around the tests failed. Open the job below that is marked Failed: the end of its log says what."
+              : "What its suites found has not been read yet, or they never got to write it down. Open the job below that is marked Failed: the end of its log says what happened."}
+          </Empty>
+        </section>
+      )}
       {early.length > 0 && (
         <section>
           <h2>{early.length === 1 ? "One test has failed so far" : `${early.length} tests have failed so far`}</h2>
@@ -462,6 +535,54 @@ export function RunBody({ run }: { run: Detail }) {
   );
 }
 
+/** A run that has nothing to show: why, and what comes next. */
+function NoJobs({ run }: { run: Detail }) {
+  const github = (
+    <a href={run.url} target="_blank" rel="noreferrer">
+      GitHub's page of it
+    </a>
+  );
+  if (run.state === "queued" && run.held) return <Held run={run} />;
+  if (run.state === "queued")
+    return (
+      <Empty title="It has not started yet">
+        It is waiting for GitHub to give it a machine, which usually takes less than a minute. Its suites show here as soon as it has one.
+      </Empty>
+    );
+  if (run.state === "running")
+    return (
+      <Empty title="It is being planned">
+        Standards looks at what changed and works out which suites have to run. They show here in a moment.
+      </Empty>
+    );
+  if (run.state === "cancelled")
+    return (
+      <Empty title="It was stopped before anything ran">
+        So there are no suites and no results, and nothing failed. Somebody cancelled it, or a newer run of the same branch took its place:
+        GitHub keeps only the newest one waiting, and that one checks everything this one would have.
+      </Empty>
+    );
+  return (
+    <Empty title="It ended without running anything">
+      GitHub did not start a single job of it. That is mostly a mistake in the workflow file, or a limit of the account. {github} says
+      which.
+    </Empty>
+  );
+}
+
+/** Runs of one branch go one after the other. Which one this waits for, where that is known. */
+function Held({ run }: { run: Detail }) {
+  const going = useData<{ runs: Run[] }>(`runs?repo=${run.repo}&state=running&most=20`).data?.runs ?? [];
+  const first = going.find((r) => r.id < run.id && r.branch === run.branch && r.mode !== "one" && r.state === "running");
+  return (
+    <Empty title="It waits for the run before it">
+      Runs of the same branch go one after the other, so that each finds things as the one before left them. It starts by itself once{" "}
+      {first ? <Link to={`/runs/${first.repo}/${first.id}`}>{first.title}</Link> : "that one"} has ended. If a newer one comes meanwhile,
+      that one takes its place.
+    </Empty>
+  );
+}
+
 /** A suite that runs: how many of its tests have ended, and the newest of them. */
 function Moving({ job, now }: { job: Job; now: Going }) {
   const ran = now.passed + now.failed;
@@ -472,6 +593,9 @@ function Moving({ job, now }: { job: Job; now: Going }) {
         <span class="quiet small">{ran ? `${ran.toLocaleString()} ${ran === 1 ? "test" : "tests"} so far` : "Getting ready"}</span>
         <Status of={now.failed ? "failed" : "running"} text={now.failed ? `${now.failed} failed` : undefined} />
       </summary>
+      {!now.last.length && (
+        <p class="pad quiet">No test of it has ended yet. First its machine is set up: tools, packages, and what the tests need running.</p>
+      )}
       <ul class="newest" aria-label="The newest tests">
         {now.last.map((t, i) => (
           <li key={`${ran + now.skipped - i}`} class={i === 0 ? "arrives" : ""}>
@@ -500,6 +624,13 @@ function Suites({ run, now }: { run: Detail; now: Going[] }) {
               <span class="quiet small">{`${ran.length} ${ran.length === 1 ? "check" : "checks"} in ${lasted(s.runner_seconds)}`}</span>
               <Status of={bad ? "failed" : s.steps.some((x) => !x.ok) ? "standards" : "passed"} text={bad ? `${bad} failed` : undefined} />
             </summary>
+            {!s.tests.length && (
+              <p class="pad quiet">
+                {s.steps.some((x) => !x.ok)
+                  ? "It never got to its tests: standards could not get its machine ready."
+                  : "It wrote down no checks of its own. Its log has what it did."}
+              </p>
+            )}
             <table class="list">
               <tbody>
                 {s.tests.map((t, i) => (
@@ -513,9 +644,9 @@ function Suites({ run, now }: { run: Detail; now: Going[] }) {
                 ))}
               </tbody>
             </table>
-            <p class="pad">
+            <div class="pad log">
               <Log repo={run.repo} run={run.id} job={s.job} />
-            </p>
+            </div>
           </details>
         );
       })}
@@ -535,30 +666,53 @@ function Quiet({ run, job: j }: { run: Detail; job: Job }) {
         <span class="quiet small">{j.started && j.ended ? lasted((+new Date(j.ended) - +new Date(j.started)) / 1000) : ""}</span>
         <Status of={j.state} />
       </summary>
-      <p class="pad">
+      <div class="pad log">
         <Log repo={run.repo} run={run.id} job={j} />
-      </p>
+      </div>
     </details>
   );
 }
 
+/** What a job printed. It is read when somebody asks for it, which can take GitHub a few seconds. */
 function Log({ repo, run, job }: { repo: string; run: number; job: Job }) {
   const [text, setText] = useState<string>();
   const [error, setError] = useState("");
-  if (!job.ended) return <span class="small quiet">Its log is there once it has ended.</span>;
-  if (text !== undefined) return <pre class="output">{text}</pre>;
+  const [busy, setBusy] = useState(false);
+  if (job.state === "cancelled" && !job.started)
+    return <span class="small quiet">It was cancelled before it started, so there is no log.</span>;
+  if (!job.ended)
+    return (
+      <span class="small quiet">
+        {job.started
+          ? "It is running. GitHub gives its log out once it has ended."
+          : "It has not started yet. Its log is here once it has ended."}
+      </span>
+    );
+  if (text !== undefined)
+    return text.trim() ? (
+      <pre class="output">{text}</pre>
+    ) : (
+      <span class="small quiet">Its log is empty: it ended without printing anything.</span>
+    );
+  const read = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const l = await call<{ text: string; cut: boolean }>("GET", `runs/${repo}/${run}/jobs/${job.id}/log`);
+      setText((l.cut ? "… (its end)\n" : "") + l.text.replace(/^\S+Z /gm, "").replace(/\u001b\[[0-9;]*m/g, ""));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <button
-      type="button"
-      class="button"
-      onClick={() =>
-        call<{ text: string; cut: boolean }>("GET", `runs/${repo}/${run}/jobs/${job.id}/log`).then(
-          (l) => setText((l.cut ? "… (its end)\n" : "") + l.text.replace(/^\S+Z /gm, "").replace(/\u001b\[[0-9;]*m/g, "")),
-          (e: Error) => setError(e.message),
-        )
-      }
-    >
-      {error || "Show the log"}
-    </button>
+    <>
+      <button type="button" class={`button ${busy ? "busy" : ""}`} disabled={busy} aria-busy={busy} onClick={() => void read()}>
+        {busy ? "Reading the log…" : error ? "Try again" : "Show the log"}
+      </button>
+      {error && <span class="small bad-word">{error}</span>}
+      {busy && <Reading lines={6} />}
+    </>
   );
 }

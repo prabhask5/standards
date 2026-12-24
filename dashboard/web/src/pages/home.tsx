@@ -1,6 +1,6 @@
 import { goes, type Need, type Repo, type Run, useData, useLine, type Week } from "../api";
 import { Link } from "../router";
-import { Act, Dotted, Entry, lasted, short, Status, Time } from "../ui";
+import { Act, Dotted, Empty, Entry, lasted, short, Status, Time } from "../ui";
 import { type FirstRead, Waiting } from "../loading";
 
 export interface Home {
@@ -99,7 +99,7 @@ export function HomePage() {
       <section>
         <h2>Running now</h2>
         {data.going.length === 0 ? (
-          <p class="quiet">Nothing is running.</p>
+          <Empty title="Nothing is running">A run shows here from the moment something is pushed, until it has ended.</Empty>
         ) : (
           <ul class="plate entries">
             {data.going.map((r) => (
@@ -139,6 +139,9 @@ export function HomePage() {
 
 export const MODES: Record<string, string> = { pr: "Pull request", main: "Main", nightly: "Nightly", release: "Release", one: "One suite" };
 
+/** How a run stands, in one word: also what GitHub calls queued and is not waiting for a machine. */
+export const standing = (r: Run) => (r.stopping ? "stopping" : r.held && r.state === "queued" ? "held" : r.state);
+
 export function RunRow({ run }: { run: Run }) {
   const long = ((run.ended ? new Date(run.ended).getTime() : Date.now()) - new Date(run.created).getTime()) / 1000;
   const live = goes(run);
@@ -152,12 +155,18 @@ export function RunRow({ run }: { run: Run }) {
           {short(run.repo)}
           {run.mode === "pr" && run.pull ? `Pull request #${run.pull}` : MODES[run.mode]}
         </Dotted>,
-        <>
-          Started <Time at={run.created} />, {live ? "running" : "ran"} for {lasted(long)}
-          {run.recorded && `, with ${checks} ${checks === "1" ? "check" : "checks"}`}
-        </>,
+        run.state === "queued" ? (
+          <>
+            Asked for <Time at={run.created} />, not started yet
+          </>
+        ) : (
+          <>
+            Started <Time at={run.created} />, {live ? "running" : "ran"} for {lasted(long)}
+            {run.recorded && `, with ${checks} ${checks === "1" ? "check" : "checks"}`}
+          </>
+        ),
       ]}
-      state={<Status of={run.stopping ? "stopping" : run.state} text={run.failed ? `${run.failed} failed` : undefined} />}
+      state={<Status of={standing(run)} text={run.failed ? `${run.failed} failed` : undefined} />}
     />
   );
 }
