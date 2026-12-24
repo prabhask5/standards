@@ -19,6 +19,8 @@ export interface Run {
   url: string;
   pull?: number;
   recorded: boolean;
+  /** It was asked to stop, and still goes on. */
+  stopping?: boolean;
   tests?: number;
   failed?: number;
   flaky?: number;
@@ -217,6 +219,13 @@ export interface Prefs {
   app_id: number;
   address: string;
 }
+/** How GitHub's webhooks fare on their way here. */
+export interface Hooks {
+  app: boolean;
+  heard?: string;
+  trouble?: string;
+  every: number;
+}
 
 export class Refused extends Error {
   constructor(
@@ -246,34 +255,93 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   return said;
 }
 
-// One connection for the whole page. Whoever shows something listens for its name.
+// One connection for the whole page. Whoever shows something listens for its name. The server says
+// something every fifteen seconds, so a connection that is silent for longer is dead, whatever the browser
+// thinks: a phone that slept, a network that changed.
 const ears = new Set<(what: string) => void>();
+const SILENCE = 40_000;
 let line: EventSource | undefined;
-export function listen(): void {
+let heard = 0;
+let up = false;
+const lookers = new Set<(up: boolean) => void>();
+function say(now: boolean): void {
+  if (up !== now) lookers.forEach((f) => f(now));
+  up = now;
+}
+const tell = (what: string) => ears.forEach((f) => f(what));
+
+function connect(): void {
   line?.close();
-  line = new EventSource("/api/v1/events");
-  let was = true;
-  line.onmessage = (e: MessageEvent<string>) => ears.forEach((f) => f(e.data));
-  line.onerror = () => (was = false);
-  line.onopen = () => {
-    if (!was) ears.forEach((f) => f("all")); // what was missed meanwhile
-    was = true;
+  heard = Date.now();
+  const mine = (line = new EventSource("/api/v1/events"));
+  mine.onmessage = (e: MessageEvent<string>) => {
+    heard = Date.now();
+    if (e.data !== "here") tell(e.data);
+  };
+  mine.onerror = () => say(false);
+  mine.onopen = () => {
+    heard = Date.now();
+    if (!up) tell("all"); // what was missed meanwhile
+    say(true);
   };
 }
 
+let watched = false;
+export function listen(): void {
+  connect();
+  if (watched) return;
+  watched = true;
+  window.setInterval(() => {
+    if (!document.hidden && Date.now() - heard > SILENCE) {
+      say(false);
+      connect();
+    }
+  }, 5000);
+  let left = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) left = Date.now();
+    else if (line?.readyState !== EventSource.OPEN || Date.now() - heard > SILENCE / 2) {
+      say(false);
+      connect();
+    } else if (Date.now() - left > 5000) tell("all");
+  });
+  window.addEventListener("online", connect);
+}
+
+/** Whether what changes reaches this page as it does. */
+export function useLine(): boolean {
+  const [now, setNow] = useState(up);
+  useEffect(() => {
+    setNow(up);
+    lookers.add(setNow);
+    return () => void lookers.delete(setNow);
+  }, []);
+  return now;
+}
+
 const known = new Map<string, unknown>();
+const GAP = 300; // between two readings while events come in a burst
+const LOOK = 10_000;
 
 /** What an address answers, shown at once as it was last seen, and read again when a name it
  *  depends on is told. With `keep`, what is there stays until the answer to another question comes: for a
- *  list that is searched or grows. */
-export function useData<T>(path: string, on: (what: string) => boolean = (what) => !what.startsWith("live:"), keep = false) {
+ *  list that is searched or grows. While `going` says so it is also read every few seconds: not everything a
+ *  run does is told by GitHub. `put` shows something before it is read. */
+export function useData<T>(
+  path: string,
+  on: (what: string) => boolean = (what) => !what.startsWith("live:"),
+  { keep = false, going }: { keep?: boolean; going?: (now: T) => boolean } = {},
+) {
   const [data, setData] = useState<T | undefined>(known.get(path) as T | undefined);
   const [error, setError] = useState("");
   const latest = useRef(path);
   latest.current = path;
+  const asked = useRef(0);
   const again = useCallback(async () => {
+    const mine = ++asked.current;
     try {
       const got = await call<T>("GET", path);
+      if (mine < asked.current && known.has(path)) return; // a later question is on its way
       known.set(path, got);
       if (latest.current === path) {
         setData(got);
@@ -283,22 +351,50 @@ export function useData<T>(path: string, on: (what: string) => boolean = (what) 
       if (latest.current === path) setError((e as Error).message);
     }
   }, [path]);
+  const put = useCallback(
+    (change: (now: T) => T) => {
+      const now = known.get(path) as T | undefined;
+      if (now === undefined) return;
+      asked.current++; // what is being read is from before
+      known.set(path, change(now));
+      if (latest.current === path) setData(change(now));
+    },
+    [path],
+  );
   useEffect(() => {
     const had = known.get(path) as T | undefined;
     if (had !== undefined || !keep) setData(had);
     setError("");
-    void again();
     let timer = 0;
+    let reading = false;
+    let due = false;
+    // The first event is acted on at once; what comes while it is read is taken together afterwards.
+    const read = async () => {
+      timer = 0;
+      reading = true;
+      due = false;
+      await again();
+      reading = false;
+      if (due && ears.has(ear)) timer = window.setTimeout(() => void read(), GAP);
+    };
     const ear = (what: string) => {
       if (what !== "all" && !on(what)) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => void again(), 400); // events come in bursts
+      if (reading) due = true;
+      else if (!timer) void read();
     };
     ears.add(ear);
+    void read();
+    const look = window.setInterval(() => {
+      const now = known.get(path) as T | undefined;
+      if (going && now !== undefined && !document.hidden && going(now)) ear("all");
+    }, LOOK);
     return () => {
       ears.delete(ear);
       window.clearTimeout(timer);
+      window.clearInterval(look);
     };
   }, [path, again]);
-  return { data, error, again };
+  return { data, error, again, put };
 }
+
+export const goes = (r: { state: State } | undefined) => r?.state === "running" || r?.state === "queued";

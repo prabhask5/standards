@@ -23,7 +23,7 @@ export function TestsPage() {
   const { data, error, again } = useData<{ total: number; tests: TestLine[] }>(
     `tests?repo=${repo}&find=${encodeURIComponent(asked)}&order=${sort}&most=${most}`,
     undefined,
-    true,
+    { keep: true },
   );
   const shown = data?.tests ?? [];
   return (
@@ -124,13 +124,20 @@ export function TestPage({ repo, test }: { repo: string; test: string }) {
           </div>
           <div class="acts">
             {t.held ? (
-              <Act path={`tests/${repo}`} body={{ test, held: false }} done="It decides again from the next run on." after={again}>
+              <Act
+                path={`tests/${repo}`}
+                body={{ test, held: false }}
+                doing="Letting go…"
+                done="It decides again from the next run on."
+                after={again}
+              >
                 Let it decide again
               </Act>
             ) : (
               <Act
                 path={`tests/${repo}`}
                 body={{ test, held: true }}
+                doing="Quarantining…"
                 done="Quarantined from the next run on."
                 after={again}
                 ask="It still runs and is still recorded, but its failure no longer stops a pull request. It comes back by itself once it has passed often enough."

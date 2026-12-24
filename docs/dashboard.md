@@ -50,7 +50,11 @@ health: /health
 
 5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
 
-For trying it, or where no App can be made, `GITHUB_TOKEN` (a fine-grained token over your repositories) works instead of an App. There are no webhooks then: everything is up to five minutes old.
+For trying it, or where no App can be made, `GITHUB_TOKEN` (a fine-grained token over your repositories) works instead of an App. There are no webhooks then: while a page is open GitHub is asked for changes every 7 seconds instead.
+
+### Is it live?
+
+Home says **Live** while what GitHub says and what you press reaches the page as it happens. Settings says whether GitHub's webhooks arrive, and if not, why. The usual reason is a sign-in in front of the dashboard (Cloudflare Access, for example) that also covers `/hooks`: let that path through, it checks GitHub's signature itself. Without webhooks the dashboard still works and is a few seconds behind.
 
 ## What it needs
 
@@ -91,7 +95,7 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 
 ## For other programs
 
-The page is a client of its own API, and an app may be another. `POST /api/v1/session` with `{"passcode": "…", "app": true}` answers `{"token", "until"}`; send `Authorization: Bearer <token>`. `GET /api/v1/events` is a stream of names (`pull:owner/name#7`, `run:owner/name/123`, `repo:owner/name`, `all`), each saying what to read again. The routes are listed in [`dashboard/api.go`](../dashboard/api.go), and their answers in [`dashboard/web/src/api.ts`](../dashboard/web/src/api.ts).
+The page is a client of its own API, and an app may be another. `POST /api/v1/session` with `{"passcode": "…", "app": true}` answers `{"token", "until"}`; send `Authorization: Bearer <token>`. `GET /api/v1/events` is a stream of names (`pull:owner/name#7`, `run:owner/name/123`, `repo:owner/name`, `all`), each saying what to read again, and `here` every 15 seconds, which says only that the connection lives. The routes are listed in [`dashboard/api.go`](../dashboard/api.go), and their answers in [`dashboard/web/src/api.ts`](../dashboard/web/src/api.ts).
 
 ## How it works
 

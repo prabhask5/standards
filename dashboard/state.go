@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,16 +18,29 @@ const (
 	keptRuns  = 400             // of each repository, in memory and on the disk
 	fullEvery = 5 * time.Minute // everything is read again, whatever the webhooks said
 	keptDays  = 90
+	readers   = 6 // that take from the queue
+	atOnce    = 4 // repositories of a full round that are read side by side
 )
 
-// State is what the dashboard knows of GitHub. It is read whole every few minutes, and at once where a
-// webhook says that something changed, so a webhook that is lost costs minutes and nothing else.
+// What of a repository is to be read, behind its name in the queue. The name alone is all of it.
+const (
+	keyAbout = "!about" // its files, checklist, release and issues
+	keyRuns  = "!runs"
+	keyLook  = "!look" // whether its runs or its pull requests changed: two questions, mostly free
+)
+
+const canaries = "standards/run-canary-" // branches a new version of standards is tried on: nothing of the repository's
+
+// State is what the dashboard knows of GitHub: what the webhooks said (events.go), what was done here, and
+// what GitHub answered. A look every few seconds and a full round every few minutes catch what no webhook
+// said.
 type State struct {
 	mu     sync.RWMutex
 	Repos  map[string]*Repo `json:"repos"`
 	Pulls  map[string]*Pull `json:"pulls"` // "owner/name#7"
 	Runs   map[string][]Run `json:"runs"`  // newest first
 	Synced time.Time        `json:"synced"`
+	Heard  time.Time        `json:"heard,omitzero"` // the last webhook
 }
 
 func newState() *State {
@@ -42,9 +56,31 @@ type Watcher struct {
 	state    *State
 	hub      *Hub
 	notify   *Notifier
-	standard string // the standards repository, owner/name
-	wake     chan string
-	first    []ReadRepo // while all of it is read for the first time; guarded by state.mu
+	standard string // the standards repository, owner/name; guarded by state.mu
+	queue    *Queue
+	dirty    atomic.Bool // the state is not on the disk as it is
+	rounds   sync.Mutex  // one full round at a time
+	taking   sync.Mutex  // one webhook or action at a time
+
+	// Guarded by state.mu.
+	first   []ReadRepo           // while all of it is read for the first time
+	touched map[string]time.Time // when a pull request or run was last changed: what was asked before that is late
+	did     map[string]did       // what was done here to a pull request, until GitHub's answers have it
+	tries   map[string]tried     // how often GitHub was asked again whether one can merge
+	looked  time.Time
+	deaf    string // why GitHub's webhooks do not arrive, where that is known
+}
+
+func newWatcher(gh *GitHub, store *Store, state *State, hub *Hub, notify *Notifier, standard string) *Watcher {
+	return &Watcher{gh: gh, store: store, state: state, hub: hub, notify: notify, standard: standard, queue: newQueue(),
+		touched: map[string]time.Time{}, did: map[string]did{}, tries: map[string]tried{}}
+}
+
+// whose is the standards repository that the watched ones call.
+func (w *Watcher) whose() string {
+	w.state.mu.RLock()
+	defer w.state.mu.RUnlock()
+	return w.standard
 }
 
 // ReadRepo is one repository of the first round, and whether it has been read.
@@ -54,6 +90,32 @@ type ReadRepo struct {
 }
 
 func (w *Watcher) run(ctx context.Context) {
+	ctx = behind(ctx)
+	for range readers {
+		go func() {
+			for {
+				what, ok := w.queue.take(ctx)
+				if !ok {
+					return
+				}
+				w.one(ctx, what)
+				w.queue.done(what)
+			}
+		}()
+	}
+	go w.look(ctx)
+	go func() { // the disk
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+				if w.dirty.Swap(false) {
+					w.keep()
+				}
+			}
+		}
+	}()
 	next := time.NewTimer(0)
 	defer next.Stop()
 	for {
@@ -66,46 +128,84 @@ func (w *Watcher) run(ctx context.Context) {
 			} else {
 				next.Reset(30 * time.Second) // GitHub is down, or this server's network is not up yet
 			}
-		case what := <-w.wake:
-			// Events come in bursts: what else is waiting is taken with it, each thing once.
-			todo := map[string]bool{what: true}
-			time.Sleep(300 * time.Millisecond)
-			for more := true; more; {
-				select {
-				case x := <-w.wake:
-					todo[x] = true
-				default:
-					more = false
-				}
-			}
-			for x := range todo {
-				w.one(ctx, x)
-			}
-			w.keep()
 		}
 	}
 }
 
-// poke asks for one thing to be read again: "*", "owner/name", or "owner/name#7".
-func (w *Watcher) poke(what string) {
-	select {
-	case w.wake <- what:
-	default: // the queue is full: the next full round has it
+// look asks for each repository every few seconds whether something changed. GitHub answers "nothing" at no
+// cost to the hourly limit, so this is what makes a dashboard current that no webhook reaches, and what
+// finds the one webhook that was lost.
+func (w *Watcher) look(ctx context.Context) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		w.state.mu.Lock()
+		heard := time.Since(w.state.Heard) < 10*time.Minute
+		names := []string{}
+		if w.first == nil && time.Since(w.looked) >= pace(w.hub.pages(), heard, w.gh.left()) {
+			w.looked = time.Now()
+			for r := range w.state.Repos {
+				names = append(names, r)
+			}
+		}
+		w.state.mu.Unlock()
+		for _, r := range names {
+			w.poke(r + keyLook)
+		}
 	}
 }
+
+// pace is how long to leave between two looks: seconds while somebody has a page open and no webhook
+// arrives, less often otherwise, and hardly at all once most of the hour's requests are used, which are
+// then kept for what is pressed.
+func pace(pages int, heard bool, left int) time.Duration {
+	switch {
+	case left < 1000:
+		return 5 * time.Minute
+	case left < 2500 || pages == 0:
+		return time.Minute
+	case heard:
+		return 20 * time.Second
+	}
+	return 7 * time.Second
+}
+
+// poke asks for something to be read again: "*", "owner/name", with one of the keys behind it for a part of
+// it, or "owner/name#7".
+func (w *Watcher) poke(what string) { w.queue.add(what) }
 
 func (w *Watcher) one(ctx context.Context, what string) {
 	if what == "*" {
 		w.everything(ctx)
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	repo, number, isPull := strings.Cut(what, "#")
+	repo, part, _ := strings.Cut(repo, "!")
 	var err error
-	if isPull {
+	switch {
+	case isPull:
 		var n int
 		_, _ = fmt.Sscan(number, &n)
 		_, err = w.pull(ctx, repo, n)
-	} else {
+	case "!"+part == keyAbout:
+		err = w.about(ctx, repo)
+	case "!"+part == keyRuns:
+		err = w.runs(ctx, repo)
+	case "!"+part == keyLook:
+		err = together(func() error { return w.runs(ctx, repo) }, func() error { return w.pulls(ctx, repo, false) })
+		if err == nil {
+			w.state.mu.Lock()
+			w.state.Synced = time.Now()
+			w.state.mu.Unlock()
+		}
+	default:
 		err = w.repo(ctx, repo)
 	}
 	if err != nil {
@@ -115,6 +215,8 @@ func (w *Watcher) one(ctx context.Context, what string) {
 
 // everything reads all of it, and says whether GitHub answered.
 func (w *Watcher) everything(ctx context.Context) bool {
+	w.rounds.Lock()
+	defer w.rounds.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	repos, err := w.repos(ctx)
@@ -125,18 +227,28 @@ func (w *Watcher) everything(ctx context.Context) bool {
 		return err == errNoApp // it is read as soon as it is connected
 	}
 	names := map[string]bool{}
-	good := true
+	var bad atomic.Bool
 	w.begin(repos)
+	var wait sync.WaitGroup
+	free := make(chan struct{}, atOnce)
 	for i, r := range repos {
 		names[r] = true
-		if err := w.repo(ctx, r); err != nil {
-			good = false
-			slog.Warn("a repository could not be read", "repository", r, "error", err)
-		}
-		w.passed(i)
+		free <- struct{}{}
+		wait.Add(1)
+		go func() {
+			defer func() { <-free; wait.Done() }()
+			if err := w.repo(ctx, r); err != nil {
+				bad.Store(true)
+				slog.Warn("a repository could not be read", "repository", r, "error", err)
+			}
+			w.passed(i)
+		}()
 	}
+	wait.Wait()
+	good := !bad.Load()
+	deaf := w.hooks(ctx).Trouble
 	w.state.mu.Lock()
-	w.first = nil
+	w.first, w.deaf = nil, deaf
 	for r := range w.state.Repos {
 		if !names[r] {
 			delete(w.state.Repos, r)
@@ -184,8 +296,12 @@ func (w *Watcher) passed(i int) {
 
 func (w *Watcher) keep() {
 	w.state.mu.RLock()
-	defer w.state.mu.RUnlock()
-	if err := w.store.save("cache.json", w.state); err != nil {
+	data, err := json.Marshal(w.state)
+	w.state.mu.RUnlock()
+	if err == nil {
+		err = w.store.write("cache.json", data)
+	}
+	if err != nil {
 		slog.Error("what was read could not be kept", "error", err)
 	}
 }
@@ -229,137 +345,116 @@ func (w *Watcher) repos(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
-// repo reads one repository: its runs, open pull requests, release and issues.
+// repo reads one repository, its parts side by side. Each is shown as soon as it is there.
 func (w *Watcher) repo(ctx context.Context, name string) error {
+	return together(
+		func() error { return w.about(ctx, name) },
+		func() error { return w.runs(ctx, name) },
+		func() error { return w.pulls(ctx, name, true) })
+}
+
+// about reads what changes seldom: what its files say, its checklist, its release and standards' issues.
+func (w *Watcher) about(ctx context.Context, name string) error {
 	w.state.mu.RLock()
-	known := w.state.Repos[name]
 	branch := "main"
-	if known != nil && known.Default != "" {
+	if known := w.state.Repos[name]; known != nil && known.Default != "" {
 		branch = known.Default
 	}
 	w.state.mu.RUnlock()
-	next := Repo{Name: name, Issues: []Issue{}, Suites: []Suite{}, Pipeline: "none"}
+	next := Repo{Issues: []Issue{}, Standard: []Asked{}, Pipeline: "none"}
 
-	var file struct {
-		Content string `json:"content"`
-	}
-	if err := w.gh.Get(ctx, "repos/"+name+"/contents/.github/workflows/ci.yml", &file); err == nil {
-		text, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
-		if m := calls.FindStringSubmatch(string(text)); m != nil && w.standard == "" {
-			w.standard = m[1] // whose standards these repositories run
-		}
-		if strings.Contains(string(text), "/workflows/standards.yml") {
-			next.Pipeline = "standards"
-		}
-	} else if !missing(err) {
-		return err
-	}
-	if next.Pipeline == "standards" {
-		var ci struct {
+	files := func() error {
+		var file struct {
 			Content string `json:"content"`
 		}
-		if w.gh.Get(ctx, "repos/"+name+"/contents/tests/ci.toml", &ci) == nil {
-			text, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(ci.Content, "\n", ""))
-			next.Releases = regexp.MustCompile(`(?m)^\[release\]`).Match(text)
-		}
-	}
-
-	runs, err := w.runs(ctx, name, branch)
-	if err != nil {
-		return err
-	}
-	for _, r := range runs {
-		if r.Mode == "main" && next.Main == "" && r.State != "cancelled" {
-			next.Main, next.MainRun = r.State, r.ID
-		}
-		if r.Mode == "nightly" && next.Nightly == "" && r.State != "cancelled" {
-			next.Nightly, next.NightRun = r.State, r.ID
-		}
-	}
-	whole := func(mode ...string) *Record { // the last run of a kind that ran everything it has
-		for _, r := range runs {
-			if r.Recorded && slices.Contains(mode, r.Mode) {
-				if rec := w.store.Record(name, r.ID); rec != nil {
-					return rec
+		if err := w.gh.Get(ctx, "repos/"+name+"/contents/"+ciFile, &file); err == nil {
+			text, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+			if m := calls.FindStringSubmatch(string(text)); m != nil {
+				w.state.mu.Lock()
+				if w.standard == "" {
+					w.standard = m[1] // whose standards these repositories run
 				}
+				w.state.mu.Unlock()
+			}
+			if strings.Contains(string(text), "/workflows/standards.yml") {
+				next.Pipeline = "standards"
+			}
+		} else if !missing(err) {
+			return err
+		}
+		if next.Pipeline == "standards" {
+			var ci struct {
+				Content string `json:"content"`
+			}
+			if w.gh.Get(ctx, "repos/"+name+"/contents/tests/ci.toml", &ci) == nil {
+				text, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(ci.Content, "\n", ""))
+				next.Releases = regexp.MustCompile(`(?m)^\[release\]`).Match(text)
 			}
 		}
 		return nil
 	}
-	if rec := whole("main", "nightly", "release"); rec != nil {
-		next.Suites = suitesOf(rec)
+
+	checklist := func() error {
+		var kept struct {
+			Value string `json:"value"`
+		}
+		if w.gh.Get(ctx, "repos/"+name+"/actions/variables/STANDARD_CHECKLIST", &kept) == nil {
+			_ = json.Unmarshal([]byte(kept.Value), &next.Standard)
+		}
+		return nil
 	}
-	if rec := whole("nightly"); rec != nil {
-		for _, s := range suitesOf(rec) { // what runs only at night, and on which systems
-			if at := slices.IndexFunc(next.Suites, func(x Suite) bool { return x.Name == s.Name }); at < 0 {
-				next.Suites = append(next.Suites, s)
-			} else {
-				next.Suites[at].Systems = s.Systems
+
+	released := func() error {
+		var release struct {
+			Release
+			Name      string    `json:"tag_name"`
+			Address   string    `json:"html_url"`
+			Published time.Time `json:"published_at"`
+		}
+		if err := w.gh.Get(ctx, "repos/"+name+"/releases/latest", &release); err == nil {
+			next.Release = &Release{ID: release.ID, Tag: release.Name, Published: release.Published, URL: release.Address}
+			var ahead struct {
+				By int `json:"ahead_by"`
+			}
+			if w.gh.Get(ctx, "repos/"+name+"/compare/"+release.Name+"..."+branch, &ahead) == nil {
+				next.Since = ahead.By
+			}
+		} else if !missing(err) {
+			return err
+		}
+		return nil
+	}
+
+	issues := func() error {
+		all, err := Pages[struct {
+			Number  int       `json:"number"`
+			Title   string    `json:"title"`
+			Body    string    `json:"body"`
+			URL     string    `json:"html_url"`
+			Created time.Time `json:"created_at"`
+			Pull    *struct{} `json:"pull_request"`
+		}](ctx, w.gh, "repos/"+name+"/issues?state=open", "", 300)
+		if err != nil && !missing(err) {
+			return err
+		}
+		for _, i := range all {
+			if i.Pull == nil && (strings.HasPrefix(i.Body, "<!-- standards:") || i.Title == "Repository standards") {
+				next.Issues = append(next.Issues, Issue{name, i.Number, i.Title, i.URL, i.Created})
 			}
 		}
-	}
-	next.Standard = []Asked{}
-	var kept struct {
-		Value string `json:"value"`
-	}
-	if w.gh.Get(ctx, "repos/"+name+"/actions/variables/STANDARD_CHECKLIST", &kept) == nil {
-		_ = json.Unmarshal([]byte(kept.Value), &next.Standard)
+		return nil
 	}
 
-	if err := w.pulls(ctx, name); err != nil {
+	asked := time.Now()
+	if err := together(files, checklist, released, issues); err != nil {
 		return err
 	}
-
-	var release struct {
-		Release
-		Name      string    `json:"tag_name"`
-		Address   string    `json:"html_url"`
-		Published time.Time `json:"published_at"`
-	}
-	if err := w.gh.Get(ctx, "repos/"+name+"/releases/latest", &release); err == nil {
-		next.Release = &Release{ID: release.ID, Tag: release.Name, Published: release.Published, URL: release.Address}
-		var ahead struct {
-			By int `json:"ahead_by"`
-		}
-		if w.gh.Get(ctx, "repos/"+name+"/compare/"+release.Name+"..."+branch, &ahead) == nil {
-			next.Since = ahead.By
-		}
-	} else if !missing(err) {
-		return err
-	}
-
-	issues, err := Pages[struct {
-		Number  int       `json:"number"`
-		Title   string    `json:"title"`
-		Body    string    `json:"body"`
-		URL     string    `json:"html_url"`
-		Created time.Time `json:"created_at"`
-		Pull    *struct{} `json:"pull_request"`
-	}](ctx, w.gh, "repos/"+name+"/issues?state=open", "", 300)
-	if err != nil && !missing(err) {
-		return err
-	}
-	for _, i := range issues {
-		if i.Pull == nil && (strings.HasPrefix(i.Body, "<!-- standards:") || i.Title == "Repository standards") {
-			next.Issues = append(next.Issues, Issue{name, i.Number, i.Title, i.URL, i.Created})
-		}
-	}
-
 	w.state.mu.Lock()
-	if have := w.state.Repos[name]; have != nil {
-		next.Private, next.Default, next.Pushed = have.Private, have.Default, have.Pushed
-		was := have.Main
-		*have = next
-		for _, p := range w.state.Pulls {
-			if p.Repo == name && p.State == "open" {
-				have.OpenPulls++
-			}
-		}
-		if was != "" && was != next.Main {
-			defer w.notify.main(name, next.Main, next.MainRun)
-		}
+	if r := w.state.Repos[name]; r != nil && !w.late(name+keyAbout, asked) {
+		r.Pipeline, r.Releases, r.Standard, r.Release, r.Since, r.Issues = next.Pipeline, next.Releases, next.Standard, next.Release, next.Since, next.Issues
 	}
 	w.state.mu.Unlock()
+	w.dirty.Store(true)
 	w.hub.tell("repo:" + name)
 	return nil
 }
@@ -388,52 +483,133 @@ type ghRun struct {
 	} `json:"pull_requests"`
 }
 
-func (w *Watcher) runs(ctx context.Context, repo, branch string) ([]Run, error) {
+// runs reads the last runs of a repository, and the records of those that have ended.
+func (w *Watcher) runs(ctx context.Context, repo string) error {
+	asked := time.Now()
 	var got struct {
 		Runs []ghRun `json:"workflow_runs"`
 	}
 	if err := w.gh.Get(ctx, "repos/"+repo+"/actions/workflows/ci.yml/runs?per_page=60", &got); err != nil {
 		if missing(err) {
-			return nil, nil
+			return nil
 		}
-		return nil, err
+		return err
 	}
 	w.state.mu.RLock()
+	branch := "main"
+	main, known := "", w.state.Repos[repo]
+	if known != nil {
+		if main = known.Main; known.Default != "" {
+			branch = known.Default
+		}
+	}
 	before := map[int64]Run{}
 	for _, r := range w.state.Runs[repo] {
 		before[r.ID] = r
 	}
 	w.state.mu.RUnlock()
-	fresh := []Run{}
+	next, news, recorded, any := map[int64]Run{}, []Run{}, false, len(before) > 0
 	for _, g := range got.Runs {
-		if strings.HasPrefix(g.Branch, "standards/run-canary-") {
-			continue // a new version of standards is tried: nothing of the repository's
+		if strings.HasPrefix(g.Branch, canaries) {
+			continue
 		}
 		r := runOf(repo, branch, g)
 		was, known := before[r.ID]
+		if known && was.Attempt == r.Attempt {
+			r.Stopping = was.Stopping && r.Ended.IsZero()
+		}
 		if known && was.Attempt == r.Attempt && was.Recorded {
 			r = withRecord(r, was)
 		} else if !r.Ended.IsZero() && r.State != "cancelled" && time.Since(r.Ended) < keptDays*24*time.Hour {
 			r = w.record(ctx, r)
+			recorded = recorded || r.Recorded
 		}
-		if known && was.Attempt == r.Attempt && was.State != r.State || !known && len(before) > 0 {
-			w.hub.tell(fmt.Sprintf("run:%s/%d", repo, r.ID))
-			if !r.Ended.IsZero() {
-				w.notify.run(r)
-			}
+		if known && (was.Attempt != r.Attempt || was.State != r.State || was.Recorded != r.Recorded || was.Stopping != r.Stopping) || !known && any {
+			news = append(news, r)
 		}
-		fresh = append(fresh, r)
-		delete(before, r.ID)
+		next[r.ID] = r
 	}
-	for _, r := range before {
+
+	w.state.mu.Lock()
+	fresh := []Run{}
+	for _, now := range w.state.Runs[repo] { // which may be more than there was when GitHub was asked
+		if r, ok := next[now.ID]; ok && !w.late(runKey(repo, now.ID), asked) && !w.before(r, now) {
+			now = r
+		} else if ok {
+			news = slices.DeleteFunc(news, func(x Run) bool { return x.ID == now.ID })
+		}
+		delete(next, now.ID)
+		fresh = append(fresh, now)
+	}
+	for _, r := range next {
 		fresh = append(fresh, r)
 	}
 	slices.SortFunc(fresh, func(a, b Run) int { return b.Created.Compare(a.Created) })
 	fresh = fresh[:min(len(fresh), keptRuns)]
-	w.state.mu.Lock()
 	w.state.Runs[repo] = fresh
+	w.headline(repo)
+	bare := known != nil && len(known.Suites) == 0
 	w.state.mu.Unlock()
-	return fresh, nil
+	if recorded || bare {
+		suites := w.suites(repo, fresh)
+		w.state.mu.Lock()
+		if r := w.state.Repos[repo]; r != nil {
+			r.Suites = suites
+		}
+		w.state.mu.Unlock()
+	}
+
+	w.judge(repo)
+	if len(news) == 0 && !recorded {
+		return nil
+	}
+	w.dirty.Store(true)
+	for _, r := range news {
+		w.hub.tell("run:" + runKey(repo, r.ID))
+		if r.Ended.IsZero() {
+			continue
+		}
+		w.notify.run(r)
+	}
+	w.state.mu.RLock()
+	now, id := "", int64(0)
+	if r := w.state.Repos[repo]; r != nil {
+		now, id = r.Main, r.MainRun
+	}
+	w.state.mu.RUnlock()
+	if main != "" && main != now {
+		w.notify.main(repo, now, id)
+	}
+	w.hub.tell("repo:" + repo)
+	return nil
+}
+
+// suites is what a repository's suites are, from the last run of each kind that ran all it has.
+func (w *Watcher) suites(name string, all []Run) []Suite {
+	whole := func(mode ...string) *Record {
+		for _, r := range all {
+			if r.Recorded && slices.Contains(mode, r.Mode) {
+				if rec := w.store.Record(name, r.ID); rec != nil {
+					return rec
+				}
+			}
+		}
+		return nil
+	}
+	out := []Suite{}
+	if rec := whole("main", "nightly", "release"); rec != nil {
+		out = suitesOf(rec)
+	}
+	if rec := whole("nightly"); rec != nil {
+		for _, s := range suitesOf(rec) { // what runs only at night, and on which systems
+			if at := slices.IndexFunc(out, func(x Suite) bool { return x.Name == s.Name }); at < 0 {
+				out = append(out, s)
+			} else {
+				out[at].Systems = s.Systems
+			}
+		}
+	}
+	return out
 }
 
 func runOf(repo, branch string, g ghRun) Run {
@@ -681,28 +857,49 @@ type ghPull struct {
 		Ref string `json:"ref"`
 		SHA string `json:"sha"`
 	} `json:"base"`
-	MergeCommit string `json:"merge_commit_sha"`
 }
 
-func (w *Watcher) pulls(ctx context.Context, repo string) error {
+// pulls reads the open pull requests of a repository: all of them, or those that changed or are not settled.
+func (w *Watcher) pulls(ctx context.Context, repo string, all bool) error {
+	asked := time.Now()
 	open, err := Pages[ghPull](ctx, w.gh, "repos/"+repo+"/pulls?state=open", "", 200)
 	if err != nil {
 		return err
 	}
-	now := map[string]bool{}
-	for _, p := range open {
-		now[pullKey(repo, p.Number)] = true
-		if _, err := w.pull(ctx, repo, p.Number); err != nil {
+	now, todo := map[string]bool{}, []func() error{}
+	w.state.mu.RLock()
+	for _, g := range open {
+		key := pullKey(repo, g.Number)
+		now[key] = true
+		p := w.state.Pulls[key]
+		if all || p == nil || p.Commit != g.Head.SHA || !p.Updated.Equal(g.Updated) || p.Draft != g.Draft ||
+			p.CI == "running" || p.Merge == "checking" || p.CI == "none" && time.Since(p.Updated) < 10*time.Minute {
+			todo = append(todo, func() error { _, err := w.pull(ctx, repo, g.Number); return err })
+		}
+	}
+	w.state.mu.RUnlock()
+	for len(todo) > 0 {
+		n := min(len(todo), atOnce)
+		if err := together(todo[:n]...); err != nil {
 			return err
 		}
+		todo = todo[n:]
 	}
+	gone := []string{}
 	w.state.mu.Lock()
 	for k, p := range w.state.Pulls {
-		if p.Repo == repo && !now[k] {
+		if p.Repo == repo && !now[k] && !w.late(k, asked) {
 			delete(w.state.Pulls, k)
+			gone = append(gone, k)
 		}
 	}
+	if r := w.state.Repos[repo]; r != nil {
+		w.count(r)
+	}
 	w.state.mu.Unlock()
+	for _, k := range gone {
+		w.hub.tell("pull:" + k)
+	}
 	return nil
 }
 
@@ -718,66 +915,103 @@ type ghCheck struct {
 	} `json:"app"`
 }
 
-// pull reads one pull request with its checks, and says in one word whether it can merge.
-func (w *Watcher) pull(ctx context.Context, repo string, number int) (*Pull, error) {
-	var g ghPull
-	if err := w.gh.Get(ctx, "repos/"+repo+"/pulls/"+itoa(int64(number)), &g); err != nil {
-		return nil, err
+func checkOf(g ghCheck) Check {
+	return Check{g.ID, g.Name, stateOf(g.Status, g.Conclusion), g.URL, g.Ended}
+}
+
+// The commit status an agent's review leaves.
+const reviewContext = "standards/review"
+
+func reviewWord(state string) string {
+	if state == "success" {
+		return "reviewed"
 	}
+	return "due"
+}
+
+func pullOf(repo string, g ghPull) *Pull {
 	p := &Pull{Repo: repo, Number: g.Number, Title: g.Title, Author: g.User.Login, Bot: g.User.Type == "Bot", Draft: g.Draft, State: g.State,
 		Branch: g.Head.Ref, Base: g.Base.Ref, Commit: g.Head.SHA, Created: g.Created, Updated: g.Updated, Added: g.Added, Removed: g.Removed,
-		Files: g.Files, URL: g.URL, CI: "none", Review: "none", MergeInto: g.MergeCommit}
+		Files: g.Files, URL: g.URL, CI: "none", Review: "none", How: g.How}
 	if g.Merged {
 		p.State = "merged"
 	}
-	checks, err := Pages[ghCheck](ctx, w.gh, "repos/"+repo+"/commits/"+g.Head.SHA+"/check-runs", "check_runs", 500)
+	return p
+}
+
+// pull reads one pull request with its checks. Where its last commit is known all of it is asked for at
+// once, and only a commit that turns out to be another is asked about again.
+func (w *Watcher) pull(ctx context.Context, repo string, number int) (*Pull, error) {
+	asked := time.Now()
+	w.state.mu.RLock()
+	commit := ""
+	if p := w.state.Pulls[pullKey(repo, number)]; p != nil {
+		commit = p.Commit
+	}
+	w.state.mu.RUnlock()
+	var g ghPull
+	var checks []Check
+	review := "none"
+	head := func() error { return w.gh.Get(ctx, "repos/"+repo+"/pulls/"+itoa(int64(number)), &g) }
+	rest := func(commit string) func() error {
+		return func() error {
+			return together(func() (err error) { checks, err = w.checks(ctx, repo, commit); return err },
+				func() error { review = w.review(ctx, repo, commit); return nil })
+		}
+	}
+	if commit != "" {
+		if err := together(head, rest(commit)); err != nil {
+			return nil, err
+		}
+	} else if err := head(); err != nil {
+		return nil, err
+	}
+	if g.Head.SHA != commit {
+		if err := rest(g.Head.SHA)(); err != nil {
+			return nil, err
+		}
+	}
+	p := pullOf(repo, g)
+	p.Checks, p.Review = checks, review
+	return w.put(p, asked), nil
+}
+
+func (w *Watcher) checks(ctx context.Context, repo, commit string) ([]Check, error) {
+	all, err := Pages[ghCheck](ctx, w.gh, "repos/"+repo+"/commits/"+commit+"/check-runs", "check_runs", 500)
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range checks {
-		s := stateOf(c.Status, c.Conclusion)
-		if s != "skipped" {
-			p.Checks = append(p.Checks, Check{c.Name, s, c.URL, c.Ended})
+	var out []Check
+	for _, g := range all {
+		if c := checkOf(g); c.State != "skipped" {
+			out = append(out, c)
 		}
 	}
+	return out, nil
+}
+
+func (w *Watcher) review(ctx context.Context, repo, commit string) string {
 	var said struct {
 		Statuses []struct {
 			Context string `json:"context"`
 			State   string `json:"state"`
 		} `json:"statuses"`
 	}
-	if err := w.gh.Get(ctx, "repos/"+repo+"/commits/"+g.Head.SHA+"/status", &said); err == nil {
+	if w.gh.Get(ctx, "repos/"+repo+"/commits/"+commit+"/status", &said) == nil {
 		for _, s := range said.Statuses {
-			if s.Context == "standards/review" {
-				p.Review = map[string]string{"success": "reviewed"}[s.State]
-				if p.Review == "" {
-					p.Review = "due"
-				}
+			if s.Context == reviewContext {
+				return reviewWord(s.State)
 			}
 		}
 	}
-	p.CI = w.ci(repo, p)
-	p.Merge = mergeWord(p, g.How)
-	w.state.mu.Lock()
-	was := w.state.Pulls[pullKey(repo, number)]
-	if p.State == "open" {
-		w.state.Pulls[pullKey(repo, number)] = p
-	} else {
-		delete(w.state.Pulls, pullKey(repo, number))
-	}
-	w.state.mu.Unlock()
-	if was == nil || was.Merge != p.Merge || was.CI != p.CI || was.State != p.State || was.Review != p.Review || was.Commit != p.Commit {
-		w.hub.tell("pull:" + pullKey(repo, number))
-	}
-	if was != nil && was.Merge != "ready" && p.Merge == "ready" && p.State == "open" {
-		w.ready(ctx, p)
-	}
-	return p, nil
+	return "none"
 }
 
 // ready is told once for each commit of a pull request that becomes ready: Dependabot's patch bumps merge
 // by themselves where the owner chose that, and for the rest the owner hears of it.
-func (w *Watcher) ready(ctx context.Context, p *Pull) {
+func (w *Watcher) ready(p *Pull) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 	if v, err := w.store.Settings(); err == nil && v.AutoPatch && patchBump(p) {
 		err := w.gh.Send(ctx, "PUT", pullPath(p)+"/merge", map[string]string{"merge_method": "squash", "sha": p.Commit}, nil)
 		e := Entry{At: time.Now().UTC(), Action: "merge (patch bump, by itself)", Target: pullKey(p.Repo, p.Number)}
@@ -786,6 +1020,7 @@ func (w *Watcher) ready(ctx context.Context, p *Pull) {
 		}
 		_ = w.store.audit(e)
 		if err == nil {
+			w.after("merge", p)
 			return
 		}
 	}
@@ -825,22 +1060,26 @@ func (w *Watcher) ci(repo string, p *Pull) string {
 	return "none"
 }
 
-func mergeWord(p *Pull, how string) string {
+// mergeWord says in one word whether it can merge. `checking` is while GitHub works it out, which it does
+// anew after each push to the base.
+func mergeWord(p *Pull) string {
 	switch {
 	case p.State != "open":
 		return p.State
 	case p.Draft:
 		return "draft"
-	case how == "dirty":
+	case p.How == "dirty":
 		return "conflicts"
 	case p.CI == "failed":
 		return "failing"
 	case p.CI == "standards":
 		return "standards"
-	case how == "behind":
+	case p.How == "behind":
 		return "behind"
-	case how == "clean" || how == "unstable" || how == "has_hooks":
+	case p.How == "clean" || p.How == "unstable" || p.How == "has_hooks":
 		return "ready"
+	case p.CI == "passed" && (p.How == "" || p.How == "unknown"):
+		return "checking"
 	}
 	return "waiting"
 }

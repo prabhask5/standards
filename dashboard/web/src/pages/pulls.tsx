@@ -1,5 +1,5 @@
-import { useState } from "preact/hooks";
-import { type Pull, type PullPage, type Said, useData } from "../api";
+import { useRef, useState } from "preact/hooks";
+import { goes, type Pull, type PullPage, type Said, useData } from "../api";
 import { Diff } from "../diff";
 import { Act, Dotted, Entry, Prose, RunBody, short, Status, Time } from "../ui";
 import { Waiting } from "../loading";
@@ -54,15 +54,17 @@ const NOT_YET: Record<string, string> = {
   failing: "Its CI failed",
   behind: "It is behind its base",
   waiting: "Its CI is running",
+  checking: "GitHub is working out whether it can",
   standards: "Standards could not finish its CI",
   draft: "It is a draft",
 };
 
 /** Always in its place, and greyed out while the pull request cannot be merged. */
-function Merge({ p, again }: { p: Pull; again: () => void }) {
+function Merge({ p, again }: { p: Pull; again: (now: Pull) => void }) {
   return (
     <Act
       path={`pulls/${p.repo}/${p.number}/merge`}
+      doing="Merging…"
       done={`Merged ${short(p.repo)} #${p.number}.`}
       after={again}
       kind="main"
@@ -76,13 +78,20 @@ function Merge({ p, again }: { p: Pull; again: () => void }) {
 type Tab = "talk" | "ci" | "diff";
 
 export function PullPageView({ repo, number }: { repo: string; number: string }) {
-  const { data, error, again } = useData<PullPage>(
+  const { data, error, again, put } = useData<PullPage>(
     `pulls/${repo}/${number}`,
-    (w) => w === `pull:${repo}#${number}` || w.startsWith(`run:${repo}/`),
+    (w) => w === `pull:${repo}#${number}` || (run.current ? w === `run:${repo}/${run.current}` : w.startsWith(`run:${repo}/`)),
+    { going: (d) => goes(d.run) || d.pull.merge === "checking" },
   );
+  const run = useRef<number | undefined>(undefined);
+  run.current = data?.run?.id;
   const [tab, setTab] = useState<Tab>("talk");
   if (!data) return <Waiting like="pull" error={error} again={again} />;
   const p = data.pull;
+  const acted = (now: Pull) => {
+    put((d) => ({ ...d, pull: now }));
+    again();
+  };
   const at = `pulls/${repo}/${number}`;
   const failed = data.run?.failures.length ?? 0;
   const tabs: [Tab, string][] = [
@@ -108,7 +117,7 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
               <Status of={p.review === "none" ? "queued" : p.review} text={p.review === "none" ? "No agent has reviewed it" : undefined} />
             )}
           </div>
-          <PullActs p={p} at={at} again={again} />
+          <PullActs p={p} at={at} acted={acted} />
         </div>
       </div>
       <div class="tabs" role="tablist">
@@ -125,62 +134,78 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
   );
 }
 
-function PullActs({ p, at, again }: { p: Pull; at: string; again: () => void }) {
+function PullActs({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) => void }) {
   if (p.state === "merged")
     return (
       <div class="acts">
         <Act
           path={`${at}/revert`}
+          doing="Reverting…"
           done="A pull request that takes it back is open."
-          after={again}
+          after={acted}
           ask="This opens a pull request that undoes the change. Nothing changes until that one is merged."
         >
           Revert
         </Act>
-        <Drop p={p} at={at} again={again} />
+        <Drop p={p} at={at} acted={acted} />
       </div>
     );
   if (p.state === "closed")
     return (
       <div class="acts">
-        <Act path={`${at}/reopen`} done="Reopened." after={again}>
+        <Act path={`${at}/reopen`} doing="Reopening…" done="Reopened." after={acted}>
           Reopen
         </Act>
-        <Drop p={p} at={at} again={again} />
+        <Drop p={p} at={at} acted={acted} />
       </div>
     );
   return (
     <div class="acts">
-      <Act path={`${at}/close`} done="Closed." after={again} ask="It can be reopened for as long as its branch is there." kind="danger">
+      <Act
+        path={`${at}/close`}
+        doing="Closing…"
+        done="Closed."
+        after={acted}
+        ask="It can be reopened for as long as its branch is there."
+        kind="danger"
+      >
         Close
       </Act>
       {(p.merge === "failing" || p.merge === "standards") && (
-        <Act path={`${at}/rerun`} done="The failed jobs run again." after={again}>
+        <Act path={`${at}/rerun`} doing="Asking GitHub…" done="The failed jobs run again." after={acted}>
           Run failed jobs again
         </Act>
       )}
       {p.merge === "behind" && (
-        <Act path={`${at}/update`} done="The branch is being updated." after={again}>
+        <Act path={`${at}/update`} doing="Updating…" done="The branch is being updated." after={acted}>
           Update branch
         </Act>
       )}
       {p.merge === "standards" && (
         <Act
           path={`${at}/merge-anyway`}
+          doing="Merging…"
           done="Merged."
-          after={again}
+          after={acted}
           ask="Nothing of this change failed, but not everything was checked, because standards or GitHub could not finish. The merge is written into the log."
         >
           Merge anyway
         </Act>
       )}
-      {p.merge !== "standards" && <Merge p={p} again={again} />}
+      {p.merge !== "standards" && <Merge p={p} again={acted} />}
     </div>
   );
 }
 
-const Drop = ({ p, at, again }: { p: Pull; at: string; again: () => void }) => (
-  <Act path={`${at}/delete-branch`} done="The branch is deleted." after={again} ask={`${p.branch} is deleted on GitHub.`} kind="danger">
+const Drop = ({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) => void }) => (
+  <Act
+    path={`${at}/delete-branch`}
+    doing="Deleting…"
+    done="The branch is deleted."
+    after={acted}
+    ask={`${p.branch} is deleted on GitHub.`}
+    kind="danger"
+  >
     Delete branch
   </Act>
 );

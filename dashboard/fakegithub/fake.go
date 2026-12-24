@@ -46,8 +46,12 @@ type GitHub struct {
 	Going     int64 // the run that is going on
 	commits   []M
 	Channel   string
-	Calls     []string // every change that was asked for: "PUT repos/…/merge"
-	Broken    bool     // answers 502 to everything
+	Calls     []string          // every change that was asked for: "PUT repos/…/merge"
+	Asked     []string          // everything that was read: "GET repos/…/pulls/7"
+	Before    func(path string) // runs before something is read, as if it happened meanwhile
+	Sent      []M               // what became of the App's webhooks, the newest first
+	Events    []string          // what the App is subscribed to
+	Broken    bool              // answers 502 to everything
 	mux       *http.ServeMux
 	ids       int64
 	rnd       *rand.Rand
@@ -81,8 +85,13 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodGet {
 		g.Calls = append(g.Calls, r.Method+" "+r.URL.Path[1:])
+	} else {
+		g.Asked = append(g.Asked, "GET "+r.URL.Path[1:])
 	}
 	g.mux.ServeHTTP(w, r)
+	if r.Method == http.MethodGet && g.Before != nil { // (the answer is made, and has not arrived)
+		g.Before(r.URL.Path[1:])
+	}
 }
 
 var signer, _ = rsa.GenerateKey(crand.Reader, 2048)
@@ -133,6 +142,8 @@ func (g *GitHub) routes() {
 	m.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, 201, M{"token": "FAKE-installation", "expires_at": time.Now().Add(time.Hour)})
 	})
+	m.HandleFunc("GET /app", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, M{"slug": "dash", "events": g.Events}) })
+	m.HandleFunc("GET /app/hook/deliveries", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, append([]M{}, g.Sent...)) })
 	const base = "/repos/{o}/{n}/"
 	m.HandleFunc("GET "+base+"contents/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		text, ok := g.files[repo(r)+"/"+r.PathValue("path")]
@@ -145,7 +156,23 @@ func (g *GitHub) routes() {
 	m.HandleFunc("GET "+base+"actions/workflows/ci.yml/runs", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, M{"workflow_runs": append([]M{}, g.runs[repo(r)]...)})
 	})
-	m.HandleFunc("POST "+base+"actions/workflows/{file}/dispatches", func(w http.ResponseWriter, _ *http.Request) { answer(w, 204, nil) })
+	m.HandleFunc("POST "+base+"actions/workflows/{file}/dispatches", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Ref    string
+			Inputs map[string]string
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if name := repo(r); r.PathValue("file") == "ci.yml" {
+			id, title := g.id()+7000, "CI"
+			if s := in.Inputs["suite"]; s != "" {
+				title = "One suite, " + s
+			}
+			now := time.Now().UTC().Truncate(time.Second)
+			g.runs[name] = append([]M{{"id": id, "run_attempt": 1, "display_title": title, "head_branch": in.Ref, "head_sha": g.sha(), "event": "workflow_dispatch", "status": "queued",
+				"created_at": now, "run_started_at": now, "updated_at": now, "html_url": fmt.Sprintf("https://github.com/%s/actions/runs/%d", name, id), "pull_requests": []M{}}}, g.runs[name]...)
+		}
+		answer(w, 204, nil)
+	})
 	m.HandleFunc("GET "+base+"actions/runs/{run}/jobs", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, M{"jobs": page(r, g.jobs[number(r, "run")])})
 	})
@@ -172,7 +199,21 @@ func (g *GitHub) routes() {
 	m.HandleFunc("GET "+base+"actions/jobs/{job}/logs", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "2026-12-01T10:00:00.0000000Z Job %d\n2026-12-01T10:00:01.0000000Z \x1b[31mthe order was not kept\x1b[0m\n", number(r, "job"))
 	})
-	m.HandleFunc("POST "+base+"actions/runs/{run}/{what}", func(w http.ResponseWriter, _ *http.Request) { answer(w, 201, M{}) })
+	m.HandleFunc("POST "+base+"actions/runs/{run}/{what}", func(w http.ResponseWriter, r *http.Request) { // done a moment later, as GitHub does
+		if x := g.Run(repo(r), number(r, "run")); x != nil {
+			what := r.PathValue("what")
+			time.AfterFunc(time.Second, func() {
+				g.Set(func() {
+					if what == "cancel" {
+						x["status"], x["conclusion"], x["updated_at"] = "completed", "cancelled", time.Now().UTC()
+						return
+					}
+					x["run_attempt"], x["status"], x["conclusion"] = x["run_attempt"].(int)+1, "queued", nil
+				})
+			})
+		}
+		answer(w, 201, M{})
+	})
 	m.HandleFunc("GET "+base+"actions/variables/{name}", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := g.variables[repo(r)+"/"+r.PathValue("name")]
 		if !ok {
@@ -298,6 +339,16 @@ func (g *GitHub) Pull(repo string, number int) M {
 	for _, p := range g.pulls[repo] {
 		if p["number"] == number {
 			return p
+		}
+	}
+	return nil
+}
+
+// Run is one of its runs, to be changed inside Set.
+func (g *GitHub) Run(repo string, id int64) M {
+	for _, r := range g.runs[repo] {
+		if r["id"] == id {
+			return r
 		}
 	}
 	return nil
