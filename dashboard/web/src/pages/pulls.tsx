@@ -204,7 +204,8 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
       <div class="plate">
         <div class="deck">
           <div class="states">
-            <Status of={p.state === "open" ? p.merge : p.state} />
+            <Status of={p.state} />
+            {p.state === "open" && <Status of={p.merge} />}
             {p.state === "open" && (
               <Status of={p.review === "none" ? "queued" : p.review} text={p.review === "none" ? "No agent has reviewed it" : undefined} />
             )}

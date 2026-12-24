@@ -40,6 +40,7 @@
   --press: #143a34;
   --press-ink: #f3f8f5;
   --clear: #1c7d4d;
+  --merged: #8250df; /* as GitHub has it */
   --caution: #a86400;
   --danger: #b3261e;
   --moving: #14508f;
@@ -67,6 +68,7 @@
     --press: #cfe3da;
     --press-ink: #10201c;
     --clear: #4cc284;
+    --merged: #a371f7;
     --caution: #e8a63c;
     --danger: #f2796f;
     --moving: #8bbcf0;
@@ -491,13 +493,17 @@ main > .plate + .plate {
   background: var(--c, var(--idle));
   flex: none;
 }
+.is-merged {
+  --c: var(--merged);
+}
 .is-passed,
-.is-merged,
+.is-open,
 .is-ready,
 .is-reviewed {
   --c: var(--clear);
 }
 .is-failed,
+.is-closed,
 .is-failing,
 .is-conflicts,
 .is-timed-out {
