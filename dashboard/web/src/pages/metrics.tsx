@@ -1,4 +1,4 @@
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { type State, useData, type Week } from "../api";
 import { Card, Count, lines, Stage, ticks, type Tipped, useStage } from "../charts";
 import { go } from "../router";
@@ -228,6 +228,14 @@ function Board({ n }: { n: Numbers }) {
     }
     return all;
   }, [n]);
+  // The lines begin where the longest name ends, in whatever letters it is drawn with.
+  const [names, setNames] = useState(94);
+  const [, drawnAgain] = useState(0);
+  useEffect(() => void document.fonts.ready.then(() => drawnAgain(1)), []);
+  const fits = (el: SVGTextElement | null) => {
+    const w = Math.ceil(el?.getComputedTextLength() ?? 0);
+    if (w > names) setNames(w);
+  };
   const top = 6;
   const rowH = 26;
   return (
@@ -239,7 +247,7 @@ function Board({ n }: { n: Numbers }) {
         onPointerLeave={() => setTip(undefined)}
       >
         {(W) => {
-          const left = W < 560 ? 0 : 110;
+          const left = W < 560 ? 0 : names + 16;
           const span = W < 560 ? Math.min(42, DAYS) : DAYS; // a phone has room for half of them
           const each = (W - left) / span;
           const r = Math.min(7, each * 0.36);
@@ -248,7 +256,7 @@ function Board({ n }: { n: Numbers }) {
               {rows.map((cells, y) => (
                 <g key={y}>
                   {left > 0 && (
-                    <text x="0" y={top + y * rowH + rowH / 2 + 4} class="ink">
+                    <text ref={fits} x="0" y={top + y * rowH + rowH / 2 + 4} class="ink">
                       {short(n.repos[y]!)}
                     </text>
                   )}
