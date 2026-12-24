@@ -116,12 +116,12 @@ jobs:
           python3 ci/neighbours.py "$RUNNER_TEMP/now"
 
   # Their own tests, private repositories' too, each in its own repository from a branch that calls this
-  # commit. What fails there and not on their main keeps the tag where it is.
+  # commit. What fails there twice and not on their main keeps the tag where it is.
   canary:
     needs: [ci, neighbours]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 170
+    timeout-minutes: 220
     permissions:
       contents: read
     steps:

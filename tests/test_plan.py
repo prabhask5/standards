@@ -291,6 +291,7 @@ class OneSuite(unittest.TestCase):
     def test_it_runs_whatever_its_night_says_and_alone(self):
         root = repo(self.ROOT)
         self.assertEqual([j["id"] for j in plan.plan(root, "one", one="fuzz")["jobs"]], ["fuzz"])
+        self.assertEqual(sorted(j["id"] for j in plan.plan(root, "one", one="fuzz,whole")["jobs"]), ["fuzz", "whole-ubuntu"])
         self.assertEqual([j["id"] for j in plan.plan(root, "one", one="whole")["jobs"]], ["whole-ubuntu"])
         self.assertEqual([j["id"] for j in plan.plan(root, "one", one="whole@fedora")["jobs"]], ["whole-fedora"])
 
@@ -299,7 +300,7 @@ class OneSuite(unittest.TestCase):
         self.assertEqual((job["only"], job["shard"]), (["a", "b"], [1, 1]))
 
     def test_what_is_not_there_is_named(self):
-        for one, said in (("nothing", "no suite is named nothing"), ("whole@arch", "whole does not run on arch"), ("fuzz@arch", "fuzz does not run on arch")):
+        for one, said in (("nothing", "no suite is named nothing"), ("fuzz,nothing", "no suite is named nothing"), ("whole@arch", "whole does not run on arch"), ("fuzz@arch", "fuzz does not run on arch")):
             with self.assertRaises(config.ConfigError) as e:
                 plan.plan(repo(self.ROOT), "one", one=one)
             self.assertIn(said, str(e.exception))

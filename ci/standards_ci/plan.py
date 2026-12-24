@@ -119,7 +119,12 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
     suites = discover.suites(root, cfg)
     folders = {s.dir for s in suites.values()}
     asked, _, on = (one or "").partition("@")  # a suite, and the system it is wanted on
-    if one:
+    if one and "," in one:
+        missing = [n for n in one.split(",") if n not in suites]
+        if missing:
+            raise config.ConfigError([f"no suite is named {missing[0]}; there are {', '.join(sorted(suites))}"])
+        suites = {n: s for n, s in suites.items() if n in one.split(",")}
+    elif one:
         if asked not in suites:
             raise config.ConfigError([f"no suite is named {asked}; there are {', '.join(sorted(suites))}"])
         if on and on not in ((suites[asked].nightly or {}).get("systems", []) if isinstance(suites[asked].nightly, dict) else []):
