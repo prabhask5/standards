@@ -27,6 +27,7 @@ class GitHub:
 
     def __init__(self, now, before=None, conclusion="failure"):
         self.now, self.before, self.conclusion, self.sent = now, before, conclusion, []
+        self.runs = [{"id": 1, "conclusion": "failure", "head_sha": "head"}, {"id": 0, "conclusion": "success", "head_sha": "older"}]
 
     def every(self, path, key=None, **q):
         if path == "user/repos":
@@ -40,7 +41,7 @@ class GitHub:
                 return {"content": CALLS}
             raise github.Error(404, "no")
         if path.endswith("/actions/workflows/ci.yml/runs"):
-            return {"workflow_runs": [{"id": 1, "conclusion": "failure"}]}
+            return {"workflow_runs": self.runs}
         if path.endswith("/actions/runs"):
             return {"workflow_runs": [{"id": 2, "status": "completed", "conclusion": self.conclusion, "html_url": "https://github.com/o/app/actions/runs/2"}]}
         return {"object": {"sha": "head"}} if "/ref/" in path else {"tree": {"sha": "t"}}
@@ -99,6 +100,30 @@ class Canary(unittest.TestCase):
 
     def test_what_fails_there_already_is_theirs(self):
         self.assertEqual(self.go(GitHub(said("canary", "adds"), said("main", "adds"))), 0)
+
+    def test_a_repository_that_was_never_green_holds_nothing(self):
+        """One that is only being set up fails for reasons of its own, and the others wait for the tag."""
+        for before in (None, said("main", "adds")):
+            gh = GitHub(said("canary", "adds", "takes"), before)
+            gh.runs = [r for r in gh.runs if r["conclusion"] != "success"]
+            with mock.patch("sys.stdout", new=io.StringIO()) as log:
+                self.assertEqual(self.go(gh), 0)
+            self.assertIn("a private repository: fails, and was not green in its last 20 runs either: not compared", log.getvalue())
+
+    def test_what_was_fixed_meanwhile_failed_at_the_commit_that_was_tried(self):
+        class Fixed(GitHub):
+            def artifact(self, repo, ident):
+                return super().artifact(repo, ident) if ident != 3 else {"record.json": json.dumps(said("main")).encode()}
+
+            def every(self, path, key=None, **q):
+                return [{"name": "standards-record", "id": 3, "expired": False}] if "/runs/3/" in path else super().every(path, key, **q)
+
+        gh = Fixed(said("canary", "adds"), said("main", "adds"))
+        gh.runs.insert(0, {"id": 3, "conclusion": "success", "head_sha": "newer"})
+        self.assertEqual(self.go(gh), 0)
+        gh = Fixed(said("canary", "adds", "takes"), said("main", "adds"))
+        gh.runs.insert(0, {"id": 3, "conclusion": "success", "head_sha": "newer"})
+        self.assertEqual(self.go(gh), 1)
 
     def test_a_run_without_a_record_is_this_versions(self):
         self.assertEqual(self.go(GitHub(None, said("main"))), 1)

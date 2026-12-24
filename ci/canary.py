@@ -29,6 +29,7 @@ from standards_ci import github  # noqa: E402
 BRANCH = "standards/run-canary-"
 PIPELINE = re.compile(r"^(ci/|actions/|\.github/workflows/standards\.yml$)")
 LIMIT = 150 * 60
+RUNS = 20  # of a repository's default branch that are looked at for a green one
 AT_ONCE = 3  # repositories: a plan gives an account so many machines, and a pull request that waits needs some
 CI = """name: CI
 run-name: Standards tries a new version
@@ -75,8 +76,8 @@ def users(here: str) -> list[dict]:
     return found
 
 
-def start(name: str, base: str, here: str, sha: str) -> str:
-    """The branch, whose push starts the run. Returns the commit it is at."""
+def start(name: str, base: str, here: str, sha: str) -> tuple[str, str]:
+    """The branch, whose push starts the run. Returns the commit it is at, and the one it was made from."""
     branch, at = f"{BRANCH}{sha[:10]}", f"repos/{name}/git"
     head = github.get(f"{at}/ref/heads/{base}")["object"]["sha"]
     tree = github.call("POST", f"{at}/trees", {"base_tree": github.get(f"{at}/commits/{head}")["tree"]["sha"], "tree": [
@@ -84,7 +85,7 @@ def start(name: str, base: str, here: str, sha: str) -> str:
     commit = github.call("POST", f"{at}/commits", {"message": "Standards tries a new version of itself", "tree": tree, "parents": [head]})["sha"]
     end(name, sha)
     github.call("POST", f"{at}/refs", {"ref": f"refs/heads/{branch}", "sha": commit})
-    return commit
+    return commit, head
 
 
 def end(name: str, sha: str) -> None:
@@ -111,27 +112,39 @@ def bad(said: dict) -> dict[str, str]:
     return out
 
 
-def before(name: str, base: str) -> dict[str, str]:
-    """What fails there already, with the version it calls now."""
-    for run in github.get(f"repos/{name}/actions/workflows/ci.yml/runs", branch=base, status="completed", per_page=10)["workflow_runs"]:
-        if run["conclusion"] in ("success", "failure"):
+def before(name: str, base: str, head: str) -> dict[str, str] | None:
+    """What fails there already, with the version it calls now: on the commit that was tried, and on its
+    default branch as it is by now. None where that was not green in any of its last runs: a repository
+    that is only being set up can show nothing of this version."""
+    runs = github.get(f"repos/{name}/actions/workflows/ci.yml/runs", branch=base, status="completed", per_page=RUNS)["workflow_runs"]
+    if not any(r["conclusion"] == "success" for r in runs):
+        return None
+    ended = [r for r in runs if r["conclusion"] in ("success", "failure")]
+    out: dict[str, str] = {}
+    for some in ([r for r in ended if r["head_sha"] == head], ended):
+        for run in some:
             said = record(name, run)
             if said and said["mode"] == "main":
-                return bad(said)
-    return {}
+                out |= bad(said)
+                break
+    return out
 
 
-def verdict(name: str, base: str, run: dict, private: bool = False) -> list[str]:
-    """What this version breaks in one repository."""
+def verdict(name: str, base: str, run: dict, head: str, private: bool = False) -> list[str] | None:
+    """What this version breaks in one repository, or None where nothing can be said of it."""
     if run["conclusion"] == "success":
         return []
     if private:
-        found = verdict(name, base, run)
+        found = verdict(name, base, run, head)
+        if found is None:
+            return None
         return [f"a private repository: {len(found)} failed; run {run['id']}"] if found else []
+    known = before(name, base, head)
+    if known is None:
+        return None
     said = record(name, run)
     if not said:
         return [f"{name}: the run ended as {run['conclusion']} and left no record: {run['html_url']}"]
-    known = before(name, base)
     new = {k: v for k, v in bad(said).items() if k not in known}
     return [f"{name}: {k}: {v.splitlines()[0][:300]}\n    {run['html_url']}" for k, v in new.items()]
 
@@ -153,9 +166,9 @@ def main(argv: list[str], sleep=time.sleep) -> int:
         while (waiting or later) and time.monotonic() - began < LIMIT:
             while later and len(waiting) < AT_ONCE:
                 r = later.pop(0)
-                waiting[r["full_name"]] = (r, start(r["full_name"], r["default_branch"], here, args.sha), time.monotonic())
+                waiting[r["full_name"]] = (r, *start(r["full_name"], r["default_branch"], here, args.sha), time.monotonic())
             sleep(60)
-            for name, (r, commit, since) in list(waiting.items()):
+            for name, (r, commit, head, since) in list(waiting.items()):
                 called = "a private repository" if r["private"] else name
                 try:
                     runs = github.get(f"repos/{name}/actions/runs", head_sha=commit)["workflow_runs"]
@@ -163,13 +176,13 @@ def main(argv: list[str], sleep=time.sleep) -> int:
                         if not runs and time.monotonic() - since > 1200:
                             raise github.Error(404, "GitHub started no run in 20 minutes")
                         continue
-                    found = verdict(name, r["default_branch"], runs[0], r["private"])
+                    found = verdict(name, r["default_branch"], runs[0], head, r["private"])
                 except github.Error as e:
                     if e.status == 0 or e.status >= 500:
                         continue
                     found = [f"{called}: its run cannot be read ({e})"]
-                print(f"{called}: {'fails' if found else 'as before'}", flush=True)
-                broken += found
+                print(f"{called}: " + (f"fails, and was not green in its last {RUNS} runs either: not compared" if found is None else "fails" if found else "as before"), flush=True)
+                broken += found or []
                 end(name, args.sha)
                 del waiting[name]
         broken += [f"{'a private repository' if r['private'] else r['full_name']}: not done after {LIMIT // 60} minutes" for r in [w[0] for w in waiting.values()] + later]
