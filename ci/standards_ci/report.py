@@ -134,7 +134,7 @@ def comment(run: dict, url: str = "", since: dict | None = None) -> str:
         out.append(lines + "\n")
     if flaky:
         out.append("<details><summary>⚠️ " + _plural(len(flaky), "flaky test") + ": failed, then passed by itself</summary>\n")
-        out += [f"- {t['name']}: {t.get('message') or 'failed once'}" for t in flaky]
+        out += [f"- {t['name']}: " + "; ".join((t.get("message") or "failed once").splitlines()) for t in flaky]
         out.append("</details>\n")
     if held:
         out.append("<details><summary>" + _plural(len(held), "quarantined test") + ", which do not block</summary>\n")

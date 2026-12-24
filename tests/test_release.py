@@ -69,7 +69,45 @@ class TheVersion(Repo):
         self.commit(src__a_rs="2")
         self.assertEqual(self.next(), ("v1.3.0", "1.2.0"))
         self.commit(Cargo_toml='[workspace.package]\nversion = "2.40.0"\n')
-        self.assertEqual(self.next(), ("v2.40.0", "2.37.0"), "a manifest that was raised is the next version")
+        self.assertEqual(self.next(), ("v2.40.0", "1.2.0"), "a manifest that was raised is the next version, after the last release there was")
+
+    def test_a_major_from_the_button_is_counted_on_from(self):
+        self.commit(tag="v1.4.0", Cargo_toml='[workspace.package]\nversion = "1.0.0"\n', src__a_rs="1")
+        self.assertEqual(self.next("release", "major"), ("v2.0.0", "1.4.0"))
+        self.commit(tag="v2.0.0", src__a_rs="2")
+        self.commit(src__a_rs="3")
+        self.assertEqual(self.next(), ("v2.1.0", "2.0.0"), "though the manifest still says 1.0.0")
+        self.assertEqual(self.next("release", "patch"), ("v2.0.1", "2.0.0"))
+
+    def test_a_number_that_is_taken_is_never_given_again(self):
+        self.commit(tag="v2.0.0", Cargo_toml='[workspace.package]\nversion = "1.0.0"\n', src__a_rs="1")
+        self.commit(tag="v2.1.0")
+        self.commit(tag="v1.2.0")
+        self.commit(src__a_rs="2")
+        self.assertEqual(self.next("release", "major"), ("v3.0.0", "1.2.0"), "2 was counted once before")
+        self.commit(Cargo_toml='[workspace.package]\nversion = "2.0.0"\n')
+        self.assertEqual(self.next(), ("v3.0.0", "1.2.0"))
+        self.commit(tag="v3.0.0")
+        self.commit(src__a_rs="3")
+        self.assertEqual(self.next(), ("v3.1.0", "3.0.0"))
+
+    def test_two_releases_at_once_have_two_numbers(self):
+        self.commit(tag="v1.4.0", src__a_rs="1")
+        self.commit(src__a_rs="2")
+
+        def tag(mode, kind, busy):
+            return release.wanted(self.root, {"when": "merge", "binaries": ["x"]}, mode, kind, "", busy)["tag"]
+        self.assertEqual(tag("main", None, ["patch"]), "v1.5.0")
+        self.assertEqual(tag("main", None, ["minor"]), "v1.6.0")
+        self.assertEqual(tag("release", "patch", ["minor"]), "v1.5.1")
+        run = lambda i, title="", event="push": {"id": i, "display_title": title, "event": event}
+        asked = run(20, "Release (patch)", "workflow_dispatch")
+        nobody, everybody = (lambda i: False), (lambda i: True)
+        self.assertEqual(release.under_way([asked, run(10, "A merge")], 20, "merge", nobody), ["minor"], "the older one is first")
+        self.assertEqual(release.under_way([asked, run(10, "A merge")], 10, "merge", nobody), [], "and does not wait for the newer")
+        self.assertEqual(release.under_way([asked, run(10, "A merge")], 10, "merge", everybody), ["patch"], "unless that has its number already")
+        self.assertEqual(release.under_way([asked, run(10, "A merge")], 20, "asked", nobody), [], "where a merge releases nothing")
+        self.assertEqual(release.under_way([run(9, "One suite, unit", "workflow_dispatch")], 20, "merge", nobody), [])
 
     def test_what_is_asked_for(self):
         self.commit(tag="v1.4.2", src__a_rs="1")
@@ -184,9 +222,20 @@ class TheFiles(Repo):
         with self.assertRaises(release.Refused):
             release.rehearse(self.root, {"crates": ["core-lib", "tool-cli"]})
 
-    def test_no_crate_goes_out_for_a_pre_release_or_without_a_token(self):
-        with mock.patch.object(release, "_run", side_effect=AssertionError("it published")), mock.patch.dict(os.environ, {"CARGO_REGISTRY_TOKEN": ""}):
-            self.assertIn("no secret CARGO_REGISTRY_TOKEN", release.publish_crates(self.root, {"crates": ["core-lib"]}, "1.1.0"))
+    def test_a_release_that_cannot_publish_its_crates_stops_before_it_begins(self):
+        conf = {"crates": ["core-lib"]}
+        with mock.patch.object(release, "published", return_value=["1.0.0"]), mock.patch.dict(os.environ, {"CARGO_REGISTRY_TOKEN": ""}):
+            release.can_publish(self.root, conf, "1.1.0")  # nothing of it changed: it needs no token
+            self.commit(crates__core__lib_rs="pub fn a() {}\npub fn b() {}\n")
+            with self.assertRaisesRegex(release.Refused, "core-lib cannot be published.*Nothing was released"):
+                release.can_publish(self.root, conf, "1.1.0")
+            release.can_publish(self.root, conf, "1.1.0-rc.1")
+            release.can_publish(self.root, {}, "1.1.0")
+        with mock.patch.object(release, "published", side_effect=AssertionError("it asked")), mock.patch.dict(os.environ, {"CARGO_REGISTRY_TOKEN": "FAKE"}):
+            release.can_publish(self.root, conf, "1.1.0")
+
+    def test_no_crate_goes_out_for_a_pre_release(self):
+        with mock.patch.object(release, "_run", side_effect=AssertionError("it published")):
             self.assertIn("pre-release", release.publish_crates(self.root, {"crates": ["core-lib"]}, "1.1.0-rc.1"))
 
 
@@ -214,6 +263,12 @@ class Publishing(unittest.TestCase):
             for f in self.files:
                 shutil.copy(f, args[-1])
         return ""
+
+    def test_the_newer_commit_is_the_latest_whichever_ends_last(self):
+        old = self.gh
+        with mock.patch.object(release, "_gh", side_effect=lambda *a, ok=True: '{"tagName": "v1.2.0"}' if "tagName" in a else "ahead" if a[0] == "api" else old(*a, ok=ok)):
+            release.publish("alex/tool", self.ABOUT, self.files)
+        self.assertIn("--latest=false", self.did("edit")[0])
 
     def did(self, word):
         return [c for c in self.calls if c[1] == word]

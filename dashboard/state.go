@@ -621,6 +621,8 @@ func runOf(repo, branch string, g ghRun) Run {
 		r.Mode = "pr"
 	case g.Event == "schedule":
 		r.Mode = "nightly"
+	case g.Event == "workflow_dispatch" && strings.HasPrefix(g.Title, "Release ("): // (templates/ci.yml, run-name)
+		r.Mode = "release"
 	case g.Event == "push" && g.Branch != branch:
 		r.Mode = "release" // a tag: only the default branch and tags are pushed to
 	default:

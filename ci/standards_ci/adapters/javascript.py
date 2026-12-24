@@ -137,7 +137,7 @@ def jest_like(ctx: Context, before, words, only, reporter, alone: str) -> Outcom
                 if t.verdict == "failed":
                     text = shell.clean("\n".join(c.get("failureMessages") or []))
                     t.file, t.line = place(ctx, text, path)
-                    t.message, t.output = first(text) or "failed", shell.tail(text)
+                    t.message, t.output = said(text) or "failed", shell.tail(text)
                 out.tests.append(t)
         if not done.ok and not any(t.verdict == "failed" for t in out.tests):
             # An error outside any test (an unhandled rejection), which the runner fails for.
@@ -151,6 +151,29 @@ def jest_like(ctx: Context, before, words, only, reporter, alone: str) -> Outcom
 
 def first(text: str) -> str:
     return next((x.strip() for x in text.splitlines() if x.strip()), "")[:300]
+
+
+COMPARED = re.compile(r"^\s*((?:Expected|Received)[\w ]*: +\S.*)$", re.M)
+CHANGED = re.compile(r"^([-+]) (?!Expected|Received)\s*(\S.*?),?$", re.M)
+WAITED = re.compile(r"^\s*- (waiting for .+|locator resolved to .+)$", re.M)
+
+
+def said(text: str) -> str:
+    """What a failed assertion of Playwright, Vitest or Jest says, short enough for a list: its first line is
+    often only what was compared how ("expect(received).toEqual(expected)"), so what it was and what it should
+    have been come with it, what the page was waited for, and the error after a time limit's."""
+    head = first(text)
+    rest = text[text.find(head) + len(head):] if head else ""
+    out = [head]
+    if re.match(r"Test timeout|Tearing down", head):
+        out.append(next((x.strip() for x in rest.splitlines() if re.match(r"\s*(Error|TimeoutError): ", x)), ""))
+    pair = [re.sub(r"\s+", " ", m).strip() for m in COMPARED.findall(rest)][:2]
+    if not pair:
+        changed = [(a, b) for a, b in CHANGED.findall(rest) if re.search(r"\w", b) and not re.fullmatch(r"(Array|Object) [\[{][\]}]?", b)]
+        pair = [f"{word}: " + ", ".join(some) for word, sign in (("Expected", "-"), ("Received", "+"))
+                if (some := [b for a, b in changed if a == sign][:3])]
+    out += pair or WAITED.findall(rest)[:1]
+    return "\n".join(x[:300] for x in out if x)[:700]
 
 
 def _compared(text: str) -> str:
@@ -294,7 +317,7 @@ def _playwright(ctx: Context, command: list[str], report: Path) -> Outcome:
                 at = next((e["location"] for e in result.get("errors", []) if e.get("location")), None)
                 if at:
                     test.file, test.line = ctx.rel(at["file"]), at["line"]
-                test.message, test.output = first(errors) or status, shell.tail(errors)
+                test.message, test.output = said(errors) or status, shell.tail(errors)
             out.tests.append(test)
     if data.get("errors") and not out.tests:
         out.broken = shell.tail("\n".join(shell.clean(e.get("message", "")) for e in data["errors"]), 80, 8000)

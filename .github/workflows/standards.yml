@@ -46,6 +46,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # whether another run is making a release, whose number is then taken
       id-token: write # shows the dashboard which run this is; nothing of the repository's runs in this job
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
@@ -96,6 +97,7 @@ jobs:
       - id: plan
         env:
           STANDARDS_DASHBOARD: ${{ secrets.STANDARDS_DASHBOARD }}
+          GH_TOKEN: ${{ github.token }}
           MODE: ${{ steps.mode.outputs.mode }}
           RELEASE: ${{ inputs.release }}
           SUITE: ${{ inputs.suite }}
