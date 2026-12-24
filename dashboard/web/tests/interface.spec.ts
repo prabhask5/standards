@@ -340,6 +340,23 @@ test("the metrics are there as charts and as numbers", async ({ page }) => {
   await expect(page.getByText("Runs of each week")).toBeVisible();
 });
 
+test("a chart's marks come on one after the other, and are the drawing's own afterwards", async ({ page }) => {
+  await to(page, "Metrics");
+  const chart = page.getByRole("figure").filter({ hasText: "Every pull request's run" });
+  await chart.scrollIntoViewIfNeeded();
+  const run = chart.locator("circle").first();
+  await expect(run, "a run is there once it has fallen into place").toBeVisible();
+  await expect(chart.locator("canvas")).toHaveCount(0);
+  await run.click();
+  await expect(page).toHaveURL(/\/runs\//);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await to(page, "Metrics");
+  await chart.scrollIntoViewIfNeeded();
+  await expect(run).toBeVisible();
+  await expect(page.locator(".cast-waits")).toHaveCount(0);
+});
+
 test("no line of a chart goes through a name, however long it is", async ({ page }) => {
   await page.route("**/api/v1/metrics**", async (route) => {
     const n = await (await route.fetch()).json();

@@ -200,7 +200,7 @@ function Tile({ n, id: key, name, says, as, down, at }: { n: Numbers; at: number
             {bridges.map((d) => (
               <path key={d} class="bridge" d={d} />
             ))}
-            <path class="series" d={solid} />
+            <path class="series drawn" d={solid} pathLength={1} />
             <circle class="dot pop" cx={x(lastAt)} cy={y(values[lastAt]!)} r="3.5" />
           </svg>
         )}
@@ -282,7 +282,7 @@ function Board({ n }: { n: Numbers }) {
                     const how = c.failed ? "failed" : c.standards ? "standards" : "passed";
                     const date = day(((today - (span - 1 - i)) * 86_400 - ahead) * 1000);
                     return (
-                      <g key={i} class={`lit is-${how}`}>
+                      <g key={i} class={`lit is-${how}`} style={{ "--d": `${i * (900 / span)}ms` }}>
                         <circle cx={cx} cy={cy} r={r + Math.min(2.5, all * 0.35)} />
                         <rect
                           x={cx - each / 2}
@@ -362,6 +362,7 @@ function Scatter({ n }: { n: Numbers }) {
                 <circle
                   key={p.i}
                   class={`drop is-${p.s} ${p.d > most ? "over" : ""}`}
+                  style={{ "--d": `${((p.t - from) / (to - from)) * 1000}ms` }}
                   cx={x(p.t)}
                   cy={y(p.d)}
                   r="4.5"
@@ -469,7 +470,7 @@ function Ends({ weeks, step }: { weeks: Week[]; step: number }) {
               {weeks.map((w, i) => {
                 let foot = BASE;
                 return (
-                  <g key={w.start} opacity={over === undefined || over === i ? 1 : 0.5}>
+                  <g key={w.start} class="grow" style={{ "--i": i }} opacity={over === undefined || over === i ? 1 : 0.5}>
                     {(["passed", "standards", "failed"] as const).map((k) => {
                       const h = (w[k] / most) * (BASE - 24);
                       if (!h) return null;
@@ -536,7 +537,7 @@ function Band({ weeks, step }: { weeks: Week[]; step: number }) {
             <>
               <Rungs most={most} y={y} W={W} unit=" min" />
               <path
-                class="area"
+                class="area wipe"
                 d={`M${known.map((v) => `${x(v.i)} ${y(v.b!)}`).join("L")}L${known
                   .toReversed()
                   .map((v) => `${x(v.i)} ${y(v.a!)}`)
@@ -545,7 +546,7 @@ function Band({ weeks, step }: { weeks: Week[]; step: number }) {
               {bridges.map((d) => (
                 <path key={d} class="bridge" d={d} />
               ))}
-              <path class="series" d={solid} />
+              <path class="series drawn" d={solid} pathLength={1} />
               {known.length === 1 && <circle class="dot" cx={x(known[0]!.i)} cy={y(known[0]!.a!)} r="4" />}
               {w && w.whole !== null && <circle class="dot" cx={x(over!)} cy={y(w.whole)} r="4" />}
               <Weeks weeks={weeks} W={W} />
@@ -622,7 +623,7 @@ function Hours({ runs }: { runs: Point[] }) {
                     <rect
                       key={i}
                       class="cell"
-                      style={{ "--o": n ? 0.18 + 0.82 * (n / most) : 0.05 }}
+                      style={{ "--d": `${(d + i) * 26}ms`, "--o": n ? 0.18 + 0.82 * (n / most) : 0.05 }}
                       x={left + i * w + 1}
                       y={d * h + 1}
                       width={Math.max(1, w - 2)}
@@ -718,7 +719,8 @@ function Amount({
                 return n > 0 ? (
                   <rect
                     key={w.start}
-                    class="fill"
+                    class="grow fill"
+                    style={{ "--i": i }}
                     x={x(i) - bar(each) / 2}
                     y={y(n)}
                     width={bar(each)}
