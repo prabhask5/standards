@@ -49,27 +49,39 @@ main {
   background: color-mix(in srgb, var(--moving) 45%, var(--plate));
 }
 .grows {
-  display: block;
-  width: 100%;
+  position: relative;
   height: 8.5rem;
+  overflow: hidden;
+}
+.grows svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   fill: color-mix(in srgb, var(--moving) 28%, var(--plate));
+  transform-origin: bottom;
 }
 .waiting .tile {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
 }
-.pulse {
+.pulse,
+.pulse div {
+  height: 2.5rem;
+  overflow: hidden;
+}
+.pulse svg {
   display: block;
   width: 100%;
-  height: 2.5rem;
+  height: 100%;
+}
+.pulse path {
   fill: none;
   stroke: var(--moving);
   stroke-width: 2;
-  opacity: 0.6;
-}
-.pulse path {
   vector-effect: non-scaling-stroke;
+  opacity: 0.6;
 }
 .waiting .code {
   display: grid;
@@ -327,9 +339,44 @@ main {
     }
   }
   /* The shapes themselves stand still: a page waits for less than a second, while the browser is busiest,
-     and every piece that moves is one more thing to put together for each frame. */
+     and every piece that moves is one more thing to put together for each frame. Only the metrics page's
+     charts move while they are waited for, as they do once they are there, and of those only the ones
+     that are on the screen. */
   .waiting .tile {
     animation: none;
+  }
+  .chart:nth-child(-n + 3) .grows svg {
+    animation: breathes 1.7s calc(var(--n) * -1.13s) ease-in-out infinite alternate;
+  }
+  @keyframes breathes {
+    from {
+      transform: scaleY(0.25);
+    }
+  }
+  /* The line is uncovered and covered again from the left: a window goes over it, and it stays in place
+     by going the other way in the window. */
+  .pulse div,
+  .pulse svg {
+    animation: over 2.6s calc(var(--i) * 110ms) cubic-bezier(0.4, 0, 0.2, 1) infinite both;
+  }
+  .pulse div {
+    --from: -100%;
+    --to: 100%;
+  }
+  .pulse svg {
+    --from: 100%;
+    --to: -100%;
+  }
+  @keyframes over {
+    from {
+      transform: translateX(var(--from));
+    }
+    50% {
+      transform: none;
+    }
+    to {
+      transform: translateX(var(--to));
+    }
   }
   .tries span {
     opacity: 1;

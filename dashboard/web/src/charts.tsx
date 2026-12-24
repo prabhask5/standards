@@ -2,6 +2,7 @@
 // about something else; with reduced motion it is simply there.
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { play } from "./cast";
 
 export const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -40,7 +41,7 @@ export function Count({ to, as, go }: { to: number; as: (v: number) => string; g
     const began = performance.now();
     let frame = 0;
     const step = (now: number) => {
-      const t = Math.min(1, (now - began) / 700);
+      const t = Math.min(1, (now - began) / 1100);
       say(to * (1 - (1 - t) ** 4));
       if (t < 1) frame = requestAnimationFrame(step);
     };
@@ -115,18 +116,23 @@ export function Stage({
   children: (width: number) => ComponentChildren;
 } & Omit<JSX.IntrinsicElements["svg"], "children" | "height" | "label">) {
   const { at, width, seen } = useStage();
+  const drawing = useRef<SVGSVGElement>(null);
+  const [cast, setCast] = useState<"waits" | "stands">(still() ? "stands" : "waits");
+  const ready = seen && width > 0 && !none;
+  // Its many marks come on once; after that they are the drawing's own, whatever changes in it.
+  useLayoutEffect(() => {
+    if (ready && cast === "waits") return play(drawing.current!, () => setCast("stands"));
+  }, [ready]);
   const side = tip ? Math.min(Math.max(tip.x, 70), Math.max(70, width - 70)) : 0;
   return (
-    <div ref={at} class={`stage ${seen ? "in" : ""}`} style={{ height: `${height}px` }}>
+    <div ref={at} class={`stage ${seen ? "in" : ""} cast-${cast}`} style={{ height: `${height}px` }}>
       {none ? (
         <p class="none">{none}</p>
       ) : (
         width > 0 && (
-          <div class="window">
-            <svg {...rest} width={width} height={height} role="img" aria-label={label}>
-              {children(width)}
-            </svg>
-          </div>
+          <svg {...rest} ref={drawing} width={width} height={height} role="img" aria-label={label}>
+            {children(width)}
+          </svg>
         )
       )}
       {tip && (

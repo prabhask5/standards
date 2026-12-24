@@ -125,11 +125,17 @@ const Chart = ({ across = false, i }: { across?: boolean; i: number }) => (
       <Bone w={8 + (i % 3) * 2} h={0.875} />
       <Bone w={14} />
     </figcaption>
-    <svg class="grows" viewBox={`0 0 ${across ? 40 : 14} 100`} preserveAspectRatio="none">
-      {some(across ? 40 : 14).map((k) => (
-        <rect key={k} x={k + 0.08} y={72 - ((k * 37 + i * 19) % 68)} width="0.84" height="100" />
+    <div class="grows">
+      {some(3).map((group) => (
+        <svg key={group} viewBox={`0 0 ${across ? 40 : 14} 100`} preserveAspectRatio="none" style={{ "--n": group }}>
+          {some(across ? 40 : 14)
+            .filter((k) => k % 3 === group)
+            .map((k) => (
+              <rect key={k} x={k + 0.08} y={72 - ((k * 37 + i * 19) % 68)} width="0.84" height="100" />
+            ))}
+        </svg>
       ))}
-    </svg>
+    </div>
   </figure>
 );
 
@@ -245,9 +251,13 @@ const SHAPES = {
               <Bone w={2.6} h={0.75} />
             </p>
             <Bone w={10} />
-            <svg class="pulse" viewBox="0 0 200 40" preserveAspectRatio="none">
-              <path d="M0 30 20 24 40 28 60 14 80 20 100 12 120 22 140 10 160 18 180 8 200 12" />
-            </svg>
+            <div class="pulse">
+              <div>
+                <svg viewBox="0 0 200 40" preserveAspectRatio="none">
+                  <path d="M0 30 20 24 40 28 60 14 80 20 100 12 120 22 140 10 160 18 180 8 200 12" />
+                </svg>
+              </div>
+            </div>
           </div>
         ))}
       </div>
