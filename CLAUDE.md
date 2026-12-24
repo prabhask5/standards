@@ -17,7 +17,8 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 | `dashboard/`, `docs/dashboard.md` | The optional dashboard: one Go program (standard library only) with a Preact interface built in. It reads GitHub and the runs' records, presses GitHub's buttons, and decides nothing |
 | `install.sh` | Installs and updates the command on a computer; get.prabhas.io serves it from `main` |
 | `scripts/adopt.sh` | Repoints a fork at its new owner |
-| `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test, then the tag, the dashboard's image and the webhook |
+| `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test, then the tag and the webhook |
+| `.github/workflows/dashboard.yml` | The dashboard's image, after a merge that changes it |
 | `tests/` | Python's `unittest`, and `node:test` for the webhook |
 
 ## Rules

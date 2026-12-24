@@ -46,36 +46,6 @@ jobs:
       tests: ${{ inputs.tests || '' }}
       standards-ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-  # The dashboard's image (docs/dashboard.md), for whoever does not build it: on GitHub's registry, from
-  # what passed above.
-  dashboard-image:
-    needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          OWNER: ${{ github.repository_owner }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          image="ghcr.io/${OWNER,,}/${GITHUB_REPOSITORY#*/}-dashboard"
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if git diff --quiet "$BEFORE" HEAD -- dashboard && docker manifest inspect "$image:latest" >/dev/null 2>&1; then echo "The dashboard did not change."; exit 0; fi
-          docker buildx create --use >/dev/null
-          for try in 1 2 3; do
-            docker buildx build --platform linux/amd64,linux/arm64 --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-              -t "$image:latest" -t "$image:$GITHUB_SHA" --push dashboard && exit 0
-            sleep $((try * 30))
-          done
-          exit 1
-
   # What tests download, kept every night in a store of our own (ARCHITECTURE.md, The supply).
   supply-images:
     if: github.event_name == 'schedule' || inputs.mode == 'nightly'
