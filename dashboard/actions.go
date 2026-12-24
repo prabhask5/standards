@@ -205,6 +205,8 @@ func (s *Server) oneSuite(ctx context.Context, repo Repo, suite, system, ref str
 type Hold struct {
 	Add     []string `json:"add"`
 	Release []string `json:"release"`
+	// When each was let out. What it did before no longer counts, and it can come back.
+	At map[string]time.Time `json:"at,omitempty"`
 }
 
 const holdVariable = "STANDARDS_QUARANTINE"
@@ -228,19 +230,27 @@ func (w *Watcher) held(ctx context.Context, repo string) (h Hold, there bool, er
 	return h, true, nil
 }
 
-func (s *Server) quarantine(ctx context.Context, repo, test string, in bool) error {
+func (s *Server) quarantine(ctx context.Context, repo string, in bool, tests ...string) error {
 	h, there, err := s.watch.held(ctx, repo)
 	if err != nil {
 		return err
 	}
 	out := func(l []string) []string {
-		return slices.DeleteFunc(slices.Clone(l), func(x string) bool { return x == test })
+		return slices.DeleteFunc(slices.Clone(l), func(x string) bool { return slices.Contains(tests, x) })
 	}
 	h.Add, h.Release = out(h.Add), out(h.Release)
-	if in {
-		h.Add = append(h.Add, test)
-	} else {
-		h.Release = append(h.Release, test)
+	if h.At == nil {
+		h.At = map[string]time.Time{}
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, test := range tests {
+		if in {
+			h.Add = append(h.Add, test)
+			delete(h.At, test)
+		} else {
+			h.Release = append(h.Release, test)
+			h.At[test] = now
+		}
 	}
 	value, err := json.Marshal(h)
 	if err != nil {
@@ -254,11 +264,14 @@ func (s *Server) quarantine(ctx context.Context, repo, test string, in bool) err
 	}
 	if err == nil {
 		s.watch.set(repo, func(r *Repo) {
-			hands := map[string]Hand{test: {in, time.Now().UTC()}}
+			hands := map[string]Hand{}
 			for k, v := range r.Hands {
-				if k != test && time.Since(v.At) < 7*24*time.Hour {
+				if time.Since(v.At) < 7*24*time.Hour {
 					hands[k] = v
 				}
+			}
+			for _, test := range tests {
+				hands[test] = Hand{in, time.Now().UTC()}
 			}
 			r.Hands = hands
 		})

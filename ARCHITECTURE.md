@@ -179,7 +179,7 @@ A run in which nothing of the repository's failed and something of standards' di
 
 ## Flaky tests and quarantine
 
-`history.py` keeps one JSON file per repository in the Actions cache, written by `main`'s runs: the last 20 durations of each test, its flakes of the last 14 days, how many clean runs it has had. A test that flakes twice in 14 days is **quarantined**: it runs and is reported, but does not decide. Twenty clean runs in a row end that. `never-quarantine` and the variable `STANDARDS_QUARANTINE` override it.
+`history.py` keeps one JSON file per repository in the Actions cache, written by `main`'s runs: the last 20 durations of each test, its flakes of the last 14 days, how many clean runs it has had. A test that flakes twice in 14 days is **quarantined**: it runs and is reported, but does not decide. Twenty clean runs in a row end that. `never-quarantine` and the variable `STANDARDS_QUARANTINE` override it. A test that is let out by hand begins anew: its flakes from before do not count, and two new ones bring it back. *Let out for good, a test that still flakes would stop merges for ever.*
 
 *Chose the cache over a branch or a store because it needs no permission and no upkeep, at the cost that a repository quiet for a week starts without one: its next run is planned like a new repository's.*
 
@@ -415,7 +415,7 @@ What is on a page has four sources, each a net under the one before:
 
 **What the standard asks of a repository** is on its page from the variable `STANDARD_CHECKLIST`, which the reconciler writes when what it found changes.
 
-**Quarantine by hand** is the repository variable `STANDARDS_QUARANTINE` (`{"add": [...], "release": [...]}`), which the dashboard writes and every run reads next to the history (`ci/standards_ci/history.py`). The page shows it at once, and goes by the runs' records again from the first run that began after it. A test a repository marks `never-quarantine` decides whatever the variable says.
+**Quarantine by hand** is the repository variable `STANDARDS_QUARANTINE` (`{"add": [...], "release": [...], "at": {"suite::test": "when it was let out"}}`), which the dashboard writes and every run reads next to the history (`ci/standards_ci/history.py`). The page shows it at once, and goes by the runs' records again from the first run that began after it. A test a repository marks `never-quarantine` decides whatever the variable says.
 
 **Security.** The first visit needs a key from the container's log. A session is a random token in an `HttpOnly`, `SameSite` cookie, and a request that changes something must come from the dashboard's own page. Webhooks count only with GitHub's signature. The App's key stays in `DATA_DIR`. The image is the program alone, without a shell, as a user without rights.
 

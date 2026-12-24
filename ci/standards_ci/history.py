@@ -31,10 +31,16 @@ def _day(when: str) -> datetime:
     return datetime.fromisoformat(when.replace("Z", "+00:00"))
 
 
-def update(data: dict, record: dict) -> dict:
+def update(data: dict, record: dict, said: dict | None = None) -> dict:
     """The history with a run in it. Flakes and failures count from every run; durations and clean runs
-    from the ones that passed."""
+    from the ones that passed. A test the owner let out begins anew: what it did before does not count."""
     now = record["ended"]
+    for test, out in ((said or {}).get("at") or {}).items():
+        h = data["tests"].get(test)
+        if h and test in said["release"]:
+            h["flakes"] = [f for f in h["flakes"] if _day(f) > _day(out)]
+            if h.get("quarantined") and _day(h["quarantined"]) <= _day(out):
+                h.pop("quarantined")
     since = _day(now) - timedelta(days=FLAKY_DAYS)
     for job in record["jobs"]:
         if job.get("runner_seconds") and all(s["ok"] for s in job["steps"]):  # what a job of the suite took, and how much of it before its tests
@@ -77,20 +83,25 @@ def tests(data: dict) -> dict[str, TestHistory]:
             for k, v in data.get("tests", {}).items()}
 
 
-def hold(text: str | None) -> dict[str, list[str]]:
+def hold(text: str | None) -> dict:
     """What the owner said about quarantine, from the repository's variable STANDARDS_QUARANTINE (the
-    dashboard writes it): tests put there by hand, and tests let out though the history would keep them.
-    Text that is not that is nothing said: a variable never stops a run."""
+    dashboard writes it): tests put there by hand, tests let out though the history would keep them, and
+    when each was let out. Without a time, one is let out for good. Text that is not that is nothing said:
+    a variable never stops a run."""
     try:
         said = json.loads(text or "{}")
-        return {k: [str(x) for x in said.get(k, [])] for k in ("add", "release")}
+        at = {str(k): v for k, v in dict(said.get("at") or {}).items() if _day(v).tzinfo}
+        return {**{k: [str(x) for x in said.get(k, [])] for k in ("add", "release")}, "at": at}
     except (ValueError, AttributeError, TypeError):
-        return {"add": [], "release": []}
+        return {"add": [], "release": [], "at": {}}
 
 
 def quarantined(data: dict, exempt: list[str] = (), said: dict | None = None) -> set[str]:
-    said = said or {"add": [], "release": []}
-    return ({k for k, v in data.get("tests", {}).items() if v.get("quarantined")} | set(said["add"])) - set(said["release"]) - set(exempt)
+    said = said or hold(None)
+    held = {k: v["quarantined"] for k, v in data.get("tests", {}).items() if v.get("quarantined")}
+    # What was let out decides again, until it has flaked its way back since.
+    out = {t for t in said["release"] if not (t in held and t in said["at"] and _day(held[t]) > _day(said["at"][t]))}
+    return (set(held) | set(said["add"])) - out - set(exempt)
 
 
 def held(data: dict, tests: set[str]) -> list[dict]:

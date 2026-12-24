@@ -1924,6 +1924,9 @@
       },
       "TestLine": {
         "properties": {
+          "clean": {
+            "type": "integer"
+          },
           "failures": {
             "type": "integer"
           },
@@ -1970,6 +1973,7 @@
           "runs",
           "failures",
           "flakes",
+          "clean",
           "seconds",
           "last"
         ],
@@ -1977,6 +1981,9 @@
       },
       "TestPage": {
         "properties": {
+          "held": {
+            "type": "integer"
+          },
           "tests": {
             "items": {
               "$ref": "#/components/schemas/TestLine"
@@ -1989,6 +1996,7 @@
         },
         "required": [
           "total",
+          "held",
           "tests"
         ],
         "type": "object"
@@ -2041,6 +2049,15 @@
           "last",
           "broken"
         ],
+        "type": "object"
+      },
+      "TestsDo": {
+        "properties": {
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": [],
         "type": "object"
       },
       "Tier": {
@@ -3472,6 +3489,42 @@
           }
         },
         "summary": "Tests, the ones that make trouble first."
+      },
+      "post": {
+        "operationId": "releaseTests",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestsDo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Lets every quarantined test decide again, of one repository or of all."
       }
     },
     "/api/v1/tests/{owner}/{name}": {

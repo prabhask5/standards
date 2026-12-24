@@ -494,6 +494,16 @@ test("a test is quarantined after a question", async ({ page }) => {
   await expect(page.getByRole("status")).toContainText("Quarantined");
   await page.getByRole("button", { name: "Let it decide again" }).click(); // the page knows at once
   await expect(page.getByRole("button", { name: "Quarantine" })).toBeVisible();
+  await page.getByRole("button", { name: "Quarantine" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Quarantine" }).click();
+  await expect(page.getByRole("button", { name: "Let it decide again" })).toBeVisible();
+  await to(page, "Tests");
+  await page.getByRole("button", { name: /^Let (it|all) decide again$/ }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Let (it|all) decide again$/ })
+    .click();
+  await expect(page.getByText("in quarantine:")).toHaveCount(0);
 });
 
 test("an app is let in after a question, and removed again", async ({ page, request }) => {

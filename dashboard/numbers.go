@@ -17,6 +17,7 @@ type TestLine struct {
 	Runs     int       `json:"runs"`
 	Failures int       `json:"failures"`
 	Flakes   int       `json:"flakes"`
+	Clean    int       `json:"clean"`   // how many of its last runs, in a row, passed at once
 	Seconds  float64   `json:"seconds"` // the median
 	Last     time.Time `json:"last"`
 	Held     *Held     `json:"held,omitempty"`
@@ -32,6 +33,8 @@ type Mark struct {
 	Seconds float64   `json:"seconds"`
 	Message string    `json:"message,omitempty"`
 }
+
+const steady = 20 // clean runs after which what a test did before is no trouble any more, as in ci/standards_ci/history.py
 
 const looked = 40 // runs of each repository that the tests' numbers are taken from
 
@@ -72,7 +75,9 @@ func (s *Server) tests(repo, only string) []TestLine {
 					l = &TestLine{Repo: repo, Suite: j.Suite, ID: t.ID, Name: t.Name, Last: r.Created}
 					lines[key] = l
 				}
-				l.Runs++
+				if l.Runs++; l.Clean == l.Runs-1 && t.Verdict == "passed" { // (the newest run is read first)
+					l.Clean++
+				}
 				switch t.Verdict {
 				case "failed", "timed-out":
 					l.Failures++
