@@ -1,0 +1,39 @@
+# The dashboard's image (docs/dashboard.md), for whoever does not build it: on GitHub's registry, minutes
+# after a merge that changes it. A workflow of its own, because CI's runs on main wait for each other,
+# and one that tries a new version in every repository takes more than an hour.
+name: Dashboard
+
+on:
+  push:
+    branches: [main]
+    paths: [dashboard/**]
+  workflow_dispatch:
+
+concurrency:
+  group: dashboard
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # (its pull request passed everything; this is for two that were merged at once)
+      - run: mkdir -p dashboard/dist && touch dashboard/dist/index.html && cd dashboard && go vet ./... && go test ./...
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          image="ghcr.io/${OWNER,,}/${GITHUB_REPOSITORY#*/}-dashboard"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use >/dev/null
+          for try in 1 2 3; do
+            docker buildx build --platform linux/amd64,linux/arm64 --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              -t "$image:latest" -t "$image:$GITHUB_SHA" --push dashboard && exit 0
+            sleep $((try * 30))
+          done
+          exit 1

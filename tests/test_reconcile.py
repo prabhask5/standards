@@ -137,7 +137,8 @@ class Ruleset(unittest.TestCase):
         body = gh.sent[0][2]
         checks = next(r for r in body["rules"] if r["type"] == "required_status_checks")
         self.assertEqual(checks["parameters"]["required_status_checks"], [{"context": "ci / required", "integration_id": 15368}])
-        self.assertEqual(body["bypass_actors"], [])
+        self.assertEqual({a["actor_type"] for a in body["bypass_actors"]}, {"Integration"}, "Apps, and never a person")
+        self.assertEqual(reconcile.desired_ruleset({"ruleset": {**STD["ruleset"], "bypass_apps": []}})["bypass_actors"], [])
         app = reconcile.desired_ruleset({"ruleset": {**STD["ruleset"], "bypass_apps": [77]}})["bypass_actors"]
         self.assertEqual(app, [{"actor_id": 77, "actor_type": "Integration", "bypass_mode": "pull_request"}])
 
