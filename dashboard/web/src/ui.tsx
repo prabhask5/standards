@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Link } from "./router";
-import { call, type Detail, type Failure, type Going, type Job, type State, useData } from "./api";
+import { call, type Detail, type Failure, type Going, type Job, type State, useData, useNewer } from "./api";
 
 export const short = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
 
@@ -76,7 +76,9 @@ export function Time({ at }: { at: string | undefined }) {
 
 let tell: (text: string) => void = () => undefined;
 export const toast = (text: string) => tell(text);
+/** What the page says by itself, at its foot: what was done, and that a newer version of it is live. */
 export function Toast() {
+  const newer = useNewer();
   const [text, setText] = useState("");
   useEffect(() => {
     let timer = 0;
@@ -87,8 +89,16 @@ export function Toast() {
     };
   }, []);
   return (
-    <div role="status" aria-live="polite">
+    <div class="says" role="status" aria-live="polite">
       {text && <p class="toast">{text}</p>}
+      {newer && (
+        <p class="toast newer">
+          A new version is live.
+          <button type="button" onClick={() => location.reload()}>
+            Reload
+          </button>
+        </p>
+      )}
     </div>
   );
 }

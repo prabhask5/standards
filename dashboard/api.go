@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1040,6 +1043,19 @@ func (s *Server) testPush(_ http.ResponseWriter, _ *http.Request) (any, error) {
 	return map[string]bool{"ok": true}, nil
 }
 
+// build names this very program: another deployment has another. The page is told which one it came from,
+// and the event stream which one answers now.
+var build = sync.OnceValue(func() string {
+	sum := sha256.New()
+	if path, err := os.Executable(); err == nil {
+		if f, err := os.Open(path); err == nil {
+			defer f.Close()
+			_, _ = io.Copy(sum, f)
+		}
+	}
+	return hex.EncodeToString(sum.Sum(nil))[:12]
+})
+
 // page serves the built interface; every address the page itself routes gets index.html.
 func page(files http.FileSystem) http.Handler {
 	static := http.FileServer(files)
@@ -1063,6 +1079,7 @@ func page(files http.FileSystem) http.Handler {
 			plain(w, 500, "the interface cannot be read")
 			return
 		}
+		data = bytes.Replace(data, []byte("<head>"), []byte(`<head><meta name="build" content="`+build()+`">`), 1)
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(data))
 	})

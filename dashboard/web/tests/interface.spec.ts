@@ -344,6 +344,23 @@ test("what happens on GitHub shows on an open page by itself", async ({ page, re
   await expect(row).toBeVisible({ timeout: 12_000 });
 });
 
+test("a page from before a deployment says that a new version is live, and loads it", async ({ page }) => {
+  const notice = page.getByText("A new version is live.");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(notice).toHaveCount(0); // the same program answers
+  await page.route("/", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: (await res.text()).replace(/(name="build" content=")\w+/, "$1anoldone") });
+  });
+  await page.goto("/");
+  await expect(notice).toBeVisible();
+  await page.unroute("/");
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
 test("a page that was away catches up when it is looked at again", async ({ page }) => {
   const seen = (hidden: boolean) =>
     page.evaluate((h) => {

@@ -51,7 +51,7 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
-	fmt.Fprint(w, "retry: 3000\n\n")
+	fmt.Fprintf(w, "retry: 3000\ndata: build:%s\n\n", build()) // (a page from before this one offers to load again)
 	_ = out.Flush()
 	beat := time.NewTicker(15 * time.Second)
 	defer beat.Stop()
