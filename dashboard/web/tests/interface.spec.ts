@@ -357,6 +357,33 @@ test("a very large change opens at once and scrolls", async ({ page }) => {
   expect(await drawn(), "only what is near the screen is on the page").toBeLessThan(1000);
 });
 
+test("a change is coloured, by a program that is fetched only then", async ({ page }) => {
+  const fetched: string[] = [];
+  page.on("request", (r) => fetched.push(r.url()));
+  await page.goto("/pulls/alex/atlas/212");
+  await expect(page.getByRole("tab", { name: "2 changed files" })).toBeVisible();
+  expect(fetched.filter((u) => /worker|rust/.test(u))).toEqual([]);
+  await page.getByRole("tab", { name: "2 changed files" }).click();
+  await expect(page.locator(".diff .add .c-word").first()).toHaveText("let");
+  const [word, plain] = await page
+    .locator(".diff .add .text")
+    .first()
+    .evaluate((el) => [getComputedStyle(el.querySelector(".c-word")!).color, getComputedStyle(el).color]);
+  expect(word).not.toBe(plain);
+  expect(
+    fetched.filter((u) => /\/assets\/(go|python|swift)-/.test(u)),
+    "only the grammars it needs",
+  ).toEqual([]);
+});
+
+test("a change stays readable where it cannot be coloured", async ({ page }) => {
+  await page.route("**/assets/worker-*.js", (r) => r.abort());
+  await page.goto("/pulls/alex/atlas/212");
+  await page.getByRole("tab", { name: "2 changed files" }).click();
+  await expect(page.locator(".diff .add").first()).toContainText("let mut out: Vec<Row> = rows");
+  await expect(page.locator(".diff .c-word")).toHaveCount(0);
+});
+
 test("the metrics are there as charts and as numbers", async ({ page }) => {
   await to(page, "Metrics");
   await expect(page.getByRole("figure")).toHaveCount(10);

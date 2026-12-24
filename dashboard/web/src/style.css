@@ -47,6 +47,12 @@
   --idle: #8a9893;
   --added: #dcefe3;
   --removed: #f7dfdc;
+  /* code: read on the plate and on both grounds above */
+  --c-word: #6f3fa3;
+  --c-text: #824600;
+  --c-value: #a02c6d;
+  --c-name: #14508f;
+  --c-type: #0a5f57;
   --rail: 13.5rem;
   --tap: 2.75rem;
   --lift: 0 0.75rem 2rem rgb(20 33 31 / 0.16);
@@ -75,6 +81,11 @@
     --idle: #70807b;
     --added: #17362a;
     --removed: #40211f;
+    --c-word: #c9a6f5;
+    --c-text: #ecb871;
+    --c-value: #f29ac4;
+    --c-name: #8bbcf0;
+    --c-type: #74d3c0;
     --lift: 0 0.75rem 2rem rgb(0 0 0 / 0.45);
     --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%239aaba5' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
     color-scheme: dark;
@@ -768,6 +779,34 @@ details[open] > summary.suite::before {
 .line-of.hunk {
   color: var(--soft);
   background: var(--sunk);
+}
+/* What stands in a line of code, and (pl-…) the same in code that GitHub coloured, in a comment. */
+.c-word,
+.pl-k,
+.pl-ent {
+  color: var(--c-word);
+}
+.c-text,
+.pl-s,
+.pl-pds {
+  color: var(--c-text);
+}
+.c-value,
+.pl-c1,
+.pl-smi {
+  color: var(--c-value);
+}
+.c-note,
+.pl-c {
+  color: var(--soft);
+}
+.c-name,
+.pl-en {
+  color: var(--c-name);
+}
+.c-type,
+.pl-v {
+  color: var(--c-type);
 }
 .file > summary {
   padding: 0.75rem 1.125rem;

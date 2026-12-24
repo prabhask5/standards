@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { type File, useData } from "./api";
+import { askColours } from "./colour/ask";
+import type { Line } from "./colour/colour";
+import { grammarOf } from "./colour/languages";
 import { Waiting } from "./loading";
 import { Empty } from "./ui";
 
@@ -8,6 +11,7 @@ import { Empty } from "./ui";
 const LINE = 19; // pixels of a line that does not wrap
 const CHUNK = 60; // lines that come and go together
 const NEAR = "1200px 0px";
+const PIECE = 600; // lines that are read together for their colours, about: a piece ends at an empty line
 
 interface Row {
   kind: "add" | "del" | "hunk" | "";
@@ -53,8 +57,51 @@ function useNear() {
 
 const SIGN = { add: "+", del: "−", hunk: "", "": "" };
 
-function Chunk({ rows }: { rows: Row[] }) {
+/** A part of a patch that is coloured as one: what is written in it is all there is to know what a line is. */
+class Piece {
+  lines: (Line | null)[] | null = null;
+  #asked?: Promise<void>;
+  constructor(
+    readonly rows: Row[],
+    readonly raw: string[],
+    readonly grammar: string,
+  ) {}
+  colours() {
+    return (this.#asked ??= askColours(this.grammar, this.raw).then((lines) => void (this.lines = lines)));
+  }
+}
+
+function piecesOf(patch: string, grammar: string): Piece[] {
+  const raw = patch.split("\n");
+  const rows = rowsOf(patch);
+  const pieces: Piece[] = [];
+  let from = 0;
+  for (let i = 1; i <= rows.length; i++) {
+    const long = i - from;
+    if (i < rows.length && rows[i]!.kind !== "hunk" && !(long >= PIECE && (!rows[i]!.text.trim() || long >= PIECE * 1.5))) continue;
+    pieces.push(new Piece(rows.slice(from, i), raw.slice(from, i), grammar));
+    from = i;
+  }
+  return pieces;
+}
+
+function Text({ line, text }: { line?: Line | null; text: string }) {
+  if (!line) return <>{text}</>;
+  const parts = [];
+  for (let i = 0; i < line.length; i += 2) parts.push(line[i] ? <span class={`c-${line[i]}`}>{line[i + 1]}</span> : line[i + 1]);
+  return <>{parts}</>;
+}
+
+function Chunk({ piece, from }: { piece: Piece; from: number }) {
   const [at, near] = useNear();
+  const rows = useMemo(() => piece.rows.slice(from, from + CHUNK), [piece, from]);
+  const [, coloured] = useState(false);
+  useEffect(() => {
+    if (!near || !piece.grammar || piece.lines) return;
+    let here = true;
+    void piece.colours().then(() => here && coloured(true));
+    return () => void (here = false);
+  }, [near, piece]);
   const tall = useRef(rows.length * LINE);
   useEffect(() => {
     if (near && at.current) tall.current = at.current.offsetHeight;
@@ -67,27 +114,30 @@ function Chunk({ rows }: { rows: Row[] }) {
             <span class="n">{r.a}</span>
             <span class="n">{r.b}</span>
             <span class="sign">{SIGN[r.kind]}</span>
-            <span class="text">{r.text}</span>
+            <span class="text">
+              <Text line={piece.lines?.[from + i]} text={r.text} />
+            </span>
           </div>
         ))}
     </div>
   );
 }
 
-function Patch({ text }: { text: string }) {
+function Patch({ text, file }: { text: string; file: string }) {
   const [at, near] = useNear();
   const seen = useRef(false);
   seen.current ||= near;
   const lines = useMemo(() => text.split("\n").length, [text]);
   const chunks = useMemo(() => {
     if (!seen.current) return [];
-    const rows = rowsOf(text);
-    return Array.from({ length: Math.ceil(rows.length / CHUNK) }, (_, i) => rows.slice(i * CHUNK, (i + 1) * CHUNK));
-  }, [text, seen.current]);
+    return piecesOf(text, grammarOf(file, text)).flatMap((piece) =>
+      Array.from({ length: Math.ceil(piece.rows.length / CHUNK) }, (_, i) => ({ piece, from: i * CHUNK })),
+    );
+  }, [text, file, seen.current]);
   return (
     <div ref={at} class="diff" style={seen.current ? undefined : { height: `${lines * LINE}px` }}>
-      {chunks.map((rows, i) => (
-        <Chunk key={i} rows={rows} />
+      {chunks.map((c, i) => (
+        <Chunk key={i} {...c} />
       ))}
     </div>
   );
@@ -107,7 +157,7 @@ function OneFile({ f }: { f: File }) {
       </h3>
       {open &&
         (f.patch ? (
-          <Patch text={f.patch} />
+          <Patch text={f.patch} file={f.filename} />
         ) : (
           <p class="pad quiet">GitHub shows no difference here: the file is binary, very large, or was only moved.</p>
         ))}
