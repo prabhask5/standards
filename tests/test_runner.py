@@ -95,6 +95,26 @@ class Node(unittest.TestCase):
         self.assertEqual((r["state"], r["tests"][0]["verdict"], r["tests"][0]["attempts"]), ("passed", "flaky", 2))
         self.assertIn("not yet", r["tests"][0]["message"])
 
+    def test_browser_tests_whose_server_did_not_start_are_started_once_more(self):
+        """Playwright's words, as it writes them: its report knows only the exit code, the output the reason."""
+        fake = r'''#!/bin/sh
+            if [ -e started ]; then
+              echo '{"suites":[{"specs":[{"title":"adds","file":"a.spec.js","line":1,"tests":[{"status":"expected","results":[{"status":"passed","duration":5}]}]}]}]}' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"
+              exit 0
+            fi
+            TAKEN
+            echo '[WebServer] harness: listen tcp 127.0.0.1:47100: bind: address already in use' >&2
+            echo '[WebServer] exit status 1' >&2
+            echo '{"suites":[],"errors":[{"message":"Error: Process from config.webServer was not able to start. Exit code: 1"}]}' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"
+            exit 1
+        '''
+        for taken, state, verdicts in (("touch started", "passed", ["flaky", "passed"]), ("", "failed", ["failed"])):
+            root = repo({"package.json": '{"scripts": {"test:e2e": "playwright test"}}', "node_modules/.bin/playwright": textwrap.dedent(fake).replace("TAKEN", taken)})
+            (root / "node_modules/.bin/playwright").chmod(0o755)
+            r = job.run(root, {"id": "e2e"}, config.Suite(name="e2e", runner="playwright"), Path(tempfile.mkdtemp()), install=False)
+            self.assertEqual((job.state(r), [t["verdict"] for t in r["tests"]]), (state, verdicts), r)
+            self.assertEqual(r["tests"][0]["message"], "harness: listen tcp 127.0.0.1:47100: bind: address already in use")
+
     def test_what_nodes_assertion_compared_is_said_first(self):
         root = repo({"package.json": '{"scripts": {"test": "node --test"}}', "tests/a.test.mjs":
                      'import assert from "node:assert/strict";\nimport { test } from "node:test";\n'

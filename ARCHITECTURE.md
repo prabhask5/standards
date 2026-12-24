@@ -173,7 +173,7 @@ It follows from where it happened, never from the words of a log (`job.py`):
 | a provider's step | standards' | tried again there, then on a new machine, then the run waits |
 | an adapter that broke, a machine that was lost or ran out of its time | standards' | the same |
 
-A failed test runs **once more, alone**. If it passes it is flaky. More than ten failures at once are broken code, not chance, and none is run again; neither is a check, whose answer would be the same.
+A failed test runs **once more, alone**. If it passes it is flaky. Tests of Playwright, Vitest or Jest that did not start at all are started once more too, and what a server of theirs said last is the reason given. More than ten failures at once are broken code, not chance, and none is run again; neither is a check, whose answer would be the same.
 
 A run in which nothing of the repository's failed and something of standards' did is `pending`, never `failed`.
 
