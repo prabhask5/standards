@@ -29,11 +29,11 @@ Make it an **application**, not a compose service, so it gets Dokploy's health c
 4. Domain: `ci.example.com`, container port `8080`, HTTPS on.
 5. Health check path: `/health/live`.
 
-With [dokploy-bridge](https://github.com/prabhask5/dokploy-bridge), this description on the application puts Cloudflare Access in front of it and leaves open what GitHub and an uptime monitor call:
+With [dokploy-bridge](https://github.com/prabhask5/dokploy-bridge), this description on the application puts Cloudflare Access in front of it and leaves open what GitHub, an uptime monitor and [apps](#for-other-programs) call (leave `/api/v1` out if you use none):
 
 ```
 access: protected
-exempt: /hooks
+exempt: /hooks, /api/v1
 health: /health
 ```
 
@@ -71,6 +71,8 @@ Back up `/data`. Everything in it but `settings.json` can be read from GitHub ag
 
 | Path | Answers |
 |---|---|
+| `/auth/…` | Signing in with the passcode, and letting apps in. Keep it behind whatever sign-in you have in front. |
+| `/api/v1/…` | [The API](#for-other-programs). Nothing in it takes the passcode, so it may be open to the internet. |
 | `/health` | `ok`, or 503 with one line: `the data directory cannot be written`, `the settings cannot be read`, `GitHub has not been read for 15 minutes`. For an uptime monitor. |
 | `/health/live` | `ok` while the process runs. For the container's own health check. |
 | `/hooks/github` | GitHub's webhooks. Each is checked against the App's secret, so it needs no sign-in in front of it. |
@@ -91,11 +93,50 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
 | Repositories | Each repository: main, nightly, latest release, suites, and what the standard asks of it that is not so yet | Release (it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
-| Settings | GitHub, pushes, whether patch updates merge by themselves, and the log of everything done here | |
+| Settings | GitHub, pushes, the apps you let in, whether patch updates merge by themselves, and the log of everything done here | |
 
 ## For other programs
 
-The page is a client of its own API, and an app may be another. `POST /api/v1/session` with `{"passcode": "…", "app": true}` answers `{"token", "until"}`; send `Authorization: Bearer <token>`. `GET /api/v1/events` is a stream of names (`pull:owner/name#7`, `run:owner/name/123`, `repo:owner/name`, `all`), each saying what to read again, and `here` every 15 seconds, which says only that the connection lives. The routes are listed in [`dashboard/api.go`](../dashboard/api.go), and their answers in [`dashboard/web/src/api.ts`](../dashboard/web/src/api.ts).
+The page is a client of its own API, and an app may be another: everything the page shows and does is there. An app needs only the dashboard's address, and `/api/v1` open to it. Nothing there takes the passcode, and without a token nothing is to be had but what this server is.
+
+**[`dashboard/openapi.json`](../dashboard/openapi.json) describes all of it** (OpenAPI 3.1; a dashboard serves its own at `/api/v1/openapi.json`). It is made from the program's own types, and a client can be generated from it. It grows: fields, routes and words of a list are added, none is taken away or changes its meaning. So a client leaves out what it does not know.
+
+**From an address to a token:**
+
+1. `GET /api/v1/instance` answers `{"name": "standards-dashboard", "api": 1, …}`. Anything else, a page or a redirect say, means that a sign-in in front of the dashboard covers `/api/v1`.
+2. The app makes a random secret (43 characters or more) and opens this in a browser of the system, on iOS an `ASWebAuthenticationSession`, so that the owner passes any sign-in in front and the passcode as always:
+
+   ```
+   https://ci.example.com/pair?name=My%20app&challenge=<base64url of the secret's SHA-256, without =>&back=myapp://paired&state=<anything>
+   ```
+
+   `back` has a scheme of the app's own; an address of the web is refused.
+3. The owner is asked, and the browser goes to `myapp://paired?code=…&state=…`, or with `error=refused`.
+4. `POST /api/v1/pair` with `{"code": "…", "verifier": "<the secret>"}` answers `{"token", "id", "name"}`. The code works once, for two minutes.
+5. From then on `Authorization: Bearer <token>`. A token lasts for as long as it is used, ends after 90 days without, and can be removed in Settings. `DELETE /api/v1/device` is the app signing itself out.
+
+A program no browser can come back to (a server, say) gets its code from Settings, *Make a code for an app*, and sends it without a `verifier`, with its `name`.
+
+**Staying current.** `GET /api/v1/events` is a stream of names (`pull:owner/name#7`, `run:owner/name/123`, `repo:owner/name`, `notice`, `all`), each saying what to read again, and `here` every 15 seconds, which says only that the connection lives. After connecting again, read what is on the screen once more. Every `GET` answers with an `ETag`: send it back as `If-None-Match`, and what did not change is a `304` without a body.
+
+**Pushes of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`), what happened, and the repository, pull request or run it is about. The rules and quiet hours in Settings are for ntfy only: an app has its own. Leave the ntfy topic empty once an app pushes, or everything comes twice.
+
+**Doing something.** Send the `commit` that was shown with a merge: if there is a newer one by then, nothing is merged (`moved_on`). What an app does is in the log with its name.
+
+**When something is refused**, the answer is `{"error": "<a sentence to show>", "code": "<a word to act on>"}`:
+
+| `code` | What to do |
+|---|---|
+| `signed_out` | The token has ended: pair again |
+| `moved_on` | Read the pull request again and show it |
+| `old_code` | The code was used, or its time is over: ask for another |
+| `not_so`, `bad_request` | Show the sentence |
+| `not_there` | It is gone, or never was |
+| `github_refused`, `github_down` | GitHub said no, or did not answer: show the sentence |
+| `no_github` | The dashboard is not connected to GitHub yet |
+| `wait` | Too many tries |
+
+`GET /api/v1/words` is what the page calls each state, so that an app calls it the same.
 
 ## How it works
 

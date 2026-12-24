@@ -329,13 +329,14 @@ func numbers(runs []Run, days int, now time.Time) *Numbers {
 	if !slices.Contains(spans, days) {
 		days = spanOf(runs, now)
 	}
-	out := &Numbers{Days: days, Step: 1, Repos: []string{}, Runs: []Point{}, Again: []Named{}, Suites: []Named{}, Tiers: []Tier{}, Until: now.UTC()}
+	out := &Numbers{Days: days, Step: 1, Repos: []string{}, Runs: []Point{}, Again: []Named{}, Suites: []Named{}, Tiers: []Tier{}, Until: now.UTC().Truncate(time.Minute)}
 	if days == 84 {
 		out.Step, out.Weeks = 7, weekly(runs, days/7, now)
 	} else {
 		out.Weeks = daily(runs, days, now)
 	}
-	week := metrics(runs, []time.Time{now.AddDate(0, 0, -14), now.AddDate(0, 0, -7), now.Add(time.Second)})
+	to := now.Truncate(time.Minute).Add(time.Minute) // to the minute: an answer nothing changed in stays the same
+	week := metrics(runs, []time.Time{to.AddDate(0, 0, -14), to.AddDate(0, 0, -7), to})
 	out.Before, out.Now = week[0], week[1]
 	from := out.Weeks[0].Start
 	for len(out.Weeks) > 7 && out.Weeks[0].Runs == 0 { // nothing had begun yet

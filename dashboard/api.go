@@ -36,6 +36,8 @@ type Server struct {
 	address  string // where people reach it, without a slash at the end
 	web      http.Handler
 	started  time.Time
+	pairs    Pairs
+	api      []route // everything routes() serves as JSON
 
 	tested  sync.Mutex // indexes, parts
 	indexes map[string]*index
@@ -54,53 +56,76 @@ func (e say) Error() string { return e.text }
 
 func (s *Server) routes() http.Handler {
 	m := http.NewServeMux()
+	s.api = nil
 	m.HandleFunc("GET /health", s.health)
 	m.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) { plain(w, 200, "ok") })
 	m.HandleFunc("POST /hooks/github", s.hook)
 	m.HandleFunc("POST /hooks/run", s.hookRun)
 	m.HandleFunc("POST /hooks/progress", s.hookProgress)
 
-	open := func(pattern string, h handler) { m.Handle(pattern, s.json(h, false)) }
-	mine := func(pattern string, h handler) { m.Handle(pattern, s.json(h, true)) }
-	open("GET /api/v1/session", s.session)
-	open("POST /api/v1/session", s.signIn)
-	open("POST /api/v1/setup/key", s.checkKey)
-	open("POST /api/v1/setup", s.setPasscode)
-	mine("DELETE /api/v1/session", s.signOut)
-	mine("GET /api/v1/setup/github", s.connect)
+	// Whoever is not signed in, and what only a browser does. A sign-in in front of the dashboard covers these.
+	serve(s, m, open, "GET /auth/session", about{}, s.session)
+	serve(s, m, open, "POST /auth/session", about{}, s.signIn)
+	serve(s, m, open, "POST /auth/setup/key", about{}, s.checkKey)
+	serve(s, m, open, "POST /auth/setup", about{}, s.setPasscode)
+	serve(s, m, pages, "DELETE /auth/session", about{}, s.signOut)
+	serve(s, m, pages, "GET /auth/github", about{}, s.connect)
+	serve(s, m, pages, "POST /auth/pair", about{}, s.pairAsk)
+	serve(s, m, pages, "POST /auth/pair/code", about{}, s.pairCode)
+	serve(s, m, pages, "GET /auth/devices", about{}, s.devices)
+	serve(s, m, pages, "DELETE /auth/devices/{id}", about{}, s.removeDevice)
 	m.HandleFunc("GET /setup/github", s.connected)
+
+	// The API, for the page and for apps. It may be open to the internet: nothing here takes the passcode.
+	ofRepo := param{name: "repo", says: "Only this repository, owner/name."}
+	most := func(n string) param {
+		return param{name: "most", says: "How many at most; " + n + " unless it is said.", number: true}
+	}
+	serve(s, m, open, "GET /api/v1/instance", about{id: "instance", says: "What this server is. An answer that is not this JSON means that a sign-in in front of it covers /api/v1."}, s.instance)
+	serve(s, m, open, "POST /api/v1/pair", about{id: "pair", says: "A token for the code the owner's browser came back with, or that was copied from Settings.", takes: PairIn{}}, s.pairDone)
+	serve(s, m, mine, "DELETE /api/v1/device", about{id: "leave", says: "The app signs itself out: its token ends."}, s.leave)
+	serve(s, m, mine, "GET /api/v1/words", about{id: "words", says: "What the page calls each state."}, func(http.ResponseWriter, *http.Request) (Words, error) { return words, nil })
+	serve(s, m, mine, "GET /api/v1/notices", about{id: "notices", says: "What is worth telling the owner, oldest first: for an app's own pushes. The event `notice` says that there is another.",
+		asks: []param{{name: "after", says: "Only those after this one: `last` of the answer before.", number: true}}}, s.noticeList)
 	m.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, r *http.Request) {
 		if !s.signedIn(r) {
 			fail(w, say{401, "sign in first"})
 			return
 		}
-		s.hub.serve(w, r)
+		s.hub.serve(w, r, func() bool { return s.signedIn(r) })
 	})
 
-	mine("GET /api/v1/home", s.home)
-	mine("GET /api/v1/pulls", func(_ http.ResponseWriter, _ *http.Request) (any, error) { return s.pullList(), nil })
-	mine("GET /api/v1/pulls/past", s.pastList)
-	mine("GET /api/v1/pulls/{owner}/{name}/{number}", s.pull)
-	mine("GET /api/v1/pulls/{owner}/{name}/{number}/files", s.pullFiles)
-	mine("POST /api/v1/pulls/{owner}/{name}/{number}/{action}", s.pullDo)
-	mine("GET /api/v1/runs", s.runList)
-	mine("GET /api/v1/runs/{owner}/{name}/{id}", s.run)
-	mine("GET /api/v1/runs/{owner}/{name}/{id}/live", s.runLive)
-	mine("GET /api/v1/runs/{owner}/{name}/{id}/jobs/{job}/log", s.log)
-	mine("POST /api/v1/runs/{owner}/{name}/{id}/{action}", s.runDo)
-	mine("GET /api/v1/tests", s.testList)
-	mine("GET /api/v1/tests/{owner}/{name}", s.test)
-	mine("POST /api/v1/tests/{owner}/{name}", s.testDo)
-	mine("GET /api/v1/metrics", s.metrics)
-	mine("GET /api/v1/repos", func(_ http.ResponseWriter, _ *http.Request) (any, error) { return s.repoList(), nil })
-	mine("POST /api/v1/repos/{owner}/{name}/{action}", s.repoDo)
-	mine("GET /api/v1/standards", s.standards)
-	mine("POST /api/v1/standards/channel", s.channelDo)
-	mine("GET /api/v1/settings", s.settings)
-	mine("PUT /api/v1/settings", s.changeSettings)
-	mine("GET /api/v1/settings/hooks", func(_ http.ResponseWriter, r *http.Request) (any, error) { return s.watch.hooks(r.Context()), nil })
-	mine("POST /api/v1/settings/test-push", s.testPush)
-	mine("GET /api/v1/audit", func(_ http.ResponseWriter, _ *http.Request) (any, error) { return s.store.Audit(200), nil })
+	serve(s, m, mine, "GET /api/v1/home", about{id: "home", says: "What waits for the owner, what runs, and how every repository stands."}, s.home)
+	serve(s, m, mine, "GET /api/v1/pulls", about{id: "pulls", says: "Every open pull request, the one that changed last first."}, func(http.ResponseWriter, *http.Request) ([]Pull, error) { return s.pullList(), nil })
+	serve(s, m, mine, "GET /api/v1/pulls/past", about{id: "pastPulls", says: "The merged and closed ones, the one that ended last first. `added`, `merge`, `ci` and what else only an open one has is empty.", asks: []param{ofRepo, most("100")}}, s.pastList)
+	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}", about{id: "pullRequest", says: "One, with its description and conversation as GitHub's HTML, and its last run."}, s.pull)
+	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}/files", about{id: "pullFiles", says: "What it changes, file by file."}, s.pullFiles)
+	serve(s, m, mine, "POST /api/v1/pulls/{owner}/{name}/{number}/{action}", about{id: "actOnPull", says: "Does something to it, and answers how it is from then on.", takes: PullDo{}, may: true,
+		path: []param{{name: "action", says: "merge-anyway: nothing of the change failed, but standards or GitHub could not finish.", one: names(pullActions)}}}, s.pullDo)
+	serve(s, m, mine, "GET /api/v1/runs", about{id: "runs", says: "CI runs, newest first.", asks: []param{ofRepo, {name: "state", says: "Only those that stand like this."}, most("200")}}, s.runList)
+	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}", about{id: "run", says: "One, with its jobs, their suites and tests, and what failed."}, s.run)
+	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}/live", about{id: "runLive", says: "What the tests of a run that goes on have said so far."}, s.runLive)
+	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}/jobs/{job}/log", about{id: "jobLog", says: "The end of a job's log."}, s.log)
+	serve(s, m, mine, "POST /api/v1/runs/{owner}/{name}/{id}/{action}", about{id: "actOnRun", says: "Runs it again or stops it, and answers how it is from then on.",
+		path: []param{{name: "action", one: names(runActions)}}}, s.runDo)
+	serve(s, m, mine, "GET /api/v1/tests", about{id: "tests", says: "Tests, the ones that make trouble first.",
+		asks: []param{ofRepo, {name: "find", says: "Words that are all in its repository, suite or name."}, {name: "order", says: "slow: the slowest first.", one: []string{"slow"}}, most("100")}}, s.testList)
+	serve(s, m, mine, "GET /api/v1/tests/{owner}/{name}", about{id: "test", says: "One test with its last runs.", asks: []param{{name: "test", says: "Its suite and its `id`, as suite::id."}}}, s.test)
+	serve(s, m, mine, "POST /api/v1/tests/{owner}/{name}", about{id: "holdTest", says: "Puts a test into quarantine or lets it out. `test` is its suite and its `id`, as suite::id.", takes: TestDo{}}, s.testDo)
+	serve(s, m, mine, "GET /api/v1/metrics", about{id: "metrics", says: "How fast and how reliable CI is.",
+		asks: []param{ofRepo, {name: "days", says: "7, 30 or 84; what suits the runs unless it is said.", number: true}, {name: "zone", says: "Minutes the reader is ahead of UTC: where a day begins.", number: true}}}, s.metrics)
+	serve(s, m, mine, "GET /api/v1/repos", about{id: "repos", says: "Every repository, the one that was pushed to last first."}, func(http.ResponseWriter, *http.Request) ([]Repo, error) { return s.repoList(), nil })
+	serve(s, m, mine, "POST /api/v1/repos/{owner}/{name}/{action}", about{id: "actOnRepo", says: "Starts something in a repository. The run it makes comes a few seconds later.", takes: RepoDo{}, may: true,
+		path: []param{{name: "action", one: repoActions}}}, s.repoDo)
+	serve(s, m, mine, "GET /api/v1/standards", about{id: "standards", says: "Which commit of standards every repository runs, and the runs it held up."}, s.standards)
+	serve(s, m, mine, "POST /api/v1/standards/channel", about{id: "moveChannel", says: "Has every repository run another commit of standards.", takes: ChannelDo{}}, s.channelDo)
+	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows. The ntfy token is only ever said to be there."}, s.settings)
+	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is.", takes: Prefs{}}, s.changeSettings)
+	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })
+	serve(s, m, mine, "POST /api/v1/settings/test-push", about{id: "testPush", says: "Sends a push through ntfy."}, s.testPush)
+	serve(s, m, mine, "GET /api/v1/audit", about{id: "audit", says: "What was done here, newest first."}, func(http.ResponseWriter, *http.Request) ([]Entry, error) { return s.store.Audit(200), nil })
+	description := openAPI(s.api)
+	m.Handle("GET /api/v1/openapi.json", s.json(func(http.ResponseWriter, *http.Request) (any, error) { return description, nil }, open))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, say{404, "there is nothing at this address"}) })
 	m.Handle("/", s.web)
 	return protect(m)
@@ -124,6 +149,17 @@ func plain(w http.ResponseWriter, status int, text string) {
 	fmt.Fprintln(w, text)
 }
 
+// Wrong is every answer that is not what was asked for: a sentence for the owner, and a word for a program.
+type Wrong struct {
+	Error string `json:"error"`
+	Code  string `json:"code" one:"signed_out,not_there,not_so,moved_on,old_code,no_github,github_refused,github_down,wait,bad_request,other_site"`
+}
+
+var (
+	errMoved   = say{409, "it has a newer commit than the one you were shown: look at it again"}
+	errOldCode = say{401, "that code is not good any more: ask for another one"}
+)
+
 func fail(w http.ResponseWriter, err error) {
 	status := 502
 	var e say
@@ -138,19 +174,30 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.As(err, &r) && r.Status < 500:
 		status = 422
 	}
+	code := map[int]string{400: "bad_request", 401: "signed_out", 403: "other_site", 404: "not_there", 409: "not_so", 422: "github_refused", 429: "wait"}[status]
+	switch {
+	case errors.Is(err, errMoved):
+		code = "moved_on"
+	case errors.Is(err, errOldCode):
+		code = "old_code"
+	case errors.Is(err, errNoApp):
+		code = "no_github"
+	case code == "":
+		code = "github_down"
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	_ = json.NewEncoder(w).Encode(Wrong{err.Error(), code})
 }
 
-func (s *Server) json(h handler, private bool) http.Handler {
+func (s *Server) json(h handler, d door) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !sameSite(r) {
 			fail(w, say{403, "this request came from another site"})
 			return
 		}
-		if private && !s.signedIn(r) {
+		if _, cookie := token(r); d != open && !s.signedIn(r) || d == pages && !cookie {
 			fail(w, say{401, "sign in first"})
 			return
 		}
@@ -160,9 +207,24 @@ func (s *Server) json(h handler, private bool) http.Handler {
 			fail(w, err)
 			return
 		}
+		data, err := json.Marshal(out)
+		if err != nil {
+			fail(w, err)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(out)
+		if r.Method == http.MethodGet {
+			// Weak, because a proxy that compresses the answer makes it so anyway.
+			sum := sha256.Sum256(data)
+			mark := `"` + hex.EncodeToString(sum[:12]) + `"`
+			w.Header().Set("ETag", "W/"+mark)
+			if strings.Contains(r.Header.Get("If-None-Match"), mark) {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+		_, _ = w.Write(append(data, '\n'))
 	})
 }
 
@@ -199,46 +261,54 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 
 // ---- signing in -----------------------------------------------------------------------------------
 
-func (s *Server) session(_ http.ResponseWriter, r *http.Request) (any, error) {
-	v, err := s.store.Settings()
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"passcode": v.Passcode != "", "signed_in": s.signedIn(r), "github": v.App != nil || s.gh.token != ""}, nil
+// Session is what the page asks first.
+type Session struct {
+	Passcode bool `json:"passcode"`
+	SignedIn bool `json:"signed_in"`
+	GitHub   bool `json:"github"`
 }
 
-func (s *Server) signIn(w http.ResponseWriter, r *http.Request) (any, error) {
+// SignedIn is the answer to signing in and out.
+type SignedIn struct {
+	SignedIn bool `json:"signed_in"`
+}
+
+// Done is the answer where there is nothing to show.
+type Done struct {
+	OK bool `json:"ok"`
+}
+
+func (s *Server) session(_ http.ResponseWriter, r *http.Request) (Session, error) {
+	v, err := s.store.Settings()
+	if err != nil {
+		return Session{}, err
+	}
+	return Session{v.Passcode != "", s.signedIn(r), v.App != nil || s.gh.token != ""}, nil
+}
+
+func (s *Server) signIn(w http.ResponseWriter, r *http.Request) (SignedIn, error) {
 	var in struct {
 		Passcode string `json:"passcode"`
-		App      bool   `json:"app"` // an app keeps the token itself; a browser gets a cookie
 	}
 	if err := read(r, &in); err != nil {
-		return nil, err
+		return SignedIn{}, err
 	}
 	if left := s.guard.wait(); left > 0 {
-		return nil, say{429, fmt.Sprintf("too many wrong passcodes: try again in %s", spoken(left))}
+		return SignedIn{}, say{429, fmt.Sprintf("too many wrong passcodes: try again in %s", spoken(left))}
 	}
 	v, err := s.store.Settings()
 	if err != nil {
-		return nil, err
+		return SignedIn{}, err
 	}
 	if v.Passcode == "" {
-		return nil, say{409, "no passcode is set yet"}
+		return SignedIn{}, say{409, "no passcode is set yet"}
 	}
 	if !checkPasscode(v.Passcode, in.Passcode) {
 		s.guard.failed()
-		return nil, say{401, "that is not the passcode"}
+		return SignedIn{}, say{401, "that is not the passcode"}
 	}
 	s.guard.passed()
-	if in.App {
-		t, end := random(32), time.Now().Add(sessionLife)
-		err := s.store.Change(func(v *Settings) error {
-			v.Sessions[fingerprint(t)] = end.UTC().Format(time.RFC3339)
-			return nil
-		})
-		return map[string]any{"token": t, "until": end}, err
-	}
-	return map[string]bool{"signed_in": true}, s.begin(w, r)
+	return SignedIn{true}, s.begin(w, r)
 }
 
 func spoken(d time.Duration) string {
@@ -251,49 +321,49 @@ func spoken(d time.Duration) string {
 var passcode = regexp.MustCompile(`^\d{6,12}$`)
 
 // checkKey says whether the setup key is the one in the log, before a passcode is chosen.
-func (s *Server) checkKey(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) checkKey(_ http.ResponseWriter, r *http.Request) (Done, error) {
 	var in struct {
 		Key string `json:"key"`
 	}
 	if err := read(r, &in); err != nil {
-		return nil, err
+		return Done{}, err
 	}
 	if left := s.guard.wait(); left > 0 {
-		return nil, say{429, "too many tries: wait " + spoken(left)}
+		return Done{}, say{429, "too many tries: wait " + spoken(left)}
 	}
 	v, err := s.store.Settings()
 	if err != nil {
-		return nil, err
+		return Done{}, err
 	}
 	if v.Passcode != "" {
-		return nil, say{409, "a passcode is set already"}
+		return Done{}, say{409, "a passcode is set already"}
 	}
 	if in.Key != v.SetupKey {
 		s.guard.failed()
-		return nil, say{401, "that is not the key in the server's log"}
+		return Done{}, say{401, "that is not the key in the server's log"}
 	}
-	return map[string]bool{"ok": true}, nil
+	return Done{true}, nil
 }
 
 // setPasscode is the first thing anyone does here. The key in the server's log shows that it is
 // whoever runs the server, and not the first stranger to find the page.
-func (s *Server) setPasscode(w http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) setPasscode(w http.ResponseWriter, r *http.Request) (SignedIn, error) {
 	var in struct {
 		Key      string `json:"key"`
 		Passcode string `json:"passcode"`
 	}
 	if err := read(r, &in); err != nil {
-		return nil, err
+		return SignedIn{}, err
 	}
 	if left := s.guard.wait(); left > 0 {
-		return nil, say{429, "too many tries: wait " + spoken(left)}
+		return SignedIn{}, say{429, "too many tries: wait " + spoken(left)}
 	}
 	if !passcode.MatchString(in.Passcode) {
-		return nil, say{400, "a passcode has 6 to 12 digits"}
+		return SignedIn{}, say{400, "a passcode has 6 to 12 digits"}
 	}
 	hash, err := hashPasscode(in.Passcode)
 	if err != nil {
-		return nil, err
+		return SignedIn{}, err
 	}
 	err = s.store.Change(func(v *Settings) error {
 		if v.Passcode != "" {
@@ -307,23 +377,29 @@ func (s *Server) setPasscode(w http.ResponseWriter, r *http.Request) (any, error
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return SignedIn{}, err
 	}
-	return map[string]bool{"signed_in": true}, s.begin(w, r)
+	return SignedIn{true}, s.begin(w, r)
 }
 
-func (s *Server) signOut(w http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) signOut(w http.ResponseWriter, r *http.Request) (SignedIn, error) {
 	t, _ := token(r)
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure(r)})
-	return map[string]bool{"signed_in": false}, s.store.Change(func(v *Settings) error {
+	return SignedIn{false}, s.store.Change(func(v *Settings) error {
 		delete(v.Sessions, fingerprint(t))
 		return nil
 	})
 }
 
+// Connect is a form that is posted to GitHub.
+type Connect struct {
+	Action   string         `json:"action"`
+	Manifest map[string]any `json:"manifest"`
+}
+
 // connect gives the page the form that has GitHub make the App.
-func (s *Server) connect(_ http.ResponseWriter, _ *http.Request) (any, error) {
-	return map[string]any{"action": "https://github.com/settings/apps/new", "manifest": manifest(s.address, "Standards dashboard "+random(3))}, nil
+func (s *Server) connect(_ http.ResponseWriter, _ *http.Request) (Connect, error) {
+	return Connect{"https://github.com/settings/apps/new", manifest(s.address, "Standards dashboard "+random(3))}, nil
 }
 
 // connected is where GitHub sends the browser back to, with a code that is good once.
@@ -392,8 +468,15 @@ func (s *Server) pullList() []Pull {
 	return out
 }
 
+// PastPulls is what was merged or closed.
+type PastPulls struct {
+	Total int      `json:"total"`
+	Pulls []Pull   `json:"pulls"`
+	Repos []string `json:"repos"` // that have any
+}
+
 // pastList is the merged and closed pull requests, the one that ended last first.
-func (s *Server) pastList(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) pastList(_ http.ResponseWriter, r *http.Request) (PastPulls, error) {
 	repo, most := r.URL.Query().Get("repo"), 100
 	if n, err := strconv.Atoi(r.URL.Query().Get("most")); err == nil {
 		most = min(max(n, 1), 5000)
@@ -410,7 +493,7 @@ func (s *Server) pastList(_ http.ResponseWriter, r *http.Request) (any, error) {
 	slices.SortFunc(out, func(a, b Pull) int {
 		return cmp.Or(b.Ended.Compare(a.Ended), cmp.Compare(a.Repo, b.Repo), b.Number-a.Number)
 	})
-	return map[string]any{"total": len(out), "pulls": out[:min(most, len(out))], "repos": slices.Sorted(maps.Keys(repos))}, nil
+	return PastPulls{len(out), out[:min(most, len(out))], slices.AppendSeq([]string{}, slices.Values(slices.Sorted(maps.Keys(repos))))}, nil
 }
 
 func (s *Server) allRuns() []Run {
@@ -426,7 +509,7 @@ func (s *Server) allRuns() []Run {
 
 // Need is one thing that waits for the owner.
 type Need struct {
-	Kind  string    `json:"kind"` // merge, red, release, nightly, standards, review
+	Kind  string    `json:"kind" one:"merge,red,release,nightly,standards"`
 	Repo  string    `json:"repo"`
 	Title string    `json:"title"`
 	Text  string    `json:"text"`
@@ -435,7 +518,23 @@ type Need struct {
 	At    time.Time `json:"at"`
 }
 
-func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (any, error) {
+// Home is the first page.
+type Home struct {
+	Needs  []Need    `json:"needs"`
+	Going  []Run     `json:"going"`
+	Repos  []Repo    `json:"repos"`
+	Week   []Week    `json:"week"`   // the week before, and this one
+	Synced time.Time `json:"synced"` // when GitHub was last read, to the minute: an answer nothing changed in stays the same
+	Deaf   string    `json:"deaf"`   // why its webhooks do not arrive, or nothing
+	First  *First    `json:"first,omitempty"`
+}
+
+// First is how far the first reading of GitHub is, while it goes on.
+type First struct {
+	Repos []ReadRepo `json:"repos"`
+}
+
+func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (Home, error) {
 	needs := []Need{}
 	repos, runs, pulls := s.repoList(), s.allRuns(), s.pullList()
 	when := map[int64]time.Time{}
@@ -472,9 +571,9 @@ func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (any, error) {
 	s.watch.state.mu.RLock()
 	synced, first, deaf := s.watch.state.Synced, slices.Clone(s.watch.first), s.watch.deaf
 	s.watch.state.mu.RUnlock()
-	out := map[string]any{"needs": needs, "going": going, "repos": repos, "week": weekly(runs, 2, time.Now().UTC()), "synced": synced, "deaf": deaf}
+	out := Home{Needs: needs, Going: going, Repos: repos, Week: weekly(runs, 2, time.Now().UTC()), Synced: synced.Truncate(time.Minute), Deaf: deaf}
 	if first != nil {
-		out["first"] = map[string]any{"repos": first}
+		out.First = &First{first}
 	}
 	return out, nil
 }
@@ -494,7 +593,7 @@ func (s *Server) known(repo string) (Repo, error) {
 type Said struct {
 	Author string    `json:"author"`
 	Avatar string    `json:"avatar"`
-	Kind   string    `json:"kind"` // comment, review, line, standards, agent-review
+	Kind   string    `json:"kind" one:"comment,review,line,standards,agent-review"`
 	State  string    `json:"state,omitempty"`
 	Body   string    `json:"body"`
 	File   string    `json:"file,omitempty"`
@@ -508,19 +607,27 @@ type person struct {
 	Avatar string `json:"avatar_url"`
 }
 
-func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (any, error) {
+// PullPage is all of one pull request but its files.
+type PullPage struct {
+	Pull *Pull   `json:"pull"`
+	Body string  `json:"body"` // GitHub's own HTML
+	Talk []Said  `json:"talk"`
+	Run  *Detail `json:"run,omitempty"` // of its last commit
+}
+
+func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (PullPage, error) {
 	repo, err := s.known(repoOf(r))
 	if err != nil {
-		return nil, err
+		return PullPage{}, err
 	}
 	number, err := strconv.Atoi(r.PathValue("number"))
 	if err != nil {
-		return nil, errNotThere
+		return PullPage{}, errNotThere
 	}
 	ctx := r.Context()
 	p, err := s.watch.pull(ctx, repo.Name, number)
 	if err != nil {
-		return nil, err
+		return PullPage{}, err
 	}
 	var body struct {
 		HTML string `json:"body_html"`
@@ -539,18 +646,24 @@ func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (any, error) {
 			}
 			return err
 		}); err != nil {
-		return nil, err
+		return PullPage{}, err
 	}
-	out := map[string]any{"pull": p, "body": body.HTML, "talk": talk}
-	if run != nil {
-		out["run"] = run
-	}
-	return out, nil
+	return PullPage{p, body.HTML, talk, run}, nil
+}
+
+// File is one a pull request changes, as GitHub has it.
+type File struct {
+	Name    string `json:"filename"`
+	Before  string `json:"previous_filename,omitempty"`
+	State   string `json:"status" one:"added,removed,modified,renamed,copied,changed,unchanged"`
+	Added   int    `json:"additions"`
+	Removed int    `json:"deletions"`
+	Patch   string `json:"patch"` // nothing for one that is no text, or too large for GitHub
 }
 
 // pullFiles is the change itself, asked for when somebody looks at it: it is most of a pull request's
 // weight.
-func (s *Server) pullFiles(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) pullFiles(_ http.ResponseWriter, r *http.Request) ([]File, error) {
 	repo, err := s.known(repoOf(r))
 	if err != nil {
 		return nil, err
@@ -559,18 +672,8 @@ func (s *Server) pullFiles(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err != nil {
 		return nil, errNotThere
 	}
-	files, err := Pages[struct {
-		Name    string `json:"filename"`
-		Before  string `json:"previous_filename,omitempty"`
-		State   string `json:"status"`
-		Added   int    `json:"additions"`
-		Removed int    `json:"deletions"`
-		Patch   string `json:"patch"`
-	}](r.Context(), s.gh, "repos/"+repo.Name+"/pulls/"+itoa(int64(number))+"/files", "", 3000) // (GitHub's own limit)
-	if err != nil {
-		return nil, err
-	}
-	return files, nil
+	files, err := Pages[File](r.Context(), s.gh, "repos/"+repo.Name+"/pulls/"+itoa(int64(number))+"/files", "", 3000) // (GitHub's own limit)
+	return append([]File{}, files...), err
 }
 
 func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
@@ -736,7 +839,13 @@ func (s *Server) live(ctx context.Context, run Run) (map[string]*JobRec, error) 
 	return out, nil
 }
 
-func (s *Server) runList(_ http.ResponseWriter, r *http.Request) (any, error) {
+// Runs is a part of them.
+type Runs struct {
+	Total int   `json:"total"`
+	Runs  []Run `json:"runs"`
+}
+
+func (s *Server) runList(_ http.ResponseWriter, r *http.Request) (Runs, error) {
 	repo, state, out, most, total := r.URL.Query().Get("repo"), r.URL.Query().Get("state"), []Run{}, 200, 0
 	if n, err := strconv.Atoi(r.URL.Query().Get("most")); err == nil {
 		most = min(max(n, 1), 5000)
@@ -748,7 +857,7 @@ func (s *Server) runList(_ http.ResponseWriter, r *http.Request) (any, error) {
 			}
 		}
 	}
-	return map[string]any{"total": total, "runs": out}, nil
+	return Runs{total, out}, nil
 }
 
 func (s *Server) runOf(r *http.Request) (Run, error) {
@@ -761,7 +870,7 @@ func (s *Server) runOf(r *http.Request) (Run, error) {
 	return Run{}, errNotThere
 }
 
-func (s *Server) run(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) run(_ http.ResponseWriter, r *http.Request) (*Detail, error) {
 	run, err := s.runOf(r)
 	if err != nil {
 		return nil, err
@@ -771,28 +880,40 @@ func (s *Server) run(_ http.ResponseWriter, r *http.Request) (any, error) {
 
 const logTail = 400_000 // bytes of a job's log that are shown: its end, where it failed
 
-func (s *Server) log(_ http.ResponseWriter, r *http.Request) (any, error) {
+// Log is the end of a job's.
+type Log struct {
+	Text string `json:"text"`
+	Cut  bool   `json:"cut"` // there is more before it
+}
+
+func (s *Server) log(_ http.ResponseWriter, r *http.Request) (Log, error) {
 	if _, err := s.runOf(r); err != nil {
-		return nil, err
+		return Log{}, err
 	}
 	job, err := strconv.ParseInt(r.PathValue("job"), 10, 64)
 	if err != nil {
-		return nil, errNotThere
+		return Log{}, errNotThere
 	}
 	text, err := s.gh.Text(r.Context(), "repos/"+repoOf(r)+"/actions/jobs/"+itoa(job)+"/logs", 64<<20)
 	if err != nil {
-		return nil, err
+		return Log{}, err
 	}
 	cut := max(0, len(text)-logTail)
-	return map[string]any{"text": text[cut:], "cut": cut > 0}, nil
+	return Log{text[cut:], cut > 0}, nil
 }
 
 const listed = 100 // tests in one answer; more are asked for
 
+// TestPage is a part of the tests that were found.
+type TestPage struct {
+	Total int        `json:"total"`
+	Tests []TestLine `json:"tests"`
+}
+
 // testList is the tests that match, the ones worth looking at first. Every test of every repository is
 // searched; without a word to look for and a repository to look in it is the ones that make trouble
 // and the slowest.
-func (s *Server) testList(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) testList(_ http.ResponseWriter, r *http.Request) (TestPage, error) {
 	q := r.URL.Query()
 	words, most := strings.Fields(strings.ToLower(q.Get("find"))), listed
 	if n, err := strconv.Atoi(q.Get("most")); err == nil {
@@ -831,18 +952,18 @@ func (s *Server) testList(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		return cmp.Or(cmp.Compare(trouble(b), trouble(a)), slower, cmp.Compare(a.Name, b.Name))
 	})
-	return map[string]any{"total": len(found), "tests": found[:min(most, len(found))]}, nil
+	return TestPage{len(found), found[:min(most, len(found))]}, nil
 }
 
-func (s *Server) test(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) test(_ http.ResponseWriter, r *http.Request) (TestLine, error) {
 	lines := s.tests(repoOf(r), r.URL.Query().Get("test"))
 	if r.URL.Query().Get("test") == "" || len(lines) == 0 {
-		return nil, errNotThere
+		return TestLine{}, errNotThere
 	}
 	return lines[0], nil
 }
 
-func (s *Server) metrics(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) metrics(_ http.ResponseWriter, r *http.Request) (*Numbers, error) {
 	repo, runs := r.URL.Query().Get("repo"), []Run{}
 	for _, x := range s.allRuns() {
 		if repo == "" || x.Repo == repo {
@@ -855,10 +976,18 @@ func (s *Server) metrics(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return numbers(runs, days, time.Now().In(time.FixedZone("", max(-14*60, min(ahead, 14*60))*60))), nil
 }
 
-func (s *Server) standards(_ http.ResponseWriter, r *http.Request) (any, error) {
+// Standing is how standards itself does.
+type Standing struct {
+	Channel    *Channel       `json:"channel"` // nothing where the tag is not there yet
+	Incidents  []Run          `json:"incidents"`
+	Repos      map[string]int `json:"repos"` // how many run it, and how many do not
+	Repository string         `json:"repository"`
+}
+
+func (s *Server) standards(_ http.ResponseWriter, r *http.Request) (Standing, error) {
 	c, err := s.channel(r.Context())
 	if err != nil && !missing(err) {
-		return nil, err
+		return Standing{}, err
 	}
 	broke := []Run{}
 	for _, x := range s.allRuns() {
@@ -870,7 +999,7 @@ func (s *Server) standards(_ http.ResponseWriter, r *http.Request) (any, error) 
 	for _, repo := range s.repoList() {
 		on[repo.Pipeline]++
 	}
-	return map[string]any{"channel": c, "incidents": broke, "repos": on, "repository": s.watch.whose()}, nil
+	return Standing{c, broke, on, s.watch.whose()}, nil
 }
 
 // ---- what the owner does --------------------------------------------------------------------------
@@ -881,6 +1010,9 @@ func (s *Server) done(r *http.Request, action, target string, err error) {
 		from, _, _ = strings.Cut(f, ",")
 	}
 	e := Entry{At: time.Now().UTC(), Action: action, Target: target, From: strings.TrimSpace(from)}
+	if d, err := s.device(r); err == nil && d != nil {
+		e.By = d.Name
+	}
 	if err != nil {
 		e.Error = err.Error()
 	}
@@ -889,7 +1021,12 @@ func (s *Server) done(r *http.Request, action, target string, err error) {
 	}
 }
 
-func (s *Server) pullDo(_ http.ResponseWriter, r *http.Request) (any, error) {
+// PullDo comes with what is done to a pull request.
+type PullDo struct {
+	Commit string `json:"commit,omitempty"` // what was shown: nothing is done where it is another one by now
+}
+
+func (s *Server) pullDo(_ http.ResponseWriter, r *http.Request) (*Pull, error) {
 	repo, err := s.known(repoOf(r))
 	if err != nil {
 		return nil, err
@@ -898,11 +1035,19 @@ func (s *Server) pullDo(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if number, err = strconv.Atoi(r.PathValue("number")); err != nil || act == nil {
 		return nil, errNotThere
 	}
+	var in PullDo
+	if r.ContentLength != 0 {
+		if err := read(r, &in); err != nil {
+			return nil, err
+		}
+	}
 	p, err := s.pullNow(r.Context(), repo.Name, number, strings.HasPrefix(r.PathValue("action"), "merge"))
 	if err != nil {
 		return nil, err
 	}
-	err = act(r.Context(), s, p)
+	if err = errMoved; in.Commit == "" || in.Commit == p.Commit {
+		err = act(r.Context(), s, p)
+	}
 	s.done(r, r.PathValue("action"), pullKey(repo.Name, number), err)
 	if err != nil {
 		s.watch.poke(pullKey(repo.Name, number)) // the page showed something that is not so
@@ -933,34 +1078,37 @@ func refused(err error) error {
 	return say{409, err.Error()}
 }
 
-func (s *Server) runDo(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) runDo(_ http.ResponseWriter, r *http.Request) (Run, error) {
 	run, err := s.runOf(r)
 	if err != nil {
-		return nil, err
+		return Run{}, err
 	}
 	err = s.runAction(r.Context(), run, r.PathValue("action"))
 	s.done(r, r.PathValue("action"), fmt.Sprintf("%s run %d", run.Repo, run.ID), err)
 	if err != nil {
 		s.watch.poke(run.Repo + keyRuns)
-		return nil, refused(err)
+		return Run{}, refused(err)
 	}
 	return s.runOf(r) // as it is shown from now on
 }
 
-func (s *Server) testDo(_ http.ResponseWriter, r *http.Request) (any, error) {
+// TestDo is what becomes of a test.
+type TestDo struct {
+	Test string `json:"test"`
+	Held bool   `json:"held"`
+}
+
+func (s *Server) testDo(_ http.ResponseWriter, r *http.Request) (Done, error) {
 	repo, err := s.known(repoOf(r))
 	if err != nil {
-		return nil, err
+		return Done{}, err
 	}
-	var in struct {
-		Test string `json:"test"`
-		Held bool   `json:"held"`
-	}
+	var in TestDo
 	if err := read(r, &in); err != nil {
-		return nil, err
+		return Done{}, err
 	}
 	if in.Test == "" {
-		return nil, say{400, "which test?"}
+		return Done{}, say{400, "which test?"}
 	}
 	err = s.quarantine(r.Context(), repo.Name, in.Test, in.Held)
 	action := "release from quarantine"
@@ -968,34 +1116,46 @@ func (s *Server) testDo(_ http.ResponseWriter, r *http.Request) (any, error) {
 		action = "quarantine"
 	}
 	s.done(r, action, repo.Name+" "+in.Test, err)
-	return map[string]bool{"ok": true}, err
+	return Done{err == nil}, err
 }
 
-func (s *Server) repoDo(_ http.ResponseWriter, r *http.Request) (any, error) {
+// RepoDo is what an action needs: `kind` for a release, `tag` for one that is withdrawn, the others for one suite.
+type RepoDo struct {
+	Kind   string `json:"kind,omitempty" one:"patch,minor,major,pre"`
+	Tag    string `json:"tag,omitempty"`
+	Suite  string `json:"suite,omitempty"`
+	System string `json:"system,omitempty"`
+	Ref    string `json:"ref,omitempty"`
+}
+
+func (s *Server) repoDo(_ http.ResponseWriter, r *http.Request) (Done, error) {
 	repo, err := s.known(repoOf(r))
 	if err != nil {
-		return nil, err
+		return Done{}, err
 	}
-	args := map[string]string{}
+	var args RepoDo
 	if r.ContentLength != 0 {
 		if err := read(r, &args); err != nil {
-			return nil, err
+			return Done{}, err
 		}
 	}
 	err = s.repoAction(r.Context(), repo, r.PathValue("action"), args)
-	s.done(r, r.PathValue("action"), strings.TrimSpace(repo.Name+" "+args["kind"]+args["tag"]+args["suite"]), err)
+	s.done(r, r.PathValue("action"), strings.TrimSpace(repo.Name+" "+args.Kind+args.Tag+args.Suite), err)
 	if err != nil {
-		return nil, refused(err)
+		return Done{}, refused(err)
 	}
 	// GitHub makes the run in its own time, and does not say which it is.
 	s.watch.soon(repo.Name+keyRuns, time.Second, 2*time.Second, 4*time.Second, 8*time.Second, 15*time.Second)
-	return map[string]bool{"ok": true}, nil
+	return Done{true}, nil
 }
 
-func (s *Server) channelDo(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct {
-		Commit string `json:"commit"`
-	}
+// ChannelDo is the commit every repository is to run.
+type ChannelDo struct {
+	Commit string `json:"commit"`
+}
+
+func (s *Server) channelDo(_ http.ResponseWriter, r *http.Request) (*Channel, error) {
+	var in ChannelDo
 	if err := read(r, &in); err != nil {
 		return nil, err
 	}
@@ -1017,10 +1177,10 @@ type Prefs struct {
 	Address   string `json:"address"`
 }
 
-func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (any, error) {
+func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (Prefs, error) {
 	v, err := s.store.Settings()
 	if err != nil {
-		return nil, err
+		return Prefs{}, err
 	}
 	p := Prefs{Notify: v.Notify, HasToken: v.Notify.Token != "", AutoPatch: v.AutoPatch, Address: s.address}
 	p.Notify.Token = ""
@@ -1030,13 +1190,13 @@ func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (any, error) {
 	return p, nil
 }
 
-func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (Prefs, error) {
 	var in Prefs
 	if err := read(r, &in); err != nil {
-		return nil, err
+		return Prefs{}, err
 	}
 	if err := in.Notify.check(); err != nil {
-		return nil, say{400, err.Error()}
+		return Prefs{}, say{400, err.Error()}
 	}
 	err := s.store.Change(func(v *Settings) error {
 		if in.Notify.Token == "" && in.HasToken {
@@ -1047,23 +1207,23 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (any, er
 	})
 	s.done(r, "change settings", "the dashboard", err)
 	if err != nil {
-		return nil, err
+		return Prefs{}, err
 	}
 	return s.settings(w, r)
 }
 
-func (s *Server) testPush(_ http.ResponseWriter, _ *http.Request) (any, error) {
+func (s *Server) testPush(_ http.ResponseWriter, _ *http.Request) (Done, error) {
 	v, err := s.store.Settings()
 	if err != nil {
-		return nil, err
+		return Done{}, err
 	}
 	if v.Notify.URL == "" {
-		return nil, say{409, "there is no ntfy topic yet"}
+		return Done{}, say{409, "there is no ntfy topic yet"}
 	}
 	if err := s.notify.publish(v.Notify, push{"needs", "A test from the standards dashboard", "Pushes reach this phone.", "/settings"}); err != nil {
-		return nil, say{502, "the push was not sent: " + err.Error()}
+		return Done{}, say{502, "the push was not sent: " + err.Error()}
 	}
-	return map[string]bool{"ok": true}, nil
+	return Done{true}, nil
 }
 
 // build names this very program: another deployment has another. The page is told which one it came from,

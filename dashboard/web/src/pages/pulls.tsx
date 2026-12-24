@@ -5,6 +5,7 @@ import { Diff } from "../diff";
 import { Act, Asking, Dotted, Empty, Entry, More, Prose, RunBody, short, Status, Time } from "../ui";
 import { go, Link } from "../router";
 import { Waiting } from "../loading";
+import words from "../words.json";
 import { byDay, RepoFilter } from "./runs";
 
 const PAST = "/pulls?show=past";
@@ -141,21 +142,14 @@ function Past({ repo }: { repo: string }) {
 }
 
 // Why a pull request cannot be merged now.
-const NOT_YET: Record<string, string> = {
-  conflicts: "It conflicts with its base",
-  failing: "Its CI failed",
-  behind: "It is behind its base",
-  waiting: "Its CI is running",
-  checking: "GitHub is working out whether it can",
-  standards: "Standards could not finish its CI",
-  draft: "It is a draft",
-};
+const NOT_YET: Record<string, string> = words.not_yet;
 
 /** Always in its place, and greyed out while the pull request cannot be merged. */
 function Merge({ p, again }: { p: Pull; again: (now: Pull) => void }) {
   return (
     <Act
       path={`pulls/${p.repo}/${p.number}/merge`}
+      body={{ commit: p.commit }}
       doing="Merging…"
       done={`Merged ${short(p.repo)} #${p.number}.`}
       after={again}
@@ -291,6 +285,7 @@ function PullActs({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) =>
       {p.merge === "standards" && (
         <Act
           path={`${at}/merge-anyway`}
+          body={{ commit: p.commit }}
           doing="Merging…"
           done="Merged."
           after={acted}

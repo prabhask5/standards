@@ -2,6 +2,7 @@ import { goes, type Need, type Repo, type Run, useData, useLine, type Week } fro
 import { Link } from "../router";
 import { Act, Dotted, Empty, Entry, lasted, short, Status, Time } from "../ui";
 import { type FirstRead, Waiting } from "../loading";
+import words from "../words.json";
 
 export interface Home {
   needs: Need[];
@@ -137,7 +138,7 @@ export function HomePage() {
   );
 }
 
-export const MODES: Record<string, string> = { pr: "Pull request", main: "Main", nightly: "Nightly", release: "Release", one: "One suite" };
+export const MODES: Record<string, string> = words.mode;
 
 /** How a run stands, in one word: also what GitHub calls queued and is not waiting for a machine. */
 export const standing = (r: Run) => (r.stopping ? "stopping" : r.held && r.state === "queued" ? "held" : r.state);

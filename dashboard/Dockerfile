@@ -10,6 +10,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod *.go ./
 COPY --from=web /src/dist ./dist
+COPY web/src/words.json ./web/src/words.json
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/dashboard . && mkdir /out/data
 

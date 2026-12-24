@@ -117,19 +117,23 @@ func secure(r *http.Request) bool {
 	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 }
 
-// token is what a request presents: the browser's cookie, or an app's bearer token.
+// token is what a request presents: an app's bearer token, which no browser adds by itself, or the browser's
+// cookie.
 func token(r *http.Request) (value string, cookie bool) {
+	if value, is := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); is {
+		return value, false
+	}
 	if c, err := r.Cookie(cookieName); err == nil {
 		return c.Value, true
 	}
-	value, _ = strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	return value, false
+	return "", false
 }
 
 func (s *Server) signedIn(r *http.Request) bool {
-	t, _ := token(r)
-	if t == "" {
-		return false
+	t, cookie := token(r)
+	if !cookie {
+		d, err := s.device(r)
+		return err == nil && d != nil
 	}
 	v, err := s.store.Settings()
 	if err != nil {

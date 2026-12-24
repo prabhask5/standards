@@ -1,0 +1,3619 @@
+{
+  "components": {
+    "schemas": {
+      "Asked": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "says": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "ok"
+        ],
+        "type": "object"
+      },
+      "Channel": {
+        "properties": {
+          "behind": {
+            "type": "integer"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "past": {
+            "items": {
+              "$ref": "#/components/schemas/Commit"
+            },
+            "type": "array"
+          },
+          "tag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "commit",
+          "behind",
+          "past"
+        ],
+        "type": "object"
+      },
+      "ChannelDo": {
+        "properties": {
+          "commit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "commit"
+        ],
+        "type": "object"
+      },
+      "Check": {
+        "properties": {
+          "ended": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
+      "Commit": {
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "newer": {
+            "type": "boolean"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "title",
+          "at",
+          "current",
+          "newer"
+        ],
+        "type": "object"
+      },
+      "Detail": {
+        "properties": {
+          "attempt": {
+            "type": "integer"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "broken": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "type": "array"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "created": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/Failure"
+            },
+            "type": "array"
+          },
+          "first_fail": {
+            "type": "number"
+          },
+          "flakes": {
+            "items": {
+              "$ref": "#/components/schemas/Failure"
+            },
+            "type": "array"
+          },
+          "flaky": {
+            "type": "integer"
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "incidents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            },
+            "type": "array"
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pr",
+                  "main",
+                  "nightly",
+                  "release",
+                  "one"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "pull": {
+            "type": "integer"
+          },
+          "recorded": {
+            "type": "boolean"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "started": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "queued",
+                  "running",
+                  "passed",
+                  "failed",
+                  "standards",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "stopping": {
+            "type": "boolean"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/Sums"
+          },
+          "tests": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "id",
+          "attempt",
+          "title",
+          "branch",
+          "commit",
+          "event",
+          "mode",
+          "state",
+          "created",
+          "started",
+          "url",
+          "recorded",
+          "jobs",
+          "failures",
+          "flakes",
+          "broken"
+        ],
+        "type": "object"
+      },
+      "Done": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "Entry": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "action",
+          "target"
+        ],
+        "type": "object"
+      },
+      "Failure": {
+        "properties": {
+          "attempts": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "suite": {
+            "type": "string"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "flaky",
+                  "quarantined",
+                  "skipped",
+                  "timed-out"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "suite",
+          "name",
+          "seconds",
+          "verdict",
+          "attempts"
+        ],
+        "type": "object"
+      },
+      "File": {
+        "properties": {
+          "additions": {
+            "type": "integer"
+          },
+          "deletions": {
+            "type": "integer"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "patch": {
+            "type": "string"
+          },
+          "previous_filename": {
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "removed",
+                  "modified",
+                  "renamed",
+                  "copied",
+                  "changed",
+                  "unchanged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "filename",
+          "status",
+          "additions",
+          "deletions",
+          "patch"
+        ],
+        "type": "object"
+      },
+      "First": {
+        "properties": {
+          "repos": {
+            "items": {
+              "$ref": "#/components/schemas/ReadRepo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "repos"
+        ],
+        "type": "object"
+      },
+      "Hand": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "in": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "in",
+          "at"
+        ],
+        "type": "object"
+      },
+      "Held": {
+        "properties": {
+          "clean": {
+            "type": "integer"
+          },
+          "needs": {
+            "type": "integer"
+          },
+          "since": {
+            "type": "string"
+          },
+          "test": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "test",
+          "since",
+          "clean",
+          "needs"
+        ],
+        "type": "object"
+      },
+      "Home": {
+        "properties": {
+          "deaf": {
+            "type": "string"
+          },
+          "first": {
+            "$ref": "#/components/schemas/First"
+          },
+          "going": {
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "type": "array"
+          },
+          "needs": {
+            "items": {
+              "$ref": "#/components/schemas/Need"
+            },
+            "type": "array"
+          },
+          "repos": {
+            "items": {
+              "$ref": "#/components/schemas/Repo"
+            },
+            "type": "array"
+          },
+          "synced": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "week": {
+            "items": {
+              "$ref": "#/components/schemas/Week"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "needs",
+          "going",
+          "repos",
+          "week",
+          "synced",
+          "deaf"
+        ],
+        "type": "object"
+      },
+      "Hooks": {
+        "properties": {
+          "app": {
+            "type": "boolean"
+          },
+          "every": {
+            "type": "integer"
+          },
+          "heard": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "trouble": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "every"
+        ],
+        "type": "object"
+      },
+      "Instance": {
+        "properties": {
+          "api": {
+            "type": "integer"
+          },
+          "build": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pair": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "api",
+          "build",
+          "ready",
+          "pair"
+        ],
+        "type": "object"
+      },
+      "Issue": {
+        "properties": {
+          "created": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "number",
+          "title",
+          "url",
+          "created"
+        ],
+        "type": "object"
+      },
+      "Job": {
+        "properties": {
+          "ended": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "queued": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "runner": {
+            "type": "string"
+          },
+          "started": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "suites": {
+            "items": {
+              "$ref": "#/components/schemas/JobRec"
+            },
+            "type": "array"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "queued",
+          "url"
+        ],
+        "type": "object"
+      },
+      "JobRec": {
+        "properties": {
+          "cache_hits": {
+            "type": "integer"
+          },
+          "cache_misses": {
+            "type": "integer"
+          },
+          "ended_seconds": {
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          },
+          "queue_seconds": {
+            "type": "number"
+          },
+          "runner_seconds": {
+            "type": "number"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "type": "array"
+          },
+          "suite": {
+            "type": "string"
+          },
+          "tests": {
+            "items": {
+              "$ref": "#/components/schemas/Test"
+            },
+            "type": "array"
+          },
+          "tier": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "suite",
+          "tier",
+          "runner_seconds",
+          "tests",
+          "steps",
+          "queue_seconds"
+        ],
+        "type": "object"
+      },
+      "Log": {
+        "properties": {
+          "cut": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "cut"
+        ],
+        "type": "object"
+      },
+      "Mark": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "run": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "verdict": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "at",
+          "mode",
+          "verdict",
+          "seconds"
+        ],
+        "type": "object"
+      },
+      "Named": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
+      "Need": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "merge",
+                  "red",
+                  "release",
+                  "nightly",
+                  "standards"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "link": {
+            "type": "string"
+          },
+          "pull": {
+            "$ref": "#/components/schemas/Pull"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "repo",
+          "title",
+          "text",
+          "link",
+          "at"
+        ],
+        "type": "object"
+      },
+      "Notice": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "needs",
+                  "ci",
+                  "system"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "link": {
+            "type": "string"
+          },
+          "pull": {
+            "type": "integer"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "run": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "what": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ready",
+                  "main",
+                  "release",
+                  "nightly",
+                  "failed",
+                  "held"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "what",
+          "title",
+          "text",
+          "link",
+          "repo",
+          "at"
+        ],
+        "type": "object"
+      },
+      "Notices": {
+        "properties": {
+          "last": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/Notice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "last",
+          "notices"
+        ],
+        "type": "object"
+      },
+      "Notify": {
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "minutes": {
+            "type": "integer"
+          },
+          "quiet": {
+            "type": "boolean"
+          },
+          "rules": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "to": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "token",
+          "rules",
+          "quiet",
+          "from",
+          "to",
+          "zone",
+          "minutes"
+        ],
+        "type": "object"
+      },
+      "Numbers": {
+        "properties": {
+          "again": {
+            "items": {
+              "$ref": "#/components/schemas/Named"
+            },
+            "type": "array"
+          },
+          "before": {
+            "$ref": "#/components/schemas/Week"
+          },
+          "days": {
+            "type": "integer"
+          },
+          "now": {
+            "$ref": "#/components/schemas/Week"
+          },
+          "repos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "type": "array"
+          },
+          "step": {
+            "type": "integer"
+          },
+          "suites": {
+            "items": {
+              "$ref": "#/components/schemas/Named"
+            },
+            "type": "array"
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/Tier"
+            },
+            "type": "array"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/Week"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "step",
+          "weeks",
+          "now",
+          "before",
+          "repos",
+          "runs",
+          "again",
+          "suites",
+          "tiers",
+          "until"
+        ],
+        "type": "object"
+      },
+      "PairIn": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "verifier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "Paired": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "PastPulls": {
+        "properties": {
+          "pulls": {
+            "items": {
+              "$ref": "#/components/schemas/Pull"
+            },
+            "type": "array"
+          },
+          "repos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "pulls",
+          "repos"
+        ],
+        "type": "object"
+      },
+      "Point": {
+        "properties": {
+          "d": {
+            "type": "number"
+          },
+          "i": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "m": {
+            "type": "string"
+          },
+          "r": {
+            "type": "integer"
+          },
+          "s": {
+            "type": "string"
+          },
+          "t": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "r",
+          "i",
+          "t",
+          "m",
+          "s",
+          "d"
+        ],
+        "type": "object"
+      },
+      "Prefs": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          },
+          "app_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "auto_patch": {
+            "type": "boolean"
+          },
+          "has_token": {
+            "type": "boolean"
+          },
+          "notify": {
+            "$ref": "#/components/schemas/Notify"
+          }
+        },
+        "required": [
+          "notify",
+          "has_token",
+          "auto_patch",
+          "app",
+          "app_id",
+          "address"
+        ],
+        "type": "object"
+      },
+      "Pull": {
+        "properties": {
+          "added": {
+            "type": "integer"
+          },
+          "author": {
+            "type": "string"
+          },
+          "base": {
+            "type": "string"
+          },
+          "bot": {
+            "type": "boolean"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "type": "array"
+          },
+          "ci": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "running",
+                  "passed",
+                  "failed",
+                  "standards"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "commit": {
+            "type": "string"
+          },
+          "created": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "ended": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "files": {
+            "type": "integer"
+          },
+          "how": {
+            "type": "string"
+          },
+          "merge": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ready",
+                  "checking",
+                  "conflicts",
+                  "behind",
+                  "waiting",
+                  "failing",
+                  "standards",
+                  "draft"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "number": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "integer"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reviewed",
+                  "due",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "closed",
+                  "merged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "number",
+          "title",
+          "author",
+          "bot",
+          "draft",
+          "state",
+          "branch",
+          "base",
+          "commit",
+          "created",
+          "updated",
+          "added",
+          "removed",
+          "files",
+          "url",
+          "merge",
+          "ci",
+          "review"
+        ],
+        "type": "object"
+      },
+      "PullDo": {
+        "properties": {
+          "commit": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "PullPage": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "pull": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pull"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run": {
+            "$ref": "#/components/schemas/Detail"
+          },
+          "talk": {
+            "items": {
+              "$ref": "#/components/schemas/Said"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pull",
+          "body",
+          "talk"
+        ],
+        "type": "object"
+      },
+      "ReadRepo": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "read": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "read"
+        ],
+        "type": "object"
+      },
+      "Release": {
+        "properties": {
+          "draft": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pre": {
+            "type": "boolean"
+          },
+          "published": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tag",
+          "published",
+          "url",
+          "draft",
+          "pre"
+        ],
+        "type": "object"
+      },
+      "Repo": {
+        "properties": {
+          "default": {
+            "type": "string"
+          },
+          "hands": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Hand"
+            },
+            "type": "object"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "type": "array"
+          },
+          "main": {
+            "type": "string"
+          },
+          "main_run": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "night_run": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "nightly": {
+            "type": "string"
+          },
+          "open_pulls": {
+            "type": "integer"
+          },
+          "pipeline": {
+            "anyOf": [
+              {
+                "enum": [
+                  "standards",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "pushed": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "release": {
+            "$ref": "#/components/schemas/Release"
+          },
+          "releases": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": "integer"
+          },
+          "standard": {
+            "items": {
+              "$ref": "#/components/schemas/Asked"
+            },
+            "type": "array"
+          },
+          "suites": {
+            "items": {
+              "$ref": "#/components/schemas/Suite"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "private",
+          "default",
+          "pushed",
+          "pipeline",
+          "main",
+          "since",
+          "issues",
+          "suites",
+          "releases",
+          "open_pulls",
+          "standard"
+        ],
+        "type": "object"
+      },
+      "RepoDo": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "patch",
+                  "minor",
+                  "major",
+                  "pre"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "ref": {
+            "type": "string"
+          },
+          "suite": {
+            "type": "string"
+          },
+          "system": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "Run": {
+        "properties": {
+          "attempt": {
+            "type": "integer"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "created": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "first_fail": {
+            "type": "number"
+          },
+          "flaky": {
+            "type": "integer"
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "incidents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pr",
+                  "main",
+                  "nightly",
+                  "release",
+                  "one"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "pull": {
+            "type": "integer"
+          },
+          "recorded": {
+            "type": "boolean"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "started": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "queued",
+                  "running",
+                  "passed",
+                  "failed",
+                  "standards",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "stopping": {
+            "type": "boolean"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/Sums"
+          },
+          "tests": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "id",
+          "attempt",
+          "title",
+          "branch",
+          "commit",
+          "event",
+          "mode",
+          "state",
+          "created",
+          "started",
+          "url",
+          "recorded"
+        ],
+        "type": "object"
+      },
+      "Runs": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "runs"
+        ],
+        "type": "object"
+      },
+      "Said": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "avatar": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "comment",
+                  "review",
+                  "line",
+                  "standards",
+                  "agent-review"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "line": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "avatar",
+          "kind",
+          "body",
+          "at",
+          "url"
+        ],
+        "type": "object"
+      },
+      "Seen": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "verdict": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "verdict",
+          "seconds"
+        ],
+        "type": "object"
+      },
+      "Standing": {
+        "properties": {
+          "channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Channel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "incidents": {
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "type": "array"
+          },
+          "repos": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "repository": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "incidents",
+          "repos",
+          "repository"
+        ],
+        "type": "object"
+      },
+      "Step": {
+        "properties": {
+          "attempts": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "seconds": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "seconds",
+          "ok"
+        ],
+        "type": "object"
+      },
+      "Suite": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "systems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tests": {
+            "type": "integer"
+          },
+          "tier": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "tier",
+          "tests",
+          "seconds"
+        ],
+        "type": "object"
+      },
+      "Sums": {
+        "properties": {
+          "again": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "hits": {
+            "type": "integer"
+          },
+          "misses": {
+            "type": "integer"
+          },
+          "queue": {
+            "type": "number"
+          },
+          "suites": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          },
+          "tiers": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "queue"
+        ],
+        "type": "object"
+      },
+      "Test": {
+        "properties": {
+          "attempts": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "flaky",
+                  "quarantined",
+                  "skipped",
+                  "timed-out"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "seconds",
+          "verdict",
+          "attempts"
+        ],
+        "type": "object"
+      },
+      "TestDo": {
+        "properties": {
+          "held": {
+            "type": "boolean"
+          },
+          "test": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "test",
+          "held"
+        ],
+        "type": "object"
+      },
+      "TestLine": {
+        "properties": {
+          "failures": {
+            "type": "integer"
+          },
+          "flakes": {
+            "type": "integer"
+          },
+          "held": {
+            "$ref": "#/components/schemas/Held"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "integer"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "suite": {
+            "type": "string"
+          },
+          "trail": {
+            "items": {
+              "$ref": "#/components/schemas/Mark"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "repo",
+          "suite",
+          "id",
+          "name",
+          "runs",
+          "failures",
+          "flakes",
+          "seconds",
+          "last"
+        ],
+        "type": "object"
+      },
+      "TestPage": {
+        "properties": {
+          "tests": {
+            "items": {
+              "$ref": "#/components/schemas/TestLine"
+            },
+            "type": "array"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "tests"
+        ],
+        "type": "object"
+      },
+      "Tests": {
+        "properties": {
+          "began": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "broken": {
+            "items": {
+              "$ref": "#/components/schemas/Seen"
+            },
+            "type": "array"
+          },
+          "ended": {
+            "type": "boolean"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "job": {
+            "type": "string"
+          },
+          "last": {
+            "items": {
+              "$ref": "#/components/schemas/Seen"
+            },
+            "type": "array"
+          },
+          "passed": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "suite": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "suite",
+          "began",
+          "passed",
+          "failed",
+          "skipped",
+          "ended",
+          "last",
+          "broken"
+        ],
+        "type": "object"
+      },
+      "Tier": {
+        "properties": {
+          "middle": {
+            "type": "number"
+          },
+          "runs": {
+            "type": "integer"
+          },
+          "slow": {
+            "type": "number"
+          },
+          "target": {
+            "type": "number"
+          },
+          "tier": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tier",
+          "target",
+          "middle",
+          "slow",
+          "runs"
+        ],
+        "type": "object"
+      },
+      "Week": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cached": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checks": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "flaky": {
+            "type": "number"
+          },
+          "main": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "passed": {
+            "type": "integer"
+          },
+          "pulls": {
+            "type": "integer"
+          },
+          "queue": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rounds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runs": {
+            "type": "integer"
+          },
+          "slow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "standards": {
+            "type": "number"
+          },
+          "start": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "whole": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "start",
+          "main",
+          "answer",
+          "whole",
+          "rounds",
+          "standards",
+          "minutes",
+          "runs",
+          "slow",
+          "queue",
+          "cached",
+          "checks",
+          "flaky",
+          "passed",
+          "failed",
+          "pulls"
+        ],
+        "type": "object"
+      },
+      "Words": {
+        "properties": {
+          "mode": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "not_yet": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "state": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "state",
+          "not_yet",
+          "mode"
+        ],
+        "type": "object"
+      },
+      "Wrong": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "signed_out",
+                  "not_there",
+                  "not_so",
+                  "moved_on",
+                  "old_code",
+                  "no_github",
+                  "github_refused",
+                  "github_down",
+                  "wait",
+                  "bad_request",
+                  "other_site"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "code"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "app": {
+        "description": "The token POST /api/v1/pair gave.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "What the dashboard's page shows and does, for other programs. It grows: fields, routes and words of a list are added, and none is taken away or changes its meaning, so leave out what you do not know. Every GET answers with an ETag. See docs/dashboard.md, For other programs.",
+    "title": "The standards dashboard",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/audit": {
+      "get": {
+        "operationId": "audit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Entry"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "What was done here, newest first."
+      }
+    },
+    "/api/v1/device": {
+      "delete": {
+        "operationId": "leave",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "The app signs itself out: its token ends."
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "operationId": "events",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "It goes on until one side ends it."
+          }
+        },
+        "summary": "A stream of names, each saying what to read again: pull:owner/name#7, run:owner/name/123, repo:owner/name, live:owner/name/123 (a running run's tests), notice, devices, first (the first reading of GitHub goes on) and all. `build:…` comes first and names the program; `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting."
+      }
+    },
+    "/api/v1/home": {
+      "get": {
+        "operationId": "home",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Home"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "What waits for the owner, what runs, and how every repository stands."
+      }
+    },
+    "/api/v1/instance": {
+      "get": {
+        "operationId": "instance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instance"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [],
+        "summary": "What this server is. An answer that is not this JSON means that a sign-in in front of it covers /api/v1."
+      }
+    },
+    "/api/v1/metrics": {
+      "get": {
+        "operationId": "metrics",
+        "parameters": [
+          {
+            "description": "Only this repository, owner/name.",
+            "in": "query",
+            "name": "repo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "7, 30 or 84; what suits the runs unless it is said.",
+            "in": "query",
+            "name": "days",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Minutes the reader is ahead of UTC: where a day begins.",
+            "in": "query",
+            "name": "zone",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Numbers"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "How fast and how reliable CI is."
+      }
+    },
+    "/api/v1/notices": {
+      "get": {
+        "operationId": "notices",
+        "parameters": [
+          {
+            "description": "Only those after this one: `last` of the answer before.",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notices"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "What is worth telling the owner, oldest first: for an app's own pushes. The event `notice` says that there is another."
+      }
+    },
+    "/api/v1/pair": {
+      "post": {
+        "operationId": "pair",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Paired"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [],
+        "summary": "A token for the code the owner's browser came back with, or that was copied from Settings."
+      }
+    },
+    "/api/v1/pulls": {
+      "get": {
+        "operationId": "pulls",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Pull"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Every open pull request, the one that changed last first."
+      }
+    },
+    "/api/v1/pulls/past": {
+      "get": {
+        "operationId": "pastPulls",
+        "parameters": [
+          {
+            "description": "Only this repository, owner/name.",
+            "in": "query",
+            "name": "repo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most; 100 unless it is said.",
+            "in": "query",
+            "name": "most",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PastPulls"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "The merged and closed ones, the one that ended last first. `added`, `merge`, `ci` and what else only an open one has is empty."
+      }
+    },
+    "/api/v1/pulls/{owner}/{name}/{number}": {
+      "get": {
+        "operationId": "pullRequest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullPage"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "One, with its description and conversation as GitHub's HTML, and its last run."
+      }
+    },
+    "/api/v1/pulls/{owner}/{name}/{number}/files": {
+      "get": {
+        "operationId": "pullFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/File"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "What it changes, file by file."
+      }
+    },
+    "/api/v1/pulls/{owner}/{name}/{number}/{action}": {
+      "post": {
+        "operationId": "actOnPull",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "merge-anyway: nothing of the change failed, but standards or GitHub could not finish.",
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "enum": [
+                "close",
+                "delete-branch",
+                "merge",
+                "merge-anyway",
+                "reopen",
+                "rerun",
+                "revert",
+                "update"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PullDo"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pull"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Does something to it, and answers how it is from then on."
+      }
+    },
+    "/api/v1/repos": {
+      "get": {
+        "operationId": "repos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Repo"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Every repository, the one that was pushed to last first."
+      }
+    },
+    "/api/v1/repos/{owner}/{name}/{action}": {
+      "post": {
+        "operationId": "actOnRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "enum": [
+                "nightly",
+                "reconcile",
+                "release",
+                "suite",
+                "withdraw"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepoDo"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Starts something in a repository. The run it makes comes a few seconds later."
+      }
+    },
+    "/api/v1/runs": {
+      "get": {
+        "operationId": "runs",
+        "parameters": [
+          {
+            "description": "Only this repository, owner/name.",
+            "in": "query",
+            "name": "repo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only those that stand like this.",
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most; 200 unless it is said.",
+            "in": "query",
+            "name": "most",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Runs"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "CI runs, newest first."
+      }
+    },
+    "/api/v1/runs/{owner}/{name}/{id}": {
+      "get": {
+        "operationId": "run",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "One, with its jobs, their suites and tests, and what failed."
+      }
+    },
+    "/api/v1/runs/{owner}/{name}/{id}/jobs/{job}/log": {
+      "get": {
+        "operationId": "jobLog",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Log"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "The end of a job's log."
+      }
+    },
+    "/api/v1/runs/{owner}/{name}/{id}/live": {
+      "get": {
+        "operationId": "runLive",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Tests"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "What the tests of a run that goes on have said so far."
+      }
+    },
+    "/api/v1/runs/{owner}/{name}/{id}/{action}": {
+      "post": {
+        "operationId": "actOnRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cancel",
+                "rerun",
+                "rerun-failed"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Runs it again or stops it, and answers how it is from then on."
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "operationId": "settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prefs"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "What Settings shows. The ntfy token is only ever said to be there."
+      },
+      "put": {
+        "operationId": "changeSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Prefs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prefs"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Changes `notify` and `auto_patch`; the rest is left as it is."
+      }
+    },
+    "/api/v1/settings/hooks": {
+      "get": {
+        "operationId": "webhooks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Hooks"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Whether GitHub's webhooks arrive."
+      }
+    },
+    "/api/v1/settings/test-push": {
+      "post": {
+        "operationId": "testPush",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Sends a push through ntfy."
+      }
+    },
+    "/api/v1/standards": {
+      "get": {
+        "operationId": "standards",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Standing"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Which commit of standards every repository runs, and the runs it held up."
+      }
+    },
+    "/api/v1/standards/channel": {
+      "post": {
+        "operationId": "moveChannel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelDo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Channel"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Has every repository run another commit of standards."
+      }
+    },
+    "/api/v1/tests": {
+      "get": {
+        "operationId": "tests",
+        "parameters": [
+          {
+            "description": "Only this repository, owner/name.",
+            "in": "query",
+            "name": "repo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Words that are all in its repository, suite or name.",
+            "in": "query",
+            "name": "find",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "slow: the slowest first.",
+            "in": "query",
+            "name": "order",
+            "schema": {
+              "enum": [
+                "slow"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most; 100 unless it is said.",
+            "in": "query",
+            "name": "most",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestPage"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Tests, the ones that make trouble first."
+      }
+    },
+    "/api/v1/tests/{owner}/{name}": {
+      "get": {
+        "operationId": "test",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its suite and its `id`, as suite::id.",
+            "in": "query",
+            "name": "test",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestLine"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "One test with its last runs."
+      },
+      "post": {
+        "operationId": "holdTest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestDo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Puts a test into quarantine or lets it out. `test` is its suite and its `id`, as suite::id."
+      }
+    },
+    "/api/v1/words": {
+      "get": {
+        "operationId": "words",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Words"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "What the page calls each state."
+      }
+    }
+  },
+  "security": [
+    {
+      "app": []
+    }
+  ]
+}

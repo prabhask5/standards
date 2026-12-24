@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -25,15 +26,19 @@ func branchPath(p *Pull) string { return "repos/" + p.Repo + "/git/refs/heads/" 
 
 var pullActions = map[string]pullAction{
 	"merge": func(ctx context.Context, s *Server, p *Pull) error {
+		shown := p.Commit
 		for try := 0; p.Merge == "checking" && try < 4; try++ { // GitHub works it out within a second or two
 			time.Sleep(700 * time.Millisecond)
 			var err error
 			if p, err = s.watch.pull(ctx, p.Repo, p.Number); err != nil {
 				return err
 			}
+			if p.Commit != shown {
+				return errMoved
+			}
 		}
 		if p.Merge != "ready" {
-			return fmt.Errorf("it cannot merge now: %s", why(p.Merge))
+			return fmt.Errorf("It cannot be merged now. %s.", words.NotYet[p.Merge])
 		}
 		return s.merge(ctx, p)
 	},
@@ -98,10 +103,7 @@ var pullActions = map[string]pullAction{
 	},
 }
 
-func why(word string) string {
-	return map[string]string{"conflicts": "it conflicts with its base", "failing": "its CI failed", "standards": "its CI waits for standards", "behind": "it is behind its base",
-		"draft": "it is a draft", "waiting": "its CI is not done", "checking": "GitHub is still working out whether it can"}[word]
-}
+func names[T any](of map[string]T) []string { return slices.Sorted(maps.Keys(of)) }
 
 func (s *Server) merge(ctx context.Context, p *Pull) error {
 	return s.gh.Send(ctx, http.MethodPut, pullPath(p)+"/merge", map[string]string{"merge_method": "squash", "sha": p.Commit}, nil)
@@ -113,8 +115,11 @@ func (w *Watcher) runsOf(repo string) []Run {
 	return slices.Clone(w.state.Runs[repo])
 }
 
+// What can be done to a run, and what GitHub calls it.
+var runActions = map[string]string{"rerun": "rerun", "rerun-failed": "rerun-failed-jobs", "cancel": "cancel"}
+
 func (s *Server) runAction(ctx context.Context, r Run, what string) error {
-	path := map[string]string{"rerun": "rerun", "rerun-failed": "rerun-failed-jobs", "cancel": "cancel"}[what]
+	path := runActions[what]
 	if path == "" {
 		return errNotThere
 	}
@@ -129,27 +134,29 @@ func (s *Server) dispatch(ctx context.Context, repo, workflow, branch string, in
 	return s.gh.Send(ctx, http.MethodPost, "repos/"+repo+"/actions/workflows/"+workflow+"/dispatches", map[string]any{"ref": branch, "inputs": inputs}, nil)
 }
 
+var repoActions = []string{"nightly", "reconcile", "release", "suite", "withdraw"}
+
 var releaseKinds = []string{"patch", "minor", "major", "pre"}
 
-func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args map[string]string) error {
+func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args RepoDo) error {
 	switch what {
 	case "nightly":
 		return s.dispatch(ctx, repo.Name, "ci.yml", repo.Default, map[string]string{"mode": "nightly"})
 	case "suite":
-		return s.oneSuite(ctx, repo, args["suite"], args["system"], args["ref"])
+		return s.oneSuite(ctx, repo, args.Suite, args.System, args.Ref)
 	case "reconcile":
 		return s.dispatch(ctx, s.watch.whose(), "reconcile.yml", "main", map[string]string{"repo": short(repo.Name)})
 	case "release":
-		if !slices.Contains(releaseKinds, args["kind"]) {
+		if !slices.Contains(releaseKinds, args.Kind) {
 			return errors.New("a release is a patch, a minor, a major or a pre-release")
 		}
 		if !repo.Releases {
 			return errors.New("this repository does not say how it is released ([release] in tests/ci.toml)")
 		}
-		return s.dispatch(ctx, repo.Name, "ci.yml", repo.Default, map[string]string{"mode": "release", "release": args["kind"]})
+		return s.dispatch(ctx, repo.Name, "ci.yml", repo.Default, map[string]string{"mode": "release", "release": args.Kind})
 	case "withdraw":
 		// Installers and updaters no longer see it, and "latest" is the one before.
-		if repo.Release == nil || args["tag"] != repo.Release.Tag {
+		if repo.Release == nil || args.Tag != repo.Release.Tag {
 			return errors.New("that is not the latest release any more")
 		}
 		err := s.gh.Send(ctx, http.MethodPatch, "repos/"+repo.Name+"/releases/"+itoa(repo.Release.ID), map[string]bool{"draft": true}, nil)

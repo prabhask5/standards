@@ -4,35 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Link } from "./router";
 import { call, type Detail, type Failure, type Going, type Job, type Run, type State, useData, useNewer } from "./api";
 import { Reading } from "./loading";
+import words from "./words.json";
 
 export const short = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
 
-const WORDS: Record<string, string> = {
-  passed: "Passed",
-  failed: "Failed",
-  running: "Running",
-  queued: "Waiting for a runner",
-  held: "Waiting for its turn",
-  standards: "Held up by standards",
-  cancelled: "Cancelled",
-  none: "No CI yet",
-  ready: "Ready to merge",
-  conflicts: "Conflicts",
-  failing: "CI failed",
-  behind: "Behind its base",
-  waiting: "CI is running",
-  checking: "GitHub is checking",
-  stopping: "Being cancelled",
-  draft: "Draft",
-  open: "Open",
-  merged: "Merged",
-  closed: "Closed",
-  reviewed: "Reviewed by an agent",
-  due: "Review is due",
-  "timed-out": "Ran out of time",
-  flaky: "Flaky",
-  quarantined: "Quarantined",
-};
+const WORDS: Record<string, string> = words.state;
 
 export function Status({ of, text }: { of: State | string; text?: string }) {
   return (
@@ -600,7 +576,7 @@ function Moving({ job, now }: { job: Job; now: Going }) {
       <ul class="newest" aria-label="The newest tests">
         {now.last.map((t, i) => (
           <li key={`${ran + now.skipped - i}`} class={i === 0 ? "arrives" : ""}>
-            <Status of={t.verdict} text={t.verdict === "skipped" ? "Skipped" : undefined} />
+            <Status of={t.verdict} />
             <span class="name">{t.name}</span>
             <span class="num small quiet">{lasted(t.seconds)}</span>
           </li>
@@ -639,7 +615,7 @@ function Suites({ run, now }: { run: Detail; now: Going[] }) {
                     <td style={{ overflowWrap: "anywhere" }}>{t.name}</td>
                     <td class="num small">{lasted(t.seconds)}</td>
                     <td>
-                      <Status of={t.verdict} text={t.verdict === "skipped" ? "Skipped" : undefined} />
+                      <Status of={t.verdict} />
                     </td>
                   </tr>
                 ))}

@@ -26,7 +26,8 @@ type Store struct {
 // Settings is everything the owner chose or that was made at setup. It holds secrets: mode 0600.
 type Settings struct {
 	Passcode string            `json:"passcode,omitempty"` // pbkdf2$<iterations>$<salt>$<hash>
-	Sessions map[string]string `json:"sessions,omitempty"` // sha256 of the token → when it ends (RFC 3339)
+	Sessions map[string]string `json:"sessions,omitempty"` // browsers: sha256 of the token → when it ends (RFC 3339)
+	Devices  []Device          `json:"devices,omitempty"`  // apps
 	App      *App              `json:"app,omitempty"`
 	Notify   Notify            `json:"notify"`
 	SetupKey string            `json:"setup_key,omitempty"` // shown in the log until the passcode is set
@@ -50,6 +51,7 @@ type Entry struct {
 	Action string    `json:"action"`
 	Target string    `json:"target"`
 	From   string    `json:"from,omitempty"`
+	By     string    `json:"by,omitempty"` // the app it was done in; nothing for the page
 	Error  string    `json:"error,omitempty"`
 }
 

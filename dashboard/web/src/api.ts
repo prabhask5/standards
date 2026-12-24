@@ -223,6 +223,13 @@ export interface Prefs {
   app_id: number;
   address: string;
 }
+/** An app that was let in. */
+export interface Device {
+  id: string;
+  name: string;
+  made: string;
+  seen: string;
+}
 /** How GitHub's webhooks fare on their way here. */
 export interface Hooks {
   app: boolean;
@@ -240,10 +247,11 @@ export class Refused extends Error {
   }
 }
 
+/** `path` is under /api/v1, or begins with a slash: /auth is what only the owner's browser does. */
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api/v1/${path}`, {
+    res = await fetch(path.startsWith("/") ? path : `/api/v1/${path}`, {
       method,
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -253,7 +261,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   }
   const said = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
-    if (res.status === 401 && path !== "session") window.dispatchEvent(new Event("signed-out"));
+    if (res.status === 401 && path !== "/auth/session") window.dispatchEvent(new Event("signed-out"));
     throw new Refused(res.status, said.error ?? `The dashboard answered ${res.status}.`);
   }
   return said;

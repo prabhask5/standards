@@ -1411,6 +1411,9 @@ dialog .acts {
   justify-items: center;
   padding: 1.5rem;
 }
+.gate .asks {
+  width: min(26rem, calc(100vw - 3rem));
+}
 .gate form {
   width: min(22rem, calc(100vw - 3rem));
 }

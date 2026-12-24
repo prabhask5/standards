@@ -305,6 +305,6 @@ func (p *Progress) of(run string) []Tests {
 	return out
 }
 
-func (s *Server) runLive(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *Server) runLive(_ http.ResponseWriter, r *http.Request) ([]Tests, error) {
 	return s.progress.of(r.PathValue("owner") + "/" + r.PathValue("name") + "/" + r.PathValue("id")), nil
 }

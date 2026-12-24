@@ -79,6 +79,7 @@ type Notifier struct {
 	store   *Store
 	address string // the dashboard's own, for the links
 	client  *http.Client
+	hub     *Hub // nil where nobody listens
 
 	mu   sync.Mutex
 	held []push
@@ -96,41 +97,52 @@ func newNotifier(store *Store, address string) *Notifier {
 }
 
 func (n *Notifier) ready(p *Pull) {
-	n.say("ready "+pullKey(p.Repo, p.Number)+p.Commit, push{"needs", fmt.Sprintf("Ready to merge: %s #%d", short(p.Repo), p.Number), p.Title, fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number)})
+	n.say("ready "+pullKey(p.Repo, p.Number)+p.Commit, Notice{Kind: "needs", What: "ready", Title: fmt.Sprintf("Ready to merge: %s #%d", short(p.Repo), p.Number), Text: p.Title,
+		Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), Repo: p.Repo, Pull: p.Number, Commit: p.Commit})
 }
 
 func (n *Notifier) main(repo, state string, run int64) {
 	if state == "failed" {
-		n.say("main "+repo+itoa(run), push{"needs", short(repo) + ": main is red", "A run on the default branch failed.", fmt.Sprintf("/runs/%s/%d", repo, run)})
+		n.say("main "+repo+itoa(run), Notice{Kind: "needs", What: "main", Title: short(repo) + ": main is red", Text: "A run on the default branch failed.", Link: fmt.Sprintf("/runs/%s/%d", repo, run), Repo: repo, Run: run})
 	}
 }
 
+const news = 24 * time.Hour // what ended before is no news, for a dashboard that reads it for the first time
+
 func (n *Notifier) run(r Run) {
-	link, key := fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), fmt.Sprintf("run %d.%d", r.ID, r.Attempt)
+	if !r.Ended.IsZero() && time.Since(r.Ended) > news {
+		return
+	}
+	key, x := fmt.Sprintf("run %d.%d", r.ID, r.Attempt), Notice{Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), Repo: r.Repo, Run: r.ID, Pull: r.Pull}
 	switch {
 	case r.State == "standards":
-		n.say(key, push{"system", "standards could not finish a run of " + short(r.Repo), strings.Join(r.Incidents, ", "), link})
+		x.Kind, x.What, x.Title, x.Text = "system", "held", "standards could not finish a run of "+short(r.Repo), strings.Join(r.Incidents, ", ")
 	case r.State == "failed" && r.Mode == "release":
-		n.say(key, push{"needs", short(r.Repo) + ": a release failed", r.Branch, link})
+		x.Kind, x.What, x.Title, x.Text = "needs", "release", short(r.Repo)+": a release failed", r.Branch
 	case r.State == "failed" && r.Mode == "nightly":
-		n.say(key, push{"ci", short(r.Repo) + ": the nightly run failed", fmt.Sprintf("%d failed", r.Failed), link})
+		x.Kind, x.What, x.Title, x.Text = "ci", "nightly", short(r.Repo)+": the nightly run failed", fmt.Sprintf("%d failed", r.Failed)
 	case r.State == "failed" && r.Mode == "pr":
-		n.say(key, push{"ci", fmt.Sprintf("%s: %s failed", short(r.Repo), r.Branch), r.Title, link})
+		x.Kind, x.What, x.Title, x.Text = "ci", "failed", fmt.Sprintf("%s: %s failed", short(r.Repo), r.Branch), r.Title
+	default:
+		return
 	}
+	n.say(key, x)
 }
 
 func short(repo string) string { return repo[strings.LastIndex(repo, "/")+1:] }
 
-func (n *Notifier) say(key string, p push) {
-	v, err := n.store.Settings()
-	if err != nil || v.Notify.URL == "" {
-		return
-	}
+func (n *Notifier) say(key string, x Notice) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if !n.store.once(key) {
 		return
 	}
+	n.tell(x)
+	v, err := n.store.Settings()
+	if err != nil || v.Notify.URL == "" {
+		return
+	}
+	p := push{x.Kind, x.Title, x.Text, x.Link}
 	switch v.Notify.Rules[p.Kind] {
 	case "instant":
 		if !v.Notify.quietAt(time.Now()) {

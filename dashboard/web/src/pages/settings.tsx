@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { call, type Hooks, type Notify, type Prefs, useData } from "../api";
-import { Act, Empty, Entry, Status, Time, toast } from "../ui";
+import { call, type Device, type Hooks, type Notify, type Prefs, useData } from "../api";
+import { Act, Command, Empty, Entry, Press, Status, Time, toast } from "../ui";
 import { Connect } from "./gate";
 import { Reading, Waiting } from "../loading";
 
@@ -15,6 +15,8 @@ interface Entry {
   action: string;
   target: string;
   from?: string;
+  /** The app it was done in; nothing for this page. */
+  by?: string;
   error?: string;
 }
 
@@ -55,6 +57,75 @@ function Webhooks({ app }: { app: string }) {
         </a>
       )}
     </div>
+  );
+}
+
+/** The apps that were let in, and a code for one that no browser can come back to. */
+function Apps() {
+  const { data, error, put } = useData<Device[]>("/auth/devices", (w) => w === "devices");
+  const [code, setCode] = useState("");
+  const known = data?.length;
+  useEffect(() => setCode(""), [known]); // it has been used
+  return (
+    <section>
+      <h2>Apps</h2>
+      {!data ? (
+        error ? (
+          <Empty title="The apps cannot be read">{error}</Empty>
+        ) : (
+          <Reading rows={1} />
+        )
+      ) : data.length === 0 ? (
+        <Empty title="No app has been let in">
+          Give an app this dashboard's address and it opens a page here that asks you. An app does what this page does, and you can remove
+          it here.
+        </Empty>
+      ) : (
+        <ul class="plate entries">
+          {data.map((d) => (
+            <Entry
+              key={d.id}
+              title={d.name}
+              lines={[
+                <>
+                  Let in <Time at={d.made} />
+                </>,
+              ]}
+              state={
+                <p class="small quiet">
+                  Last here <Time at={d.seen} />
+                </p>
+              }
+              act={
+                <Act
+                  path={`/auth/devices/${d.id}`}
+                  method="DELETE"
+                  doing="Removing…"
+                  done={`${d.name} is removed.`}
+                  after={(now: Device[]) => put(() => now)}
+                  ask={`${d.name} is signed out at once. It can be let in again.`}
+                  kind="danger"
+                >
+                  Remove
+                </Act>
+              }
+            />
+          ))}
+        </ul>
+      )}
+      {code ? (
+        <div class="plate pad stack" style={{ marginTop: "0.75rem" }}>
+          <p>Enter this in the app. It works once, for ten minutes.</p>
+          <Command text={code} />
+        </div>
+      ) : (
+        <p style={{ marginTop: "0.75rem" }}>
+          <Press doing="Making one…" go={async () => setCode((await call<{ code: string }>("POST", "/auth/pair/code")).code)}>
+            Make a code for an app
+          </Press>
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -201,6 +272,7 @@ export function SettingsPage({ github }: { github: boolean }) {
           </Act>
         </div>
       </form>
+      <Apps />
       <section>
         <h2>What was done here</h2>
         {!log.data ? (
@@ -217,7 +289,7 @@ export function SettingsPage({ github }: { github: boolean }) {
               <Entry
                 key={e.at + e.action}
                 title={`${e.action[0]!.toUpperCase()}${e.action.slice(1).replace(/-/g, " ")}`}
-                lines={[e.target]}
+                lines={[e.target, e.by && `in ${e.by}`]}
                 state={<Status of={e.error ? "failed" : "passed"} text={e.error ?? "Done"} />}
                 when={<Time at={e.at} />}
               />
