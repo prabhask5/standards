@@ -576,6 +576,10 @@ test("what is ready is merged from the first page, and is gone from it", async (
 });
 
 test("what happens on GitHub shows on an open page by itself", async ({ page, request }) => {
+  // This GitHub sends no webhooks: it is looked at every seven seconds, and now and then everything is
+  // read anew first.
+  test.setTimeout(90_000);
+  const timeout = 30_000;
   const onGitHub = (state: string) =>
     request.patch("http://localhost:8093/repos/alex/atlas/pulls/211", { headers: { Authorization: "Bearer FAKE" }, data: { state } });
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
@@ -583,12 +587,12 @@ test("what happens on GitHub shows on an open page by itself", async ({ page, re
   const row = page.getByRole("listitem").filter({ hasText: "Bump serde" });
   await expect(row).toBeVisible();
   await onGitHub("closed");
-  await expect(row).toHaveCount(0, { timeout: 12_000 });
+  await expect(row).toHaveCount(0, { timeout });
   await page.getByRole("tab", { name: "Merged and closed" }).click();
   await expect(page.locator(".entry").first()).toContainText("Bump serde");
   await page.getByRole("tab", { name: "Open" }).click();
   await onGitHub("open");
-  await expect(row).toBeVisible({ timeout: 12_000 });
+  await expect(row).toBeVisible({ timeout });
 });
 
 test("a page from before a deployment says that a new version is live, and loads it", async ({ page }) => {
