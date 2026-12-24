@@ -8,7 +8,7 @@ export default defineConfig({
   use: { baseURL: "http://localhost:8092", trace: "retain-on-failure" },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },
-    { name: "phone", use: { ...devices["Pixel 7"] } },
+    { name: "phone", testIgnore: /colour/, use: { ...devices["Pixel 7"] } },
   ],
   webServer: [
     {

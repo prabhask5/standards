@@ -360,13 +360,14 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `describe.go`, `openapi.json` | Every route is made with the type it answers (`serve`), and the description of the API is read from those types; a test holds the committed file to it |
 | `apps.go`, `notices.go` | Letting other programs in, and what is worth telling the owner, kept for them |
 | `store.go`, `auth.go` | Files in `DATA_DIR`, each written whole and moved into place; the passcode (PBKDF2), sessions (kept as hashes), and the slowing down of guesses |
-| `web/` | The interface: Preact, no router or chart library, 45 KB gzip and its typeface |
+| `web/` | The interface: Preact, no router or chart library, 55 KB gzip and its typeface; what colours a change is apart, and fetched with the first change that is opened |
 | `fakegithub/` | The invented GitHub of the tests |
 
 **What the interface keeps to.**
 
 - *One card.* Everything in a list is an `Entry`: on a wide screen what it is, how it stands and what can be done, each in the same column on every page; on a phone the same from the top, with a button as wide as the card. A pull request that cannot merge has its button too, greyed.
 - *Nothing is off centre.* The typeface's own measures put capitals above the middle of their line, so `style.css` overrides them (`ascent-override`); a test measures every button, tab and lamp on every page, and where the font puts a letter in its line.
+- *A change is coloured beside the page* (`web/src/colour/`). [highlight.js](https://highlightjs.org) runs in a worker, with each language's grammar a file of its own, fetched when a change has such a file. A piece of a patch is read when its lines come near the screen, what went and what came each as the file they were, and where it begins inside a comment, a docstring or a script, that is put before it. The page is given kinds and texts, never HTML, and six colours that can be read on the green and on the red. What takes too long, is not known, or cannot be fetched stays plain. *GitHub's API has the patch without colours; doing it in the program would need a library there.*
 - *Large things cost what is seen of them.* A change is asked for when its tab opens, and only the lines near the screen are on the page (`diff.tsx`); a test opens one of 100,000 lines. Lists come a page at a time.
 - *A description is GitHub's own HTML* (asked for as such, so links, images and task lists are as on GitHub), cleaned once more in the browser; its images are signed by GitHub for minutes, so that answer is used again for two at most.
 - *Nothing is ever blank.* Where something would be and is not, the page says what that means and what makes it come (`Empty` in `ui.tsx`): a run that waits for the one before it, that was dropped for a newer one, a chart with no runs in its time. A test empties every answer of the server and looks for boxes and headings with nothing in them.

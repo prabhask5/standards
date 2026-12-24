@@ -4,5 +4,6 @@ import { defineConfig } from "vite";
 export default defineConfig({
   oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
   build: { outDir: "../dist", emptyOutDir: true, target: "es2022" },
+  worker: { format: "es" }, // (its grammars come one by one)
   server: { proxy: { "/api": "http://localhost:8080", "/auth": "http://localhost:8080", "/setup/github": "http://localhost:8080" } },
 });
