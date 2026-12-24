@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ const (
 const (
 	keyAbout = "!about" // its files, checklist, release and issues
 	keyRuns  = "!runs"
+	keyPast  = "!past" // its merged and closed pull requests
 	keyLook  = "!look" // whether its runs or its pull requests changed: two questions, mostly free
 )
 
@@ -39,12 +41,14 @@ type State struct {
 	Repos  map[string]*Repo `json:"repos"`
 	Pulls  map[string]*Pull `json:"pulls"` // "owner/name#7"
 	Runs   map[string][]Run `json:"runs"`  // newest first
+	Past   map[string]*Pull `json:"past"`  // the merged and closed ones, as Pulls
+	Whole  map[string]bool  `json:"whole"` // of which repositories Past has all
 	Synced time.Time        `json:"synced"`
 	Heard  time.Time        `json:"heard,omitzero"` // the last webhook
 }
 
 func newState() *State {
-	return &State{Repos: map[string]*Repo{}, Pulls: map[string]*Pull{}, Runs: map[string][]Run{}}
+	return &State{Repos: map[string]*Repo{}, Pulls: map[string]*Pull{}, Runs: map[string][]Run{}, Past: map[string]*Pull{}, Whole: map[string]bool{}}
 }
 
 func pullKey(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
@@ -196,6 +200,8 @@ func (w *Watcher) one(ctx context.Context, what string) {
 		_, err = w.pull(ctx, repo, n)
 	case "!"+part == keyAbout:
 		err = w.about(ctx, repo)
+	case "!"+part == keyPast:
+		err = w.past(ctx, repo)
 	case "!"+part == keyRuns:
 		err = w.runs(ctx, repo)
 	case "!"+part == keyLook:
@@ -253,11 +259,14 @@ func (w *Watcher) everything(ctx context.Context) bool {
 		if !names[r] {
 			delete(w.state.Repos, r)
 			delete(w.state.Runs, r)
+			delete(w.state.Whole, r)
 		}
 	}
-	for k, p := range w.state.Pulls {
-		if !names[p.Repo] {
-			delete(w.state.Pulls, k)
+	for _, some := range []map[string]*Pull{w.state.Pulls, w.state.Past} {
+		for k, p := range some {
+			if !names[p.Repo] {
+				delete(some, k)
+			}
 		}
 	}
 	if good || len(repos) > 0 {
@@ -350,7 +359,8 @@ func (w *Watcher) repo(ctx context.Context, name string) error {
 	return together(
 		func() error { return w.about(ctx, name) },
 		func() error { return w.runs(ctx, name) },
-		func() error { return w.pulls(ctx, name, true) })
+		func() error { return w.pulls(ctx, name, true) },
+		func() error { return w.past(ctx, name) })
 }
 
 // about reads what changes seldom: what its files say, its checklist, its release and standards' issues.
@@ -843,6 +853,7 @@ type ghPull struct {
 	Draft     bool       `json:"draft"`
 	Merged    bool       `json:"merged"`
 	MergedAt  *time.Time `json:"merged_at"`
+	Ended     *time.Time `json:"closed_at"`
 	Created   time.Time  `json:"created_at"`
 	Updated   time.Time  `json:"updated_at"`
 	URL       string     `json:"html_url"`
@@ -903,10 +914,62 @@ func (w *Watcher) pulls(ctx context.Context, repo string, all bool) error {
 		w.count(r)
 	}
 	w.state.mu.Unlock()
+	if len(gone) > 0 {
+		w.poke(repo + keyPast) // whether they were merged, and when
+	}
 	for _, k := range gone {
 		w.hub.tell("pull:" + k)
 	}
 	return nil
+}
+
+const pastMost = 5000 // of one repository
+
+// past reads a repository's merged and closed pull requests: all of them once, and afterwards only as far
+// back as something changed. GitHub cannot put them in the order they ended in, so they are kept here.
+func (w *Watcher) past(ctx context.Context, repo string) error {
+	asked := time.Now()
+	w.state.mu.RLock()
+	whole := w.state.Whole[repo]
+	w.state.mu.RUnlock()
+	all := []*Pull{}
+	for page, more := 1, true; more && len(all) < pastMost; page++ {
+		var some []ghPull
+		if err := w.gh.Get(ctx, "repos/"+repo+"/pulls?state=closed&sort=updated&direction=desc&per_page=100&page="+itoa(int64(page)), &some); err != nil {
+			return err // nothing is taken of a part: the next time would stop at it
+		}
+		more = len(some) == 100
+		w.state.mu.RLock()
+		for _, g := range some {
+			p := ended(pullOf(repo, g))
+			if whole && reflect.DeepEqual(w.state.Past[pullKey(repo, p.Number)], p) {
+				more = false // from here on back it is as it was
+			}
+			all = append(all, p)
+		}
+		w.state.mu.RUnlock()
+	}
+	changed := false
+	w.state.mu.Lock()
+	for _, p := range all {
+		key := pullKey(repo, p.Number)
+		if !w.late(key, asked) && !reflect.DeepEqual(w.state.Past[key], p) {
+			w.state.Past[key], changed = p, true
+		}
+	}
+	w.state.Whole[repo] = true
+	w.state.mu.Unlock()
+	if changed {
+		w.dirty.Store(true)
+		w.hub.tell("pull:" + repo)
+	}
+	return nil
+}
+
+// ended is what is kept of a pull request that is not open any more.
+func ended(p *Pull) *Pull {
+	return &Pull{Repo: p.Repo, Number: p.Number, Title: p.Title, Author: p.Author, Bot: p.Bot, State: p.State, Branch: p.Branch, Base: p.Base,
+		Commit: p.Commit, Created: p.Created, Updated: p.Updated, Ended: p.Ended, URL: p.URL}
 }
 
 type ghCheck struct {
@@ -939,8 +1002,11 @@ func pullOf(repo string, g ghPull) *Pull {
 	p := &Pull{Repo: repo, Number: g.Number, Title: g.Title, Author: g.User.Login, Bot: g.User.Type == "Bot", Draft: g.Draft, State: g.State,
 		Branch: g.Head.Ref, Base: g.Base.Ref, Commit: g.Head.SHA, Created: g.Created, Updated: g.Updated, Added: g.Added, Removed: g.Removed,
 		Files: g.Files, URL: g.URL, CI: "none", Review: "none", How: g.How}
-	if g.Merged {
+	if g.Merged || g.MergedAt != nil { // (a list has only the time)
 		p.State = "merged"
+	}
+	if g.Ended != nil && p.State != "open" {
+		p.Ended = *g.Ended
 	}
 	return p
 }

@@ -153,12 +153,7 @@ const SHAPES = {
     </>
   ),
   list: () => <Rows n={9} />,
-  pulls: () => (
-    <>
-      <Head under={false} acts={1} />
-      <Rows n={5} act />
-    </>
-  ),
+  pulls: () => <Rows n={5} act />,
   runs: () => (
     <>
       <section class="day">

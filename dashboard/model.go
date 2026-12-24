@@ -116,7 +116,7 @@ type Job struct {
 	Suites  []JobRec  `json:"suites,omitempty"`
 }
 
-// Pull is an open pull request, or one that was looked at.
+// Pull is a pull request. Of one that is merged or closed only what a list shows is kept (state.go).
 type Pull struct {
 	Repo    string    `json:"repo"`
 	Number  int       `json:"number"`
@@ -130,6 +130,7 @@ type Pull struct {
 	Commit  string    `json:"commit"`
 	Created time.Time `json:"created"`
 	Updated time.Time `json:"updated"`
+	Ended   time.Time `json:"ended,omitzero"` // when it was merged or closed
 	Added   int       `json:"added"`
 	Removed int       `json:"removed"`
 	Files   int       `json:"files"`

@@ -260,6 +260,28 @@ func New(now time.Time) *GitHub {
 	g.Going = id
 	g.review[ready], g.review[failed] = "success", "pending"
 
+	// What ended, in another order than GitHub lists it: somebody wrote under the oldest one yesterday.
+	for _, p := range []struct {
+		repo          string
+		number        int
+		title, author string
+		merged        bool
+		ended, last   time.Duration
+	}{
+		{"harbor", 40, "Workers stop when they are told", "alex", true, 30 * time.Hour, 30 * time.Hour},
+		{"atlas", 210, "Tiles are read once", "alex", true, 2 * time.Hour, 2 * time.Hour},
+		{"atlas", 207, "Bump rayon from 1.10.0 to 1.11.0", "dependabot[bot]", false, 4 * day, 4 * day},
+		{"lantern", 87, "Drafts are kept offline", "alex", true, 50 * time.Minute, 50 * time.Minute},
+		{"atlas", 150, "Roads that are closed are avoided", "alex", true, 40 * day, day},
+	} {
+		g.open(p.repo, p.number, p.title, p.author, "change", g.sha(), "unknown", ago(p.last))
+		x := g.pulls[Owner+"/"+p.repo][len(g.pulls[Owner+"/"+p.repo])-1]
+		x["state"], x["created_at"], x["closed_at"] = "closed", ago(p.ended+5*time.Hour), ago(p.ended)
+		if x["merged"] = p.merged; p.merged {
+			x["merged_at"] = ago(p.ended)
+		}
+	}
+
 	at := Owner + "/atlas#212"
 	g.talk[at+"/comments"] = []M{{"user": user("github-actions[bot]"), "body": "<!-- standards:report -->\n❌ **1 test failed** of 17 checks.\n\n`import::keeps_the_order` in `tests/import.rs:58`", "body_html": "<p>❌ <strong>1 test failed</strong> of 17 checks.</p><p><code>import::keeps_the_order</code> in <code>tests/import.rs:58</code></p>", "created_at": ago(28 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#1"},
 		{"user": user("alex"), "body": "The order matters to the export. Collect into slots instead of a list?", "body_html": "<p>The order matters to the export. Collect into slots instead of a list?</p>", "created_at": ago(20 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#2"}}

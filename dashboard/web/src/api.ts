@@ -99,6 +99,8 @@ export interface Pull {
   commit: string;
   created: string;
   updated: string;
+  /** When it was merged or closed. */
+  ended?: string;
   added: number;
   removed: number;
   files: number;

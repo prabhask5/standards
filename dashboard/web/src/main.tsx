@@ -46,7 +46,7 @@ function Page({ at, github }: { at: URL; github: boolean }) {
     case "":
       return <HomePage />;
     case "pulls":
-      return id ? <PullPageView key={at.pathname} repo={repo} number={id} /> : <PullsPage />;
+      return id ? <PullPageView key={at.pathname} repo={repo} number={id} /> : <PullsPage at={at} />;
     case "runs":
       return id ? <RunPage key={at.pathname} repo={repo} id={id} /> : <RunsPage />;
     case "tests":

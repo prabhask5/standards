@@ -2,9 +2,10 @@ import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
 const moved = "moved";
-export function go(to: string) {
+/** Goes to a page. `instead` is for the same page asked something else: going back does not stop there. */
+export function go(to: string, instead = false) {
   if (to === location.pathname + location.search) return;
-  history.pushState(null, "", to);
+  history[instead ? "replaceState" : "pushState"](null, "", to);
   window.dispatchEvent(new Event(moved));
   window.scrollTo(0, 0);
 }

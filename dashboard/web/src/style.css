@@ -378,6 +378,9 @@ main > .plate + .plate {
 .day + .day {
   margin-top: 1.75rem;
 }
+.tabs ~ * > .day:first-child {
+  margin-top: 0;
+}
 .day h2 {
   font-size: 1rem;
   color: var(--soft);
@@ -489,6 +492,7 @@ main > .plate + .plate {
   flex: none;
 }
 .is-passed,
+.is-merged,
 .is-ready,
 .is-reviewed {
   --c: var(--clear);

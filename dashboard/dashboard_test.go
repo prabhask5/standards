@@ -690,6 +690,9 @@ func TestARestartKeepsEverything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(again.watch.state.Past) != 5 || !again.watch.state.Whole["alex/atlas"] {
+		t.Error("the new process reads all that ended again")
+	}
 	if len(again.pullList()) != 4 || len(again.allRuns()) != len(w.s.allRuns()) {
 		t.Error("the new process does not know what the old one read")
 	}
@@ -828,12 +831,12 @@ func TestWhatKindOfRunItIs(t *testing.T) {
 // A page takes nothing for an answer that has not come, and would wait for it for ever.
 func TestAnEmptyListIsAnAnswer(t *testing.T) {
 	w := signedIn(t)
-	for _, path := range []string{"audit", "pulls", "runs?repo=alex/none", "tests?find=nothinglikethis", "repos", "standards", "pulls/alex/atlas/212", "runs/alex/atlas/" + itoa(w.s.watch.runsOf("alex/atlas")[0].ID)} {
+	for _, path := range []string{"audit", "pulls", "pulls/past?repo=alex/none", "runs?repo=alex/none", "tests?find=nothinglikethis", "repos", "standards", "pulls/alex/atlas/212", "runs/alex/atlas/" + itoa(w.s.watch.runsOf("alex/atlas")[0].ID)} {
 		_, text := w.ask("GET", path, nil, nil)
 		if strings.TrimSpace(text) == "null" {
 			t.Errorf("%s answers nothing at all", path)
 		}
-		for _, list := range []string{"runs", "tests", "talk", "jobs", "failures", "flakes", "broken", "incidents", "suites", "issues"} {
+		for _, list := range []string{"runs", "pulls", "repos", "tests", "talk", "jobs", "failures", "flakes", "broken", "incidents", "suites", "issues"} {
 			if strings.Contains(text, `"`+list+`":null`) {
 				t.Errorf("%s has no list of %s, not an empty one", path, list)
 			}

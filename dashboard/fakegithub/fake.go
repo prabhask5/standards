@@ -6,6 +6,7 @@ package fakegithub
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"crypto"
 	crand "crypto/rand"
 	"crypto/rsa"
@@ -233,9 +234,12 @@ func (g *GitHub) routes() {
 	m.HandleFunc("GET "+base+"pulls", func(w http.ResponseWriter, r *http.Request) {
 		out := []M{}
 		for _, p := range g.pulls[repo(r)] {
-			if p["state"] == "open" {
+			if p["state"] == cmp.Or(r.URL.Query().Get("state"), "open") {
 				out = append(out, p)
 			}
+		}
+		if r.URL.Query().Get("sort") == "updated" {
+			slices.SortStableFunc(out, func(a, b M) int { return b["updated_at"].(time.Time).Compare(a["updated_at"].(time.Time)) })
 		}
 		answer(w, 200, page(r, out))
 	})
@@ -250,7 +254,10 @@ func (g *GitHub) routes() {
 		var in M
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		p := pull(r)
-		p["state"] = in["state"]
+		p["state"], p["closed_at"] = in["state"], nil
+		if in["state"] == "closed" {
+			p["closed_at"] = time.Now().UTC().Truncate(time.Second)
+		}
 		answer(w, 200, p)
 	})
 	m.HandleFunc("PUT "+base+"pulls/{k}/merge", func(w http.ResponseWriter, r *http.Request) {
@@ -261,7 +268,8 @@ func (g *GitHub) routes() {
 			answer(w, 409, M{"message": "Head branch was modified. Review and try the merge again."})
 			return
 		}
-		p["state"], p["merged"] = "closed", true
+		now := time.Now().UTC().Truncate(time.Second)
+		p["state"], p["merged"], p["merged_at"], p["closed_at"] = "closed", true, now, now
 		answer(w, 200, M{"merged": true})
 	})
 	m.HandleFunc("PUT "+base+"pulls/{k}/update-branch", func(w http.ResponseWriter, _ *http.Request) { answer(w, 202, M{}) })
@@ -343,6 +351,9 @@ func (g *GitHub) Pull(repo string, number int) M {
 	}
 	return nil
 }
+
+// Add gives a repository one more pull request. Call it inside Set.
+func (g *GitHub) Add(repo string, pull M) { g.pulls[repo] = append(g.pulls[repo], pull) }
 
 // Run is one of its runs, to be changed inside Set.
 func (g *GitHub) Run(repo string, id int64) M {
