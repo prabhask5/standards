@@ -275,9 +275,20 @@ func (w *Watcher) put(p *Pull, asked time.Time) *Pull {
 	if was == nil || !reflect.DeepEqual(was, p) {
 		w.touch(key)
 	}
+	news := false
 	if p.State == "open" {
+		p.Ended = time.Time{}
 		w.state.Pulls[key] = p
+		delete(w.state.Past, key)
 	} else {
+		had := w.state.Past[key]
+		if p.Ended.IsZero() { // it ended here, a moment ago
+			if p.Ended = time.Now().UTC(); had != nil {
+				p.Ended = had.Ended
+			}
+		}
+		news = !reflect.DeepEqual(had, ended(p))
+		w.state.Past[key] = ended(p)
 		delete(w.state.Pulls, key)
 	}
 	if r := w.state.Repos[p.Repo]; r != nil && (was == nil) != (p.State != "open") {
@@ -305,6 +316,9 @@ func (w *Watcher) put(p *Pull, asked time.Time) *Pull {
 		w.soon(key, time.Second<<try)
 	}
 	if was == nil && p.State != "open" {
+		if news {
+			w.hub.tell("pull:" + key)
+		}
 		return p
 	}
 	if was == nil || !reflect.DeepEqual(was, p) {

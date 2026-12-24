@@ -289,6 +289,82 @@ func TestALookFindsWhatNoWebhookSaid(t *testing.T) {
 	}
 }
 
+// past is the merged and closed pull requests as the page gets them, "atlas#210 merged" and so on.
+func (w *world) past(query string) (all []string, total int) {
+	w.t.Helper()
+	var got struct {
+		Total int
+		Pulls []Pull
+	}
+	if code, text := w.ask("GET", "pulls/past?"+query, nil, &got); code != 200 {
+		w.t.Fatalf("%d %s", code, text)
+	}
+	for _, p := range got.Pulls {
+		all = append(all, short(p.Repo)+"#"+itoa(int64(p.Number))+" "+p.State)
+	}
+	return all, got.Total
+}
+
+func TestWhatEndedIsListedInTheOrderItEnded(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	first := []string{"lantern#87 merged", "atlas#210 merged", "harbor#40 merged", "atlas#207 closed", "atlas#150 merged"}
+	if got, total := w.past(""); !slices.Equal(got, first) || total != 5 { // 150 is the last that somebody wrote under, and the first that ended
+		t.Errorf("%d: %v", total, got)
+	}
+	if got, total := w.past("repo=alex/atlas&most=2"); !slices.Equal(got, []string{"atlas#210 merged", "atlas#207 closed"}) || total != 3 {
+		t.Errorf("of one repository, %d: %v", total, got)
+	}
+
+	before := w.asked()
+	w.must(200, "POST", "pulls/alex/harbor/41/merge", nil, `"state":"merged"`)
+	w.webhook("pull_request", M{"action": "closed", "pull_request": w.payload("alex/atlas", 213, M{"state": "closed", "closed_at": time.Now().Add(time.Second)})})
+	if got, _ := w.past("most=3"); !slices.Equal(got, []string{"atlas#213 closed", "harbor#41 merged", "lantern#87 merged"}) {
+		t.Errorf("after a merge here and a close there: %v", got)
+	}
+	if n := w.asked() - before; n > 3 {
+		t.Errorf("which asked GitHub %d things", n)
+	}
+	w.must(200, "POST", "pulls/alex/atlas/207/reopen", nil, `"state":"open"`)
+	if got, total := w.past("repo=alex/atlas"); slices.Contains(got, "atlas#207 closed") || total != 3 || w.known("alex/atlas#207").Number == 0 {
+		t.Errorf("one that was opened again is among those that ended: %v", got)
+	}
+}
+
+func TestWhatEndedWithoutAWebhookIsFoundAndTheRestIsNotReadAgain(t *testing.T) {
+	w := signedIn(t)
+	w.fake.Set(func() {
+		for n := range 250 { // more than GitHub gives at once
+			at := w.fake.Now.Add(-time.Duration(1000+n) * time.Hour)
+			p := M{}
+			for k, v := range w.fake.Pull("alex/harbor", 40) {
+				p[k] = v
+			}
+			p["number"], p["closed_at"], p["merged_at"], p["updated_at"] = 1000+n, at, at, at
+			w.fake.Add("alex/harbor", p)
+		}
+		w.fake.Pull("alex/atlas", 211)["state"], w.fake.Pull("alex/atlas", 211)["closed_at"] = "closed", time.Now().UTC()
+	})
+	w.s.watch.state.Whole["alex/harbor"] = false // as on the first round
+	w.s.watch.one(context.Background(), "alex/harbor"+keyPast)
+	if _, total := w.past("repo=alex/harbor"); total != 251 {
+		t.Errorf("harbor has %d of 251", total)
+	}
+	before := w.asked()
+	w.s.watch.one(context.Background(), "alex/harbor"+keyPast)
+	if n := w.asked() - before; n != 1 {
+		t.Errorf("reading it again asked %d things", n)
+	}
+	w.s.watch.one(context.Background(), "alex/atlas"+keyLook)
+	if !w.s.watch.queue.waits("alex/atlas" + keyPast) {
+		t.Fatal("nobody asks how it ended")
+	}
+	w.s.watch.one(context.Background(), "alex/atlas"+keyPast)
+	if got, _ := w.past("most=1"); !slices.Equal(got, []string{"atlas#211 closed"}) {
+		t.Errorf("the last that ended is %v", got)
+	}
+}
+
 func TestHowOftenItLooks(t *testing.T) {
 	for _, c := range []struct {
 		pages int

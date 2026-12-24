@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -78,6 +79,7 @@ func (s *Server) routes() http.Handler {
 
 	mine("GET /api/v1/home", s.home)
 	mine("GET /api/v1/pulls", func(_ http.ResponseWriter, _ *http.Request) (any, error) { return s.pullList(), nil })
+	mine("GET /api/v1/pulls/past", s.pastList)
 	mine("GET /api/v1/pulls/{owner}/{name}/{number}", s.pull)
 	mine("GET /api/v1/pulls/{owner}/{name}/{number}/files", s.pullFiles)
 	mine("POST /api/v1/pulls/{owner}/{name}/{number}/{action}", s.pullDo)
@@ -388,6 +390,27 @@ func (s *Server) pullList() []Pull {
 	}
 	slices.SortFunc(out, func(a, b Pull) int { return b.Updated.Compare(a.Updated) })
 	return out
+}
+
+// pastList is the merged and closed pull requests, the one that ended last first.
+func (s *Server) pastList(_ http.ResponseWriter, r *http.Request) (any, error) {
+	repo, most := r.URL.Query().Get("repo"), 100
+	if n, err := strconv.Atoi(r.URL.Query().Get("most")); err == nil {
+		most = min(max(n, 1), 5000)
+	}
+	out, repos := []Pull{}, map[string]bool{}
+	s.watch.state.mu.RLock()
+	for _, p := range s.watch.state.Past {
+		repos[p.Repo] = true
+		if repo == "" || p.Repo == repo {
+			out = append(out, *p)
+		}
+	}
+	s.watch.state.mu.RUnlock()
+	slices.SortFunc(out, func(a, b Pull) int {
+		return cmp.Or(b.Ended.Compare(a.Ended), cmp.Compare(a.Repo, b.Repo), b.Number-a.Number)
+	})
+	return map[string]any{"total": len(out), "pulls": out[:min(most, len(out))], "repos": slices.Sorted(maps.Keys(repos))}, nil
 }
 
 func (s *Server) allRuns() []Run {

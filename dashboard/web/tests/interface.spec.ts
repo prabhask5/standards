@@ -131,7 +131,7 @@ test("while it is read, every page shows its own shape, and what comes stands wh
     if (hold) await new Promise<void>((go) => held.push(go));
     await route.continue().catch(() => undefined); // (the page may have gone on)
   });
-  for (const path of ["/", "/pulls", "/runs", "/tests", "/metrics", "/repos", "/standards", "/settings", ...INSIDE]) {
+  for (const path of ["/", "/pulls", "/pulls?show=past", "/runs", "/tests", "/metrics", "/repos", "/standards", "/settings", ...INSIDE]) {
     hold = true;
     await page.goto(path);
     const shape = page.locator("main .waiting");
@@ -189,6 +189,7 @@ test("where there is nothing to show, the page says why", async ({ page }) => {
   const none: [RegExp, (j: any) => unknown][] = [
     [/\/home$/, (j) => ({ ...j, needs: [], going: [], repos: [] })],
     [/\/pulls$/, () => []],
+    [/\/pulls\/past\?/, () => ({ total: 0, pulls: [], repos: [] })],
     [/\/runs\?/, () => ({ total: 0, runs: [] })],
     [/\/tests\?/, () => ({ total: 0, tests: [] })],
     [/\/metrics\?/, (j) => ({ ...j, runs: [], suites: [], again: [], tiers: [] })],
@@ -205,7 +206,7 @@ test("where there is nothing to show, the page says why", async ({ page }) => {
     const res = await route.fetch();
     await route.fulfill({ json: how[1](await res.json()) });
   });
-  for (const path of ["/", "/pulls", "/runs", "/tests", "/metrics", "/repos", "/standards", "/settings", ...INSIDE]) {
+  for (const path of ["/", "/pulls", "/pulls?show=past", "/runs", "/tests", "/metrics", "/repos", "/standards", "/settings", ...INSIDE]) {
     await page.goto(path);
     await expect(page.locator("main .waiting"), path).toHaveCount(0);
     await expect(page.locator("main :is(.empty, .quiet, .none)").first(), path).toBeVisible();
@@ -216,6 +217,27 @@ test("where there is nothing to show, the page says why", async ({ page }) => {
   await expect(page.locator(".empty")).toBeVisible();
   await page.getByRole("tab", { name: /changed/ }).click();
   await expect(page.getByText("It changes nothing")).toBeVisible();
+});
+
+test("what was merged or closed has a tab of its own, the last first, for one repository too", async ({ page }) => {
+  await to(page, "Pull requests");
+  await page.getByRole("tab", { name: "Merged and closed" }).click();
+  const titles = page.locator(".entry a.title");
+  // (the other tests merge and close some, which come before these)
+  const known = ["Drafts are kept offline", "Tiles are read once", "Workers stop when", "Bump rayon", "Roads that are closed"];
+  const shown = async () => (await titles.allTextContents()).flatMap((t) => known.findIndex((k) => t.startsWith(k))).filter((i) => i >= 0);
+  await expect.poll(shown).toEqual([0, 1, 2, 3, 4]);
+  await expect(page.locator(".entry").filter({ hasText: "Bump rayon" }).locator(".state")).toHaveText("Closed");
+  await expect(page.locator(".entry").filter({ hasText: "Drafts are" }).locator(".state")).toHaveText("Merged");
+  expect(await offCentre(page)).toEqual([]);
+
+  await page.getByLabel("Repository").selectOption({ label: "atlas" });
+  await expect.poll(shown).toEqual([1, 3, 4]);
+  await page.getByRole("link", { name: "Tiles are read once" }).click();
+  await expect(page.getByRole("button", { name: "Revert" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByLabel("Repository")).toHaveValue("alex/atlas");
+  await expect.poll(shown, "whoever comes back finds the list as it was").toEqual([1, 3, 4]);
 });
 
 test("a run with no suites says what that means, however it stands", async ({ page }) => {
@@ -483,6 +505,9 @@ test("what happens on GitHub shows on an open page by itself", async ({ page, re
   await expect(row).toBeVisible();
   await onGitHub("closed");
   await expect(row).toHaveCount(0, { timeout: 12_000 });
+  await page.getByRole("tab", { name: "Merged and closed" }).click();
+  await expect(page.locator(".entry").first()).toContainText("Bump serde");
+  await page.getByRole("tab", { name: "Open" }).click();
   await onGitHub("open");
   await expect(row).toBeVisible({ timeout: 12_000 });
 });

@@ -1,30 +1,58 @@
-import { useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { goes, type Pull, type PullPage, type Said, useData } from "../api";
 import { Diff } from "../diff";
-import { Act, Dotted, Empty, Entry, Prose, RunBody, short, Status, Time } from "../ui";
-import { Link } from "../router";
+import { Act, Asking, Dotted, Empty, Entry, More, Prose, RunBody, short, Status, Time } from "../ui";
+import { go, Link } from "../router";
 import { Waiting } from "../loading";
+import { byDay, RepoFilter } from "./runs";
 
-export function PullsPage() {
+const PAST = "/pulls?show=past";
+
+/** The open ones, and those that were merged or closed. Which of the two, and of which repository, is in the
+ *  address: whoever comes back from one of them finds the list as it was. */
+export function PullsPage({ at }: { at: URL }) {
+  const past = at.searchParams.get("show") === "past";
+  return past ? <Past repo={at.searchParams.get("repo") ?? ""} /> : <Open />;
+}
+
+const Top = ({ past, children }: { past: boolean; children: ComponentChildren }) => (
+  <>
+    <header class="head">
+      <h1>Pull requests</h1>
+      {children}
+    </header>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" aria-selected={!past} onClick={() => go("/pulls")}>
+        Open
+      </button>
+      <button type="button" role="tab" aria-selected={past} onClick={() => past || go(PAST)}>
+        Merged and closed
+      </button>
+    </div>
+  </>
+);
+
+function Open() {
   const { data, error, again } = useData<Pull[]>("pulls");
   const [who, setWho] = useState<"all" | "people" | "bots">("all");
-  if (!data) return <Waiting like="pulls" error={error} again={again} />;
-  const shown = data.filter((p) => who === "all" || p.bot === (who === "bots"));
+  const shown = (data ?? []).filter((p) => who === "all" || p.bot === (who === "bots"));
   return (
     <>
-      <header class="head">
-        <h1>Pull requests</h1>
+      <Top past={false}>
         <select class="filter" aria-label="Whose" value={who} onChange={(e) => setWho(e.currentTarget.value as typeof who)}>
           <option value="all">Everyone's</option>
           <option value="people">People's and agents'</option>
           <option value="bots">Dependency updates</option>
         </select>
-      </header>
-      {shown.length === 0 ? (
+      </Top>
+      {!data ? (
+        <Waiting like="pulls" error={error} again={again} />
+      ) : shown.length === 0 ? (
         <Empty title={who === "bots" ? "No dependency update is open" : "No pull request is open"}>
           {who !== "all" && data.length > 0
             ? `${data.length === 1 ? "One pull request is" : `${data.length} pull requests are`} open, but not of that kind.`
-            : "One shows here as soon as it is opened in any of your repositories, and leaves when it is merged or closed."}
+            : "One shows here as soon as it is opened in any of your repositories. Once it is merged or closed, it is in the other tab."}
         </Empty>
       ) : (
         <ul class="plate entries">
@@ -48,6 +76,65 @@ export function PullsPage() {
             />
           ))}
         </ul>
+      )}
+    </>
+  );
+}
+
+const PAGE = 40;
+
+/** The one that was merged or closed last comes first, whatever was written under the others since. */
+function Past({ repo }: { repo: string }) {
+  const [most, setMost] = useState(PAGE);
+  useEffect(() => setMost(PAGE), [repo]);
+  const { data, error, again, old } = useData<{ total: number; pulls: Pull[]; repos: string[] }>(
+    `pulls/past?repo=${repo}&most=${most}`,
+    (w) => w.startsWith("pull:"),
+    { keep: true },
+  );
+  const days = useMemo(() => byDay(data?.pulls ?? [], (p) => p.ended ?? p.updated), [data]);
+  return (
+    <>
+      <Top past>
+        <RepoFilter value={repo} set={(r) => go(r ? `${PAST}&repo=${r}` : PAST, true)} of={data?.repos ?? []} />
+      </Top>
+      {!data ? (
+        <Waiting like="runs" error={error} again={again} />
+      ) : (
+        <Asking {...{ old, error, again }}>
+          {data.pulls.length === 0 && (
+            <Empty title={`No pull request${repo ? ` of ${short(repo)}` : ""} has been merged or closed yet`}>
+              One moves here from the open ones the moment it is merged or closed. From its page a merged one can be reverted, and a closed
+              one reopened.
+            </Empty>
+          )}
+          {days.map(([day, pulls]) => (
+            <section class="day" key={day}>
+              <h2>{day}</h2>
+              <ul class="plate entries">
+                {pulls.map((p) => (
+                  <Entry
+                    key={p.repo + p.number}
+                    to={`/pulls/${p.repo}/${p.number}`}
+                    title={p.title}
+                    lines={[
+                      <>
+                        {`${short(p.repo)} #${p.number}`}, {p.state} <Time at={p.ended} />, opened by {p.author}
+                      </>,
+                    ]}
+                    state={<Status of={p.state} />}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))}
+          <More
+            shown={data.pulls.length}
+            total={data.total}
+            more={() => setMost((n) => Math.max(n, data.pulls.length + PAGE))}
+            busy={old}
+          />
+        </Asking>
       )}
     </>
   );

@@ -5,20 +5,28 @@ import { Act, Asking, Empty, lasted, More, RunBody, short, Status, Time } from "
 import { MODES, RunRow, standing } from "./home";
 import { Waiting } from "../loading";
 
-export function RepoFilter({ value, set, all = "Every repository" }: { value: string; set: (v: string) => void; all?: string }) {
+export function RepoFilter({
+  value,
+  set,
+  all = "Every repository",
+  of,
+}: {
+  value: string;
+  set: (v: string) => void;
+  all?: string;
+  /** Which there are to choose from, where it is not those standards runs in. */
+  of?: string[];
+}) {
   const { data } = useData<Repo[]>("repos");
+  const names = of ?? (data ?? []).filter((r) => r.pipeline !== "none").map((r) => r.name);
   return (
     <select class="filter" aria-label="Repository" value={value} onChange={(e) => set(e.currentTarget.value)}>
       <option value="">{all}</option>
-      {(data ?? [])
-        .filter((r) => r.pipeline !== "none")
-        .map((r) => r.name)
-        .sort()
-        .map((r) => (
-          <option key={r} value={r}>
-            {short(r)}
-          </option>
-        ))}
+      {[...new Set(value ? [value, ...names] : names)].sort().map((r) => (
+        <option key={r} value={r}>
+          {short(r)}
+        </option>
+      ))}
     </select>
   );
 }
@@ -26,13 +34,13 @@ export function RepoFilter({ value, set, all = "Every repository" }: { value: st
 const PAGE = 40;
 const ENDED: Record<string, string> = { failed: "failed", standards: "was held up by standards", passed: "passed", running: "is running" };
 
-/** Runs come newest first; each day is a heading over its own. */
-function byDay(runs: Run[]): [string, Run[]][] {
+/** What comes newest first, with each day as a heading over its own. */
+export function byDay<T>(all: T[], when: (x: T) => string): [string, T[]][] {
   const today = new Date().toDateString();
   const yesterday = new Date(Date.now() - 86_400_000).toDateString();
-  const out: [string, Run[]][] = [];
-  for (const r of runs) {
-    const at = new Date(r.created);
+  const out: [string, T[]][] = [];
+  for (const x of all) {
+    const at = new Date(when(x));
     const day =
       at.toDateString() === today
         ? "Today"
@@ -40,7 +48,7 @@ function byDay(runs: Run[]): [string, Run[]][] {
           ? "Yesterday"
           : at.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
     if (out.at(-1)?.[0] !== day) out.push([day, []]);
-    out.at(-1)![1].push(r);
+    out.at(-1)![1].push(x);
   }
   return out;
 }
@@ -53,7 +61,7 @@ export function RunsPage() {
     keep: true,
   });
   useEffect(() => setMost(PAGE), [repo, state]);
-  const days = useMemo(() => byDay(data?.runs ?? []), [data]);
+  const days = useMemo(() => byDay(data?.runs ?? [], (r) => r.created), [data]);
   return (
     <>
       <header class="head">
