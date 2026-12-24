@@ -270,13 +270,35 @@ function say(now: boolean): void {
 }
 const tell = (what: string) => ears.forEach((f) => f(what));
 
+// The program this page came from, and whether another one answers by now: a deployment.
+const from = document.querySelector<HTMLMetaElement>('meta[name="build"]')?.content;
+const newer = new Set<() => void>();
+let replaced = false;
+function answers(build: string): void {
+  if (!from || build === from) return;
+  replaced = true;
+  newer.forEach((f) => f());
+}
+/** Whether a newer version than this page is live. */
+export function useNewer(): boolean {
+  const [now, setNow] = useState(replaced);
+  useEffect(() => {
+    const on = () => setNow(true);
+    setNow(replaced);
+    newer.add(on);
+    return () => void newer.delete(on);
+  }, []);
+  return now;
+}
+
 function connect(): void {
   line?.close();
   heard = Date.now();
   const mine = (line = new EventSource("/api/v1/events"));
   mine.onmessage = (e: MessageEvent<string>) => {
     heard = Date.now();
-    if (e.data !== "here") tell(e.data);
+    if (e.data.startsWith("build:")) answers(e.data.slice(6));
+    else if (e.data !== "here") tell(e.data);
   };
   mine.onerror = () => say(false);
   mine.onopen = () => {
