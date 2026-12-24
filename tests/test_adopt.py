@@ -33,6 +33,7 @@ class Adopt(unittest.TestCase):
         std = tomllib.loads((self.dir / "standard.toml").read_text())
         self.assertEqual(std["owner"], "octocat")
         self.assertEqual(std["audit"]["license_holder"], "Mona Octocat")
+        self.assertEqual(std["ruleset"]["bypass_apps"], [], "the App of the original's dashboard merges nothing here")
         # The original owner's repositories (their exceptions) don't come along;
         # this repository's own entry does, under the copy's name.
         self.assertEqual(sorted(std["repos"]), [".github", "ci"])
