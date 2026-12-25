@@ -716,6 +716,8 @@ test("a job's bar has the colour of its lamp, however it ended", async ({ page }
     const run = await (await route.fetch()).json();
     const lost = run.jobs.find((j: { name: string }) => j.name.endsWith("e2e"));
     Object.assign(lost, { state: "cancelled", suites: [] }); // as GitHub says of a machine that never came back
+    const none = run.jobs.find((j: { name: string }) => j.name.endsWith("unit"));
+    Object.assign(none, { state: "cancelled", suites: [], started: undefined }); // and of one that never came
     await route.fulfill({ json: run });
   });
   await page.goto(`/runs/alex/atlas/${held}`);
@@ -729,7 +731,8 @@ test("a job's bar has the colour of its lamp, however it ended", async ({ page }
     );
     return [...document.querySelectorAll(".line g")].map((g) => {
       const name = g.querySelector("text")!.textContent!;
-      return { name, bar: getComputedStyle(g.querySelector(".job")!).fill, lamp: lamps.get(name) };
+      const bar = getComputedStyle(g.querySelector(".job")!);
+      return { name, bar: name === "unit" ? bar.stroke : bar.fill, lamp: lamps.get(name) };
     });
   });
   for (const { name, bar, lamp } of colours) expect(bar, name).toBe(lamp);

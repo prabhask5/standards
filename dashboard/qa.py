@@ -21,6 +21,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -216,7 +217,8 @@ def reads(c: Check, api: dict) -> dict:
         if run["state"] == "standards":
             c.that(run["broken"] or run.get("incidents"), f"{name} says what held it up")
         for j in run["jobs"]:
-            c.that(not j.get("ended") or not j.get("started") or j["ended"] >= j["started"] or run["attempt"] > 1, f"{name}: {j['name']} ends after it began")
+            c.that(not j.get("ended") or j["ended"] >= j.get("started", j["queued"]) or run["attempt"] > 1, f"{name}: {j['name']} ends after it began")
+            c.that("${{" not in j["name"], f"{name}: {j['name']} is a job there was")
         done = [j for j in run["jobs"] if j.get("ended") and j.get("started") and j["state"] in ("passed", "failed")]
         if done and sum(kinds.values()) % 6 == 0:
             log = read(f"runs/{r['repo']}/{r['id']}/jobs/{done[0]['id']}/log")
@@ -340,13 +342,24 @@ def press(c: Check, ear: Ear, repo: str) -> None:
 
     branch = "qa-" + secrets.token_hex(4)
     default = gh(f"repos/{repo}")["default_branch"]
-    head = gh(f"repos/{repo}/git/ref/heads/{default}")["object"]["sha"]
-    c.that(gh(f"repos/{repo}/git/refs", "--input", "-", data={"ref": f"refs/heads/{branch}", "sha": head}), "a branch is made")
+    with tempfile.TemporaryDirectory() as at:
+        page = Path(at) / "docs" / f"qa-{branch[3:]}.md"
+        me = ["git", "-C", at, "-c", "user.name=dashboard/qa.py", "-c", "user.email=qa@example.com", "-c", "core.hooksPath=/dev/null"]
+        subprocess.run(["git", "clone", "-q", "--depth", "1", f"https://github.com/{repo}", at], check=True)
+        page.parent.mkdir(exist_ok=True)
+        page.write_text("# Made by dashboard/qa.py, and closed by it\n")
+        subprocess.run([*me, "checkout", "-q", "-b", branch], check=True)
+        subprocess.run([*me, "add", str(page)], check=True)
+        subprocess.run([*me, "commit", "-q", "-m", "A page for the dashboard's check"], check=True)
+        pushed = subprocess.run([*me, "push", "-q", "origin", branch], capture_output=True, text=True)
+    if not c.that(pushed.returncode == 0, "a branch is made", pushed.stderr[-200:]):
+        return
     number = 0
     try:
-        gh("-X", "PUT", f"repos/{repo}/contents/docs/qa-{branch[3:]}.md", "--input", "-", data={"message": "A page for the dashboard's check", "content": base64.b64encode(b"# Made by dashboard/qa.py, and closed by it\n").decode(), "branch": branch})
         began = time.monotonic()
         made = gh(f"repos/{repo}/pulls", "--input", "-", data={"title": "The dashboard's check (closed by itself)", "head": branch, "base": default, "body": "Made by `dashboard/qa.py`. It is never merged."})
+        if not c.that(made, "a pull request is made"):
+            return
         number = made["number"]
         at = f"pulls/{repo}/{number}"
         took = ear.wait(re.escape(f"pull:{repo}#{number}"), 60, began)

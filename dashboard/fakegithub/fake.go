@@ -381,6 +381,12 @@ func (g *GitHub) Pull(repo string, number int) M {
 // Add gives a repository one more pull request. Call it inside Set.
 func (g *GitHub) Add(repo string, pull M) { g.pulls[repo] = append(g.pulls[repo], pull) }
 
+// Job adds one to a run. Hold the lock.
+func (g *GitHub) Job(run int64, j M) {
+	j["id"] = g.id() + 90000
+	g.jobs[run] = append(g.jobs[run], j)
+}
+
 // Run is one of its runs, to be changed inside Set.
 func (g *GitHub) Run(repo string, id int64) M {
 	for _, r := range g.runs[repo] {

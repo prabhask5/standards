@@ -190,8 +190,13 @@ function runs(w: World): Record<string, number> {
   const heldUp = from(w.like(REPO, "pr", "standards"), 4 * HOUR);
   add("standards", heldUp, { title: "Standards could not finish it" });
   add("lost", heldUp, {
-    title: "A machine never came back",
-    jobs: heldUp.jobs.map((j) => (/e2e/.test(j.name) ? { ...j, state: "cancelled" as State, suites: [] } : j)),
+    title: "Two jobs without a machine",
+    jobs: heldUp.jobs.map((j) => {
+      if (/e2e/.test(j.name)) return { ...j, state: "cancelled" as State, suites: [] };
+      if (!/unit/.test(j.name)) return j;
+      const { started: _, suites: __, ...rest } = j;
+      return { ...rest, state: "cancelled" as State };
+    }),
   });
   const again = Date.now() - 6 * 60_000;
   add("again", bad, {
@@ -590,8 +595,8 @@ export function scenes(w: World): Group[] {
         { name: "Tests that passed the second time", to: at("flaky") },
         { name: "Standards could not finish it", to: at("standards") },
         {
-          name: "A machine that never came back",
-          says: "GitHub calls its job cancelled. Its bar has the colour of its lamp.",
+          name: "Machines that never came",
+          says: "One was lost while it worked, and the hollow bar never got one. GitHub calls both cancelled.",
           to: at("lost"),
         },
         { name: "The third attempt", says: "Only what ran again is drawn.", to: at("again") },
