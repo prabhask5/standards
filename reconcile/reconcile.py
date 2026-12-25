@@ -36,6 +36,7 @@ STEPS = ("settings", "people", "security", "ruleset", "secrets", "files", "lefto
 ISSUE_TITLE = "Repository standards"
 BRANCH = "standard/files"
 CHECKLIST = "STANDARD_CHECKLIST"
+ANYWAY = "STANDARDS_MERGE_ANYWAY"  # what the dashboard's Settings say of "Merge anyway", in a variable of STANDARDS_REPO
 NAMES = {"settings": "How pull requests are merged", "people": "Who can open, close and merge", "security": "Alerts and secret scanning", "ruleset": "What the default branch takes",
          "secrets": "The secrets every repository has", "files": "The files every repository has"}
 
@@ -53,10 +54,11 @@ class Trouble(Exception):
 class GitHub:
     def __init__(self, token: str, apply: bool):
         self.token, self.apply, self.changes = token, apply, 0
+        self.anyway: list[int] | None = None  # the Apps "Merge anyway" lets through (merge_anyway); None: as it is
         self.said: list[dict] = []  # what of the repository at hand is as the standard has it, and what is not
 
-    def note(self, name: str, ok: bool, says: str = "") -> None:
-        self.said.append({"name": name, "ok": ok, "says": says})
+    def note(self, name: str, ok: bool, says: str = "", **more) -> None:
+        self.said.append({"name": name, "ok": ok, "says": says, **more})
 
     def call(self, method: str, path: str, body=None, ok404: bool = False):
         url = path if path.startswith("http") else API + path
@@ -157,12 +159,37 @@ def step_security(gh: GitHub, repo: dict, std: dict, skip: set[str]) -> None:
         gh.write("PATCH", f"/repos/{name}", {"security_and_analysis": change}, "security: " + ", ".join(change))
 
 
-def desired_ruleset(std: dict) -> dict:
+def merge_anyway(gh: GitHub, std: dict) -> tuple[list[int] | None, str]:
+    """The Apps that may merge what standards or GitHub could not finish: the dashboard's, where the owner
+    turned that on in its Settings. None where the dashboard has never said: then what is there stays. And
+    what is wrong with what it asks for.
+
+    The dashboard cannot change a branch rule, it can only say what it wants. So whose App it is, is asked of
+    GitHub: a dashboard somebody else got hold of cannot let another App in."""
+    kept = gh.get(f"/repos/{STANDARDS_REPO}/actions/variables/{ANYWAY}", ok404=True)
+    if not kept:
+        return None, ""
+    try:
+        said = json.loads(kept["value"])
+        app, slug, on = said["app"], said["slug"], said["on"]
+        if type(app) is not int or type(on) is not bool or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise Trouble(f"the variable {ANYWAY} is not as the dashboard writes it; turn \"Merge anyway\" off and on in its Settings") from None
+    if not on:
+        return [], ""
+    real = gh.get(f"/apps/{slug}")
+    if real["id"] != app or (real.get("owner") or {}).get("login", "").lower() != std["owner"].lower():
+        return [], f"{slug} ({app}) is not an App of {std['owner']}: it is let through nowhere"
+    return [app], ""
+
+
+def desired_ruleset(std: dict, apps: list[int] = ()) -> dict:
     rs = std["ruleset"]
     return {
         "name": rs["name"], "target": "branch", "enforcement": "active",
         # The dashboard's App, for "Merge anyway": through a pull request only, never by a push.
-        "bypass_actors": [{"actor_id": a, "actor_type": "Integration", "bypass_mode": "pull_request"} for a in rs.get("bypass_apps", [])],
+        "bypass_actors": [{"actor_id": a, "actor_type": "Integration", "bypass_mode": "pull_request"} for a in apps],
         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
         "rules": [
             {"type": "deletion"},
@@ -239,13 +266,17 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
             print(f"    ! ruleset: not available ({e}); make the repository public or upgrade the plan")
             return
         raise
-    want = desired_ruleset(std)
     mine = next((r for r in existing if r["name"] == rs["name"]), None)
+    full = gh.get(f"/repos/{name}/rulesets/{mine['id']}") if mine else {}
+    through = [(a.get("actor_type"), a.get("bypass_mode"), a.get("actor_id") or 0) for a in full.get("bypass_actors") or []]
+    apps = gh.anyway
+    if apps is None:  # nobody has said: an App that is let through as this lets one through stays, and nobody else
+        apps = [n for kind, mode, n in through if (kind, mode) == ("Integration", "pull_request")]
+    want = desired_ruleset(std, apps)
     if mine is None:
         gh.write("POST", f"/repos/{name}/rulesets", want, f"ruleset: create '{rs['name']}'")
     else:
-        full = gh.get(f"/repos/{name}/rulesets/{mine['id']}")
-        same = (full.get("enforcement") == "active" and sorted(a.get("actor_id") or 0 for a in full.get("bypass_actors") or []) == sorted(rs.get("bypass_apps", []))
+        same = (full.get("enforcement") == "active" and sorted(through) == sorted(("Integration", "pull_request", a) for a in apps)
                 and normalize_rules(full.get("rules", [])) == normalize_rules(want["rules"])
                 and full.get("conditions", {}).get("ref_name", {}).get("include") == ["~DEFAULT_BRANCH"])
         if not same:
@@ -258,6 +289,7 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
         if gh.get(f"/repos/{name}/branches/{branch}/protection", ok404=True) is not None:
             gh.write("DELETE", f"/repos/{name}/branches/{branch}/protection",
                      what=f"ruleset: remove classic protection of {branch} (replaced)")
+    gh.note(NAMES["ruleset"], True, apps=apps)  # the dashboard shows whether its App is among them
 
 
 def seal(public_key_b64: str, value: str) -> str:
@@ -462,6 +494,14 @@ def main(argv: list[str] | None = None) -> int:
         repos = [gh.get(f"/repos/{r['full_name']}") for r in repos]
 
     failures = 0
+    if "ruleset" in steps:
+        try:
+            gh.anyway, wrong = merge_anyway(gh, std)
+        except (GitHubError, Trouble) as e:
+            wrong = f"{e}. Who is let through stays as it is."
+        if wrong:
+            failures += 1
+            print(f"::error title=Merge anyway::{wrong}")
     for repo in repos:
         skip = set(std.get("repos", {}).get(repo["name"], {}).get("skip", []))
         print(f"{repo['full_name']} ({'private' if repo['private'] else 'public'})")

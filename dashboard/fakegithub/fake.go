@@ -256,7 +256,13 @@ func (g *GitHub) routes() {
 		answer(w, 201, nil)
 	}
 	m.HandleFunc("POST "+base+"actions/variables", variable)
-	m.HandleFunc("PATCH "+base+"actions/variables/{name}", variable)
+	m.HandleFunc("PATCH "+base+"actions/variables/{name}", func(w http.ResponseWriter, r *http.Request) {
+		if _, there := g.variables[repo(r)+"/"+r.PathValue("name")]; !there {
+			gone(w)
+			return
+		}
+		variable(w, r)
+	})
 	m.HandleFunc("GET "+base+"pulls", func(w http.ResponseWriter, r *http.Request) {
 		out := []M{}
 		for _, p := range g.pulls[repo(r)] {
@@ -434,6 +440,13 @@ func (g *GitHub) Again(repo string, id int64) {
 		x["run_attempt"], x["status"], x["conclusion"] = x["run_attempt"].(int)+1, "completed", "success"
 		x["run_started_at"], x["updated_at"] = time.Now().UTC().Add(-time.Minute), time.Now().UTC()
 	})
+}
+
+// SetVariable is a variable another program wrote.
+func (g *GitHub) SetVariable(repo, name, value string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.variables[repo+"/"+name] = value
 }
 
 // Variable is what a repository's variable holds.

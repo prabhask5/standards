@@ -562,6 +562,7 @@ export function scenes(w: World): Group[] {
         { name: "CI failed", to: pr("failing") },
         { name: "CI failed, its CI tab", to: pr("failing"), then: () => void press(/^CI, /) },
         { name: "Held up by standards", to: pr("standards") },
+        { name: "Held up, and Merge anyway is off", to: pr("standards"), how: { settings: { merge_anyway: false } } },
         { name: "Behind its base", to: pr("behind") },
         { name: "Conflicts", to: pr("conflicts") },
         { name: "GitHub is checking", to: pr("checking") },
@@ -652,6 +653,22 @@ export function scenes(w: World): Group[] {
         { name: "A test that failed", to: TEST },
         { name: "Many tests in quarantine", to: "/tests", how: { held: 14 } },
         { name: "GitHub by a token, not an App", to: "/settings", how: { settings: { app: "", app_id: 0 } } },
+        {
+          name: "Merge anyway is off",
+          says: "Turn it on: standards changes the rule of one repository after the other.",
+          to: "/settings",
+          then: async () => {
+            await scrollTo("Merge anyway");
+            await press("Turn off");
+          },
+        },
+        {
+          name: "Merge anyway is being turned on",
+          says: "The App is another than the one the rules let through.",
+          to: "/settings",
+          how: { settings: { app_id: 7654321 } },
+          then: () => scrollTo("Merge anyway"),
+        },
         {
           name: "Many apps",
           to: "/settings",

@@ -3,6 +3,13 @@
     "schemas": {
       "Asked": {
         "properties": {
+          "apps": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
           },
@@ -1154,6 +1161,9 @@
           "has_token": {
             "type": "boolean"
           },
+          "merge_anyway": {
+            "type": "boolean"
+          },
           "notify": {
             "$ref": "#/components/schemas/Notify"
           }
@@ -1162,6 +1172,7 @@
           "notify",
           "has_token",
           "auto_patch",
+          "merge_anyway",
           "app",
           "app_id",
           "address"
@@ -3355,7 +3366,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "Changes `notify` and `auto_patch`; the rest is left as it is."
+        "summary": "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on."
       }
     },
     "/api/v1/settings/hooks": {

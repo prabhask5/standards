@@ -190,6 +190,8 @@ type Asked struct {
 	OK    bool   `json:"ok"`
 	Says  string `json:"says,omitempty"`
 	Pulls []int  `json:"pulls,omitempty"` // the pull requests that text names that are here too
+	// Of the default branch's rule: the GitHub Apps it lets merge what is not green ("Merge anyway").
+	Apps []int64 `json:"apps,omitzero"`
 }
 
 type Release struct {

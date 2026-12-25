@@ -31,14 +31,11 @@ secret_scanning_push_protection = true
 
 [ruleset]
 # The default branch: no direct pushes, no force pushes, no deletion; a pull request whose
-# `ci / required` check passed, squash only. Nobody bypasses it, the owner included, but the Apps in
-# bypass_apps, and those only through a pull request.
+# `ci / required` check passed, squash only. Nobody bypasses it, the owner included, but the dashboard's
+# App where "Merge anyway" is on in the dashboard's Settings, and that only through a pull request.
 name = "standard: default branch"
 required_check = "ci / required"
 github_actions_app_id = 15368            # the check must come from GitHub Actions
-# The dashboard's GitHub App (its number is on the dashboard's settings page): lets the owner press
-# "Merge anyway" where nothing of a change failed and standards or GitHub could not finish.
-bypass_apps = [6368607]
 # Rulesets these replace (made by hand before the standard existed); removed when found.
 replaces = ["main", "main: CI must pass"]
 # Classic branch protection on the default branch is removed too (the ruleset replaces it).

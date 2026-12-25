@@ -107,6 +107,28 @@ test("a merge in the demo has a run that goes by and ends", async ({ page }) => 
   await expect(page.locator(".deck .state", { hasText: "Passed" })).toBeVisible({ timeout: 45_000 });
 });
 
+test("merge anyway is a switch, and what it changes is seen repository by repository", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page, "/demo/settings");
+  const box = page.locator("section", { has: page.getByRole("heading", { name: "Merge anyway", exact: true }) });
+  await expect(box.locator(".state")).toHaveText("On");
+  await box.getByRole("button", { name: "Turn off" }).click(); // it only takes something away: nothing is asked
+  await expect(box.locator(".state")).toHaveText(/Being turned off: 0 of \d repositories/);
+  await expect(page.locator(".entry", { hasText: "Turn off" })).toContainText("Merge anyway");
+  await expect(box.locator(".state")).toHaveText(/Being turned off: 1 of \d repositories/);
+  await expect(box.locator(".state")).toHaveText("Off", { timeout: 20_000 });
+  await box.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByRole("dialog")).toContainText("before its checks are green");
+  await page.getByRole("dialog").getByRole("button", { name: "Turn on" }).click();
+  await expect(box.locator(".state")).toHaveText("On", { timeout: 20_000 });
+
+  await show(page, "Held up, and Merge anyway is off");
+  await expect(page.locator("main").getByRole("button", { name: "Merge anyway" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Merge anyway is off" })).toHaveAttribute("href", /\/settings$/);
+  await show(page, "Held up by standards", "Pull requests, however they stand");
+  await expect(page.locator("main").getByRole("button", { name: "Merge anyway" })).toBeEnabled();
+});
+
 test("colours and motion are as they are chosen, whatever the device says", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
   await open(page);

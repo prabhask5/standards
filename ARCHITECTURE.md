@@ -266,9 +266,15 @@ Runs queue per repository (`concurrency: reconcile-<repo>`, and `reconcile-all` 
 | `audit` | the default branch's tree, `LICENSE` | open, update or close one "Repository standards" issue with a checklist of missing items (`a | b` means either; LICENSE must name the right kind and holder) |
 
 **The ruleset:**
-- targets `~DEFAULT_BRANCH`, `enforcement: active`, **no bypass actors** (the owner included)
+- targets `~DEFAULT_BRANCH`, `enforcement: active`, **nobody bypasses it** (the owner included), but the dashboard's App while "Merge anyway" is on, and that in `pull_request` mode only
 - rules: deletion, non-fast-forward, required linear history; a pull request with 0 required approvals (solo maintainers can merge their own PRs) and `allowed_merge_methods: ["squash"]`
 - required status check `ci / required`, bound to the GitHub Actions app (`integration_id` 15368), so no other app or a commit status can spoof it
+
+**"Merge anyway"** is a switch in the dashboard's Settings, and the reconciler does what it says. *The dashboard's App may not change a branch rule, so whoever gets hold of it can neither switch the protection off nor let in somebody else.*
+1. The dashboard writes the variable `STANDARDS_MERGE_ANYWAY` of the standards repository, `{"app": 123456, "slug": "…", "on": true}`, and starts `reconcile.yml`.
+2. `merge_anyway()` asks GitHub whose App that is (`GET /apps/{slug}`). One that is not the owner's, or has another number, is let through nowhere, and the run fails. What cannot be read changes nothing, and the run fails too.
+3. `step_ruleset` lets that App through, or nobody when it is off. Where the variable was never written, an App that is let through already stays. A person, or a bypass that would allow pushes, never does.
+4. The checklist says which Apps the rule lets through (`apps`), and Settings shows from it how far it is.
 
 Comparing a live ruleset with the desired one is done on a normalized form (rule types with only the parameters the standard sets), because GitHub adds defaults that would otherwise look like drift.
 
@@ -415,6 +421,8 @@ What is on a page has four sources, each a net under the one before:
 
 **A run held up by standards is not red.** Its record says `pending`; the pull request then reads "Held up by standards", and "Merge anyway" merges it through the App's bypass of the ruleset, which reaches pull requests only and never a push. The dashboard refuses it when any job of the change itself failed.
 
+The switch is `PUT /auth/merge-anyway` (`anyway.go`; [the ruleset](#the-reconciler) says what becomes of it). The dashboard keeps for which App it was last said, and says it again once it has another. It does not compare it with the variable all the time, or two dashboards would never agree. One whose App the rules let through already, from before there was a switch, finds it on.
+
 **One suite on a branch** is `ci.yml` started with `suite`, as `standards run --on ci` does, on the default branch or one with an open pull request. Such a run (`mode: one`) says nothing of the others, so it is in no metric and changes no repository's state. The runs of a version that is tried (`standards/run-canary-…`) are not shown at all.
 
 **What the standard asks of a repository** is on its page from the variable `STANDARD_CHECKLIST`, which the reconciler writes when what it found changes.
@@ -453,7 +461,7 @@ What is on a page has four sources, each a net under the one before:
 - **Releases** have checksums and build provenance attestations.
 - **The reconciler's token** is the most powerful credential involved: administration of every repository. It lives only as a secret of this repository and is used only by `reconcile.yml`. A failed scheduled run notifies, so an expired token is noticed.
 - **The webhook's App** can only run workflows and read files, and the Worker narrows each token further ([The webhook](#the-webhook)).
-- **No bypass on `main`** means that a stolen session still has to go through a pull request and CI.
+- **The way into `main`** is a pull request and CI, for a stolen session too. With "Merge anyway" on, whoever holds the dashboard's session or its App's key can merge a pull request that has not passed; the dashboard itself refuses one in which something of the change failed. Turning it on takes the dashboard's own page: an app that was let in cannot.
 
 ## Testing and CI
 
@@ -466,7 +474,7 @@ What is on a page has four sources, each a net under the one before:
 | `tests/test_agents.py` | `wait`, `why` and the review against a stand-in for GitHub; `agents setup`; `tidy` |
 | `tests/test_release.py` | versions, stamping, files, the order of publishing and going on after a stop, against stand-ins for GitHub and crates.io |
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |
-| `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
+| `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, "Merge anyway" on, off, for another App, for an App that is not the owner's and where nothing can be read, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
 | `tests/test_canary.py` | their own tests under a new version: what is new, what failed before, and that a private one is not named |
 | `tests/test_live.py` | how each test program says that a test ended, and that a dashboard which is away changes nothing |
 | `tests/test_supply.py` | what the supply keeps, a machine started from last night's or prepared anew |

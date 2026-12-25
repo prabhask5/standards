@@ -43,7 +43,7 @@ var pullActions = map[string]pullAction{
 		return s.merge(ctx, p)
 	},
 	// Only where nothing of the change failed and standards or GitHub could not finish. The ruleset lets
-	// the dashboard's App through (standard.toml, [ruleset] bypass_apps).
+	// the dashboard's App through where the owner turned this on (anyway.go).
 	"merge-anyway": func(ctx context.Context, s *Server, p *Pull) error {
 		if p.CI != "standards" && p.CI != "running" {
 			return fmt.Errorf("only a pull request that waits for standards can be merged anyway: this one's CI is %s", p.CI)
@@ -52,6 +52,9 @@ var pullActions = map[string]pullAction{
 			if c.State == "failed" && !strings.HasSuffix(c.Name, "/ required") {
 				return fmt.Errorf("%s failed: that is the change's own", c.Name)
 			}
+		}
+		if err := s.mayAnyway(); err != nil {
+			return err
 		}
 		return s.merge(ctx, p)
 	},
@@ -219,27 +222,37 @@ type Hold struct {
 
 const holdVariable = "STANDARDS_QUARANTINE"
 
-// held reads it, and says whether there is such a variable yet.
-func (w *Watcher) held(ctx context.Context, repo string) (h Hold, there bool, err error) {
+// held reads it.
+func (w *Watcher) held(ctx context.Context, repo string) (h Hold, err error) {
 	var v struct {
 		Value string `json:"value"`
 	}
 	h = Hold{Add: []string{}, Release: []string{}}
 	if err := w.gh.Get(ctx, "repos/"+repo+"/actions/variables/"+holdVariable, &v); missing(err) {
-		return h, false, nil
+		return h, nil
 	} else if err != nil {
-		return h, false, err
+		return h, err
 	}
 	if v.Value != "" {
 		if err := json.Unmarshal([]byte(v.Value), &h); err != nil {
-			return h, true, fmt.Errorf("the variable %s of %s is not JSON: %w", holdVariable, repo, err)
+			return h, fmt.Errorf("the variable %s of %s is not JSON: %w", holdVariable, repo, err)
 		}
 	}
-	return h, true, nil
+	return h, nil
+}
+
+// setVariable writes a variable of a repository, whether there is one yet or not.
+func (g *GitHub) setVariable(ctx context.Context, repo, name, value string) error {
+	path, body := "repos/"+repo+"/actions/variables", map[string]string{"name": name, "value": value}
+	err := g.Send(ctx, http.MethodPatch, path+"/"+name, body, nil)
+	if missing(err) {
+		err = g.Send(ctx, http.MethodPost, path, body, nil)
+	}
+	return err
 }
 
 func (s *Server) quarantine(ctx context.Context, repo string, in bool, tests ...string) error {
-	h, there, err := s.watch.held(ctx, repo)
+	h, err := s.watch.held(ctx, repo)
 	if err != nil {
 		return err
 	}
@@ -264,13 +277,7 @@ func (s *Server) quarantine(ctx context.Context, repo string, in bool, tests ...
 	if err != nil {
 		return err
 	}
-	path, body := "repos/"+repo+"/actions/variables", map[string]string{"name": holdVariable, "value": string(value)}
-	if there {
-		err = s.gh.Send(ctx, http.MethodPatch, path+"/"+holdVariable, body, nil)
-	} else {
-		err = s.gh.Send(ctx, http.MethodPost, path, body, nil)
-	}
-	if err == nil {
+	if err = s.gh.setVariable(ctx, repo, holdVariable, string(value)); err == nil {
 		s.watch.set(repo, func(r *Repo) {
 			hands := map[string]Hand{}
 			for k, v := range r.Hands {
