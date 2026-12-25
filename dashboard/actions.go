@@ -161,8 +161,6 @@ func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args Re
 			s.watch.unclaim(repo.Name)
 			return err
 		}
-		s.watch.hub.tell("repo:" + repo.Name)
-		time.AfterFunc(askedFor+time.Second, func() { s.watch.hub.tell("repo:" + repo.Name) }) // should no run ever show up
 		return nil
 	case "withdraw":
 		// Installers and updaters no longer see it, and "latest" is the one before.

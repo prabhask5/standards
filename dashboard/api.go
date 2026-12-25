@@ -389,6 +389,7 @@ func (s *Server) setPasscode(w http.ResponseWriter, r *http.Request) (SignedIn, 
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) (SignedIn, error) {
 	t, _ := token(r)
+	defer s.hub.check()
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure(r)})
 	return SignedIn{false}, s.store.Change(func(v *Settings) error {
 		delete(v.Sessions, fingerprint(t))
@@ -433,6 +434,7 @@ func (s *Server) useApp(ctx context.Context, id int64, key string) error {
 	if err := s.store.Change(func(v *Settings) error { v.App = app; return nil }); err != nil {
 		return err
 	}
+	s.hub.tell("settings")
 	s.gh.reconnect()
 	s.watch.poke("*")
 	return nil
@@ -454,6 +456,7 @@ func (s *Server) connected(w http.ResponseWriter, r *http.Request) {
 	app, err := s.gh.adopt(r.Context(), code)
 	if err == nil {
 		err = s.store.Change(func(v *Settings) error { v.App = app; return nil })
+		s.hub.tell("settings")
 	}
 	s.done(r, "connect GitHub", "the dashboard", err)
 	if err != nil {
@@ -1075,6 +1078,7 @@ func (s *Server) done(r *http.Request, action, target string, err error) {
 	if err := s.store.audit(e); err != nil {
 		slog.Error("the audit log could not be written", "error", err)
 	}
+	s.hub.tell("log")
 }
 
 // PullDo comes with what is done to a pull request.
@@ -1250,6 +1254,7 @@ func (s *Server) channelDo(_ http.ResponseWriter, r *http.Request) (*Channel, er
 	}
 	c, err := s.moveChannel(r.Context(), in.Commit)
 	s.done(r, "move v2", in.Commit, err)
+	s.hub.tell("standards")
 	if err != nil {
 		return nil, refused(err)
 	}
@@ -1295,6 +1300,7 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (Prefs, 
 		return nil
 	})
 	s.done(r, "change settings", "the dashboard", err)
+	s.hub.tell("settings")
 	if err != nil {
 		return Prefs{}, err
 	}

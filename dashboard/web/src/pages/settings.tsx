@@ -23,7 +23,7 @@ interface Entry {
 
 /** Whether GitHub's webhooks reach the dashboard, and what to do where they do not. */
 function Webhooks({ app }: { app: string }) {
-  const { data, error } = useData<Hooks>("settings/hooks", () => false);
+  const { data, error } = useData<Hooks>("settings/hooks", (w) => w === "github");
   if (!data)
     return (
       <div class="deck">
@@ -131,8 +131,8 @@ function Apps() {
 }
 
 export function SettingsPage({ github }: { github: boolean }) {
-  const { data, error, again } = useData<Prefs>("settings", () => false);
-  const log = useData<Entry[]>("audit");
+  const { data, error, again } = useData<Prefs>("settings", (w) => w === "settings");
+  const log = useData<Entry[]>("audit", (w) => w === "log");
   const [prefs, keepPrefs] = useState<Prefs>();
   // The settings are read again whenever the page connects anew. That must not undo what is being typed.
   const typing = useRef(false);

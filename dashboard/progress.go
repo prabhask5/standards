@@ -57,7 +57,6 @@ type Progress struct {
 	mu     sync.Mutex
 	runs   map[string]map[string]*Tests // owner/name/id → job
 	order  []string
-	told   map[string]time.Time
 	issuer string
 	keys   map[string]*rsa.PublicKey
 	read   time.Time
@@ -69,7 +68,7 @@ func newProgress(api string) *Progress {
 	if !strings.Contains(api, "://api.github.com") {
 		issuer = strings.TrimSuffix(api, "/api/v3") + "/_services/token"
 	}
-	return &Progress{runs: map[string]map[string]*Tests{}, told: map[string]time.Time{}, issuer: issuer, keys: map[string]*rsa.PublicKey{}}
+	return &Progress{runs: map[string]map[string]*Tests{}, issuer: issuer, keys: map[string]*rsa.PublicKey{}}
 }
 
 // claims of the word GitHub signs for a job.
@@ -233,7 +232,7 @@ func (s *Server) hookProgress(w http.ResponseWriter, r *http.Request) {
 	plain(w, 200, "ok")
 }
 
-// take keeps a letter, and says whether the pages that show the run should look: once a second at most.
+// take keeps a letter, and says whether there was anything to keep.
 func (p *Progress) take(run string, l letter, now time.Time) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -242,7 +241,6 @@ func (p *Progress) take(run string, l letter, now time.Time) bool {
 		p.order = append(p.order, run)
 		for len(p.order) > keptRunsOf {
 			delete(p.runs, p.order[0])
-			delete(p.told, p.order[0])
 			p.order = p.order[1:]
 		}
 	}
@@ -277,10 +275,6 @@ func (p *Progress) take(run string, l letter, now time.Time) bool {
 		t.Last = append([]Seen{seen}, t.Last[:min(len(t.Last), keptLast-1)]...)
 	}
 	t.Ended = l.Ended
-	if !l.Ended && now.Sub(p.told[run]) < time.Second {
-		return false
-	}
-	p.told[run] = now
 	return true
 }
 

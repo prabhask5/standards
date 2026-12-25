@@ -1,8 +1,8 @@
 import { render } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { call, listen, useData } from "./api";
+import { call, listen } from "./api";
 import { Connect, Gate, type Session } from "./pages/gate";
-import { type Home, HomePage } from "./pages/home";
+import { HomePage, useHome } from "./pages/home";
 import { MetricsPage } from "./pages/metrics";
 import { PairPage } from "./pages/pair";
 import { PullPageView, PullsPage } from "./pages/pulls";
@@ -130,7 +130,7 @@ function Bar({ here, count }: { here: string; count: Record<string, number> }) {
 
 function Frame({ session, left }: { session: Session; left: () => void }) {
   const at = usePlace();
-  const home = useData<Home>("home");
+  const home = useHome();
   const needs = home.data?.needs.length ?? 0;
   const pulls = home.data?.repos.reduce((n, r) => n + r.open_pulls, 0) ?? 0;
   const count: Record<string, number> = { "/": needs, "/pulls": pulls };

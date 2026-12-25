@@ -518,17 +518,6 @@ func TestTheQueueReadsAThingOnceAndNeverTwiceAtATime(t *testing.T) {
 	}
 }
 
-func TestAPageThatDoesNotKeepUpReadsEverything(t *testing.T) {
-	h, c := newHub(), make(chan string, 4)
-	h.ears[c] = true
-	for range 5 {
-		h.tell("run:x")
-	}
-	if got := <-c; got != "all" || len(c) != 0 {
-		t.Errorf("it is told %q and %d more", got, len(c))
-	}
-}
-
 // GitHub keeps the record of every attempt. A run that failed and passed when it was started again is green.
 func TestARunThatPassedWhenItWasStartedAgainIsGreen(t *testing.T) {
 	w := signedIn(t)

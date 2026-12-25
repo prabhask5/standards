@@ -466,7 +466,7 @@ func (g *GitHub) adopt(ctx context.Context, code string) (*App, error) {
 // Hooks is how GitHub's webhooks fare on their way here.
 type Hooks struct {
 	App     bool      `json:"app"`               // there is an App; a token alone has no webhooks
-	Heard   time.Time `json:"heard,omitzero"`    // when the last one came
+	Heard   time.Time `json:"heard,omitzero"`    // when the last one came, to the minute
 	Trouble string    `json:"trouble,omitempty"` // why they do not come, or not all of them
 	Every   int       `json:"every"`             // seconds between two looks, which is how old anything can be without them
 }
@@ -474,9 +474,9 @@ type Hooks struct {
 // hooks asks GitHub what became of the webhooks it sent last.
 func (w *Watcher) hooks(ctx context.Context) Hooks {
 	w.state.mu.RLock()
-	h := Hooks{Heard: w.state.Heard}
+	h := Hooks{Heard: w.state.Heard.Truncate(time.Minute)}
 	w.state.mu.RUnlock()
-	h.Every = int(pace(max(1, w.hub.pages()), time.Since(h.Heard) < 10*time.Minute, w.gh.left()) / time.Second)
+	h.Every = w.every()
 	app := w.gh.app()
 	if app == nil || w.gh.token != "" {
 		return h

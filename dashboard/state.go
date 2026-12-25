@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -63,6 +64,8 @@ type Watcher struct {
 	standard string // the standards repository, owner/name; guarded by state.mu
 	queue    *Queue
 	dirty    atomic.Bool // the state is not on the disk as it is
+	telling  sync.Mutex  // one comparison at a time
+	told     told        // guarded by telling
 	rounds   sync.Mutex  // one full round at a time
 	taking   sync.Mutex  // one webhook or action at a time
 
@@ -73,11 +76,14 @@ type Watcher struct {
 	tries   map[string]tried     // how often GitHub was asked again whether one can merge
 	looked  time.Time
 	deaf    string // why GitHub's webhooks do not arrive, where that is known
+	// The jobs of the last runs as webhooks had them, and those runs in the order they came.
+	jobsSeen map[string]map[int64]ghJob
+	jobsOf   []string
 }
 
 func newWatcher(gh *GitHub, store *Store, state *State, hub *Hub, notify *Notifier, standard string) *Watcher {
 	return &Watcher{gh: gh, store: store, state: state, hub: hub, notify: notify, standard: standard, queue: newQueue(),
-		touched: map[string]time.Time{}, did: map[string]did{}, tries: map[string]tried{}}
+		touched: map[string]time.Time{}, did: map[string]did{}, tries: map[string]tried{}, jobsSeen: map[string]map[int64]ghJob{}}
 }
 
 // whose is the standards repository that the watched ones call.
@@ -148,6 +154,7 @@ func (w *Watcher) look(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
+		w.show()
 		w.state.mu.Lock()
 		heard := time.Since(w.state.Heard) < 10*time.Minute
 		names := []string{}
@@ -210,6 +217,7 @@ func (w *Watcher) one(ctx context.Context, what string) {
 			w.state.mu.Lock()
 			w.state.Synced = time.Now()
 			w.state.mu.Unlock()
+			w.show()
 		}
 	default:
 		err = w.repo(ctx, repo)
@@ -275,13 +283,14 @@ func (w *Watcher) everything(ctx context.Context) bool {
 	w.state.mu.Unlock()
 	w.keep()
 	w.store.forget(time.Now().AddDate(0, 0, -keptDays))
-	w.hub.tell("all")
+	w.show()
 	return good
 }
 
 // begin and passed say how far the first round is, which reads the runs of three months and takes a
 // minute or two. Later rounds are not told of: what was read before is on the page meanwhile.
 func (w *Watcher) begin(repos []string) {
+	defer w.show()
 	w.state.mu.Lock()
 	defer w.state.mu.Unlock()
 	if !w.state.Synced.IsZero() {
@@ -291,15 +300,14 @@ func (w *Watcher) begin(repos []string) {
 	for i, r := range repos {
 		w.first[i].Name = r
 	}
-	w.hub.tell("first")
 }
 
 func (w *Watcher) passed(i int) {
+	defer w.show()
 	w.state.mu.Lock()
 	defer w.state.mu.Unlock()
 	if w.first != nil {
 		w.first[i].Read = true
-		w.hub.tell("first")
 	}
 }
 
@@ -336,6 +344,7 @@ func (w *Watcher) repos(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	names := []string{}
+	defer w.show()
 	w.state.mu.Lock()
 	defer w.state.mu.Unlock()
 	for _, r := range all {
@@ -470,7 +479,7 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 	}
 	w.state.mu.Unlock()
 	w.dirty.Store(true)
-	w.hub.tell("repo:" + name)
+	w.show()
 	return nil
 }
 
@@ -574,6 +583,7 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 		}
 		w.state.mu.Unlock()
 	}
+	w.show()
 
 	w.judge(repo)
 	if len(news) == 0 && !recorded {
@@ -581,7 +591,6 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 	}
 	w.dirty.Store(true)
 	for _, r := range news {
-		w.hub.tell("run:" + runKey(repo, r.ID))
 		if r.Ended.IsZero() {
 			continue
 		}
@@ -597,7 +606,6 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 	if main != "" && main != now && last != nil && last.State == now {
 		w.notify.main(*last, was)
 	}
-	w.hub.tell("repo:" + repo)
 	return nil
 }
 
@@ -821,21 +829,47 @@ func (w *Watcher) firstFailure(ctx context.Context, r Run) float64 {
 	return first.Sub(r.began()).Minutes()
 }
 
+type ghJob struct {
+	ID         int64      `json:"id"`
+	Run        int64      `json:"run_id"`
+	Attempt    int        `json:"run_attempt"`
+	Name       string     `json:"name"`
+	Status     string     `json:"status"`
+	Conclusion string     `json:"conclusion"`
+	Created    time.Time  `json:"created_at"`
+	Started    *time.Time `json:"started_at"`
+	Ended      *time.Time `json:"completed_at"`
+	Runner     string     `json:"runner_name"`
+	Group      string     `json:"runner_group_name"`
+	URL        string     `json:"html_url"`
+}
+
+// further says whether j is the same job later on than k.
+func (j ghJob) further(k ghJob) bool {
+	at := func(status string) int { return slices.Index([]string{"in_progress", "completed"}, status) }
+	return at(j.Status) > at(k.Status)
+}
+
 func (w *Watcher) jobs(ctx context.Context, repo string, run int64) ([]Job, error) {
-	got, err := Pages[struct {
-		ID         int64      `json:"id"`
-		Name       string     `json:"name"`
-		Status     string     `json:"status"`
-		Conclusion string     `json:"conclusion"`
-		Created    time.Time  `json:"created_at"`
-		Started    *time.Time `json:"started_at"`
-		Ended      *time.Time `json:"completed_at"`
-		Runner     string     `json:"runner_name"`
-		Group      string     `json:"runner_group_name"`
-		URL        string     `json:"html_url"`
-	}](ctx, w.gh, "repos/"+repo+"/actions/runs/"+itoa(run)+"/jobs", "jobs", 500)
+	got, err := Pages[ghJob](ctx, w.gh, "repos/"+repo+"/actions/runs/"+itoa(run)+"/jobs", "jobs", 500)
 	if err != nil {
 		return nil, err
+	}
+	w.state.mu.RLock()
+	seen := maps.Clone(w.jobsSeen[runKey(repo, run)])
+	w.state.mu.RUnlock()
+	attempt := 0
+	for i, g := range got {
+		if s, there := seen[g.ID]; there && s.further(g) {
+			got[i] = s
+		}
+		delete(seen, g.ID)
+		attempt = max(attempt, g.Attempt)
+	}
+	for _, id := range slices.Sorted(maps.Keys(seen)) {
+		if seen[id].Attempt >= attempt { // (one of an attempt before this is over)
+			got = append(got, seen[id])
+		}
 	}
 	out := []Job{}
 	for _, g := range got {
@@ -961,11 +995,9 @@ func (w *Watcher) pulls(ctx context.Context, repo string, all bool) error {
 		w.count(r)
 	}
 	w.state.mu.Unlock()
+	w.show()
 	if len(gone) > 0 {
 		w.poke(repo + keyPast) // whether they were merged, and when
-	}
-	for _, k := range gone {
-		w.hub.tell("pull:" + k)
 	}
 	return nil
 }
@@ -1008,7 +1040,7 @@ func (w *Watcher) past(ctx context.Context, repo string) error {
 	w.state.mu.Unlock()
 	if changed {
 		w.dirty.Store(true)
-		w.hub.tell("pull:" + repo)
+		w.show()
 	}
 	return nil
 }
@@ -1138,6 +1170,7 @@ func (w *Watcher) ready(p *Pull) {
 			e.Error = err.Error()
 		}
 		_ = w.store.audit(e)
+		w.hub.tell("log")
 		if err == nil {
 			w.after("merge", p)
 			return

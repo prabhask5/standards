@@ -3,18 +3,34 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
 
-// Hub tells every open page what changed, by name; the page then asks for what it shows of it.
+// Hub tells every open page and every app what changed, by name; they then ask for what they show of it.
 type Hub struct {
 	beat time.Duration
+	join time.Duration // names that come within it are sent together, each once
 	mu   sync.Mutex
-	ears map[chan string]bool
+	ears map[*ear]bool
+	over chan struct{} // the program ends
 }
 
-func newHub() *Hub { return &Hub{beat: 15 * time.Second, ears: map[chan string]bool{}} }
+// Beat is short enough for whatever stands between: Cloudflare ends a stream that is silent for 100 seconds.
+func newHub() *Hub {
+	return &Hub{beat: 15 * time.Second, join: 50 * time.Millisecond, ears: map[*ear]bool{}, over: make(chan struct{})}
+}
+
+const most = 256 // names that wait for one listener; more than that is `all`
+
+// ear is one listener. What waits for it is guarded by the hub's lock.
+type ear struct {
+	names []string
+	wake  chan struct{} // something waits
+	look  chan struct{} // whether it may still listen is to be looked at now
+}
 
 // pages is how many are open.
 func (h *Hub) pages() int {
@@ -23,55 +39,109 @@ func (h *Hub) pages() int {
 	return len(h.ears)
 }
 
-func (h *Hub) tell(what string) {
+func (h *Hub) tell(names ...string) {
+	if len(names) == 0 {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for c := range h.ears {
-		select {
-		case c <- what:
-		default: // a page that does not keep up reads all of it once
-			for len(c) > 0 {
-				<-c
-			}
-			c <- "all"
+	for e := range h.ears {
+		e.add(names)
+		knock(e.wake)
+	}
+}
+
+func (e *ear) add(names []string) {
+	for _, n := range names {
+		switch {
+		case len(e.names) == 1 && e.names[0] == "all":
+			return
+		case n == "all" || len(e.names) >= most:
+			e.names = []string{"all"}
+		case !slices.Contains(e.names, n):
+			e.names = append(e.names, n)
 		}
 	}
+}
+
+func knock(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default: // it is known already
+	}
+}
+
+// check has every listener's right to listen looked at now: somebody signed out, or an app was removed.
+func (h *Hub) check() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for e := range h.ears {
+		knock(e.look)
+	}
+}
+
+// close ends every stream, so that the program can stop and they connect to the next one.
+func (h *Hub) close() { close(h.over) }
+
+func (h *Hub) take(e *ear) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	names := e.names
+	e.names = nil
+	return names
 }
 
 // serve goes on for as long as whoever listens may: an app that is removed hears nothing more.
 func (h *Hub) serve(w http.ResponseWriter, r *http.Request, may func() bool) {
 	out := http.NewResponseController(w)
-	c := make(chan string, 64)
+	e := &ear{wake: make(chan struct{}, 1), look: make(chan struct{}, 1)}
 	h.mu.Lock()
-	h.ears[c] = true
+	h.ears[e] = true
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
-		delete(h.ears, c)
+		delete(h.ears, e)
 		h.mu.Unlock()
 	}()
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-store")
+	// no-transform: a proxy that compressed the stream would hold it back until it had enough to compress.
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("X-Accel-Buffering", "no")
-	fmt.Fprintf(w, "retry: 3000\ndata: build:%s\n\n", build()) // (a page from before this one offers to load again)
-	_ = out.Flush()
+	say := func(names ...string) bool {
+		_ = out.SetWriteDeadline(time.Now().Add(20 * time.Second))
+		_, err := fmt.Fprint(w, "data: "+strings.Join(names, "\n\ndata: ")+"\n\n")
+		return err == nil && out.Flush() == nil
+	}
+	fmt.Fprint(w, "retry: 3000\n")
+	if !may() || !say("build:"+build()) { // (a page from before this one offers to load again)
+		return
+	}
 	beat := time.NewTicker(h.beat)
 	defer beat.Stop()
+	var due <-chan time.Time
 	for {
-		_ = out.SetWriteDeadline(time.Now().Add(20 * time.Second))
 		select {
 		case <-r.Context().Done():
 			return
-		case <-beat.C:
+		case <-h.over:
+			return
+		case <-e.look:
 			if !may() {
 				return
 			}
-			fmt.Fprint(w, "data: here\n\n") // (a page that hears nothing for longer connects anew)
-		case what := <-c:
-			fmt.Fprintf(w, "data: %s\n\n", what)
-		}
-		if out.Flush() != nil {
-			return
+		case <-beat.C:
+			if !may() || !say("here") { // (who hears nothing for longer connects anew)
+				return
+			}
+		case <-e.wake:
+			if due == nil {
+				due = time.After(h.join)
+			}
+		case <-due:
+			due = nil
+			if names := h.take(e); len(names) > 0 && !say(names...) {
+				return
+			}
 		}
 	}
 }
