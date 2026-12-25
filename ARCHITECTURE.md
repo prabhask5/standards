@@ -201,7 +201,7 @@ A run's report comes when a job ends. Until then a job tells the dashboard, and 
 
 ### The run record
 
-`record.json` in the artifact `standards-record`, kept 90 days: every job, test and step with its time and verdict. Its schema (`record.py`) only grows. The dashboard and `standards why` read it.
+`record.json` in the artifact `standards-record`, kept 90 days: every job, test and step with its time and verdict. Its schema (`record.py`) only grows. The dashboard and `standards why` read it. A run that is started again leaves one for each attempt, and GitHub keeps them all: the newest is the run's, and one from before the attempt began says nothing of it.
 
 ### Waiting for a run
 

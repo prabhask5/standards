@@ -494,3 +494,36 @@ func TestAPageThatDoesNotKeepUpReadsEverything(t *testing.T) {
 		t.Errorf("it is told %q and %d more", got, len(c))
 	}
 }
+
+// GitHub keeps the record of every attempt. A run that failed and passed when it was started again is green.
+func TestARunThatPassedWhenItWasStartedAgainIsGreen(t *testing.T) {
+	w := signedIn(t)
+	red, _ := w.s.known("alex/lantern")
+	if red.Main != "failed" {
+		t.Fatalf("main is %s to begin with", red.Main)
+	}
+	w.fake.Again("alex/lantern", red.MainRun)
+	look := func() {
+		t.Helper()
+		if err := w.s.watch.runs(context.Background(), "alex/lantern"); err != nil {
+			t.Fatal(err)
+		}
+		r, _ := w.s.known("alex/lantern")
+		if got := w.theRun(red.MainRun); r.Main != "passed" || got.State != "passed" || got.Failed != 0 || !got.Recorded {
+			t.Errorf("main is %s, the run %+v", r.Main, got)
+		}
+		if rec := w.s.store.Record("alex/lantern", red.MainRun); rec == nil || rec.Outcome != "passed" {
+			t.Errorf("the record that is kept is an older attempt's: %+v", rec)
+		}
+	}
+	look()
+	// What an earlier dashboard kept wrong is mended.
+	w.s.watch.state.mu.Lock()
+	for i, r := range w.s.watch.state.Runs["alex/lantern"] {
+		if r.ID == red.MainRun {
+			w.s.watch.state.Runs["alex/lantern"][i].State = "failed"
+		}
+	}
+	w.s.watch.state.mu.Unlock()
+	look()
+}
