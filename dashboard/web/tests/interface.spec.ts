@@ -450,6 +450,73 @@ test("a failure is shown with where it is and how to run it", async ({ page }) =
   await expect(page.getByRole("button", { name: "Merge", exact: true })).toBeDisabled();
 });
 
+test("what is written on GitHub leads to the dashboard's own pages, and to GitHub for the rest", async ({ page, context }) => {
+  await page.goto("/pulls/alex/atlas/212");
+  const description = page.locator(".prose").first();
+  const [first, issue, rayon] = ["#210", "#198", "rayon"].map((name) => description.getByRole("link", { name, exact: true }));
+  await expect(first!).toHaveAttribute("href", /^http:\/\/localhost:\d+\/pulls\/alex\/atlas\/210$/);
+  for (const [link, to] of [
+    [issue!, "https://github.com/alex/atlas/issues/198"],
+    [rayon!, "https://github.com/rayon-rs/rayon"],
+  ] as const) {
+    await expect(link).toHaveAttribute("href", to);
+    await expect(link).toHaveAttribute("target", "_blank");
+  }
+
+  // It opens here, without the page being loaded again, unless it is asked for in another tab.
+  await page.evaluate(() => Object.assign(window, { same: true }));
+  const other = context.waitForEvent("page");
+  await first!.click({ modifiers: ["ControlOrMeta"] });
+  await (await other).close();
+  await expect(page).toHaveURL(/\/212$/);
+  await first!.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tiles are read once");
+  await page.goBack();
+  const report = page.getByRole("article").filter({ hasText: "1 test failed" });
+  await report.getByRole("link", { name: "run", exact: true }).click();
+  await expect(page).toHaveURL(/\/runs\/alex\/atlas\/\d+$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Import rows on every core");
+  expect(await page.evaluate(() => "same" in window), "it is still the page it was").toBe(true);
+  expect(context.pages()).toHaveLength(1);
+});
+
+test("a pull request that is named somewhere else is a link too", async ({ page }) => {
+  await page.goto("/runs");
+  await page.getByRole("link", { name: "Tiles are read once (#210)" }).first().click();
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toHaveText("Tiles are read once (#210)");
+  await title.getByRole("link", { name: "#210" }).click();
+  await expect(page).toHaveURL(/\/pulls\/alex\/atlas\/210$/);
+
+  await page.goto("/repos/alex/atlas");
+  await expect(page.getByText("a file comes with a pull request: #210.")).toBeVisible();
+  await page.getByRole("link", { name: "#210", exact: true }).click();
+  await expect(page).toHaveURL(/\/pulls\/alex\/atlas\/210$/);
+
+  // In a pull request's own title, and an address of the dashboard that is no page of it opens apart.
+  await page.route("**/api/v1/pulls/alex/atlas/212", async (route) => {
+    const got = await (await route.fetch()).json();
+    got.pull.title = "Goes on where #210 and #9 ended";
+    got.pulls = [210];
+    got.body = `<a href="${new URL("/api/v1/instance", page.url())}">What it is</a>`;
+    await route.fulfill({ json: got });
+  });
+  await page.goto("/pulls/alex/atlas/212");
+  await expect(title).toHaveText("Goes on where #210 and #9 ended");
+  await expect(page.getByRole("link", { name: "What it is" })).toHaveAttribute("target", "_blank");
+  await expect(title.getByRole("link")).toHaveCount(1);
+  await title.getByRole("link", { name: "#210" }).click();
+  await expect(title).toHaveText("Tiles are read once");
+
+  await page.goto("/standards");
+  const made = page.locator(".entry").filter({ hasText: "One issue for each kind of run" });
+  await expect(made.locator("code").locator("..")).toHaveAttribute("href", /^https:\/\/github\.com\/alex\/standards\/commit\//);
+  const without = page.locator(".entry").filter({ hasText: "Suites share a runner" });
+  await expect(without.locator("a.title")).toHaveAttribute("href", /^https:\/\/github\.com\/alex\/standards\/commit\//);
+  await made.locator("a.title").click();
+  await expect(page).toHaveURL(/\/pulls\/alex\/standards\/12$/);
+});
+
 test("a run shows its tests as they end", async ({ page }) => {
   await page.goto("/runs");
   await page.getByRole("link", { name: "A legend for the map" }).click();

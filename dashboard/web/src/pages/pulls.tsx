@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { goes, type Pull, type PullPage, type Said, useData } from "../api";
 import { Diff } from "../diff";
-import { Act, Asking, Dotted, Empty, Entry, More, Prose, RunBody, short, Status, Time } from "../ui";
+import { Act, Asking, Dotted, Empty, Entry, More, Named, Prose, RunBody, short, Status, Time } from "../ui";
 import { go, Link } from "../router";
 import { Waiting } from "../loading";
 import words from "../words.json";
@@ -189,7 +189,9 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
     <>
       <header class="head">
         <div>
-          <h1>{p.title}</h1>
+          <h1>
+            <Named repo={repo} text={p.title} pulls={data.pulls} />
+          </h1>
           <p class="small">
             <a href={p.url}>{`${short(repo)} #${number}`}</a> by {p.author}, from <code>{p.branch}</code>, opened <Time at={p.created} />
           </p>

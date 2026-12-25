@@ -7,7 +7,7 @@ interface Channel {
   tag: string;
   commit: string;
   behind: number;
-  past: { sha: string; title: string; at: string; current: boolean; newer: boolean }[];
+  past: { sha: string; title: string; pull?: number; at: string; current: boolean; newer: boolean }[];
 }
 interface Standards {
   channel: Channel | null;
@@ -66,11 +66,18 @@ export function StandardsPage() {
             {c.past.map((x) => (
               <Entry
                 key={x.sha}
+                to={x.pull ? `/pulls/${data.repository}/${x.pull}` : undefined}
                 href={`https://github.com/${data.repository}/commit/${x.sha}`}
                 title={x.title}
                 lines={[
                   <Dotted>
-                    <code>{x.sha.slice(0, 7)}</code>
+                    {x.pull ? (
+                      <a href={`https://github.com/${data.repository}/commit/${x.sha}`}>
+                        <code>{x.sha.slice(0, 7)}</code>
+                      </a>
+                    ) : (
+                      <code>{x.sha.slice(0, 7)}</code>
+                    )}
                     <>
                       Merged <Time at={x.at} />
                     </>

@@ -803,7 +803,7 @@ func TestARestartKeepsEverything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(again.watch.state.Past) != 5 || !again.watch.state.Whole["alex/atlas"] {
+	if len(again.watch.state.Past) != 6 || !again.watch.state.Whole["alex/atlas"] {
 		t.Error("the new process reads all that ended again")
 	}
 	if len(again.pullList()) != 4 || len(again.allRuns()) != len(w.s.allRuns()) {

@@ -72,7 +72,7 @@ Home says **Live** while what GitHub says and what you press reaches the page as
 
 | Setting | Default | What it is |
 |---|---|---|
-| `ADDRESS` | `http://localhost:8080` | Where browsers and GitHub reach it |
+| `ADDRESS` | `http://localhost:8080` | Where browsers and GitHub reach it. Links in descriptions and comments to what the dashboard has lead there |
 | `PORT` | `8080` | What it listens on |
 | `DATA_DIR` | `/data` | Its settings, the App's key, the records of 90 days, the log |
 | `GITHUB_TOKEN` | | A token to use instead of an App |
@@ -100,7 +100,7 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 | Page | What it shows | What you can do there |
 |---|---|---|
 | Home | What waits for you: ready pull requests, a red main, a failed nightly or release, what standards held up | Merge |
-| Pull requests | Every open one, in every repository. In a tab of their own the merged and closed ones, the one that ended last first, of all repositories or of one. One of them: its description as GitHub shows it, its conversation with the agent's review among it, its CI, its changes with the code coloured | Merge, merge anyway, update the branch, run failed jobs again, close, reopen, revert, delete the branch |
+| Pull requests | Every open one, in every repository. In a tab of their own the merged and closed ones, the one that ended last first, of all repositories or of one. One of them: its description as GitHub shows it (links to what the dashboard has a page for open that page, the others GitHub), its conversation with the agent's review among it, its CI, its changes with the code coloured | Merge, merge anyway, update the branch, run failed jobs again, close, reopen, revert, delete the branch |
 | Runs | Every run, live. One of them: its jobs over time, each test as it ends, each failure with its place and the command that runs it alone, logs | Run again, cancel |
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let one or all decide again |
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
@@ -133,6 +133,8 @@ A program no browser can come back to (a server, say) gets its code from Setting
 **Staying current.** `GET /api/v1/events` is a stream of names (`pull:owner/name#7`, `run:owner/name/123`, `repo:owner/name`, `notice`, `all`), each saying what to read again, and `here` every 15 seconds, which says only that the connection lives. After connecting again, read what is on the screen once more. Every `GET` answers with an `ETag`: send it back as `If-None-Match`, and what did not change is a `304` without a body.
 
 **Pushes of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`), what happened, and the repository, pull request or run it is about. The rules and quiet hours in Settings are for ntfy only: an app has its own. Leave the ntfy topic empty once an app pushes, or everything comes twice.
+
+**Links.** In the HTML of descriptions and comments, a link to something the dashboard has a page for has the dashboard's address: `/pulls/{owner}/{name}/{number}`, `/runs/{owner}/{name}/{id}` or `/repos/{owner}/{name}`. An app that has a screen for it opens that. `pulls` beside a title or a text is the pull requests it names as `#7` that are here too.
 
 **Doing something.** Send the `commit` that was shown with a merge: if there is a newer one by then, nothing is merged (`moved_on`). What an app does is in the log with its name.
 

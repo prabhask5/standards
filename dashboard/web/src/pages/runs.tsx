@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { goes, type Detail, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
-import { Act, Asking, Empty, lasted, More, RunBody, short, Status, Time, took } from "../ui";
+import { Act, Asking, Empty, lasted, More, Named, RunBody, short, Status, Time, took } from "../ui";
 import { MODES, RunRow, standing } from "./home";
 import { Waiting } from "../loading";
 
@@ -113,7 +113,7 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
   if (!r) return <Waiting like="run" error={error} again={again} />;
   const live = goes(r);
   const acted = (now: Run) => {
-    put(({ jobs, failures, flakes, broken }) => ({ jobs, failures, flakes, broken, ...now }));
+    put(({ pulls, jobs, failures, flakes, broken }) => ({ pulls, jobs, failures, flakes, broken, ...now }));
     again();
   };
   const at = `runs/${repo}/${id}`;
@@ -121,7 +121,9 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
     <>
       <header class="head">
         <div>
-          <h1>{r.title}</h1>
+          <h1>
+            <Named repo={repo} text={r.title} pulls={r.pulls} />
+          </h1>
           <p class="small">
             <a href={r.url}>{`${short(repo)}, ${MODES[r.mode]!.toLowerCase()}`}</a>
             {r.pull && (

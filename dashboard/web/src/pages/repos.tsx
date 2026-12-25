@@ -1,7 +1,7 @@
 import { useId, useState } from "preact/hooks";
 import { type Pull, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
-import { Act, Empty, Entry, lasted, short, Status, Time } from "../ui";
+import { Act, Empty, Entry, lasted, Named, short, Status, Time } from "../ui";
 import { RunRow } from "./home";
 import { Reading, Waiting } from "../loading";
 
@@ -331,13 +331,20 @@ function Asked({ name, ok, says }: { name: string; ok: boolean; says: string | u
 /** What the standard asks of a repository, and whether it is so. */
 function Standard({ repo }: { repo: Repo }) {
   const good = repo.standard.filter((x) => x.ok).length;
+  const pulls = [...new Set(repo.standard.filter((x) => !x.ok).flatMap((x) => x.pulls ?? []))];
   return (
     <section>
       <h2>Its settings and files</h2>
       <p class="quiet lead">
         {good === repo.standard.length
           ? "Everything is as the standard asks."
-          : `${good} of ${repo.standard.length} are as the standard asks. Standards puts settings right by itself; a file comes with a pull request.`}
+          : `${good} of ${repo.standard.length} are as the standard asks. Standards puts settings right by itself; a file comes with a pull request`}
+        {good < repo.standard.length && (
+          <>
+            {pulls.length > 0 && ": "}
+            <Named repo={repo.name} text={pulls.map((n) => `#${n}`).join(", ")} pulls={pulls} />.
+          </>
+        )}
       </p>
       <ul class="asked">
         {repo.standard
