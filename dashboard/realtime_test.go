@@ -289,6 +289,40 @@ func TestALookFindsWhatNoWebhookSaid(t *testing.T) {
 	}
 }
 
+// A run that was cancelled lists jobs that never had a machine as begun when they were made, and what it had not
+// come to at all with an end before that.
+func TestAJobThatNeverHadAMachineDidNotRun(t *testing.T) {
+	w := signedIn(t)
+	id := w.fake.Going
+	made := time.Now().UTC().Add(-40 * time.Minute).Truncate(time.Second)
+	w.fake.Set(func() {
+		x := w.fake.Run("alex/atlas", id)
+		x["status"], x["conclusion"], x["updated_at"] = "completed", "cancelled", made.Add(35*time.Minute)
+		w.fake.Job(id, M{"name": "ci / mac", "status": "completed", "conclusion": "cancelled", "created_at": made, "started_at": made, "completed_at": made.Add(35 * time.Minute), "runner_name": ""})
+		for _, name := range []string{"ci / publish", "ci / again (${{ matrix.job.id }})"} {
+			w.fake.Job(id, M{"name": name, "status": "completed", "conclusion": "cancelled", "created_at": made, "started_at": made, "completed_at": made.Add(-time.Second), "runner_name": nil})
+		}
+	})
+	jobs, err := w.s.watch.jobs(context.Background(), "alex/atlas", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]Job{}
+	for _, j := range jobs {
+		seen[j.Name] = j
+	}
+	mac, there := seen["ci / mac"]
+	if !there || !mac.Started.IsZero() || mac.Ended.Sub(mac.Queued) != 35*time.Minute {
+		t.Errorf("the one that waited is %+v", mac)
+	}
+	if len(seen) != len(jobs) || seen["ci / publish"].Name != "" || seen["ci / again (${{ matrix.job.id }})"].Name != "" {
+		t.Errorf("what never was is listed: %+v", jobs)
+	}
+	if done := seen["ci / static"]; done.Started.IsZero() {
+		t.Errorf("one that ran has no start: %+v", done)
+	}
+}
+
 // past is the merged and closed pull requests as the page gets them, "atlas#210 merged" and so on.
 func (w *world) past(query string) (all []string, total int) {
 	w.t.Helper()

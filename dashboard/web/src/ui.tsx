@@ -417,7 +417,9 @@ export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: S
     >
       {jobs.map((j, i) => {
         const y = i * rowH + rowH / 2;
-        const start = j.started ? at(j.started) : now;
+        // One that ended without a machine has waited all its time: a hollow bar.
+        const never = !j.started && !!j.ended;
+        const start = j.started ? at(j.started) : never ? at(j.queued) : now;
         const end = at(j.ended);
         const stands = jobStands(j, of);
         return (
@@ -428,16 +430,16 @@ export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: S
               </text>
             )}
             <line class="wait" x1={x(at(j.queued))} x2={x(start)} y1={y} y2={y} />
-            {j.started && (
+            {(j.started || never) && (
               <rect
-                class="job"
+                class={never ? "job never" : "job"}
                 x={x(start)}
                 y={y - (tall ? 6 : 3)}
                 width={Math.max(3, x(end) - x(start))}
                 height={tall ? 12 : 6}
                 rx={tall ? 3 : 2}
               >
-                <title>{`${jobName(j.name)}: ${WORDS[stands] ?? stands}, waited ${lasted((start - at(j.queued)) / 1000)}, ran ${lasted((end - start) / 1000)}`}</title>
+                <title>{`${jobName(j.name)}: ${WORDS[stands] ?? stands}, ${never ? "" : `waited ${lasted((start - at(j.queued)) / 1000)}, `}${never ? "never got a machine in" : "ran"} ${lasted((end - start) / 1000)}`}</title>
               </rect>
             )}
           </g>

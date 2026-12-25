@@ -144,7 +144,7 @@ func (g *GitHub) add(r run) (int64, string) {
 	if r.going {
 		status, conclusion = "in_progress", ""
 	} else {
-		gate := M{"id": g.id() + 90000, "name": "ci / required", "status": status, "conclusion": conclusion, "created_at": end, "started_at": end.Add(4 * time.Second), "completed_at": end.Add(9 * time.Second), "html_url": "https://github.com/" + name}
+		gate := M{"id": g.id() + 90000, "name": "ci / required", "status": status, "conclusion": conclusion, "created_at": end, "started_at": end.Add(4 * time.Second), "completed_at": end.Add(9 * time.Second), "runner_name": "GitHub Actions 4", "runner_group_name": "GitHub Actions", "html_url": "https://github.com/" + name}
 		jobs, checks = append(jobs, gate), append(checks, gate)
 		end = end.Add(12 * time.Second)
 		rec := M{"version": 1, "repository": name, "run_id": fmt.Sprint(id), "commit": r.commit, "mode": r.mode, "outcome": r.outcome, "started": r.at, "ended": end, "jobs": recs}

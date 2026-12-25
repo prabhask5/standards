@@ -843,11 +843,16 @@ func (w *Watcher) jobs(ctx context.Context, repo string, run int64) ([]Job, erro
 		if j.State == "skipped" {
 			continue
 		}
-		if g.Started != nil && j.State != "queued" {
-			j.Started = *g.Started
-		}
 		if g.Ended != nil {
 			j.Ended = *g.Ended
+		}
+		// GitHub gives a job that never got a machine the time it was made as its start.
+		never := g.Runner == "" && (j.State == "cancelled" || j.State == "failed")
+		if never && !j.Ended.After(j.Queued) {
+			continue // and lists what a cancelled run had not come to yet, under names nobody has filled in
+		}
+		if g.Started != nil && j.State != "queued" && !never {
+			j.Started = *g.Started
 		}
 		if g.Group != "" && g.Group != "GitHub Actions" {
 			j.Runner = g.Runner
