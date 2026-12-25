@@ -79,6 +79,19 @@ func TestALinkToWhatTheDashboardDoesNotHaveStaysGitHubs(t *testing.T) {
 	}
 }
 
+func TestAJobOfARunThatWasStartedAgainStaysGitHubs(t *testing.T) {
+	w := signedIn(t)
+	run := w.s.watch.runsOf("alex/atlas")[0]
+	job, all := theirs+"alex/atlas/actions/runs/"+itoa(run.ID)+"/job/7", theirs+"alex/atlas/actions/runs/"+itoa(run.ID)
+	w.s.watch.state.mu.Lock()
+	w.s.watch.state.Runs["alex/atlas"][0].Attempt = 2
+	w.s.watch.state.mu.Unlock()
+	got := w.described(`<a href="` + job + `">job</a><a href="` + all + `">run</a>`)
+	if want := `<a href="` + job + `">job</a><a href="` + ours + "/runs/alex/atlas/" + itoa(run.ID) + `">run</a>`; got != want {
+		t.Errorf("%s, not %s", got, want)
+	}
+}
+
 func TestOnlyLinksAreChanged(t *testing.T) {
 	w := signedIn(t)
 	at := theirs + "alex/atlas/pull/213"
@@ -133,6 +146,12 @@ func TestATextSaysWhichOfItsPullRequestsAreHere(t *testing.T) {
 	}
 	if got := w.repo("alex/atlas").Standard[3].Pulls; !slices.Equal(got, []int{210}) {
 		t.Errorf("the checklist names %v", got)
+	}
+	w.s.watch.state.mu.RLock()
+	kept := w.s.watch.state.Repos["alex/atlas"].Standard[3].Pulls
+	w.s.watch.state.mu.RUnlock()
+	if kept != nil {
+		t.Errorf("an answer was written into what is kept: %v", kept)
 	}
 	w.fake.Set(func() { w.fake.Pull("alex/atlas", 212)["title"] = "Goes on where #210 ended" })
 	w.s.gh.reconnect() // nothing is used again

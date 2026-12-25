@@ -87,9 +87,11 @@ func (w *Watcher) page(to *url.URL) string {
 		if n, err := strconv.Atoi(rest[1]); err == nil && w.state.has(repo, n) {
 			return "/pulls/" + repo + "/" + strconv.Itoa(n)
 		}
-	case len(rest) == 3 || len(rest) == 5 && rest[3] == "job": // a job is on its run's page
+	case (len(rest) == 3 || len(rest) == 5 && rest[3] == "job") && rest[0] == "actions" && rest[1] == "runs":
+		// A job is on its run's page, but where the run was started again it may be one of an attempt before,
+		// which is not shown; its address does not say.
 		id, err := strconv.ParseInt(rest[2], 10, 64)
-		if err == nil && rest[0] == "actions" && rest[1] == "runs" && slices.ContainsFunc(w.state.Runs[repo], func(r Run) bool { return r.ID == id }) {
+		if err == nil && slices.ContainsFunc(w.state.Runs[repo], func(r Run) bool { return r.ID == id && (len(rest) == 3 || r.Attempt <= 1) }) {
 			return "/runs/" + repo + "/" + itoa(id)
 		}
 	}

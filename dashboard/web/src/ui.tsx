@@ -248,7 +248,7 @@ export function Prose({ html }: { html: string }) {
   useEffect(() => {
     const copy = clean!.cloneNode(true) as DocumentFragment;
     copy.querySelectorAll("a").forEach((a) => {
-      if (a.getAttribute("href")?.startsWith(`${location.origin}/`)) {
+      if (a.origin === location.origin && !a.hash && /^\/(pulls|runs|repos)\//.test(a.pathname)) {
         a.removeAttribute("target");
         a.onclick = (e) => {
           if (!here(e)) return;

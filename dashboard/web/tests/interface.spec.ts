@@ -493,6 +493,21 @@ test("a pull request that is named somewhere else is a link too", async ({ page 
   await page.getByRole("link", { name: "#210", exact: true }).click();
   await expect(page).toHaveURL(/\/pulls\/alex\/atlas\/210$/);
 
+  // In a pull request's own title, and an address of the dashboard that is no page of it opens apart.
+  await page.route("**/api/v1/pulls/alex/atlas/212", async (route) => {
+    const got = await (await route.fetch()).json();
+    got.pull.title = "Goes on where #210 and #9 ended";
+    got.pulls = [210];
+    got.body = `<a href="${new URL("/api/v1/instance", page.url())}">What it is</a>`;
+    await route.fulfill({ json: got });
+  });
+  await page.goto("/pulls/alex/atlas/212");
+  await expect(title).toHaveText("Goes on where #210 and #9 ended");
+  await expect(page.getByRole("link", { name: "What it is" })).toHaveAttribute("target", "_blank");
+  await expect(title.getByRole("link")).toHaveCount(1);
+  await title.getByRole("link", { name: "#210" }).click();
+  await expect(title).toHaveText("Tiles are read once");
+
   await page.goto("/standards");
   const made = page.locator(".entry").filter({ hasText: "One issue for each kind of run" });
   await expect(made.locator("code").locator("..")).toHaveAttribute("href", /^https:\/\/github\.com\/alex\/standards\/commit\//);
