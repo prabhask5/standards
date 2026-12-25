@@ -12,7 +12,8 @@ import { SettingsPage } from "./pages/settings";
 import { StandardsPage } from "./pages/standards";
 import { TestPage, TestsPage } from "./pages/tests";
 import { ICONS } from "./icons";
-import { go, Link, usePlace } from "./router";
+import { BASE, turnedOn } from "./mode";
+import { address, go, Link, usePlace } from "./router";
 import "./style.css";
 import { Press, Toast } from "./ui";
 import { UnderWay, Waiting } from "./loading";
@@ -100,14 +101,14 @@ function Bar({ here, count }: { here: string; count: Record<string, number> }) {
         {PLACES.filter(([to]) => CLOSE.includes(to)).map(([to, name]) => (
           <a
             key={to}
-            href={to}
+            href={address(to)}
             aria-label={name + (count[to] ? `, ${count[to]}` : "")}
             aria-current={here === to ? "page" : undefined}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
               e.preventDefault();
               setOpen(false);
-              if (here === to && location.pathname === to) window.scrollTo({ top: 0, behavior: "smooth" });
+              if (here === to && location.pathname === address(to)) window.scrollTo({ top: 0, behavior: "smooth" });
               go(to);
             }}
           >
@@ -141,7 +142,7 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
     <div class="frame">
       <nav class="rail" aria-label="Places">
         <p class="mark">
-          <img src="/icon.svg" alt="" width="24" height="24" />
+          <img src={address("/icon.svg")} alt="" width="24" height="24" />
           <span>standards</span>
         </p>
         {PLACES.map(([to, name]) => (
@@ -196,8 +197,18 @@ function App() {
         <UnderWay />
       </main>
     );
-  if (session.signed_in && location.pathname === "/pair") return <PairPage at={new URL(location.href)} />;
+  if (session.signed_in && location.pathname === address("/pair")) return <PairPage at={new URL(location.href)} />;
   return session.signed_in ? <Frame session={session} left={ask} /> : <Gate session={session} done={ask} />;
 }
 
-render(<App />, document.getElementById("app")!);
+const root = document.getElementById("app")!;
+if (!BASE) render(<App />, root);
+else {
+  render(
+    <main class="gate starts">
+      <UnderWay />
+    </main>,
+    root,
+  );
+  void import("./demo").then((d) => (turnedOn() ? d.start(App, root) : render(<d.Switch />, root)));
+}

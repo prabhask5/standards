@@ -1,0 +1,195 @@
+/* The bar over the demo. It takes room of its own, so that nothing of the page is covered by it: what fills the
+   screen there is as much shorter (--over). */
+:root {
+  --over: 3.5rem;
+  scroll-padding-top: calc(var(--over) + 1rem);
+}
+.demo {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  padding: max(0.5rem, env(safe-area-inset-top)) 0.75rem 0.5rem;
+  background: var(--ground);
+  border-bottom: 1px solid var(--rule);
+}
+.demo-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  min-height: 2.5rem;
+  padding: 0.1875rem;
+  border-radius: 1.25rem;
+  background: var(--press);
+  color: var(--press-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.demo-bar button {
+  min-height: 2.125rem;
+  border: 0;
+  border-radius: 1.0625rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.demo-bar button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.demo-bar .demo-press {
+  padding: 0 0.875rem;
+  background: var(--press-ink);
+  color: var(--press);
+  white-space: nowrap;
+}
+.demo-word {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0 0.625rem 0 0.875rem;
+}
+.demo-word span {
+  font-weight: 450;
+}
+.demo-bar .demo-step {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.125rem;
+}
+.demo-bar .demo-step svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+.demo-bar .demo-name {
+  display: flex;
+  gap: 0.625rem;
+  min-width: 0;
+  padding: 0 0.25rem;
+  align-items: center;
+}
+.demo-name span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.demo-name .num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 450;
+}
+.demo-says {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  column-gap: 1rem;
+  padding-top: 0.25rem;
+  color: var(--soft);
+  font-size: 0.875rem;
+  text-align: center;
+}
+.demo-says button {
+  min-height: 2rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.demo-list {
+  position: fixed;
+  inset: var(--over) 0 0 auto;
+  z-index: 6;
+  width: min(24rem, 100vw);
+  padding: 1rem 1rem calc(2rem + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--plate);
+  border-left: 1px solid var(--rule);
+  box-shadow: var(--lift);
+}
+.demo-list > p {
+  margin-top: 0.75rem;
+}
+.demo-list section {
+  margin-top: 1.5rem;
+}
+.demo-list h2 {
+  font-size: 1rem;
+  margin-bottom: 0.25rem;
+}
+.demo-list li button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.25rem 0.625rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.demo-list li button:hover,
+.demo-list li button[aria-current="true"] {
+  background: var(--ground);
+}
+.demo-list .state {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* What fills the screen makes room for the bar. */
+.frame,
+.gate {
+  min-height: calc(100dvh - var(--over));
+}
+.rail {
+  top: var(--over);
+  height: calc(100dvh - var(--over));
+}
+
+.pushes ul {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+.pushes li {
+  padding: 0.75rem 0.875rem;
+  border-radius: 12px;
+  background: var(--ground);
+}
+.pushes .title {
+  font-weight: 650;
+}
+.pushes .push {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.pushes .links {
+  display: flex;
+  gap: 1.25rem;
+  margin-top: 0.5rem;
+  color: var(--link);
+  font-weight: 600;
+}
+
+@media (max-width: 48rem) {
+  .demo-word span {
+    display: none;
+  }
+  .demo-list {
+    border-left: 0;
+  }
+}

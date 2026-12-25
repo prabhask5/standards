@@ -22,7 +22,9 @@ import (
 //  2. It comes back with a code that works once, for two minutes, and only with that secret.
 //  3. POST /api/v1/pair gives a token for the two.
 //
-// Where no browser can come back to it, Settings makes a code that is typed.
+// An app no browser can come back to (one in a terminal, or on another machine) leaves `back` out: the owner says
+// yes just the same, after comparing six signs of the challenge with what the app shows, and the app asks
+// POST /api/v1/pair with its secret alone until it gets the token. Settings makes a code to type, too.
 
 const (
 	deviceLife = 90 * 24 * time.Hour // without being used
@@ -51,6 +53,7 @@ type DeviceLine struct {
 type pairing struct {
 	name, challenge string
 	until           time.Time
+	refused         bool
 }
 
 // Pairs are the codes that were given out. A restart forgets them: whoever waits asks again.
@@ -61,6 +64,11 @@ type Pairs struct {
 
 func (p *Pairs) give(x pairing) string {
 	code := random(24)
+	p.put(fingerprint(code), x)
+	return code
+}
+
+func (p *Pairs) put(key string, x pairing) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.all == nil {
@@ -71,8 +79,21 @@ func (p *Pairs) give(x pairing) string {
 			delete(p.all, k)
 		}
 	}
-	p.all[fingerprint(code)] = x
-	return code
+	p.all[key] = x
+}
+
+// under is how what waits is found by the secret alone. No code is like it.
+func under(challenge string) string { return "challenge:" + challenge }
+
+// taken is the answer for a secret, once there is one.
+func (p *Pairs) taken(verifier string) (x pairing, there bool) {
+	sum := sha256.Sum256([]byte(verifier))
+	key := under(base64.RawURLEncoding.EncodeToString(sum[:]))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	x, there = p.all[key]
+	delete(p.all, key)
+	return x, there && time.Now().Before(x.until)
 }
 
 // take uses a code up, whether or not the secret fits: nobody has two tries.
@@ -106,7 +127,7 @@ type PairAsk struct {
 	Yes       bool   `json:"yes"`
 }
 
-// PairGo is where the browser goes with the answer.
+// PairGo is where the browser goes with the answer: nowhere, for an app that asks for it.
 type PairGo struct {
 	Go string `json:"go"`
 }
@@ -127,6 +148,10 @@ func (s *Server) pairAsk(_ http.ResponseWriter, r *http.Request) (PairGo, error)
 	if err := read(r, &in); err != nil {
 		return PairGo{}, err
 	}
+	if in.Back == "" && challenge.MatchString(in.Challenge) {
+		s.pairs.put(under(in.Challenge), pairing{called(in.Name), in.Challenge, time.Now().Add(askedLife), !in.Yes})
+		return PairGo{}, nil
+	}
 	to, err := url.Parse(in.Back)
 	if err != nil || !ownScheme.MatchString(to.Scheme) || slices.Contains(notOwn, to.Scheme) || !challenge.MatchString(in.Challenge) {
 		return PairGo{}, say{400, "This address is not complete. Please start again in the app."}
@@ -136,7 +161,7 @@ func (s *Server) pairAsk(_ http.ResponseWriter, r *http.Request) (PairGo, error)
 		q.Set("state", in.State)
 	}
 	if in.Yes {
-		q.Set("code", s.pairs.give(pairing{called(in.Name), in.Challenge, time.Now().Add(askedLife)}))
+		q.Set("code", s.pairs.give(pairing{called(in.Name), in.Challenge, time.Now().Add(askedLife), false}))
 	} else {
 		q.Set("error", "refused")
 	}
@@ -157,7 +182,7 @@ func (s *Server) pairCode(_ http.ResponseWriter, _ *http.Request) (PairCode, err
 
 // PairIn is an app with its code.
 type PairIn struct {
-	Code     string `json:"code"`
+	Code     string `json:"code,omitempty"`     // left out by an app that waits for the owner's yes
 	Verifier string `json:"verifier,omitempty"` // the secret whose SHA-256 /pair was opened with
 	Name     string `json:"name,omitempty"`     // how Settings lists it, where /pair was not told
 }
@@ -174,8 +199,16 @@ func (s *Server) pairDone(_ http.ResponseWriter, r *http.Request) (Paired, error
 	if err := read(r, &in); err != nil {
 		return Paired{}, err
 	}
-	x, ok := s.pairs.take(in.Code, in.Verifier)
-	if !ok {
+	var x pairing
+	var ok bool
+	if in.Code == "" {
+		if x, ok = s.pairs.taken(in.Verifier); !ok {
+			return Paired{}, errNotYet
+		}
+	} else {
+		x, ok = s.pairs.take(in.Code, in.Verifier)
+	}
+	if !ok || x.refused {
 		return Paired{}, errOldCode
 	}
 	if x.name == "" {

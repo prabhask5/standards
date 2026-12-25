@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -70,10 +71,6 @@ func (n Notify) quietAt(now time.Time) bool {
 	return at >= n.From || at < n.To
 }
 
-type push struct {
-	Kind, Title, Text, Link string
-}
-
 // Notifier sends, holds back and batches.
 type Notifier struct {
 	store   *Store
@@ -82,7 +79,7 @@ type Notifier struct {
 	hub     *Hub // nil where nobody listens
 
 	mu   sync.Mutex
-	held []push
+	held []Notice
 	next time.Time
 }
 
@@ -97,14 +94,27 @@ func newNotifier(store *Store, address string) *Notifier {
 }
 
 func (n *Notifier) ready(p *Pull) {
-	n.say("ready "+pullKey(p.Repo, p.Number)+p.Commit, Notice{Kind: "needs", What: "ready", Title: fmt.Sprintf("Ready to merge: %s #%d", short(p.Repo), p.Number), Text: p.Title,
-		Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), Repo: p.Repo, Pull: p.Number, Commit: p.Commit})
+	n.say("ready "+pullKey(p.Repo, p.Number)+p.Commit, Notice{Kind: "needs", What: "ready", Mood: "good", Title: fmt.Sprintf("%s #%d is ready to merge", short(p.Repo), p.Number), Text: p.Title,
+		Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), URL: p.URL, Repo: p.Repo, Pull: p.Number, Commit: p.Commit})
 }
 
-func (n *Notifier) main(repo, state string, run int64) {
-	if state == "failed" {
-		n.say("main "+repo+itoa(run), Notice{Kind: "needs", What: "main", Title: short(repo) + ": main is red", Text: "A run on the default branch failed.", Link: fmt.Sprintf("/runs/%s/%d", repo, run), Repo: repo, Run: run})
+// main says that a default branch turned red, and that it is green again. `was` is how its last run before
+// this one that ended had ended.
+func (n *Notifier) main(r Run, was string) {
+	x := Notice{Kind: "needs", What: "main", Mood: "bad", Title: short(r.Repo) + ": main is red", Text: n.why(r), Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), URL: r.URL, Repo: r.Repo, Run: r.ID}
+	switch {
+	case r.State == "failed":
+	case r.State == "passed" && was == "failed":
+		x.What, x.Mood, x.Title, x.Text = "green", "good", short(r.Repo)+": main is green again", r.Title
+	default:
+		return
 	}
+	n.say("main "+r.Repo+itoa(r.ID)+r.State, x)
+}
+
+// released says that a new version is out.
+func (n *Notifier) released(repo string, r Release) {
+	n.say("released "+repo+r.Tag, Notice{Kind: "needs", What: "released", Mood: "good", Title: short(repo) + " " + r.Tag + " is out", Text: "Everything passed, and it is published.", Link: "/repos/" + repo, URL: r.URL, Repo: repo})
 }
 
 const news = 24 * time.Hour // what ended before is no news, for a dashboard that reads it for the first time
@@ -113,20 +123,48 @@ func (n *Notifier) run(r Run) {
 	if !r.Ended.IsZero() && time.Since(r.Ended) > news {
 		return
 	}
-	key, x := fmt.Sprintf("run %d.%d", r.ID, r.Attempt), Notice{Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), Repo: r.Repo, Run: r.ID, Pull: r.Pull}
+	key, x := fmt.Sprintf("run %d.%d", r.ID, r.Attempt), Notice{Mood: "bad", Text: n.why(r), Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), URL: r.URL, Repo: r.Repo, Run: r.ID, Pull: r.Pull}
+	what := short(r.Repo) + ": " + r.Branch
+	if r.Pull > 0 {
+		what = fmt.Sprintf("%s #%d", short(r.Repo), r.Pull)
+	}
 	switch {
 	case r.State == "standards":
-		x.Kind, x.What, x.Title, x.Text = "system", "held", "standards could not finish a run of "+short(r.Repo), strings.Join(r.Incidents, ", ")
+		x.Kind, x.What, x.Mood, x.Title = "system", "held", "caution", "Standards could not finish "+what
+		x.Text = strings.TrimSpace(r.Title + "\nNothing of it failed. Not finished: " + strings.Join(r.Incidents, ", "))
 	case r.State == "failed" && r.Mode == "release":
-		x.Kind, x.What, x.Title, x.Text = "needs", "release", short(r.Repo)+": a release failed", r.Branch
+		x.Kind, x.What, x.Title = "needs", "release", short(r.Repo)+": a release failed"
 	case r.State == "failed" && r.Mode == "nightly":
-		x.Kind, x.What, x.Title, x.Text = "ci", "nightly", short(r.Repo)+": the nightly run failed", fmt.Sprintf("%d failed", r.Failed)
+		x.Kind, x.What, x.Title = "ci", "nightly", short(r.Repo)+": the night failed"
 	case r.State == "failed" && r.Mode == "pr":
-		x.Kind, x.What, x.Title, x.Text = "ci", "failed", fmt.Sprintf("%s: %s failed", short(r.Repo), r.Branch), r.Title
+		x.Kind, x.What, x.Title = "ci", "failed", what+" failed"
 	default:
 		return
 	}
 	n.say(key, x)
+}
+
+// why is the title of a run, and the first of what failed in it.
+func (n *Notifier) why(r Run) string {
+	lines, more := []string{r.Title}, 0
+	if rec := n.store.Record(r.Repo, r.ID); rec != nil {
+		for _, j := range rec.Jobs {
+			for _, t := range j.Tests {
+				if t.Verdict != "failed" && t.Verdict != "timed-out" {
+					continue
+				}
+				if len(lines) > 3 {
+					more++
+					continue
+				}
+				lines = append(lines, "✗ "+j.Suite+": "+t.Name)
+			}
+		}
+	}
+	if more > 0 {
+		lines = append(lines, fmt.Sprintf("and %d more", more))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func short(repo string) string { return repo[strings.LastIndex(repo, "/")+1:] }
@@ -142,11 +180,10 @@ func (n *Notifier) say(key string, x Notice) {
 	if err != nil || v.Notify.URL == "" {
 		return
 	}
-	p := push{x.Kind, x.Title, x.Text, x.Link}
-	switch v.Notify.Rules[p.Kind] {
+	switch v.Notify.Rules[x.Kind] {
 	case "instant":
 		if !v.Notify.quietAt(time.Now()) {
-			go n.send(v.Notify, p)
+			go n.send(v.Notify, x)
 			return
 		}
 	case "batched":
@@ -156,14 +193,14 @@ func (n *Notifier) say(key string, x Notice) {
 	if len(n.held) == 0 {
 		n.next = time.Now().Add(time.Duration(v.Notify.Minute) * time.Minute)
 	}
-	n.held = append(n.held, p)
+	n.held = append(n.held, x)
 	n.keep()
 }
 
 // waiting is what is held back, on the disk too: a restart at night must not lose what was to come in the
 // morning.
 type waiting struct {
-	Held []push    `json:"held"`
+	Held []Notice  `json:"held"`
 	Next time.Time `json:"next"`
 }
 
@@ -195,27 +232,67 @@ func (n *Notifier) flush(now time.Time) {
 		n.send(v.Notify, held[0])
 		return
 	}
-	lines := []string{}
-	for _, p := range held {
-		lines = append(lines, p.Title)
-	}
-	n.send(v.Notify, push{held[0].Kind, fmt.Sprintf("%d things from CI", len(held)), strings.Join(lines, "\n"), "/"})
+	n.send(v.Notify, inOne(held))
 }
 
-func (n *Notifier) send(to Notify, p push) {
+// How a push looks: ntfy draws a tag's sign in front of the title, so that a glance says what kind of news it
+// is. Text is plain: its apps show Markdown as it is written.
+var signs = map[string]struct{ tag, sign string }{
+	"good":    {"white_check_mark", "✅"},
+	"caution": {"warning", "⚠️"},
+	"bad":     {"x", "❌"},
+}
+
+// loud is ntfy's priority, 1 to 5: what is wrong and the owner's rings longest, good news does not buzz.
+func (x Notice) loud() int {
+	switch {
+	case x.Mood == "bad" && x.Kind == "needs":
+		return 4
+	case x.What == "green":
+		return 2
+	}
+	return 3
+}
+
+// inOne is several in one: it looks like the worst of them, and has a line for each, that one first.
+func inOne(held []Notice) Notice {
+	rank := []string{"bad", "caution", "good", ""}
+	held = slices.Clone(held)
+	slices.SortStableFunc(held, func(a, b Notice) int { return slices.Index(rank, a.Mood) - slices.Index(rank, b.Mood) })
+	lines := []string{}
+	for _, x := range held {
+		lines = append(lines, strings.TrimSpace(signs[x.Mood].sign+" "+x.Title))
+	}
+	out := Notice{Kind: held[0].Kind, Mood: held[0].Mood, Title: fmt.Sprintf("%d things from CI", len(held)), Text: strings.Join(lines, "\n"), Link: "/"}
+	for _, x := range held {
+		if x.Mood == "bad" && x.Kind == "needs" {
+			out.Kind = "needs"
+		}
+	}
+	return out
+}
+
+func (n *Notifier) send(to Notify, p Notice) {
 	if err := n.publish(to, p); err != nil {
 		slog.Warn("a push was not sent", "title", p.Title, "error", err)
 	}
 }
 
-func (n *Notifier) publish(to Notify, p push) error {
+func (n *Notifier) publish(to Notify, p Notice) error {
 	i := strings.LastIndex(strings.TrimRight(to.URL, "/"), "/")
 	if i < len("https://") {
 		return errors.New("the address of the ntfy topic has no topic")
 	}
 	topic := strings.TrimRight(to.URL, "/")[i+1:]
-	body, err := json.Marshal(map[string]any{"topic": topic, "title": p.Title, "message": p.Text, "click": n.address + p.Link,
-		"priority": map[string]int{"needs": 4, "ci": 3, "system": 3}[p.Kind]})
+	buttons := []map[string]any{{"action": "view", "label": "Open", "url": n.address + p.Link, "clear": true}}
+	if p.URL != "" {
+		buttons = append(buttons, map[string]any{"action": "view", "label": "On GitHub", "url": p.URL, "clear": true})
+	}
+	message := map[string]any{"topic": topic, "title": p.Title, "message": p.Text, "click": n.address + p.Link, "priority": p.loud(), "actions": buttons}
+	if s, known := signs[p.Mood]; known {
+		message["tags"] = []string{s.tag}
+	}
+	body, err := json.Marshal(message)
 	if err != nil {
 		return err
 	}

@@ -830,6 +830,21 @@
           "link": {
             "type": "string"
           },
+          "mood": {
+            "anyOf": [
+              {
+                "enum": [
+                  "good",
+                  "caution",
+                  "bad"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
           "pull": {
             "type": "integer"
           },
@@ -846,13 +861,18 @@
           "title": {
             "type": "string"
           },
+          "url": {
+            "type": "string"
+          },
           "what": {
             "anyOf": [
               {
                 "enum": [
                   "ready",
                   "main",
+                  "green",
                   "release",
+                  "released",
                   "nightly",
                   "failed",
                   "held"
@@ -869,6 +889,7 @@
           "id",
           "kind",
           "what",
+          "mood",
           "title",
           "text",
           "link",
@@ -1020,9 +1041,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "code"
-        ],
+        "required": [],
         "type": "object"
       },
       "Paired": {
@@ -2268,6 +2287,7 @@
                   "not_so",
                   "moved_on",
                   "old_code",
+                  "not_yet",
                   "no_github",
                   "github_refused",
                   "github_down",

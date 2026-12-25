@@ -1,19 +1,23 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { BASE } from "./mode";
 
 const moved = "moved";
+/** A page of this dashboard, as the browser has to be told it. */
+export const address = (to: string) => BASE + to;
+const here = () => (location.pathname.slice(BASE.length) || "/") + location.search;
 /** Goes to a page. `instead` is for the same page asked something else: going back does not stop there. */
 export function go(to: string, instead = false) {
-  if (to === location.pathname + location.search) return;
-  history[instead ? "replaceState" : "pushState"](null, "", to);
+  if (to === here()) return;
+  history[instead ? "replaceState" : "pushState"](null, "", address(to));
   window.dispatchEvent(new Event(moved));
   window.scrollTo(0, 0);
 }
 
 export function usePlace() {
-  const [place, setPlace] = useState(location.pathname + location.search);
+  const [place, setPlace] = useState(here);
   useEffect(() => {
-    const on = () => setPlace(location.pathname + location.search);
+    const on = () => setPlace(here());
     window.addEventListener("popstate", on);
     window.addEventListener(moved, on);
     return () => {
@@ -32,7 +36,7 @@ export function Link({
   return (
     <a
       {...rest}
-      href={to}
+      href={address(to)}
       onClick={(e: MouseEvent) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
         e.preventDefault();

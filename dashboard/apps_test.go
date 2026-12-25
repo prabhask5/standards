@@ -132,7 +132,7 @@ func TestAnAppIsLetInFromThePageAndNoCodeWorksTwice(t *testing.T) {
 
 func TestACodeIsNeverHandedToASite(t *testing.T) {
 	w := signedIn(t)
-	for _, back := range []string{"https://evil.example.com/", "//evil.example.com", "javascript:alert(1)", "javascript://x%0aalert(1)", "data:text/html,x", "", "/pulls", "intent"} {
+	for _, back := range []string{"https://evil.example.com/", "//evil.example.com", "javascript:alert(1)", "javascript://x%0aalert(1)", "data:text/html,x", "/pulls", "intent"} {
 		w.must(400, "POST", "/auth/pair", PairAsk{"DevRex", hashed(secret), back, "", true}, "start again in the app")
 	}
 	w.must(400, "POST", "/auth/pair", PairAsk{"DevRex", "short", "devrex://paired", "", true}, "start again in the app")
@@ -272,6 +272,37 @@ func TestWhatDidNotChangeIsNotSentAgain(t *testing.T) {
 	}
 }
 
+// An app that no browser can come back to asks until the owner has said yes, and has nothing but its secret.
+func TestAnAppThatNothingComesBackToAsksUntilItIsLetIn(t *testing.T) {
+	w := signedIn(t)
+	a := &app{world: w}
+	alone := PairIn{Verifier: secret}
+	a.gets(409, "POST", "pair", alone, "not_yet")
+	answer := func(yes bool) {
+		t.Helper()
+		var got PairGo
+		if code, text := w.ask("POST", "/auth/pair", PairAsk{Name: "A script", Challenge: hashed(secret), Yes: yes}, &got); code != 200 || got.Go != "" {
+			t.Fatalf("%d %s", code, text)
+		}
+	}
+	answer(true)
+	a.gets(409, "POST", "pair", PairIn{Verifier: "another-secret-0123456789-0123456789-0123456789"}, "not_yet")
+	var in Paired
+	if status, _, text := a.send("POST", "pair", alone, "", &in); status != 200 || in.Name != "A script" {
+		t.Fatalf("%d %s", status, text)
+	}
+	a.gets(409, "POST", "pair", alone, "not_yet") // (it works once)
+	a.token = in.Token
+	a.gets(200, "GET", "home", nil, "needs")
+	a.token = ""
+	answer(false)
+	a.gets(401, "POST", "pair", alone, "old_code")
+	// Whoever asks without a secret of the right shape is not asked about at all.
+	if code, text := w.ask("POST", "/auth/pair", PairAsk{Name: "x", Challenge: "short", Yes: true}, nil); code != 400 {
+		t.Errorf("%d %s", code, text)
+	}
+}
+
 func TestNoticesAreKeptForAppsWhateverNtfyIsToldTo(t *testing.T) {
 	a := signedIn(t).letIn()
 	list := func(after string) (n Notices) { a.send("GET", "notices"+after, nil, "", &n); return n }
@@ -281,10 +312,11 @@ func TestNoticesAreKeptForAppsWhateverNtfyIsToldTo(t *testing.T) {
 			t.Errorf("an old failure is told as news: %+v", n)
 		}
 	}
+	red := func(id int64) Run { return Run{Repo: "alex/lantern", ID: id, Mode: "main", State: "failed"} }
 	p := a.known("alex/harbor#41")
 	a.s.notify.ready(&p)
 	a.s.notify.ready(&p)
-	a.s.notify.main("alex/lantern", "failed", 7)
+	a.s.notify.main(red(7), "passed")
 	got := list("?after=" + itoa(before.Last))
 	if len(got.Notices) != 2 || got.Notices[0].What != "ready" || got.Notices[0].Commit != p.Commit || got.Notices[0].Pull != 41 || got.Notices[1].Run != 7 || got.Last != got.Notices[1].ID {
 		t.Errorf("after two things: %+v", got)
@@ -299,8 +331,8 @@ func TestNoticesAreKeptForAppsWhateverNtfyIsToldTo(t *testing.T) {
 	if err := a.s.store.write("notices.jsonl", []byte(many)); err != nil {
 		t.Fatal(err)
 	}
-	a.s.notify.main("alex/lantern", "failed", 8)
-	a.s.notify.main("alex/lantern", "failed", 9)
+	a.s.notify.main(red(8), "passed")
+	a.s.notify.main(red(9), "passed")
 	all := list("")
 	if n := len(a.s.store.notices()); n > 2*noticesKept || len(all.Notices) != noticesKept {
 		t.Errorf("%d are kept and %d given", n, len(all.Notices))

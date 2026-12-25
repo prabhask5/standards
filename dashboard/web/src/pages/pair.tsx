@@ -18,7 +18,7 @@ export function PairPage({ at }: { at: URL }) {
         yes,
       });
       setWent({ to: go, yes });
-      location.href = go;
+      if (go) location.href = go;
     } catch (e) {
       setError((e as Error).message);
     }
@@ -29,7 +29,13 @@ export function PairPage({ at }: { at: URL }) {
         <h1>{went ? (went.yes ? `${name} is let in` : `${name} is not let in`) : `Let ${name} in?`}</h1>
         {went ? (
           <p>
-            Go back to the app. If it does not open by itself, <a href={went.to}>open it here</a>.
+            {went.to ? (
+              <>
+                Go back to the app. If it does not open by itself, <a href={went.to}>open it here</a>.
+              </>
+            ) : (
+              "It finds out by itself in a few seconds. You can close this page."
+            )}
           </p>
         ) : (
           <>
@@ -37,6 +43,14 @@ export function PairPage({ at }: { at: URL }) {
               It can do what this page does: see every repository, merge, release and close. Say yes only if you have just asked for this in
               the app. You can remove it in Settings.
             </p>
+            {!asks("back") && (
+              <>
+                <p>It is not on this device, so compare: it has to show the same six signs.</p>
+                <p class="signs">
+                  <code>{asks("challenge").slice(0, 6)}</code>
+                </p>
+              </>
+            )}
             <p role="alert" class="refusal">
               {error}
             </p>

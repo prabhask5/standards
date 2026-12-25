@@ -73,6 +73,16 @@ export const ICONS: Record<string, ComponentChildren> = {
       <circle cx="18.5" cy="12" r="1.1" fill="currentColor" />
     </Icon>
   ),
+  before: (
+    <Icon>
+      <path d="m14.5 6-6 6 6 6" />
+    </Icon>
+  ),
+  after: (
+    <Icon>
+      <path d="m9.5 6 6 6-6 6" />
+    </Icon>
+  ),
   back: (
     <Icon size={26}>
       <path d="M9 6h10.5v12H9l-5.5-6L9 6ZM12 10l4 4M16 10l-4 4" />

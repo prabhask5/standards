@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { call, type Device, type Hooks, type Notify, type Prefs, useData } from "../api";
 import { Act, Command, Empty, Entry, Press, Status, Time, toast } from "../ui";
+import { BASE, enterDemo } from "../mode";
 import { Connect } from "./gate";
 import { Reading, Waiting } from "../loading";
 
 const RULES: [string, string, string][] = [
-  ["needs", "Something needs you", "A pull request is ready to merge, main turned red, a release failed"],
+  ["needs", "Something needs you", "A pull request is ready to merge, main turned red or green again, a release is out or failed"],
   ["ci", "A pull request failed", "Agents see this by themselves"],
   ["system", "Standards or GitHub has a problem", "Runs are held up, or GitHub cannot be read"],
 ];
@@ -273,6 +274,25 @@ export function SettingsPage({ github }: { github: boolean }) {
         </div>
       </form>
       <Apps />
+      {!BASE && (
+        <section>
+          <h2>Demo</h2>
+          <div class="plate">
+            <div class="deck">
+              <div>
+                <p class="title">Everything here, with made-up data</p>
+                <p class="under">
+                  To show it to somebody, or to look at how a page, an animation or a push appears that is rarely seen. It is at /demo, and
+                  nothing in it reaches GitHub or your server. While it is on, every page opens there.
+                </p>
+              </div>
+              <button type="button" class="button" onClick={enterDemo}>
+                Open the demo
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
       <section>
         <h2>What was done here</h2>
         {!log.data ? (

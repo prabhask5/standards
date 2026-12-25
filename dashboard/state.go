@@ -462,6 +462,9 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 	}
 	w.state.mu.Lock()
 	if r := w.state.Repos[name]; r != nil && !w.late(name+keyAbout, asked) {
+		if had := r.Release; had != nil && next.Release != nil && had.Tag != next.Release.Tag && time.Since(next.Release.Published) < news {
+			defer w.notify.released(name, *next.Release)
+		}
 		r.Pipeline, r.Releases, r.OnMerge, r.Standard, r.Release, r.Since, r.Issues = next.Pipeline, next.Releases, next.OnMerge, next.Standard, next.Release, next.Since, next.Issues
 		w.headline(name) // whether a merge is a release is known now
 	}
@@ -585,16 +588,32 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 		w.notify.run(r)
 	}
 	w.state.mu.RLock()
-	now, id := "", int64(0)
+	last, was := lastOf(w.state.Runs[repo], "main")
+	now := ""
 	if r := w.state.Repos[repo]; r != nil {
-		now, id = r.Main, r.MainRun
+		now = r.Main
 	}
 	w.state.mu.RUnlock()
-	if main != "" && main != now {
-		w.notify.main(repo, now, id)
+	if main != "" && main != now && last != nil && last.State == now {
+		w.notify.main(*last, was)
 	}
 	w.hub.tell("repo:" + repo)
 	return nil
+}
+
+// lastOf is the newest run of a kind, and how the one before it that said something had ended.
+func lastOf(all []Run, mode string) (last *Run, was string) {
+	for i, r := range all {
+		if r.Mode != mode || r.State == "cancelled" {
+			continue
+		}
+		if last == nil {
+			last = &all[i]
+		} else if r.State == "passed" || r.State == "failed" {
+			return last, r.State
+		}
+	}
+	return last, ""
 }
 
 // suites is what a repository's suites are, from the last run of each kind that ran all it has.

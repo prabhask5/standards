@@ -29,11 +29,11 @@ Make it an **application**, not a compose service, so it gets Dokploy's health c
 4. Domain: `ci.example.com`, container port `8080`, HTTPS on.
 5. Health check path: `/health/live`.
 
-With [dokploy-bridge](https://github.com/prabhask5/dokploy-bridge), this description on the application puts Cloudflare Access in front of it and leaves open what GitHub, an uptime monitor and [apps](#for-other-programs) call (leave `/api/v1` out if you use none):
+With [dokploy-bridge](https://github.com/prabhask5/dokploy-bridge), this description on the application puts Cloudflare Access in front of it and leaves open what GitHub, an uptime monitor and [apps](#for-other-programs) call, and [the demo](#the-demo) (leave out `/api/v1` if you use no app, and `/demo` if nobody but you is to see one):
 
 ```
 access: protected
-exempt: /hooks, /api/v1
+exempt: /hooks, /api/v1, /demo
 health: /health
 ```
 
@@ -45,7 +45,7 @@ health: /health
 
 1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once.
 2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself. If you made one before, see [An App you have already](#an-app-you-have-already).
-3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**.
+3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**. The sign before a push says what kind of news it is: ✅ a pull request is ready, main is green again, a release is out; ⚠️ standards or GitHub could not finish something; ❌ something failed, with the tests that did. Its buttons open the page and GitHub.
 4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it, if the branch rule lets its App through. Copy the App's number from Settings into `standard.toml` of your standards repository, `[ruleset] bypass_apps = [123456]`; the reconciler does the rest. Without it GitHub refuses the merge and the dashboard says so.
 
 5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
@@ -89,11 +89,31 @@ Back up `/data`. Everything in it but `settings.json` can be read from GitHub ag
 | `/health` | `ok`, or 503 with one line: `the data directory cannot be written`, `the settings cannot be read`, `GitHub has not been read for 15 minutes`. For an uptime monitor. |
 | `/health/live` | `ok` while the process runs. For the container's own health check. |
 | `/hooks/github` | GitHub's webhooks. Each is checked against the App's secret, so it needs no sign-in in front of it. |
+| `/demo` | [The demo](#the-demo). It has nothing of yours, so it may be open to the internet. |
 | `/hooks/run`, `/hooks/progress` | What the tests of a running CI run did so far. Each run shows a token GitHub signed for it. |
 
 On a phone, add the page to the Home Screen: it opens like an app, and the bar at the bottom has everything.
 
 **If you forgot the passcode**: stop the container, remove `passcode` from `settings.json` in the data directory, and start it. The log has a new setup key; the App and everything else stay.
+
+## The demo
+
+`/demo` is the whole dashboard over a few invented repositories, to show it to somebody or to look at it yourself. Everything can be pressed. It runs in the browser alone: nothing in it reaches your server's data or GitHub, and a reload begins it again.
+
+It is a mode. **Settings, Demo, Open the demo** turns it on (or `/demo` itself, for somebody who is not signed in). While it is on, every other page opens as its twin under `/demo`, in that browser, until you press **Exit** in the bar at the top, or for a day.
+
+**Show…** in that bar lists everything the dashboard can look like, about 140 steps, most of which you would hardly ever see: the first start and the first reading of GitHub, each page while it is read, what fails and how, every way a pull request or a run can stand, the charts drawing themselves, a run going by in half a minute, a release, a new version, and how each push looks. Go through them with the arrows. **Again** plays one once more, **Let it arrive** lets go of what is held back, and the list lets you choose light or dark, and motion or none. On a phone, add `/demo` to the Home Screen to see it as an app.
+
+## Is it right?
+
+The look is checked in the demo. Everything else a program can check, against the dashboard that runs:
+
+```bash
+python3 dashboard/qa.py https://ci.example.com                       # reads only
+python3 dashboard/qa.py https://ci.example.com --press owner/name    # and tries the buttons
+```
+
+It prints an address that you open once to let it in, compares every answer with [the description](../dashboard/openapi.json) and, with a `GITHUB_TOKEN`, with GitHub, and signs itself out. With `--press` it makes a branch and a pull request of its own in that repository, uses the buttons on them, and takes them away. It never merges, releases, or touches anything that was there.
 
 ## What each page is for
 
@@ -128,11 +148,11 @@ The page is a client of its own API, and an app may be another: everything the p
 4. `POST /api/v1/pair` with `{"code": "…", "verifier": "<the secret>"}` answers `{"token", "id", "name"}`. The code works once, for two minutes.
 5. From then on `Authorization: Bearer <token>`. A token lasts for as long as it is used, ends after 90 days without, and can be removed in Settings. `DELETE /api/v1/device` is the app signing itself out.
 
-A program no browser can come back to (a server, say) gets its code from Settings, *Make a code for an app*, and sends it without a `verifier`, with its `name`.
+A program no browser can come back to (a script, a server) has two ways. It opens or prints the same address without `back`, and the first six characters of its `challenge`, which the page shows for the owner to compare. Then it asks `POST /api/v1/pair` with `{"verifier": "<the secret>"}` every few seconds: `not_yet` until the owner has said yes, the token after that, for two minutes. Or the owner makes a code in Settings, *Make a code for an app*, and it sends that without a `verifier`, with its `name`.
 
 **Staying current.** `GET /api/v1/events` is a stream of names (`pull:owner/name#7`, `run:owner/name/123`, `repo:owner/name`, `notice`, `all`), each saying what to read again, and `here` every 15 seconds, which says only that the connection lives. After connecting again, read what is on the screen once more. Every `GET` answers with an `ETag`: send it back as `If-None-Match`, and what did not change is a `304` without a body.
 
-**Pushes of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`), what happened, and the repository, pull request or run it is about. The rules and quiet hours in Settings are for ntfy only: an app has its own. Leave the ntfy topic empty once an app pushes, or everything comes twice.
+**Pushes of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`), its mood (`good`, `caution`, `bad`: how to look), what happened, and the repository, pull request or run it is about. The rules and quiet hours in Settings are for ntfy only: an app has its own. Leave the ntfy topic empty once an app pushes, or everything comes twice.
 
 **Doing something.** Send the `commit` that was shown with a merge: if there is a newer one by then, nothing is merged (`moved_on`). What an app does is in the log with its name.
 
@@ -142,6 +162,7 @@ A program no browser can come back to (a server, say) gets its code from Setting
 |---|---|
 | `signed_out` | The token has ended: pair again |
 | `moved_on` | Read the pull request again and show it |
+| `not_yet` | Nobody has said yes yet: ask again in a few seconds |
 | `old_code` | The code was used, or its time is over: ask for another |
 | `not_so`, `bad_request` | Show the sentence |
 | `not_there` | It is gone, or never was |

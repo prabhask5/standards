@@ -251,11 +251,18 @@ export class Refused extends Error {
   }
 }
 
+/** How the server is asked, and how it says what changed. The demo puts itself in its place. */
+export const wire = {
+  ask: (path: string, how: RequestInit): Promise<Response> => fetch(path, how),
+  line: (): Line => new EventSource("/api/v1/events"),
+};
+export type Line = Pick<EventSource, "onmessage" | "onerror" | "onopen" | "readyState" | "close">;
+
 /** `path` is under /api/v1, or begins with a slash: /auth is what only the owner's browser does. */
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path.startsWith("/") ? path : `/api/v1/${path}`, {
+    res = await wire.ask(path.startsWith("/") ? path : `/api/v1/${path}`, {
       method,
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -276,7 +283,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
 // thinks: a phone that slept, a network that changed.
 const ears = new Set<(what: string) => void>();
 const SILENCE = 40_000;
-let line: EventSource | undefined;
+let line: Line | undefined;
 let heard = 0;
 let up = false;
 const lookers = new Set<(up: boolean) => void>();
@@ -310,7 +317,7 @@ export function useNewer(): boolean {
 function connect(): void {
   line?.close();
   heard = Date.now();
-  const mine = (line = new EventSource("/api/v1/events"));
+  const mine = (line = wire.line());
   mine.onmessage = (e: MessageEvent<string>) => {
     heard = Date.now();
     if (e.data.startsWith("build:")) answers(e.data.slice(6));
@@ -358,6 +365,11 @@ export function useLine(): boolean {
 }
 
 const known = new Map<string, unknown>();
+/** Everything is read again as if for the first time. */
+export function forget(): void {
+  known.clear();
+  replaced = false;
+}
 const GAP = 300; // between two readings while events come in a burst
 const LOOK = 10_000;
 
