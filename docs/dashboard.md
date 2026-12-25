@@ -46,8 +46,7 @@ health: /health
 1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once.
 2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself. If you made one before, see [An App you have already](#an-app-you-have-already).
 3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**. The sign before a push says what kind of news it is: ✅ a pull request is ready, main is green again, a release is out; ⚠️ standards or GitHub could not finish something; ❌ something failed, with the tests that did. Its buttons open the page and GitHub.
-4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it, if the branch rule lets its App through. Copy the App's number from Settings into `standard.toml` of your standards repository, `[ruleset] bypass_apps = [123456]`; the reconciler does the rest. Without it GitHub refuses the merge and the dashboard says so.
-
+4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it. Turn it on in Settings, under **Merge anyway**. The reconciler then has every repository's branch rule let the dashboard's App through, on pull requests only, and Settings shows how far it is. Turn it off the same way. Another App needs nothing of you.
 5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
 
 For trying it, or where no App can be made, `GITHUB_TOKEN` (a fine-grained token over your repositories) works instead of an App. There are no webhooks then: while a page is open GitHub is asked for changes every 7 seconds instead.
@@ -84,7 +83,7 @@ Back up `/data`. Everything in it but `settings.json` can be read from GitHub ag
 
 | Path | Answers |
 |---|---|
-| `/auth/…` | Signing in with the passcode, and letting apps in. Keep it behind whatever sign-in you have in front. |
+| `/auth/…` | Signing in with the passcode, letting apps in, and turning "Merge anyway" on. Keep it behind whatever sign-in you have in front. |
 | `/api/v1/…` | [The API](#for-other-programs). Nothing in it takes the passcode, so it may be open to the internet. |
 | `/health` | `ok`, or 503 with one line: `the data directory cannot be written`, `the settings cannot be read`, `GitHub has not been read for 15 minutes`. For an uptime monitor. |
 | `/health/live` | `ok` while the process runs. For the container's own health check. |
@@ -126,7 +125,7 @@ It prints an address that you open once to let it in, compares every answer with
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
 | Repositories | Each repository: main, nightly, latest release, suites, and what the standard asks of it that is not so yet | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
-| Settings | GitHub, pushes, the apps you let in, whether patch updates merge by themselves, and the log of everything done here | |
+| Settings | GitHub, pushes, the apps you let in, whether patch updates merge by themselves, whether "Merge anyway" is on, and the log of everything done here | |
 
 ## For other programs
 

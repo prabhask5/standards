@@ -159,7 +159,8 @@ export interface Repo {
   since: number;
   issues: { repo: string; number: number; title: string; url: string; created: string }[];
   suites: { name: string; tier: number; tests: number; seconds: number; systems?: string[] }[];
-  standard: { name: string; ok: boolean; says?: string; pulls?: number[] }[];
+  /** `apps`: of the default branch's rule, the GitHub Apps it lets merge what is not green. */
+  standard: { name: string; ok: boolean; says?: string; pulls?: number[]; apps?: number[] }[];
   releases: boolean;
   /** One is being made: no other can be asked for. `making_run` is its run, once GitHub has one. */
   releasing?: boolean;
@@ -227,6 +228,7 @@ export interface Prefs {
   notify: Notify;
   has_token: boolean;
   auto_patch: boolean;
+  merge_anyway: boolean;
   app: string;
   app_id: number;
   address: string;

@@ -34,6 +34,8 @@ type Settings struct {
 	RunKey   string            `json:"run_key,omitempty"`   // signs the word a run sends its tests with
 	// AutoPatch merges Dependabot's patch bumps by themselves once everything passed.
 	AutoPatch bool `json:"auto_patch"`
+	// MergeAnyway is nothing until the switch is used, or found on.
+	MergeAnyway *Anyway `json:"merge_anyway,omitempty"`
 }
 
 // App is the GitHub App the dashboard acts as.

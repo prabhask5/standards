@@ -166,10 +166,7 @@ class Ruleset(unittest.TestCase):
         body = gh.sent[0][2]
         checks = next(r for r in body["rules"] if r["type"] == "required_status_checks")
         self.assertEqual(checks["parameters"]["required_status_checks"], [{"context": "ci / required", "integration_id": 15368}])
-        self.assertEqual({a["actor_type"] for a in body["bypass_actors"]}, {"Integration"}, "Apps, and never a person")
-        self.assertEqual(reconcile.desired_ruleset({"ruleset": {**STD["ruleset"], "bypass_apps": []}})["bypass_actors"], [])
-        app = reconcile.desired_ruleset({"ruleset": {**STD["ruleset"], "bypass_apps": [77]}})["bypass_actors"]
-        self.assertEqual(app, [{"actor_id": 77, "actor_type": "Integration", "bypass_mode": "pull_request"}])
+        self.assertEqual(body["bypass_actors"], [], "nobody, until the owner turns \"Merge anyway\" on")
 
     def test_existing_matching_ruleset_is_kept(self):
         want = reconcile.desired_ruleset(STD)
@@ -184,6 +181,71 @@ class Ruleset(unittest.TestCase):
                          "/repos/prabhask5/x/rulesets": reconcile.GitHubError(403, "Upgrade to GitHub Pro")})
         reconcile.step_ruleset(gh, repo(private=True), STD)
         self.assertEqual(gh.sent, [])
+
+
+def lets(*apps):
+    return [{"actor_id": a, "actor_type": "Integration", "bypass_mode": "pull_request"} for a in apps]
+
+
+class MergeAnyway(unittest.TestCase):
+    """The switch in the dashboard's Settings: a variable of the standards repository says which App, and whether."""
+    SAID = f"/repos/{reconcile.STANDARDS_REPO}/actions/variables/{reconcile.ANYWAY}"
+    APP = {"id": 77, "slug": "dash", "owner": {"login": STD["owner"]}}
+
+    def run_with(self, said, there=(), app=None, unreadable=()):
+        """What the rule of a repository lets through afterwards, and what the run said."""
+        name = STD["ruleset"]["name"]
+        data = {"/user/repos": [repo()], "/repos/prabhask5/x": repo(), "/repos/prabhask5/x/contents/.github/workflows/ci.yml": STUB,
+                "/repos/prabhask5/x/rulesets": [{"id": 3, "name": name}],
+                "/repos/prabhask5/x/rulesets/3": {**reconcile.desired_ruleset(STD), "bypass_actors": list(there), "id": 3},
+                "/apps/dash": app or self.APP}
+        if said is not None:
+            data[self.SAID] = {"value": said if isinstance(said, str) else json.dumps(said)}
+        for path, status in unreadable:
+            data[path] = reconcile.GitHubError(status, "no")
+        gh = FakeGitHub(data)
+        with mock.patch.object(reconcile, "GitHub", lambda token, apply: gh), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = reconcile.main(["--apply", "--only", "ruleset"])
+        sent = [b for m, p, b in gh.sent if p.endswith("/rulesets/3")]
+        note = next(x for x in gh.said if x["name"] == reconcile.NAMES["ruleset"])
+        return (sent[0]["bypass_actors"] if sent else None), note, code, out.getvalue()
+
+    ON, OFF = {"app": 77, "slug": "dash", "on": True}, {"app": 77, "slug": "dash", "on": False}
+
+    def test_on_lets_the_app_through_and_says_so_where_the_dashboard_reads_it(self):
+        sent, note, code, _ = self.run_with(self.ON)
+        self.assertEqual((sent, note["ok"], note["apps"], code), (lets(77), True, [77], 0))
+        self.assertEqual(self.run_with(self.ON, there=lets(77))[0], None, "it is so already")
+
+    def test_off_and_another_app_take_the_old_one_out(self):
+        sent, note, code, _ = self.run_with(self.OFF, there=lets(77))
+        self.assertEqual((sent, note["apps"], code), ([], [], 0))
+        self.assertEqual(self.run_with(self.ON, there=lets(12))[0], lets(77))
+
+    def test_nothing_said_leaves_the_app_that_is_there(self):
+        sent, note, code, _ = self.run_with(None, there=lets(12))
+        self.assertEqual((sent, note["apps"], code), (None, [12], 0))
+
+    def test_a_person_or_a_way_past_pull_requests_is_never_left(self):
+        always = [{"actor_id": 12, "actor_type": "Integration", "bypass_mode": "always"}]
+        admin = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}]
+        for there in (always, admin):
+            self.assertEqual(self.run_with(None, there=there)[0], [], there)
+        self.assertEqual(self.run_with(self.ON, there=[{**always[0], "actor_id": 77}])[0], lets(77))
+
+    def test_an_app_that_is_not_the_owners_is_let_through_nowhere(self):
+        for app in ({**self.APP, "owner": {"login": "mallory"}}, {**self.APP, "id": 78}):
+            sent, note, code, out = self.run_with(self.ON, there=lets(77), app=app)
+            self.assertEqual((sent, note["apps"], code), ([], [], 1))
+            self.assertIn("not an App of", out)
+
+    def test_what_cannot_be_read_changes_nothing_and_is_told(self):
+        for path, status in ((self.SAID, 500), ("/apps/dash", 404), ("/apps/dash", 500)):
+            sent, note, code, _ = self.run_with(self.ON, there=lets(12), unreadable=[(path, status)])
+            self.assertEqual((sent, note["apps"], code), (None, [12], 1), (path, status))
+        for said in ("no JSON", "[1]", {"app": "77", "slug": "dash", "on": True}, {"app": 77, "slug": "../user", "on": True}, {"app": 77, "on": True}):
+            sent, _, code, _ = self.run_with(said, there=lets(12))
+            self.assertEqual((sent, code), (None, 1), said)
 
 
 class Files(unittest.TestCase):

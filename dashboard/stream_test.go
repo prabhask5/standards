@@ -381,6 +381,8 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 			p.Notify.Minute++
 			a.gets(200, "PUT", "settings", p, "")
 		}},
+		{"merge anyway is turned on", func() { w.must(200, "PUT", "/auth/merge-anyway", M{"on": true}, "true") }},
+		{"and the reconciler has done it", func() { w.through("[1]") }},
 		{"an app is let in", func() { w.letIn() }},
 		{"what no webhook said", func() {
 			w.fake.Set(func() {

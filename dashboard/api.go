@@ -71,6 +71,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, pages, "DELETE /auth/session", about{}, s.signOut)
 	serve(s, m, pages, "GET /auth/github", about{}, s.connect)
 	serve(s, m, pages, "POST /auth/github", about{}, s.connectKnown)
+	serve(s, m, pages, "PUT /auth/merge-anyway", about{}, s.setAnyway)
 	serve(s, m, pages, "POST /auth/pair", about{}, s.pairAsk)
 	serve(s, m, pages, "POST /auth/pair/code", about{}, s.pairCode)
 	serve(s, m, pages, "GET /auth/devices", about{}, s.devices)
@@ -122,7 +123,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/standards", about{id: "standards", says: "Which commit of standards every repository runs, and the runs it held up."}, s.standards)
 	serve(s, m, mine, "POST /api/v1/standards/channel", about{id: "moveChannel", says: "Has every repository run another commit of standards.", takes: ChannelDo{}}, s.channelDo)
 	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows. The ntfy token is only ever said to be there."}, s.settings)
-	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is.", takes: Prefs{}}, s.changeSettings)
+	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on.", takes: Prefs{}}, s.changeSettings)
 	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })
 	serve(s, m, mine, "POST /api/v1/settings/test-push", about{id: "testPush", says: "Sends a push through ntfy."}, s.testPush)
 	serve(s, m, mine, "GET /api/v1/audit", about{id: "audit", says: "What was done here, newest first."}, func(http.ResponseWriter, *http.Request) ([]Entry, error) { return s.store.Audit(200), nil })
@@ -1282,9 +1283,11 @@ type Prefs struct {
 	Notify    Notify `json:"notify"`
 	HasToken  bool   `json:"has_token"`
 	AutoPatch bool   `json:"auto_patch"`
-	App       string `json:"app"`
-	AppID     int64  `json:"app_id"`
-	Address   string `json:"address"`
+	// Whether the owner has "Merge anyway" on. It is changed on the dashboard's own page only.
+	MergeAnyway bool   `json:"merge_anyway"`
+	App         string `json:"app"`
+	AppID       int64  `json:"app_id"`
+	Address     string `json:"address"`
 }
 
 func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (Prefs, error) {
@@ -1296,6 +1299,7 @@ func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (Prefs, error)
 	p.Notify.Token = ""
 	if v.App != nil {
 		p.App, p.AppID = v.App.Slug, v.App.ID
+		p.MergeAnyway = v.MergeAnyway != nil && v.MergeAnyway.On
 	}
 	return p, nil
 }

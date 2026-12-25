@@ -197,8 +197,15 @@ export class World {
       app: "alex-standards",
       app_id: 1234567,
       has_token: true,
+      merge_anyway: true,
       address: location.origin,
     };
+    // Every repository's rule lets the App through, as the reconciler writes it down.
+    const asked = this.repos.find((r) => r.standard.length)!.standard.map(({ name }) => ({ name, ok: true }));
+    for (const r of this.repos.filter((x) => x.pipeline !== "none")) {
+      if (!r.standard.length) r.standard = asked;
+      this.letThrough(r, true);
+    }
     this.settings.notify = { ...this.settings.notify, url: "https://ntfy.sh/alex-ci-3f9c", quiet: true };
     this.devices = [{ id: "1", name: "DevRex on iPhone", made: ago(9 * DAY), seen: ago(2 * HOUR) }];
     this.audit = [
@@ -365,6 +372,25 @@ export class World {
           this.tell("devices");
         }, 12_000);
         return { code: "Q0dZ-made-up-7mPkR2vXw", until: ago(-600_000) };
+      case "PUT merge-anyway": {
+        const on = !!body["on"];
+        this.settings = { ...this.settings, merge_anyway: on };
+        this.audit = [{ at: ago(0), action: on ? "turn on" : "turn off", target: "Merge anyway" }, ...this.audit];
+        this.repos
+          .filter((r) => r.pipeline !== "none")
+          .forEach((r, i) =>
+            window.setTimeout(
+              () => {
+                if (this.settings.merge_anyway !== on) return; // it was turned back meanwhile
+                this.letThrough(r, on);
+                this.tell(`repo:${r.name}`);
+              },
+              2500 + i * 1200,
+            ),
+          );
+        window.setTimeout(() => this.tell("log"), 50);
+        return { ...this.settings, ...this.how.settings };
+      }
       case "GET devices":
         return this.how.empty ? [] : (this.how.devices ?? this.devices);
       case `DELETE devices/${one}`:
@@ -372,6 +398,10 @@ export class World {
         return this.devices;
     }
     throw new No(404, "there is nothing at this address");
+  }
+
+  private letThrough(r: Repo, on: boolean): void {
+    r.standard = r.standard.map((x) => (x.name === "What the default branch takes" ? { ...x, apps: on ? [this.settings.app_id] : [] } : x));
   }
 
   private enter(): void {

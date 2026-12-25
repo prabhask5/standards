@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { goes, type Pull, type PullPage, type Said, useData } from "../api";
+import { goes, type Prefs, type Pull, type PullPage, type Said, useData } from "../api";
 import { Diff } from "../diff";
 import { Act, Asking, Dotted, Empty, Entry, More, Named, Prose, RunBody, short, Status, Time } from "../ui";
 import { go, Link } from "../router";
@@ -284,20 +284,32 @@ function PullActs({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) =>
           Update branch
         </Act>
       )}
-      {p.merge === "standards" && (
-        <Act
-          path={`${at}/merge-anyway`}
-          body={{ commit: p.commit }}
-          doing="Merging…"
-          done="Merged."
-          after={acted}
-          ask="Nothing of this change failed, but not everything was checked, because standards or GitHub could not finish. The merge is written into the log."
-        >
-          Merge anyway
-        </Act>
-      )}
+      {p.merge === "standards" && <Anyway p={p} at={at} acted={acted} />}
       {p.merge !== "standards" && <Merge p={p} again={acted} />}
     </div>
+  );
+}
+
+/** Where it is off, the way to turn it on. */
+function Anyway({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) => void }) {
+  const { data } = useData<Prefs>("settings", (w) => w === "settings");
+  if (data?.app && !data.merge_anyway)
+    return (
+      <Link class="button" to="/settings">
+        Merge anyway is off
+      </Link>
+    );
+  return (
+    <Act
+      path={`${at}/merge-anyway`}
+      body={{ commit: p.commit }}
+      doing="Merging…"
+      done="Merged."
+      after={acted}
+      ask="Nothing of this change failed, but not everything was checked, because standards or GitHub could not finish. The merge is written into the log."
+    >
+      Merge anyway
+    </Act>
   );
 }
 

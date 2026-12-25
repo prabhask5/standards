@@ -62,6 +62,11 @@ func run() error {
 			s.notify.flush(t)
 		}
 	}()
+	go func() {
+		for range time.Tick(anywayEvery) {
+			s.keepAnyway(ctx)
+		}
+	}()
 	server := &http.Server{Addr: ":" + env("PORT", "8080"), Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	server.RegisterOnShutdown(s.hub.close)
 	go func() {

@@ -78,6 +78,8 @@ func (w *Watcher) take(kind string, body []byte) error {
 	case e.Run != nil:
 		if strings.HasPrefix(e.Run.Path, ciFile) {
 			w.sawRun(repo, branch, *e.Run)
+		} else if e.Run.Path == ".github/workflows/reconcile.yml" && e.Run.Status == "completed" && repo == w.whose() {
+			w.reconciled()
 		}
 	case e.Job != nil:
 		w.sawJob(repo, *e.Job)

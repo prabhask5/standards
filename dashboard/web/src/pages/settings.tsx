@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { call, type Device, type Hooks, type Notify, type Prefs, useData } from "../api";
+import { call, type Device, type Hooks, type Notify, type Prefs, type Repo, useData } from "../api";
 import { Act, Command, Empty, Entry, Press, Status, Time, toast } from "../ui";
 import { BASE, enterDemo } from "../mode";
 import { Connect } from "./gate";
@@ -58,6 +58,53 @@ function Webhooks({ app }: { app: string }) {
         </a>
       )}
     </div>
+  );
+}
+
+/** Whether what standards or GitHub could not finish may be merged. Standards has GitHub allow it, repository by repository. */
+function Anyway({ prefs, put }: { prefs: Prefs; put: (now: Prefs) => void }) {
+  const { data } = useData<Repo[]>("repos", (w) => w.startsWith("repo:"));
+  const on = prefs.merge_anyway;
+  const rules = (data ?? []).flatMap((r) => r.standard.filter((x) => x.apps).map((x) => x.apps!.includes(prefs.app_id)));
+  const left = rules.filter((has) => has !== on).length || (on && !rules.length);
+  return (
+    <section>
+      <h2>Merge anyway</h2>
+      <div class="plate">
+        <div class="deck">
+          <div>
+            <Status
+              of={left ? "running" : on ? "passed" : "skipped"}
+              text={
+                left
+                  ? `Being turned ${on ? "on" : "off"}${rules.length ? `: ${rules.length - Number(left)} of ${rules.length} repositories` : ""}`
+                  : on
+                    ? "On"
+                    : "Off"
+              }
+            />
+            <p class="under">
+              For a pull request that standards or GitHub could not finish checking. It never merges a change that failed.
+            </p>
+          </div>
+          <Act
+            path="/auth/merge-anyway"
+            method="PUT"
+            body={{ on: !on }}
+            doing={on ? "Turning it off…" : "Turning it on…"}
+            done={`It is ${on ? "off" : "on"}. Standards changes the rule of every repository now, which takes a minute or two.`}
+            after={put}
+            ask={
+              on
+                ? undefined
+                : "GitHub then lets the dashboard merge a pull request into main before its checks are green. The dashboard does so only when you press Merge anyway."
+            }
+          >
+            {on ? "Turn off" : "Turn on"}
+          </Act>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -175,9 +222,7 @@ export function SettingsPage({ github }: { github: boolean }) {
             <div class="deck">
               <div>
                 <p class="title">Connected as {prefs.app}</p>
-                <p class="under">
-                  It reads the repositories it is installed on, and does what is pressed here. Its number is {prefs.app_id}.
-                </p>
+                <p class="under">It reads the repositories it is installed on, and does what is pressed here.</p>
               </div>
               <a class="button" href={`https://github.com/apps/${prefs.app}/installations/new`}>
                 Choose repositories
@@ -273,6 +318,7 @@ export function SettingsPage({ github }: { github: boolean }) {
           </Act>
         </div>
       </form>
+      {prefs.app && <Anyway prefs={prefs} put={(now) => keepPrefs((p) => ({ ...p!, merge_anyway: now.merge_anyway }))} />}
       <Apps />
       {!BASE && (
         <section>
