@@ -1,6 +1,8 @@
 import { useState } from "preact/hooks";
 import { call } from "../api";
 import { Keypad, LEAST } from "../keypad";
+import { BASE } from "../mode";
+import { address } from "../router";
 import { Press } from "../ui";
 
 export interface Session {
@@ -10,7 +12,7 @@ export interface Session {
 }
 
 // How many digits the passcode has, so that the last one signs in. It is known on this device only.
-const LENGTH = "standards-digits";
+const LENGTH = `standards-digits${BASE}`; // (the demo has a passcode of its own)
 const remembered = () => {
   try {
     return Number(localStorage.getItem(LENGTH)) || undefined;
@@ -185,7 +187,7 @@ function KnownApp() {
         e.preventDefault();
         void send(async () => {
           await call("POST", "/auth/github", { id: Number(id), key });
-          location.assign("/");
+          location.assign(address("/"));
         });
       }}
     >

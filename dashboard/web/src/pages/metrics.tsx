@@ -761,7 +761,7 @@ function Table({ weeks, step }: { weeks: Week[]; step: number }) {
         <tbody>
           {weeks.toReversed().map((w) => (
             <tr key={w.start}>
-              <td>{day(w.start)}</td>
+              <td class="whole">{day(w.start)}</td>
               {columns.map((c) => (
                 <td class="num" key={c.id}>
                   {w[c.id] == null ? "none" : c.as(w[c.id]!)}

@@ -33,6 +33,7 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 - **Every third-party action is pinned by commit**, with its version in a comment.
 - **Secrets never reach a job that runs a repository's code**, and a word of the private list is never repeated in a log.
 - **The owner's name appears only where `scripts/adopt.sh` rewrites it.** The reconciler reads its own repository from `GITHUB_REPOSITORY`. `tests/test_adopt.py` fails when a new reference is missed.
+- **Every state of the dashboard is a step of its demo** (`dashboard/web/src/demo/scenes.ts`), in the same pull request: the owner checks the design in `/demo` alone, and everything else is checked by the tests and `dashboard/qa.py`.
 - **The agent kit changes with the pipeline**, in the same pull request. `tests/test_agent_kit.py` fails when a file, heading or key it names is gone.
 - **The reconciler only converges.** Every step compares first and changes only what differs. It never pushes to a default branch, and it deletes only what `standard.toml` names as replaced.
 - Update ARCHITECTURE.md in the same pull request as a change to how something works.

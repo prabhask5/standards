@@ -1,35 +1,5 @@
-import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
-
-const passcode = "482615";
-const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 700;
-
-/** Taps a passcode on the keypad, as a thumb would. */
-async function tap(page: Page, code: string) {
-  const pad = page.getByRole("group", { name: "Keypad" });
-  await expect(pad).toBeVisible();
-  for (const digit of code) await pad.getByRole("button", { name: digit, exact: true }).click();
-}
-
-/** Signs in, or on the first visit of all sets the passcode with the key the server wrote down. */
-async function enter(page: Page) {
-  await page.goto("/");
-  const key = page.getByLabel("Setup key");
-  await expect(key.or(page.getByText("Enter your passcode"))).toBeVisible();
-  if (await key.count()) {
-    await key.fill(JSON.parse(readFileSync("/tmp/standards-dashboard-ui/settings.json", "utf8")).setup_key);
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page.getByRole("heading", { name: "Choose a passcode" })).toBeVisible();
-    await tap(page, passcode);
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page.getByRole("heading", { name: "Enter it once more" })).toBeVisible();
-    await tap(page, passcode);
-  } else {
-    await tap(page, passcode);
-    await page.getByRole("button", { name: "Sign in" }).click();
-  }
-  await expect(page.getByRole("link", { name: "atlas", exact: true })).toBeVisible();
-}
+import { enter, phone, tap } from "./enter";
 
 const INSIDE = [
   "/pulls/alex/atlas/212",
@@ -735,4 +705,32 @@ test("a run that is started again draws only what runs again", async ({ page }) 
   const rails = await page.locator("svg.line .wait").evaluateAll((all) => all.map((el) => Number(el.getAttribute("x1"))));
   expect(rails.length).toBeGreaterThan(0);
   expect(Math.min(...rails)).toBeGreaterThanOrEqual(phone(page) ? 90 : 150);
+});
+
+test("a job's bar has the colour of its lamp, however it ended", async ({ page }) => {
+  const held = await page.evaluate(async () => {
+    const all = await (await fetch("/api/v1/runs?state=standards&most=400")).json();
+    return all.runs.find((r: { mode: string; pull?: number }) => r.mode === "pr" && r.pull === 211).id as number;
+  });
+  await page.route(`**/api/v1/runs/alex/atlas/${held}`, async (route) => {
+    const run = await (await route.fetch()).json();
+    const lost = run.jobs.find((j: { name: string }) => j.name.endsWith("e2e"));
+    Object.assign(lost, { state: "cancelled", suites: [] }); // as GitHub says of a machine that never came back
+    await route.fulfill({ json: run });
+  });
+  await page.goto(`/runs/alex/atlas/${held}`);
+  await expect(page.locator(".line .job")).not.toHaveCount(0);
+  const colours = await page.evaluate(() => {
+    const lamps = new Map(
+      [...document.querySelectorAll("details.file > summary")].map((s) => [
+        s.querySelector(".title")!.textContent!,
+        getComputedStyle(s.querySelector(".lamp")!).backgroundColor,
+      ]),
+    );
+    return [...document.querySelectorAll(".line g")].map((g) => {
+      const name = g.querySelector("text")!.textContent!;
+      return { name, bar: getComputedStyle(g.querySelector(".job")!).fill, lamp: lamps.get(name) };
+    });
+  });
+  for (const { name, bar, lamp } of colours) expect(bar, name).toBe(lamp);
 });

@@ -154,12 +154,13 @@ func plain(w http.ResponseWriter, status int, text string) {
 // Wrong is every answer that is not what was asked for: a sentence for the owner, and a word for a program.
 type Wrong struct {
 	Error string `json:"error"`
-	Code  string `json:"code" one:"signed_out,not_there,not_so,moved_on,old_code,no_github,github_refused,github_down,wait,bad_request,other_site"`
+	Code  string `json:"code" one:"signed_out,not_there,not_so,moved_on,old_code,not_yet,no_github,github_refused,github_down,wait,bad_request,other_site"`
 }
 
 var (
 	errMoved   = say{409, "it has a newer commit than the one you were shown: look at it again"}
 	errOldCode = say{401, "that code is not good any more: ask for another one"}
+	errNotYet  = say{409, "nobody has said yes yet: ask again in a few seconds"}
 )
 
 func fail(w http.ResponseWriter, err error) {
@@ -182,6 +183,8 @@ func fail(w http.ResponseWriter, err error) {
 		code = "moved_on"
 	case errors.Is(err, errOldCode):
 		code = "old_code"
+	case errors.Is(err, errNotYet):
+		code = "not_yet"
 	case errors.Is(err, errNoApp):
 		code = "no_github"
 	case code == "":
@@ -1306,7 +1309,7 @@ func (s *Server) testPush(_ http.ResponseWriter, _ *http.Request) (Done, error) 
 	if v.Notify.URL == "" {
 		return Done{}, say{409, "there is no ntfy topic yet"}
 	}
-	if err := s.notify.publish(v.Notify, push{"needs", "A test from the standards dashboard", "Pushes reach this phone.", "/settings"}); err != nil {
+	if err := s.notify.publish(v.Notify, Notice{Kind: "ci", Mood: "good", Title: "Pushes reach this phone", Text: "This is how good news looks.\n⚠️ is for what standards or GitHub could not finish.\n❌ is for what failed.", Link: "/settings"}); err != nil {
 		return Done{}, say{502, "the push was not sent: " + err.Error()}
 	}
 	return Done{true}, nil
@@ -1325,16 +1328,35 @@ var build = sync.OnceValue(func() string {
 	return hex.EncodeToString(sum.Sum(nil))[:12]
 })
 
-// page serves the built interface; every address the page itself routes gets index.html.
+// demo is the interface over made-up data, all of it in the browser: nothing under /demo is of the owner's, so
+// a sign-in in front of the dashboard can leave it open. It is a mode: whoever turned it on, which a cookie
+// says, is taken from every other page to its twin there.
+const (
+	demo       = "/demo"
+	demoCookie = "standards-demo"
+)
+
+// page serves the built interface; every address the page itself routes gets index.html. What it is made of is
+// there twice, under / and under /demo, because the one may be behind a sign-in that the other is not.
 func page(files http.FileSystem) http.Handler {
 	static := http.FileServer(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if f, err := files.Open(r.URL.Path); err == nil && r.URL.Path != "/" {
+		path, root := r.URL.Path, "/"
+		if path == demo || strings.HasPrefix(path, demo+"/") {
+			path, root = "/"+strings.TrimPrefix(strings.TrimPrefix(path, demo), "/"), demo+"/"
+		}
+		if f, err := files.Open(path); err == nil && path != "/" {
 			_ = f.Close()
-			if strings.HasPrefix(r.URL.Path, "/assets/") {
+			if strings.HasPrefix(path, "/assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			}
-			static.ServeHTTP(w, r)
+			http.StripPrefix(strings.TrimSuffix(root, "/"), static).ServeHTTP(w, r)
+			return
+		}
+		if on, err := r.Cookie(demoCookie); root == "/" && err == nil && on.Value == "1" {
+			to := url.URL{Path: demo + path, RawQuery: r.URL.RawQuery}
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, to.String(), http.StatusFound)
 			return
 		}
 		f, err := files.Open("/index.html")
@@ -1349,6 +1371,10 @@ func page(files http.FileSystem) http.Handler {
 			return
 		}
 		data = bytes.Replace(data, []byte("<head>"), []byte(`<head><meta name="build" content="`+build()+`">`), 1)
+		data = bytes.ReplaceAll(data, []byte(`="./`), []byte(`="`+root)) // (an address several steps down is served it too)
+		if root != "/" {
+			data = bytes.Replace(data, []byte("manifest.webmanifest"), []byte("demo.webmanifest"), 1)
+		}
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(data))
 	})

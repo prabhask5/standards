@@ -574,7 +574,7 @@ main > .plate + .plate {
   stroke-width: 2;
 }
 .line .job {
-  fill: var(--c);
+  fill: var(--c, var(--idle)); /* as the lamp has it: without the second a state with no colour is black */
 }
 .line .job:hover {
   opacity: 0.75;
@@ -995,6 +995,9 @@ table.list {
   font-weight: 600;
   color: var(--soft);
   font-size: 0.875rem;
+}
+.list .whole {
+  white-space: nowrap;
 }
 .list th,
 .list td {
@@ -1436,9 +1439,17 @@ dialog {
 dialog::backdrop {
   background: rgb(8 16 15 / 0.5);
 }
-dialog .acts {
+/* Its buttons lie beside each other wherever it was opened: it is inside the row of what was pressed, whose
+   own rules for buttons (doubled classes are to outweigh them) are not meant for it. */
+dialog .acts.acts {
+  display: flex;
   justify-content: flex-end;
+  width: auto;
   margin-top: 1.5rem;
+}
+dialog .acts.acts .button.button {
+  order: 0;
+  width: auto;
 }
 .says {
   position: fixed;
@@ -1485,6 +1496,10 @@ dialog .acts {
 }
 .gate .asks {
   width: min(26rem, calc(100vw - 3rem));
+}
+.signs code {
+  font-size: 1.75rem;
+  letter-spacing: 0.2em;
 }
 .gate form {
   width: min(22rem, calc(100vw - 3rem));
@@ -1758,6 +1773,9 @@ dialog .acts {
   .newest .state {
     grid-column: 1;
     grid-row: 2;
+  }
+  dialog .acts.acts .button.button {
+    flex: 1;
   }
   .row .acts {
     display: grid;

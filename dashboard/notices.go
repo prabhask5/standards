@@ -17,10 +17,12 @@ import (
 type Notice struct {
 	ID     int64     `json:"id"` // grows with each
 	Kind   string    `json:"kind" one:"needs,ci,system"`
-	What   string    `json:"what" one:"ready,main,release,nightly,failed,held"`
+	What   string    `json:"what" one:"ready,main,green,release,released,nightly,failed,held"`
+	Mood   string    `json:"mood" one:"good,caution,bad"` // how to look: a check, a warning, a cross
 	Title  string    `json:"title"`
 	Text   string    `json:"text"`
-	Link   string    `json:"link"` // the page it is about
+	Link   string    `json:"link"`          // the page it is about
+	URL    string    `json:"url,omitempty"` // the same on GitHub
 	Repo   string    `json:"repo"`
 	Pull   int       `json:"pull,omitempty"`
 	Commit string    `json:"commit,omitempty"` // of the pull request: what a merge from here is about

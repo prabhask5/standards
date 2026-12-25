@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { go, here, Link } from "./router";
+import { address, go, here, Link } from "./router";
 import { call, type Detail, type Failure, type Going, type Job, type Run, type State, useData, useNewer } from "./api";
 import { Reading } from "./loading";
 import words from "./words.json";
@@ -249,11 +249,13 @@ export function Prose({ html }: { html: string }) {
     const copy = clean!.cloneNode(true) as DocumentFragment;
     copy.querySelectorAll("a").forEach((a) => {
       if (a.origin === location.origin && !a.hash && /^\/(pulls|runs|repos)\//.test(a.pathname)) {
+        const to = a.pathname + a.search;
+        a.href = location.origin + address(to);
         a.removeAttribute("target");
         a.onclick = (e) => {
           if (!here(e)) return;
           e.preventDefault();
-          go(a.pathname + a.search);
+          go(to);
         };
       } else Object.assign(a, { target: "_blank", rel: "noreferrer" });
     });
@@ -368,6 +370,16 @@ const jobName = (name: string) => name.slice(name.lastIndexOf(" / ") + 1).replac
 /** A job of an earlier attempt that did not run again: GitHub lists it once more, made after it had ended. */
 const kept = (j: Job) => !!j.ended && new Date(j.ended) < new Date(j.queued);
 
+/** How a job stands, the same in the line and in its own row. GitHub knows only its end: what its suites wrote
+ *  down says whether a test failed or standards could not go on. In a run that standards held up, nothing of
+ *  the repository's failed: a job of it that ended badly was held up too. */
+export function jobStands(j: Job, run: State): State {
+  const suites = j.suites ?? [];
+  if (suites.some((s) => s.tests.some((t) => t.verdict === "failed" || t.verdict === "timed-out"))) return "failed";
+  if (suites.some((s) => s.steps.some((x) => !x.ok))) return "standards";
+  return run === "standards" && (j.state === "failed" || j.state === "cancelled") ? "standards" : j.state;
+}
+
 /** How long a run took, or has taken so far. One that was started again is timed from then on. */
 export function took(r: Run): number {
   const from = new Date(r.attempt > 1 ? r.started : r.created).getTime();
@@ -376,7 +388,7 @@ export function took(r: Run): number {
 
 /** The line: each job over the run's time. A thin rail while it waits for a runner, a train while it
  *  runs. What a person sees at once is where the time went, and where it stopped. */
-export function Line({ jobs: all, live, tall = false }: { jobs: Job[]; live: boolean; tall?: boolean }) {
+export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: State; live: boolean; tall?: boolean }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!live) return;
@@ -407,8 +419,9 @@ export function Line({ jobs: all, live, tall = false }: { jobs: Job[]; live: boo
         const y = i * rowH + rowH / 2;
         const start = j.started ? at(j.started) : now;
         const end = at(j.ended);
+        const stands = jobStands(j, of);
         return (
-          <g key={j.id} class={`is-${j.state}`}>
+          <g key={j.id} class={`is-${stands}`}>
             {tall && (
               <text x="0" y={y + 4} style={{ fill: "var(--ink)" }}>
                 {jobName(j.name).slice(0, narrow ? 14 : 22)}
@@ -424,7 +437,7 @@ export function Line({ jobs: all, live, tall = false }: { jobs: Job[]; live: boo
                 height={tall ? 12 : 6}
                 rx={tall ? 3 : 2}
               >
-                <title>{`${jobName(j.name)}: ${WORDS[j.state] ?? j.state}, waited ${lasted((start - at(j.queued)) / 1000)}, ran ${lasted((end - start) / 1000)}`}</title>
+                <title>{`${jobName(j.name)}: ${WORDS[stands] ?? stands}, waited ${lasted((start - at(j.queued)) / 1000)}, ran ${lasted((end - start) / 1000)}`}</title>
               </rect>
             )}
           </g>
@@ -492,7 +505,7 @@ export function RunBody({ run }: { run: Detail }) {
   return (
     <>
       <div class="plate pad">
-        <Line jobs={run.jobs} live={live} tall />
+        <Line jobs={run.jobs} of={run.state} live={live} tall />
         {before > 0 && (
           <p class="small quiet" style={{ marginTop: "0.75rem" }}>
             {before === 1 ? "One job passed in an earlier attempt and was" : `${before} jobs passed in an earlier attempt and were`} not run
@@ -640,7 +653,18 @@ function Suites({ run, now }: { run: Detail; now: Going[] }) {
             <summary class="suite">
               <span class="title">{s.id}</span>
               <span class="quiet small">{`${ran.length} ${ran.length === 1 ? "check" : "checks"} in ${lasted(s.runner_seconds)}`}</span>
-              <Status of={bad ? "failed" : s.steps.some((x) => !x.ok) ? "standards" : "passed"} text={bad ? `${bad} failed` : undefined} />
+              <Status
+                of={
+                  bad
+                    ? "failed"
+                    : s.steps.some((x) => !x.ok)
+                      ? "standards"
+                      : s.job.suites!.length > 1
+                        ? "passed"
+                        : jobStands(s.job, run.state)
+                }
+                text={bad ? `${bad} failed` : undefined}
+              />
             </summary>
             {!s.tests.length && (
               <p class="pad quiet">
@@ -682,7 +706,7 @@ function Quiet({ run, job: j }: { run: Detail; job: Job }) {
       <summary class="suite">
         <span class="title">{jobName(j.name)}</span>
         <span class="quiet small">{j.started && j.ended ? lasted((+new Date(j.ended) - +new Date(j.started)) / 1000) : ""}</span>
-        <Status of={j.state} />
+        <Status of={jobStands(j, run.state)} />
       </summary>
       <div class="pad log">
         <Log repo={run.repo} run={run.id} job={j} />

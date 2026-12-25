@@ -1,0 +1,1028 @@
+// The server of the demo: the answers of the real one over an invented GitHub (story.json, which a Go test
+// records), moved to the present, and what follows when something is pressed. Runs go by in half a minute.
+import {
+  type Detail,
+  type Device,
+  type File,
+  type Going,
+  type Hooks,
+  type Job,
+  type Line,
+  type Need,
+  type Prefs,
+  type Pull,
+  type PullPage,
+  type Repo,
+  type Run,
+  type State,
+  type TestLine,
+  type Week,
+} from "../api";
+import type { FirstRead } from "../loading";
+import type { Home } from "../pages/home";
+import type { Session } from "../pages/gate";
+import raw from "./story.json?raw";
+
+interface Push {
+  title: string;
+  message: string;
+  tags?: string[];
+  priority: number;
+  actions: { label: string }[];
+}
+interface Commit {
+  sha: string;
+  title: string;
+  at: string;
+  current: boolean;
+  newer: boolean;
+}
+interface Standards {
+  channel: { tag: string; commit: string; behind: number; past: Commit[] } | null;
+  incidents: Run[];
+  repos: Record<string, number>;
+  repository: string;
+}
+interface Entry {
+  at: string;
+  action: string;
+  target: string;
+  error?: string;
+}
+
+/** How the server behaves just now. A scene changes some of it; without one it is as below. */
+export interface How {
+  /** What takes its time: `slow` a few seconds, `never` until it is let go. */
+  pace: "quick" | "slow" | "never";
+  /** Which addresses `pace` is about, and which of them fail. All, unless it is said. */
+  only?: RegExp;
+  fails?: RegExp;
+  /** The server is not there at all. */
+  gone?: boolean;
+  /** What every press is refused with. */
+  refuse?: string;
+  /** A press is never answered. */
+  busy?: boolean;
+  session?: Partial<Session>;
+  first?: FirstRead;
+  /** Nothing has happened yet. */
+  empty?: boolean;
+  /** The lists hold one of each kind there is. */
+  each?: boolean;
+  /** GitHub was last read long ago. */
+  stale?: boolean;
+  deaf?: string;
+  /** The events do not arrive. */
+  cut?: boolean;
+  needs?: Need[];
+  repo?: Partial<Repo>;
+  standards?: Partial<Standards>;
+  hooks?: Hooks;
+  settings?: Partial<Prefs>;
+  devices?: Device[];
+  log?: string;
+  held?: number;
+  /** No update of a dependency is open. */
+  people?: boolean;
+  measured?: "nothing" | "little";
+}
+const NORMAL: How = { pace: "quick" };
+
+const HOUR = 3600_000;
+const DAY = 24 * HOUR;
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+class No extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The recording, with every time in it as long ago as it was then. */
+function present(): { answers: Record<string, unknown>; pushes: Push[] } {
+  // (what the server writes the dashboard's own address into)
+  const story = JSON.parse(raw.replaceAll("https://ci.example.com", location.origin)) as {
+    at: string;
+    answers: Record<string, unknown>;
+    pushes: Push[];
+  };
+  const then = Date.parse(story.at);
+  const by = Date.now() - then;
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const move = (x: unknown, key = ""): unknown => {
+    if (typeof x === "string") {
+      if (key === "since" && /^\d{4}-\d\d-\d\d$/.test(x)) return new Date(Date.parse(x) + by).toISOString().slice(0, 10);
+      if (!/^2\d{3}-\d\d-\d\dT[\d:.]+Z$/.test(x)) return x;
+      // A day or a week of the metrics begins at the reader's midnight.
+      if (key === "start") return new Date(midnight - Math.floor(then / DAY) * DAY + Date.parse(x) + HOUR).toISOString();
+      return new Date(Date.parse(x) + by).toISOString();
+    }
+    if (Array.isArray(x)) return x.map((y) => move(y));
+    if (x && typeof x === "object") {
+      const at = (x as { t?: unknown; m?: unknown }).t;
+      return Object.fromEntries(
+        Object.entries(x).map(([k, v]) => [k, k === "t" && typeof at === "number" && "m" in x ? at + by / 1000 : move(v, k)]),
+      );
+    }
+    return x;
+  };
+  return { answers: move(story.answers) as Record<string, unknown>, pushes: story.pushes };
+}
+
+/** A run that goes by: another one's jobs over half a minute, from a moment on. */
+interface Playing {
+  run: Run;
+  like: Detail;
+  from: number;
+  /** Jobs that are not run again. */
+  kept: Job[];
+  then: () => void;
+}
+const WAITS = 1500;
+const PLANS = 2500;
+const RUNS = 28_000;
+const ends = (j: Job) => Date.parse(j.ended ?? j.started ?? j.queued);
+
+export class World {
+  how: How = NORMAL;
+  readonly pushes: Push[];
+  private readonly answers: Record<string, unknown>;
+  private readonly runs: Run[];
+  private readonly details = new Map<string, Detail>();
+  private readonly pulls: Pull[];
+  private readonly pages = new Map<string, PullPage>();
+  private readonly files = new Map<string, File[]>();
+  private readonly past: Pull[];
+  private readonly repos: Repo[];
+  private readonly tests: TestLine[];
+  private readonly specimens = { runs: new Map<string, Detail>(), pulls: new Map<string, PullPage>() };
+  private standards: Standards;
+  private settings: Prefs;
+  private devices: Device[];
+  private audit: Entry[] = [];
+  private passcode = "";
+  private wrong = 0;
+  private signedIn = true;
+  private connected = true;
+  private set = true;
+  private readonly playing = new Map<string, Playing>();
+  private waiting: (() => void)[] = [];
+  private asked = 0;
+  private readonly clock: number;
+  private lines = new Set<DemoLine>();
+  private next = 8000;
+  private number = 400;
+
+  constructor() {
+    const { answers, pushes } = present();
+    this.answers = answers;
+    this.pushes = pushes;
+    this.runs = this.got<{ runs: Run[] }>("runs?most=400").runs;
+    this.pulls = this.got<Pull[]>("pulls");
+    this.past = this.got<{ pulls: Pull[] }>("pulls/past?most=100").pulls;
+    this.repos = this.got<Repo[]>("repos");
+    this.tests = this.got<{ tests: TestLine[] }>("tests?most=5000").tests;
+    this.standards = this.got<Standards>("standards");
+    for (const [path, x] of Object.entries(answers)) {
+      const id = path.split("/").slice(1).join("/");
+      if (path.startsWith("runs/")) this.details.set(id, x as Detail);
+      if (/^pulls\/.*\/files$/.test(path)) this.files.set(id.replace("/files", ""), x as File[]);
+      else if (/^pulls\/.*\/\d+$/.test(path)) this.pages.set(id, x as PullPage);
+    }
+    for (const p of this.pulls) this.pages.get(`${p.repo}/${p.number}`)!.pull = p;
+    this.settings = {
+      ...this.got<Prefs>("settings"),
+      app: "alex-standards",
+      app_id: 1234567,
+      has_token: true,
+      address: location.origin,
+    };
+    this.settings.notify = { ...this.settings.notify, url: "https://ntfy.sh/alex-ci-3f9c", quiet: true };
+    this.devices = [{ id: "1", name: "DevRex on iPhone", made: ago(9 * DAY), seen: ago(2 * HOUR) }];
+    this.audit = [
+      { at: ago(3 * HOUR), action: "merge", target: "alex/atlas#210" },
+      { at: ago(26 * HOUR), action: "release", target: "alex/atlas minor" },
+      { at: ago(27 * HOUR), action: "rerun-failed", target: "alex/harbor/7628", error: "GitHub: This workflow run cannot be retried" },
+    ];
+    this.clock = window.setInterval(() => this.tick(), 400);
+    // The run that goes on when the demo is opened is somewhere in its middle, and ends.
+    const going = this.runs.find((r) => r.state === "running");
+    if (going) this.play(going, this.passed(going.repo, "pr"), () => this.settled(going), Date.now() - WAITS - PLANS - RUNS / 3);
+  }
+
+  private got = <T>(path: string) => this.answers[path] as T;
+
+  /** Another world takes its place. */
+  end(): void {
+    window.clearInterval(this.clock);
+    this.asked++;
+  }
+
+  // ---- the line ------------------------------------------------------------------------------------
+
+  line = (): Line => {
+    const l = new DemoLine((x) => this.lines.delete(x), !!this.how.cut);
+    this.lines.add(l);
+    return l;
+  };
+  tell(what: string): void {
+    if (!this.how.cut) this.lines.forEach((l) => l.say(what));
+  }
+  /** Changes how the server behaves. What was asked before is never answered: whoever asked is gone. */
+  be(how: Partial<How>): void {
+    this.how = { ...NORMAL, ...how };
+    this.asked++;
+    this.waiting = [];
+    this.lines.forEach((l) => l.cut(!!this.how.cut));
+  }
+  /** Answers what waits, and everything from now on. */
+  release(): void {
+    const { pace: _, busy: __, fails: ___, gone: ____, refuse: _____, cut: ______, ...rest } = this.how;
+    this.how = { ...rest, ...NORMAL };
+    this.lines.forEach((l) => l.cut(false));
+    const all = this.waiting;
+    this.waiting = [];
+    all.forEach((f) => f());
+  }
+
+  // ---- answering -----------------------------------------------------------------------------------
+
+  ask = async (path: string, init: RequestInit): Promise<Response> => {
+    const at = new URL(path, "http://demo");
+    const method = init.method ?? "GET";
+    const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+    const mine = this.asked;
+    await this.pause(method, at.pathname);
+    if (mine !== this.asked) return new Promise<Response>(() => undefined);
+    const { how } = this;
+    if (how.gone) throw new TypeError("nobody is there");
+    try {
+      if (method === "GET" && how.fails?.test(at.pathname))
+        throw new No(502, "GitHub did not answer in time. It is asked again by itself.");
+      if (method !== "GET" && how.refuse && !at.pathname.startsWith("/auth/session")) throw new No(422, how.refuse);
+      return answered(200, this.answer(method, at, body));
+    } catch (e) {
+      if (e instanceof No) return answered(e.status, { error: e.message });
+      throw e;
+    }
+  };
+
+  private async pause(method: string, path: string): Promise<void> {
+    const { pace, only, busy } = this.how;
+    const meant = method === "GET" ? !only || only.test(path) : false;
+    const held = method === "GET" ? pace === "never" && meant : busy;
+    if (held) await new Promise<void>((go) => this.waiting.push(go));
+    else await later(method === "GET" ? (pace === "slow" && meant ? 2500 : 60) : 700);
+  }
+
+  private answer(method: string, at: URL, body: Record<string, unknown>): unknown {
+    const [, top = "", ...rest] = at.pathname.split("/");
+    if (top === "auth") return this.auth(method, rest, body);
+    const [, kind = "", owner = "", name = "", id = "", ...more] = rest.map(decodeURIComponent);
+    const repo = `${owner}/${name}`;
+    const q = (n: string) => at.searchParams.get(n) ?? "";
+    const most = Number(q("most")) || 100;
+    const { how } = this;
+    if (method === "GET")
+      switch (kind) {
+        case "home":
+          return this.home();
+        case "repos":
+          return this.shownRepos();
+        case "pulls":
+          if (id) return more[0] === "files" ? this.filesOf(repo, id) : this.pullPage(repo, id);
+          if (owner === "past") return this.pastPulls(q("repo"), most);
+          return how.empty
+            ? []
+            : how.each
+              ? [...this.specimens.pulls.values()].map((p) => p.pull).filter((p) => p.state === "open")
+              : how.people
+                ? this.pulls.filter((p) => !p.bot)
+                : this.pulls;
+        case "runs":
+          if (id) return this.runAnswer(repo, id, more);
+          return this.runList(q("repo"), q("state"), most);
+        case "tests":
+          return name ? this.test(repo, q("test")) : this.testList(q("repo"), q("find"), q("order"), most);
+        case "metrics":
+          return this.metrics(q("repo"), Number(q("days")) || 30);
+        case "standards":
+          return how.empty ? { channel: null, incidents: [], repos: {}, repository: "" } : { ...this.standards, ...how.standards };
+        case "settings":
+          return owner === "hooks" ? (how.hooks ?? { app: true, heard: ago(40_000), every: 7 }) : { ...this.settings, ...how.settings };
+        case "audit":
+          return how.empty ? [] : this.audit;
+      }
+    else {
+      const done = this.act(method, kind, owner, repo, id, more[0] ?? "", body);
+      if (done !== undefined) return done;
+    }
+    throw new No(404, "It is not there, or this dashboard may not see it.");
+  }
+
+  private auth(method: string, [what = "", one = "", ...rest]: string[], body: Record<string, unknown>): unknown {
+    switch (`${method} ${[what, one, ...rest].filter(Boolean).join("/")}`) {
+      case "GET session":
+        return { passcode: this.set, signed_in: this.signedIn, github: this.connected, ...this.how.session };
+      case "POST session":
+        if (this.wrong >= 5) throw new No(429, "too many wrong passcodes: try again in 30 seconds");
+        if (body["passcode"] !== (this.passcode || "123456")) {
+          this.wrong++;
+          throw new No(401, "that is not the passcode");
+        }
+        this.enter();
+        return { signed_in: true };
+      case "DELETE session":
+        this.signedIn = false;
+        return { signed_in: false };
+      case "POST setup/key":
+        if (!String(body["key"]).startsWith("demo")) throw new No(401, "that is not the setup key");
+        return { ok: true };
+      case "POST setup":
+        this.passcode = String(body["passcode"]);
+        this.set = true;
+        this.enter();
+        return { signed_in: true };
+      case "GET github":
+        throw new No(409, "The demo does not go to GitHub. There you would name the App and press Create, and come back here.");
+      case "POST github":
+        if (!String(body["key"]).includes("PRIVATE KEY"))
+          throw new No(400, "that is not a private key as GitHub gives it: it begins with -----BEGIN");
+        this.connected = true;
+        this.be({});
+        return { ok: true };
+      case "POST pair":
+        if (!/^[\w-]{43}$/.test(String(body["challenge"])))
+          throw new No(400, "This address is not complete. Please start again in the app.");
+        if (body["yes"])
+          this.devices = [{ id: String(Date.now()), name: String(body["name"]), made: ago(0), seen: ago(0) }, ...this.devices];
+        return { go: body["back"] ? "#the-app-opens-here" : "" };
+      case "POST pair/code":
+        window.setTimeout(() => {
+          this.devices = [{ id: String(Date.now()), name: "An app with a code", made: ago(0), seen: ago(0) }, ...this.devices];
+          this.tell("devices");
+        }, 12_000);
+        return { code: "Q0dZ-made-up-7mPkR2vXw", until: ago(-600_000) };
+      case "GET devices":
+        return this.how.empty ? [] : (this.how.devices ?? this.devices);
+      case `DELETE devices/${one}`:
+        this.devices = this.devices.filter((d) => d.id !== one);
+        return this.devices;
+    }
+    throw new No(404, "there is nothing at this address");
+  }
+
+  private enter(): void {
+    this.signedIn = true;
+    this.wrong = 0;
+    const { passcode: _, signed_in: __, ...left } = this.how.session ?? {};
+    this.how = { ...this.how, session: left };
+  }
+
+  // ---- reading -------------------------------------------------------------------------------------
+
+  private home(): Home {
+    const { how } = this;
+    const deaf = how.deaf ? { deaf: how.deaf } : {};
+    const first = how.first ? { first: how.first } : {};
+    const synced = ago(how.stale ? 47 * 60_000 : 30_000);
+    const week = this.got<Home>("home").week;
+    if (how.empty) return { needs: [], going: [], repos: [], week: [], synced, ...deaf, ...first };
+    if (how.first) return { needs: [], going: [], repos: [], week: [], synced, ...first };
+    const repos = this.shownRepos();
+    const needs: Need[] = [];
+    for (const r of repos) {
+      const run = this.runs.find((x) => x.id === r.main_run);
+      if (r.main === "failed" && run)
+        needs.push({
+          kind: "red",
+          repo: r.name,
+          title: "Main is red",
+          text: "The last run on the default branch failed.",
+          link: `/runs/${r.name}/${run.id}`,
+          at: run.created,
+        });
+      const night = this.runs.find((x) => x.id === r.night_run);
+      if (r.nightly === "failed" && night)
+        needs.push({
+          kind: "nightly",
+          repo: r.name,
+          title: "The nightly run failed",
+          text: "Everything, on every system, once a night.",
+          link: `/runs/${r.name}/${night.id}`,
+          at: night.created,
+        });
+    }
+    for (const p of this.pulls) {
+      const link = `/pulls/${p.repo}/${p.number}`;
+      if (p.merge === "ready" || p.merge === "checking")
+        needs.push({ kind: "merge", repo: p.repo, title: p.title, text: "Everything passed.", link, pull: p, at: p.updated });
+      if (p.merge === "standards")
+        needs.push({
+          kind: "standards",
+          repo: p.repo,
+          title: p.title,
+          text: "Nothing of the change failed; standards could not finish.",
+          link,
+          pull: p,
+          at: p.updated,
+        });
+    }
+    return {
+      needs: how.needs ?? needs,
+      going: this.runs.filter((r) => !r.ended && r.state !== "cancelled"),
+      repos,
+      week,
+      synced,
+      ...deaf,
+      ...first,
+    };
+  }
+
+  private shownRepos(): Repo[] {
+    if (this.how.empty) return [];
+    for (const r of this.repos) r.open_pulls = this.pulls.filter((p) => p.repo === r.name).length;
+    return this.repos.map((r) => (this.how.repo && r.name === "alex/atlas" ? { ...r, ...this.how.repo } : r));
+  }
+
+  private runList(repo: string, state: string, most: number) {
+    if (this.how.empty) return { total: 0, runs: [] };
+    const from = this.how.each
+      ? [...this.specimens.runs.values()].map(({ jobs: _, failures: __, flakes: ___, broken: ____, ...r }) => r)
+      : this.runs;
+    const all = from.filter((r) => (!repo || r.repo === repo) && (!state || r.state === state));
+    return { total: all.length, runs: all.slice(0, most) };
+  }
+
+  private pastPulls(repo: string, most: number) {
+    if (this.how.empty) return { total: 0, pulls: [], repos: [] };
+    const all = this.past.filter((p) => !repo || p.repo === repo);
+    return { total: all.length, pulls: all.slice(0, most), repos: [...new Set(this.past.map((p) => p.repo))] };
+  }
+
+  private pullPage(repo: string, number: string): PullPage {
+    const at = `${repo}/${number}`;
+    const page = this.specimens.pulls.get(at) ?? this.pages.get(at);
+    if (page) return { ...page, ...(page.run ? { run: this.detail(page.run.repo, page.run.id) ?? page.run } : {}) };
+    const past = this.past.find((p) => p.repo === repo && p.number === Number(number));
+    if (!past) throw new No(404, "It is not there, or this dashboard may not see it.");
+    const run = this.runs.find((r) => r.repo === repo && r.title === past.title && r.mode === "pr");
+    const all = { pull: past, body: "<p>It was merged a while ago. What it changed is in the last tab.</p>", talk: [] };
+    return run ? { ...all, run: this.detail(repo, run.id)! } : all;
+  }
+
+  private filesOf(repo: string, number: string): File[] {
+    return this.files.get(`${repo}/${number}`) ?? this.files.get("alex/atlas/212")!;
+  }
+
+  /** A run with its jobs. Of most only the line is recorded: they have the jobs of one like them. */
+  detail(repo: string, id: number): Detail | undefined {
+    const at = `${repo}/${id}`;
+    const had = this.specimens.runs.get(at) ?? this.details.get(at);
+    if (had) return had;
+    const run = this.runs.find((r) => r.repo === repo && r.id === id);
+    if (!run) return undefined;
+    const like =
+      [...this.details.values()].find((d) => d.repo === repo && d.state === run.state && d.mode === run.mode) ??
+      this.passed(repo, run.mode);
+    const by = Date.parse(run.created) - Date.parse(like.created);
+    const made = { ...moved(like, by), ...run };
+    this.details.set(at, made);
+    return made;
+  }
+
+  private passed(repo: string, mode: Run["mode"]): Detail {
+    const all = [...this.details.values()].filter((d) => d.repo === repo && d.state === "passed" && !this.playing.has(at(d)));
+    return all.find((d) => d.mode === mode) ?? all.find((d) => d.mode === "main") ?? this.details.get("alex/atlas/7675")!;
+  }
+
+  private runAnswer(repo: string, id: string, [what = "", job = ""]: string[]): unknown {
+    const run = this.detail(repo, Number(id));
+    if (!run) throw new No(404, "It is not there, or this dashboard may not see it.");
+    if (what === "live") return this.live(run);
+    if (what === "jobs") {
+      if (this.how.log !== undefined) return { text: this.how.log, cut: false };
+      const j = run.jobs.find((x) => String(x.id) === job);
+      const name = j?.name.split(" / ").at(-1) ?? "unit";
+      return { text: logOf(name, j?.suites?.flatMap((s) => s.tests) ?? [], j?.state === "failed"), cut: true };
+    }
+    return run;
+  }
+
+  /** What the tests of the jobs that run have said by now. */
+  private live(run: Detail): Going[] {
+    const p = this.playing.get(at(run));
+    if (!p) return [];
+    const now = Date.now();
+    return this.lanes(p)
+      .filter((x) => now >= x.started && now < x.ended)
+      .map((x) => {
+        const tests = x.like.suites?.flatMap((s) => s.tests) ?? [];
+        const done = tests.slice(0, Math.floor(((now - x.started) / (x.ended - x.started)) * (tests.length + 1)));
+        const line = (t: (typeof tests)[number]) => ({ name: t.name, verdict: t.verdict, seconds: t.seconds });
+        const bad = done.filter((t) => t.verdict === "failed" || t.verdict === "timed-out");
+        const name = x.like.name.split(" / ").at(-1)!;
+        return {
+          job: name,
+          suite: x.like.suites?.[0]?.suite ?? name,
+          passed: done.length - bad.length,
+          failed: bad.length,
+          skipped: 0,
+          ended: false,
+          last: done.slice(-6).reverse().map(line),
+          broken: bad.map(line),
+        };
+      });
+  }
+
+  private testList(repo: string, find: string, order: string, most: number) {
+    if (this.how.empty) return { total: 0, held: 0, tests: [] };
+    const words = find.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = this.tests.filter(
+      (t) => (!repo || t.repo === repo) && words.every((w) => `${t.repo} ${t.suite} ${t.name}`.toLowerCase().includes(w)),
+    );
+    if (order === "slow") all.sort((a, b) => b.seconds - a.seconds);
+    const held = this.how.held ?? this.tests.filter((t) => t.held && (!repo || t.repo === repo)).length;
+    return { total: all.length, held, tests: all.slice(0, most) };
+  }
+
+  private test(repo: string, test: string): TestLine {
+    const { [`tests/${repo}?test=${encoded(test)}`]: page } = this.answers;
+    const line = this.tests.find((t) => t.repo === repo && `${t.suite}::${t.id}` === test);
+    if (test === "unit::nobody runs it any more")
+      return {
+        repo,
+        suite: "unit",
+        id: "nobody runs it any more",
+        name: "nobody runs it any more",
+        runs: 0,
+        failures: 0,
+        flakes: 0,
+        clean: 0,
+        seconds: 0,
+        last: ago(90 * DAY),
+      };
+    if (!page || !line) throw new No(404, "No run that is kept has this test.");
+    const { held: _, ...rest } = page as TestLine;
+    return { ...rest, ...(line.held ? { held: line.held } : {}) };
+  }
+
+  private metrics(repo: string, days: number): unknown {
+    const all = this.got<{ runs: unknown[]; weeks: Week[] }>(`metrics?repo=${repo}&days=${days}`) ?? this.got(`metrics?repo=&days=${days}`);
+    if (this.how.empty || this.how.measured === "nothing") return { ...all, runs: [], weeks: [] };
+    if (this.how.measured === "little") return { ...all, again: [], suites: [], runs: all.runs.slice(0, 3), weeks: all.weeks.slice(-1) };
+    return all;
+  }
+
+  // ---- what is pressed -----------------------------------------------------------------------------
+
+  private act(method: string, kind: string, owner: string, repo: string, id: string, what: string, body: Record<string, unknown>): unknown {
+    const write = (action: string, target: string) => {
+      this.audit = [{ at: ago(0), action, target }, ...this.audit];
+      window.setTimeout(() => this.tell("all"), 50);
+    };
+    switch (kind) {
+      case "pulls":
+        write(what, `${repo}#${id}`);
+        return this.onPull(repo, Number(id), what);
+      case "runs":
+        write(what, `${repo}/${id}`);
+        return this.onRun(repo, Number(id), what);
+      case "repos":
+        write(id, repo + (body["suite"] ? ` ${String(body["suite"])}` : body["kind"] ? ` ${String(body["kind"])}` : ""));
+        return this.onRepo(repo, id, body);
+      case "tests": {
+        const some = this.tests.filter((t) =>
+          owner ? t.repo === repo && `${t.suite}::${t.id}` === body["test"] : t.held && (!body["repo"] || t.repo === body["repo"]),
+        );
+        for (const t of some)
+          if (body["held"]) t.held = { test: `${t.suite}::${t.id}`, since: "", clean: 0, needs: 20 };
+          else delete t.held;
+        write(body["held"] ? "quarantine" : "release-test", owner ? `${repo} ${String(body["test"])}` : "every test");
+        return { ok: true };
+      }
+      case "standards": {
+        const c = this.standards.channel!;
+        const to = c.past.findIndex((x) => x.sha === body["commit"]);
+        this.standards = {
+          ...this.standards,
+          channel: {
+            ...c,
+            commit: String(body["commit"]),
+            behind: to,
+            past: c.past.map((x, i) => ({ ...x, current: i === to, newer: i < to })),
+          },
+        };
+        write("move", `v2 to ${String(body["commit"]).slice(0, 7)}`);
+        return { ok: true };
+      }
+      case "settings":
+        if (method === "PUT") {
+          const now = body as unknown as Prefs;
+          this.settings = {
+            ...this.settings,
+            auto_patch: now.auto_patch,
+            has_token: this.settings.has_token || !!now.notify.token,
+            notify: { ...now.notify, token: "" },
+          };
+          write("settings", "changed");
+          return this.settings;
+        }
+        write("test-push", this.settings.notify.url);
+        return { ok: true };
+    }
+    return undefined;
+  }
+
+  private onPull(repo: string, number: number, what: string): Pull {
+    const key = `${repo}/${number}`;
+    const p =
+      this.pulls.find((x) => x.repo === repo && x.number === number) ??
+      this.past.find((x) => x.repo === repo && x.number === number) ??
+      this.specimens.pulls.get(key)?.pull;
+    if (!p) throw new No(404, "It is not there.");
+    const leaves = (state: "merged" | "closed") => {
+      p.state = state;
+      p.ended = p.updated = ago(0);
+      this.drop(this.pulls, p);
+      this.drop(this.past, p);
+      this.past.unshift(p);
+    };
+    const page = this.pages.get(key);
+    const again = (title = p.title) => {
+      p.merge = "waiting";
+      p.ci = "running";
+      const old = page?.run;
+      const run = old && what === "rerun" ? this.rerun(old, true) : this.start(repo, "pr", title, p.branch, number);
+      if (page) page.run = this.detail(repo, run.id)!;
+    };
+    switch (what) {
+      case "merge":
+      case "merge-anyway":
+        leaves("merged");
+        window.setTimeout(() => this.onMain(repo, p.title), 1500);
+        break;
+      case "close":
+        leaves("closed");
+        break;
+      case "reopen":
+        p.state = "open";
+        delete p.ended;
+        this.drop(this.past, p);
+        this.pulls.unshift(p);
+        break;
+      case "rerun":
+      case "update":
+        again();
+        break;
+      case "revert": {
+        const back: Pull = {
+          ...p,
+          number: ++this.number,
+          title: `Revert “${p.title}”`,
+          state: "open",
+          branch: `revert-${number}`,
+          created: ago(0),
+          updated: ago(0),
+          merge: "waiting",
+          ci: "running",
+          review: "none",
+          bot: false,
+        };
+        delete back.ended;
+        this.pulls.unshift(back);
+        const run = this.start(repo, "pr", back.title, back.branch, back.number);
+        this.pages.set(`${repo}/${back.number}`, {
+          pull: back,
+          body: `<p>Takes back #${number}.</p>`,
+          talk: [],
+          run: this.detail(repo, run.id)!,
+        });
+        break;
+      }
+    }
+    return p;
+  }
+
+  private onRun(repo: string, id: number, what: string): Run {
+    const d = this.detail(repo, id);
+    if (!d) throw new No(404, "It is not there.");
+    if (what === "cancel") {
+      this.change(d, { stopping: true });
+      window.setTimeout(() => {
+        this.playing.delete(at(d));
+        const now = this.detail(repo, id)!;
+        const jobs = now.jobs.map((j) => (j.ended ? j : { ...j, state: "cancelled" as State, ended: ago(0) }));
+        this.change({ ...now, jobs }, { stopping: false, state: "cancelled", ended: ago(0) });
+        this.tell(`run:${at(d)}`);
+      }, 4000);
+      return this.lineOf(d);
+    }
+    return this.rerun(d, what === "rerun-failed");
+  }
+
+  private onRepo(repo: string, what: string, body: Record<string, unknown>): unknown {
+    const r = this.repos.find((x) => x.name === repo)!;
+    const soon = (f: () => void) => window.setTimeout(f, 2500);
+    switch (what) {
+      case "nightly":
+        soon(() => this.start(repo, "nightly", "Nightly", r.default));
+        break;
+      case "suite":
+        soon(() => this.start(repo, "one", `One suite, ${String(body["suite"])}`, String(body["ref"] || r.default)));
+        break;
+      case "release":
+        if (r.releasing) throw new No(409, "a release of it is being made already");
+        r.releasing = true;
+        soon(() => {
+          const run = this.start(repo, "release", `Release (${String(body["kind"])})`, r.default, undefined, () => {
+            r.releasing = false;
+            delete r.making_run;
+            const [a = 0, b = 0, c = 0] = (r.release?.tag ?? "v0.0.0").slice(1).split(/[.-]/).map(Number);
+            const tag =
+              { major: `v${a + 1}.0.0`, minor: `v${a}.${b + 1}.0`, patch: `v${a}.${b}.${c + 1}`, pre: `v${a}.${b + 1}.0-pre.1` }[
+                String(body["kind"])
+              ] ?? `v${a}.${b + 1}.0`;
+            r.release = { id: ++this.next, tag, published: ago(0), url: `https://github.com/${repo}/releases/tag/${tag}` };
+            r.since = 0;
+          });
+          r.making_run = run.id;
+        });
+        break;
+      case "withdraw":
+        r.release = { id: 1, tag: "v1.3.2", published: ago(12 * DAY), url: `https://github.com/${repo}/releases/tag/v1.3.2` };
+        r.since = 9;
+    }
+    return { ok: true };
+  }
+
+  // ---- runs that go by -----------------------------------------------------------------------------
+
+  /** Main of a repository runs, as after a merge. */
+  onMain(repo: string, title: string, fails = false): Run {
+    const r = this.repos.find((x) => x.name === repo)!;
+    const like = fails ? [...this.details.values()].find((d) => d.repo === repo && d.mode === "main" && d.state === "failed") : undefined;
+    const run = this.start(
+      repo,
+      "main",
+      title,
+      r.default,
+      undefined,
+      () => {
+        r.main = fails ? "failed" : "passed";
+        r.main_run = run.id;
+      },
+      like,
+    );
+    r.pushed = ago(0);
+    r.since++;
+    return run;
+  }
+
+  start(
+    repo: string,
+    mode: Run["mode"],
+    title: string,
+    branch: string,
+    pull?: number,
+    then: () => void = () => undefined,
+    like = this.passed(repo, mode),
+  ): Run {
+    const id = ++this.next;
+    const commit = Array.from({ length: 40 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    const run: Run = {
+      repo,
+      id,
+      attempt: 1,
+      title,
+      branch,
+      commit,
+      event: "push",
+      mode,
+      state: "queued",
+      created: ago(0),
+      started: ago(0),
+      url: `https://github.com/${repo}/actions/runs/${id}`,
+      recorded: false,
+      ...(pull ? { pull } : {}),
+    };
+    this.runs.unshift(run);
+    this.play(run, like, () => {
+      this.settled(run);
+      then();
+    });
+    return run;
+  }
+
+  private rerun(old: Run, onlyFailed: boolean): Run {
+    const d = this.detail(old.repo, old.id)!;
+    const run = this.runs.find((r) => r.repo === old.repo && r.id === old.id) ?? this.lineOf(d);
+    const now = ago(0);
+    const good = onlyFailed ? d.jobs.filter((j) => j.state === "passed").map((j) => ({ ...j, queued: now })) : [];
+    Object.assign(run, { attempt: d.attempt + 1, started: now, state: "queued", recorded: false });
+    for (const k of ["ended", "failed", "tests", "flaky", "minutes", "incidents", "stopping", "held"] as const) delete run[k];
+    const all = this.passed(run.repo, run.mode);
+    const names = new Set(good.map((j) => j.name));
+    this.play(run, { ...all, jobs: all.jobs.filter((j) => !names.has(j.name)) }, () => this.settled(run), Date.now(), good);
+    return run;
+  }
+
+  private settled(run: Run): void {
+    const p = this.pulls.find((x) => x.repo === run.repo && x.number === run.pull);
+    if (p) {
+      p.ci = run.state;
+      p.merge = run.state === "passed" ? "ready" : "failing";
+      p.updated = ago(0);
+    }
+    const r = this.repos.find((x) => x.name === run.repo);
+    if (r && run.mode === "nightly") [r.nightly, r.night_run] = [run.state, run.id];
+  }
+
+  private play(run: Run, like: Detail, then: () => void, from = Date.now(), kept: Job[] = []): void {
+    this.playing.set(at(run), { run, like, from, kept, then });
+    this.frame(this.playing.get(at(run))!);
+  }
+
+  /** When each job is asked for, starts and ends. */
+  private lanes({ like, from }: Playing) {
+    const zero = Math.min(...like.jobs.map((j) => Date.parse(j.queued)));
+    const scale = RUNS / Math.max(1, Math.max(...like.jobs.map(ends)) - zero);
+    const when = (t: string | undefined) => from + WAITS + PLANS + (Date.parse(t!) - zero) * scale;
+    return like.jobs.map((j) => ({
+      like: j,
+      queued: when(j.queued),
+      started: when(j.started ?? j.queued),
+      ended: when(j.ended ?? j.queued),
+    }));
+  }
+
+  /** What a run is by now, kept where its page and the lists read it. */
+  private frame(p: Playing): void {
+    const now = Date.now();
+    const iso = (t: number) => new Date(t).toISOString();
+    const lanes = this.lanes(p);
+    const over = lanes.every((x) => now >= x.ended);
+    const { ended: _, ...line } = p.run;
+    const run = Object.assign(p.run, line, { state: over ? p.like.state : now < p.from + WAITS ? "queued" : "running" });
+    if (over) {
+      Object.assign(run, { ended: ago(0), recorded: true, minutes: (p.like.minutes ?? 6) as number });
+      for (const k of ["tests", "failed", "flaky", "incidents"] as const)
+        if (p.like[k] !== undefined) Object.assign(run, { [k]: p.like[k] });
+    }
+    const jobs: Job[] = lanes
+      .filter((x) => now >= x.queued)
+      .map((x, i) => {
+        const { suites, ended: __, started: ___, ...j } = x.like;
+        const done = now >= x.ended;
+        return {
+          ...j,
+          id: run.id * 100 + run.attempt * 20 + i,
+          queued: iso(x.queued),
+          state: done ? x.like.state : now >= x.started ? "running" : "queued",
+          ...(now >= x.started ? { started: iso(x.started) } : {}),
+          ...(done ? { ended: iso(x.ended), ...(suites ? { suites } : {}) } : {}),
+        };
+      });
+    const all = jobs.length || p.kept.length ? [...p.kept, ...jobs] : [];
+    const said = new Set(jobs.flatMap((j) => j.suites?.map((s) => s.suite) ?? []));
+    this.details.set(at(run), {
+      ...run,
+      jobs: now < p.from + WAITS ? p.kept : all,
+      failures: p.like.failures.filter((f) => said.has(f.suite)),
+      flakes: p.like.flakes.filter((f) => said.has(f.suite)),
+      broken: over ? p.like.broken : [],
+    });
+    if (over) {
+      this.playing.delete(at(run));
+      p.then();
+    }
+  }
+
+  private seen = new Map<string, string>();
+  private tick(): void {
+    for (const [key, p] of this.playing) {
+      if (p.run.stopping) continue;
+      this.frame(p);
+      const d = this.details.get(key)!;
+      const looks = d.state + d.jobs.map((j) => j.state).join();
+      if (this.seen.get(key) !== looks) {
+        this.seen.set(key, looks);
+        this.tell(`run:${key}`);
+        if (p.run.pull) this.tell(`pull:${p.run.repo}#${p.run.pull}`);
+        if (!this.playing.has(key)) this.tell(`repo:${p.run.repo}`);
+      }
+      this.tell(`live:${key}`);
+    }
+  }
+
+  private change(d: Detail, to: Partial<Run>): void {
+    const line = this.runs.find((r) => at(r) === at(d));
+    if (line) Object.assign(line, to);
+    this.details.set(at(d), { ...d, ...to });
+  }
+  private lineOf({ jobs: _, failures: __, flakes: ___, broken: ____, ...run }: Detail): Run {
+    return run;
+  }
+  private drop(list: Pull[], p: Pull): void {
+    const i = list.indexOf(p);
+    if (i >= 0) list.splice(i, 1);
+  }
+
+  // ---- for the scenes ------------------------------------------------------------------------------
+
+  /** Something no list has, with a page of its own. */
+  specimen = {
+    run: (d: Detail) => void this.specimens.runs.set(at(d), d),
+    pull: (p: PullPage, files?: File[]) => {
+      this.specimens.pulls.set(`${p.pull.repo}/${p.pull.number}`, p);
+      if (files) this.files.set(`${p.pull.repo}/${p.pull.number}`, files);
+    },
+  };
+  /** One that was recorded, to make others from. */
+  like(repo: string, mode: Run["mode"], state: State): Detail {
+    const d = [...this.details.values()].find((x) => x.repo === repo && x.mode === mode && x.state === state) ?? this.passed(repo, mode);
+    return structuredClone(d);
+  }
+  likePull = (at: string) => structuredClone(this.pages.get(at)!);
+  signOut(): void {
+    this.signedIn = false;
+  }
+  signIn(): void {
+    this.signedIn = this.connected = this.set = true;
+    this.wrong = 0;
+  }
+}
+
+const at = (r: { repo: string; id: number }) => `${r.repo}/${r.id}`;
+const later = (ms: number) => new Promise<void>((go) => window.setTimeout(go, ms));
+const answered = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+/** As Go writes a query. */
+const encoded = (s: string) =>
+  encodeURIComponent(s)
+    .replace(/%20/g, "+")
+    .replace(/'/g, "%27")
+    .replace(/\(/g, "%28")
+    .replace(/\)/g, "%29")
+    .replace(/!/g, "%21")
+    .replace(/\*/g, "%2A");
+
+/** The same thing at another time. */
+export function moved<T>(x: T, by: number): T {
+  return JSON.parse(JSON.stringify(x), (_, v: unknown) =>
+    typeof v === "string" && /^2\d{3}-\d\d-\d\dT[\d:.]+Z$/.test(v) ? new Date(Date.parse(v) + by).toISOString() : v,
+  ) as T;
+}
+
+function logOf(name: string, tests: { name: string; seconds: number; verdict: string }[], failed: boolean): string {
+  let t = Date.now() - 600_000;
+  const line = (s: string) => `${new Date((t += 900)).toISOString().replace("Z", "0000Z")} ${s}`;
+  return [
+    line(`standards: ${name} on ubuntu-24.04, 4 cores`),
+    line("tools: from the cache, 2.1 s"),
+    ...tests.map((x) =>
+      line(
+        x.verdict === "passed"
+          ? `\u001b[32mok\u001b[0m    ${x.name} (${x.seconds} s)`
+          : `\u001b[31mFAIL\u001b[0m  ${x.name} (${x.seconds} s)`,
+      ),
+    ),
+    line(failed ? `\u001b[31m${name} failed\u001b[0m` : `${name} passed`),
+    line("what it found is written down for the dashboard"),
+  ].join("\n");
+}
+
+/** Stands in for the stream of events. */
+class DemoLine implements Line {
+  onmessage: Line["onmessage"] = null;
+  onerror: Line["onerror"] = null;
+  onopen: Line["onopen"] = null;
+  readyState: number = EventSource.CONNECTING;
+  private beat = 0;
+  constructor(
+    private readonly gone: (l: DemoLine) => void,
+    dead: boolean,
+  ) {
+    window.setTimeout(() => this.cut(dead), 50);
+    this.beat = window.setInterval(() => this.readyState === EventSource.OPEN && this.say("here"), 15_000);
+  }
+  say(what: string): void {
+    this.onmessage?.call(this as unknown as EventSource, new MessageEvent("message", { data: what }));
+  }
+  cut(dead: boolean): void {
+    if (this.readyState === EventSource.CLOSED) return;
+    const was = this.readyState;
+    this.readyState = dead ? EventSource.CONNECTING : EventSource.OPEN;
+    const me = this as unknown as EventSource;
+    if (dead) this.onerror?.call(me, new Event("error"));
+    else if (was !== EventSource.OPEN) this.onopen?.call(me, new Event("open"));
+  }
+  close(): void {
+    this.readyState = EventSource.CLOSED;
+    window.clearInterval(this.beat);
+    this.gone(this);
+  }
+}
