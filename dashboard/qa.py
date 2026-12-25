@@ -133,8 +133,8 @@ def stranger(c: Check, api: dict) -> None:
     c.that(status == 401, "a token nobody gave out", str(status))
     status, _, _ = c.ask("POST", "/hooks/github", {"zen": "x"}, {"X-GitHub-Event": "ping", "X-Hub-Signature-256": "sha256=" + "0" * 64}, token="")
     c.that(status in (401, 403), "a webhook with a wrong signature", str(status))
-    status, _, _ = c.ask("GET", "/api/v1/../../settings.json", token="")
-    c.that(status in (301, 307, 308, 400, 404) or status == 200, "a path that climbs", str(status))
+    status, _, text = c.ask("GET", "/api/v1/../../settings.json", token="")
+    c.that(status in (200, 301, 302, 307, 308, 400, 403, 404) and '"passcode"' not in text, "a path that climbs", str(status))
 
 
 def demo(c: Check) -> None:
