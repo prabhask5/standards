@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { goes, type Detail, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
-import { Act, Asking, Empty, lasted, More, RunBody, short, Status, Time } from "../ui";
+import { Act, Asking, Empty, lasted, More, RunBody, short, Status, Time, took } from "../ui";
 import { MODES, RunRow, standing } from "./home";
 import { Waiting } from "../loading";
 
@@ -141,7 +141,7 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
           <div class="states">
             <Status of={standing(r)} />
             {r.ended && r.jobs.length > 0 && (
-              <span class="small quiet">{`${lasted((new Date(r.ended).getTime() - new Date(r.created).getTime()) / 1000)}, ${Math.round(r.minutes ?? 0)} runner minutes`}</span>
+              <span class="small quiet">{`${lasted(took(r))}, ${Math.round(r.minutes ?? 0)} runner minutes${r.attempt > 1 ? " with the attempts before" : ""}`}</span>
             )}
           </div>
           <div class="acts">

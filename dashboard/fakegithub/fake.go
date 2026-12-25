@@ -228,7 +228,14 @@ func (g *GitHub) routes() {
 						x["status"], x["conclusion"], x["updated_at"] = "completed", "cancelled", time.Now().UTC()
 						return
 					}
-					x["run_attempt"], x["status"], x["conclusion"] = x["run_attempt"].(int)+1, "queued", nil
+					now := time.Now().UTC()
+					x["run_attempt"], x["status"], x["conclusion"], x["run_started_at"] = x["run_attempt"].(int)+1, "queued", nil, now
+					for _, j := range g.jobs[number(r, "run")] { // each is listed anew; one that passed keeps its times
+						j["created_at"] = now
+						if what != "rerun-failed-jobs" || j["conclusion"] != "success" {
+							j["status"], j["conclusion"], j["started_at"], j["completed_at"] = "queued", nil, nil, nil
+						}
+					}
 				})
 			})
 		}

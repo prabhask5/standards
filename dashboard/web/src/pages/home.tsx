@@ -1,6 +1,6 @@
 import { goes, type Need, type Repo, type Run, useData, useLine, type Week } from "../api";
 import { Link } from "../router";
-import { Act, Dotted, Empty, Entry, lasted, short, Status, Time } from "../ui";
+import { Act, Dotted, Empty, Entry, lasted, short, Status, Time, took } from "../ui";
 import { type FirstRead, Waiting } from "../loading";
 import words from "../words.json";
 
@@ -144,7 +144,7 @@ export const MODES: Record<string, string> = words.mode;
 export const standing = (r: Run) => (r.stopping ? "stopping" : r.held && r.state === "queued" ? "held" : r.state);
 
 export function RunRow({ run }: { run: Run }) {
-  const long = ((run.ended ? new Date(run.ended).getTime() : Date.now()) - new Date(run.created).getTime()) / 1000;
+  const long = took(run);
   const live = goes(run);
   const checks = (run.tests ?? 0).toLocaleString();
   return (

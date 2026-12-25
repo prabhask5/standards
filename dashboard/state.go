@@ -773,6 +773,17 @@ func (w *Watcher) record(ctx context.Context, r Run) Run {
 	return r
 }
 
+// began is when what a run shows began: one that was started again is timed from then on, not from its first
+// attempt, which may have been days ago.
+func (r Run) began() time.Time {
+	if r.Attempt > 1 && !r.Started.IsZero() {
+		return r.Started
+	}
+	return r.Created
+}
+
+func (r Run) took() time.Duration { return r.Ended.Sub(r.began()) }
+
 // firstFailure is how many minutes it took until the first job said that something failed.
 func (w *Watcher) firstFailure(ctx context.Context, r Run) float64 {
 	jobs, err := w.jobs(ctx, r.Repo, r.ID)
@@ -788,7 +799,7 @@ func (w *Watcher) firstFailure(ctx context.Context, r Run) float64 {
 	if first.IsZero() {
 		return 0
 	}
-	return first.Sub(r.Created).Minutes()
+	return first.Sub(r.began()).Minutes()
 }
 
 func (w *Watcher) jobs(ctx context.Context, repo string, run int64) ([]Job, error) {

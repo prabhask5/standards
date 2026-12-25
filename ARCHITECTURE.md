@@ -407,6 +407,8 @@ What is on a page has four sources, each a net under the one before:
 
 **The page** reads again at the first event, and takes what comes while it reads together afterwards. It reads everything again when it is looked at after a while, and connects anew when it heard nothing for 40 seconds (the server says something every 15), because a phone that slept does not notice that its connection is dead. While a run goes on its page also asks every ten seconds.
 
+**A run that was started again** is timed from its last attempt, and its line shows only what that attempt ran. GitHub lists the jobs that had passed once more, with their old times and a new `created_at`, which is after they ended: by that they are told apart, and named in a sentence below the line.
+
 **When webhooks do not arrive** the dashboard knows from GitHub, which keeps what each was answered (`GET /app/hook/deliveries`). Home and Settings then say why: a sign-in in front of `/hooks`, another secret, an address that cannot be reached, an event the App does not hear of.
 
 **A run held up by standards is not red.** Its record says `pending`; the pull request then reads "Held up by standards", and "Merge anyway" merges it through the App's bypass of the ruleset, which reaches pull requests only and never a push. The dashboard refuses it when any job of the change itself failed.
