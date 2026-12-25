@@ -230,23 +230,22 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 	type button struct{ Action, Label, URL string }
 	type message struct {
 		Title, Message, Click string
-		Tags                  []string
 		Priority              int
 		Actions               []button
 	}
 	want := []struct {
-		tag, title, says string
-		loud             int
+		sign, title, says string
+		loud              int
 	}{
-		{"white_check_mark", "harbor #41 is ready to merge", "Retries wait longer each time", 3},
-		{"x", "atlas: main is red", "Tiles are read once\n✗ unit: import::keeps_the_order\n✗ unit: import::skips_what_is_empty", 4},
-		{"white_check_mark", "atlas: main is green again", "Rows keep their order", 2},
-		{"x", "atlas #212 failed", "Import rows on every core\n✗ unit: import::keeps_the_order", 3},
-		{"warning", "Standards could not finish atlas #211", "Nothing of it failed. Not finished: download base images", 3},
-		{"x", "atlas: the night failed", "✗ unit: restore on ubuntu\nand 2 more", 3},
-		{"x", "atlas: a release failed", "Release (minor)", 4},
-		{"white_check_mark", "atlas v1.5.0 is out", "it is published", 3},
-		{"x", "3 things from CI", "❌ atlas #212 failed\n⚠️ Standards could not finish atlas #211\n✅ atlas v1.5.0 is out", 3},
+		{"✅", "harbor #41 is ready", "Retries wait longer each time", 3},
+		{"❌", "atlas: main is red", "Tiles are read once\n✗ unit: import::keeps_the_order\n✗ unit: import::skips_what_is_empty", 4},
+		{"✅", "atlas: main is green again", "Rows keep their order", 2},
+		{"❌", "atlas #212 failed", "Import rows on every core\n✗ unit: import::keeps_the_order", 3},
+		{"⚠️", "atlas #211 is held up", "Nothing of it failed. Standards could not finish: download base images", 3},
+		{"❌", "atlas: the night failed", "✗ unit: restore on ubuntu\nand 2 more", 3},
+		{"❌", "atlas: a release failed", "Release (minor)", 4},
+		{"✅", "atlas v1.5.0 is out", "it is published", 3},
+		{"❌", "3 things from CI", "❌ atlas #212 failed\n⚠️ atlas #211 is held up\n✅ atlas v1.5.0 is out", 3},
 	}
 	got := everyPush(t)
 	if len(got) != len(want) {
@@ -257,7 +256,7 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		if err := json.Unmarshal(got[i], &m); err != nil {
 			t.Fatal(err)
 		}
-		if m.Title != x.title || len(m.Tags) != 1 || m.Tags[0] != x.tag || !strings.Contains(m.Message, x.says) || m.Priority != x.loud {
+		if m.Title != x.sign+" "+x.title || !strings.Contains(m.Message, x.says) || m.Priority != x.loud {
 			t.Errorf("push %d is %s", i, got[i])
 		}
 		if len(m.Actions) == 0 || m.Actions[0].URL != m.Click || !strings.HasPrefix(m.Click, "https://ci.example.com/") {

@@ -94,7 +94,7 @@ func newNotifier(store *Store, address string) *Notifier {
 }
 
 func (n *Notifier) ready(p *Pull) {
-	n.say("ready "+pullKey(p.Repo, p.Number)+p.Commit, Notice{Kind: "needs", What: "ready", Mood: "good", Title: fmt.Sprintf("%s #%d is ready to merge", short(p.Repo), p.Number), Text: p.Title,
+	n.say("ready "+pullKey(p.Repo, p.Number)+p.Commit, Notice{Kind: "needs", What: "ready", Mood: "good", Title: fmt.Sprintf("%s #%d is ready", short(p.Repo), p.Number), Text: p.Title,
 		Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), URL: p.URL, Repo: p.Repo, Pull: p.Number, Commit: p.Commit})
 }
 
@@ -130,8 +130,8 @@ func (n *Notifier) run(r Run) {
 	}
 	switch {
 	case r.State == "standards":
-		x.Kind, x.What, x.Mood, x.Title = "system", "held", "caution", "Standards could not finish "+what
-		x.Text = strings.TrimSpace(r.Title + "\nNothing of it failed. Not finished: " + strings.Join(r.Incidents, ", "))
+		x.Kind, x.What, x.Mood, x.Title = "system", "held", "caution", what+" is held up"
+		x.Text = strings.TrimSpace(r.Title + "\nNothing of it failed. Standards could not finish: " + strings.Join(r.Incidents, ", "))
 	case r.State == "failed" && r.Mode == "release":
 		x.Kind, x.What, x.Title = "needs", "release", short(r.Repo)+": a release failed"
 	case r.State == "failed" && r.Mode == "nightly":
@@ -235,13 +235,10 @@ func (n *Notifier) flush(now time.Time) {
 	n.send(v.Notify, inOne(held))
 }
 
-// How a push looks: ntfy draws a tag's sign in front of the title, so that a glance says what kind of news it
-// is. Text is plain: its apps show Markdown as it is written.
-var signs = map[string]struct{ tag, sign string }{
-	"good":    {"white_check_mark", "✅"},
-	"caution": {"warning", "⚠️"},
-	"bad":     {"x", "❌"},
-}
+// How a push looks: a sign before the title says at a glance what kind of news it is. It is written there, and
+// not left to ntfy's tags, which its iPhone app does not draw in what the phone shows. Text is plain: the apps
+// show Markdown as it is written.
+var signs = map[string]string{"good": "✅", "caution": "⚠️", "bad": "❌"}
 
 // loud is ntfy's priority, 1 to 5: what is wrong and the owner's rings longest, good news does not buzz.
 func (x Notice) loud() int {
@@ -261,7 +258,7 @@ func inOne(held []Notice) Notice {
 	slices.SortStableFunc(held, func(a, b Notice) int { return slices.Index(rank, a.Mood) - slices.Index(rank, b.Mood) })
 	lines := []string{}
 	for _, x := range held {
-		lines = append(lines, strings.TrimSpace(signs[x.Mood].sign+" "+x.Title))
+		lines = append(lines, strings.TrimSpace(signs[x.Mood]+" "+x.Title))
 	}
 	out := Notice{Kind: held[0].Kind, Mood: held[0].Mood, Title: fmt.Sprintf("%d things from CI", len(held)), Text: strings.Join(lines, "\n"), Link: "/"}
 	for _, x := range held {
@@ -288,10 +285,7 @@ func (n *Notifier) publish(to Notify, p Notice) error {
 	if p.URL != "" {
 		buttons = append(buttons, map[string]any{"action": "view", "label": "On GitHub", "url": p.URL, "clear": true})
 	}
-	message := map[string]any{"topic": topic, "title": p.Title, "message": p.Text, "click": n.address + p.Link, "priority": p.loud(), "actions": buttons}
-	if s, known := signs[p.Mood]; known {
-		message["tags"] = []string{s.tag}
-	}
+	message := map[string]any{"topic": topic, "title": strings.TrimSpace(signs[p.Mood] + " " + p.Title), "message": p.Text, "click": n.address + p.Link, "priority": p.loud(), "actions": buttons}
 	body, err := json.Marshal(message)
 	if err != nil {
 		return err

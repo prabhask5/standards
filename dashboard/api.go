@@ -854,38 +854,54 @@ func (s *Server) live(ctx context.Context, run Run) (map[string]*JobRec, error) 
 		if err != nil {
 			return nil, err
 		}
+		var adding sync.Mutex
+		read := []func() error{}
 		for _, a := range arts {
-			if !strings.HasPrefix(a.Name, "standards-job-") {
-				continue
-			}
-			s.tested.Lock()
-			j, have := s.parts[a.ID]
-			s.tested.Unlock()
-			if !have {
-				files, err := s.gh.Artifact(ctx, run.Repo, a.ID)
-				if err != nil {
-					slog.Warn("a job's record could not be read", "run", run.URL, "error", err)
-					continue
-				}
-				for _, data := range files {
-					var one JobRec
-					if json.Unmarshal(data, &one) == nil && one.ID != "" {
-						j = &one
+			if strings.HasPrefix(a.Name, "standards-job-") {
+				read = append(read, func() error {
+					if j := s.part(ctx, run, a.ID); j != nil {
+						adding.Lock()
+						defer adding.Unlock()
+						out[j.ID] = j
 					}
-				}
-				s.tested.Lock()
-				if len(s.parts) > 500 || s.parts == nil {
-					s.parts = map[int64]*JobRec{}
-				}
-				s.parts[a.ID] = j // an artifact never changes, and the page asks after each job that ends
-				s.tested.Unlock()
+					return nil
+				})
 			}
-			if j != nil {
-				out[j.ID] = j
-			}
+		}
+		for some := range slices.Chunk(read, atOnce) { // (a run can have forty, each a second of GitHub's)
+			_ = together(some...)
 		}
 	}
 	return out, nil
+}
+
+// part is what one job that has ended left. An artifact never changes, and the page asks after each job that
+// ends: it is read once.
+func (s *Server) part(ctx context.Context, run Run, artifact int64) *JobRec {
+	s.tested.Lock()
+	j, have := s.parts[artifact]
+	s.tested.Unlock()
+	if have {
+		return j
+	}
+	files, err := s.gh.Artifact(ctx, run.Repo, artifact)
+	if err != nil {
+		slog.Warn("a job's record could not be read", "run", run.URL, "error", err)
+		return nil
+	}
+	for _, data := range files {
+		var one JobRec
+		if json.Unmarshal(data, &one) == nil && one.ID != "" {
+			j = &one
+		}
+	}
+	s.tested.Lock()
+	defer s.tested.Unlock()
+	if len(s.parts) > 500 || s.parts == nil {
+		s.parts = map[int64]*JobRec{}
+	}
+	s.parts[artifact] = j
+	return j
 }
 
 // Runs is a part of them.

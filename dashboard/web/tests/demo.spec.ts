@@ -129,7 +129,7 @@ test("the pushes are shown as they look, and links do not leave the demo", async
   await show(page, "How each push looks");
   const pushes = page.locator("dialog.pushes li");
   await expect(pushes).toHaveCount(9);
-  await expect(pushes.first()).toContainText("✅ harbor #41 is ready to merge");
+  await expect(pushes.first()).toContainText("✅ harbor #41 is ready");
   await expect(pushes.nth(1)).toContainText("❌ atlas: main is red");
   await page.getByRole("button", { name: "Close" }).click();
   await page.goto("/demo/pulls/alex/atlas/212");

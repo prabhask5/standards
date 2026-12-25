@@ -354,6 +354,10 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 			})
 			w.webhook("pull_request", M{"action": "closed", "pull_request": w.payload("alex/atlas", 300, nil)})
 		}},
+		{"one that waits for standards is closed, and no webhook says so", func() {
+			w.fake.Set(func() { w.fake.Pull("alex/atlas", 211)["state"] = "closed" })
+			w.s.watch.poke("alex/atlas" + keyLook)
+		}},
 		{"one is closed here", func() { a.gets(200, "POST", "pulls/alex/atlas/213/close", nil, "closed") }},
 		{"and reopened", func() { a.gets(200, "POST", "pulls/alex/atlas/213/reopen", nil, "open") }},
 		{"a run is cancelled here", func() { a.gets(200, "POST", "runs/alex/atlas/"+itoa(going)+"/cancel", nil, "stopping") }},
@@ -380,7 +384,7 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 		{"an app is let in", func() { w.letIn() }},
 		{"what no webhook said", func() {
 			w.fake.Set(func() {
-				p := w.fake.Pull("alex/atlas", 211)
+				p := w.fake.Pull("alex/atlas", 212)
 				p["title"], p["updated_at"] = "Said by nobody", time.Now().UTC().Add(time.Minute)
 			})
 			w.s.watch.poke("alex/atlas" + keyLook)
@@ -395,6 +399,7 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 		t.Error("nothing was quarantined")
 	}
 	// A quiet dashboard is quiet: a whole round in which nothing changed names nothing.
+	time.Sleep(behindBy + 500*time.Millisecond) // (what the last step told twice)
 	from := time.Now()
 	w.s.watch.everything(ctx)
 	time.Sleep(200 * time.Millisecond)

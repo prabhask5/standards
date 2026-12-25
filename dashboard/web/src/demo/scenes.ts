@@ -778,7 +778,7 @@ export function scenes(w: World): Group[] {
     },
     {
       name: "On your phone",
-      scenes: [{ name: "How each push looks", says: "ntfy draws the sign before the title.", shows: "pushes" }],
+      scenes: [{ name: "How each push looks", shows: "pushes" }],
     },
   ];
 }

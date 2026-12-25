@@ -26,7 +26,6 @@ import raw from "./story.json?raw";
 interface Push {
   title: string;
   message: string;
-  tags?: string[];
   priority: number;
   actions: { label: string }[];
 }

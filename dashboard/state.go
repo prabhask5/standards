@@ -988,6 +988,7 @@ func (w *Watcher) pulls(ctx context.Context, repo string, all bool) error {
 	for k, p := range w.state.Pulls {
 		if p.Repo == repo && !now[k] && !w.late(k, asked) {
 			delete(w.state.Pulls, k)
+			w.touch(k) // whoever still holds it as it was must not put it back
 			gone = append(gone, k)
 		}
 	}
