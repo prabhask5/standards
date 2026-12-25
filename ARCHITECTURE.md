@@ -270,10 +270,10 @@ Runs queue per repository (`concurrency: reconcile-<repo>`, and `reconcile-all` 
 - rules: deletion, non-fast-forward, required linear history; a pull request with 0 required approvals (solo maintainers can merge their own PRs) and `allowed_merge_methods: ["squash"]`
 - required status check `ci / required`, bound to the GitHub Actions app (`integration_id` 15368), so no other app or a commit status can spoof it
 
-**"Merge anyway"** is a switch in the dashboard's Settings, and the reconciler does what it says. *The dashboard's App may not change a branch rule, so whoever gets hold of it can neither switch the protection off nor let in somebody else.*
-1. The dashboard writes the variable `STANDARDS_MERGE_ANYWAY` of the standards repository, `{"app": 123456, "slug": "…", "on": true}`, and starts `reconcile.yml`.
-2. `merge_anyway()` asks GitHub whose App that is (`GET /apps/{slug}`). One that is not the owner's, or has another number, is let through nowhere, and the run fails. What cannot be read changes nothing, and the run fails too.
-3. `step_ruleset` lets that App through, or nobody when it is off. Where the variable was never written, an App that is let through already stays. A person, or a bypass that would allow pushes, never does.
+**"Merge anyway"** is a switch in the dashboard's Settings, and the reconciler does what it says. *The dashboard's App may not change a branch rule, so whoever gets hold of it cannot switch the protection off, nor let in an App the owner did not install.*
+1. The dashboard writes the variable `STANDARDS_MERGE_ANYWAY` of the standards repository, `{"app": 123456, "on": true}`, and starts `reconcile.yml`.
+2. `merge_anyway()` reads it. What cannot be read changes nothing, and the run fails.
+3. `step_ruleset` lets that App through, or nobody when it is off. GitHub answers 422 for an App that is not installed on the repository, so nobody can name a stranger's; the rule is then kept without it. *Whose App it is cannot be asked: the dashboard's is private, and `GET /apps/{slug}` answers 404 even to a token of its owner (seen 2026-12-25). A private App can be installed by its owner only.* Where the variable was never written, an App that is let through already stays. A person, or a bypass that would allow pushes, never does.
 4. The checklist says which Apps the rule lets through (`apps`), and Settings shows from it how far it is.
 
 Comparing a live ruleset with the desired one is done on a normalized form (rule types with only the parameters the standard sets), because GitHub adds defaults that would otherwise look like drift.
@@ -474,7 +474,7 @@ The switch is `PUT /auth/merge-anyway` (`anyway.go`; [the ruleset](#the-reconcil
 | `tests/test_agents.py` | `wait`, `why` and the review against a stand-in for GitHub; `agents setup`; `tidy` |
 | `tests/test_release.py` | versions, stamping, files, the order of publishing and going on after a stop, against stand-ins for GitHub and crates.io |
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |
-| `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, "Merge anyway" on, off, for another App, for an App that is not the owner's and where nothing can be read, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
+| `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, "Merge anyway" on, off, for another App, for an App that is not installed and where nothing can be read, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
 | `tests/test_canary.py` | their own tests under a new version: what is new, what failed before, and that a private one is not named |
 | `tests/test_live.py` | how each test program says that a test ended, and that a dashboard which is away changes nothing |
 | `tests/test_supply.py` | what the supply keeps, a machine started from last night's or prepared anew |

@@ -159,29 +159,24 @@ def step_security(gh: GitHub, repo: dict, std: dict, skip: set[str]) -> None:
         gh.write("PATCH", f"/repos/{name}", {"security_and_analysis": change}, "security: " + ", ".join(change))
 
 
-def merge_anyway(gh: GitHub, std: dict) -> tuple[list[int] | None, str]:
+def merge_anyway(gh: GitHub) -> list[int] | None:
     """The Apps that may merge what standards or GitHub could not finish: the dashboard's, where the owner
-    turned that on in its Settings. None where the dashboard has never said: then what is there stays. And
-    what is wrong with what it asks for.
+    turned that on in its Settings. None where the dashboard has never said: then what is there stays.
 
-    The dashboard cannot change a branch rule, it can only say what it wants. So whose App it is, is asked of
-    GitHub: a dashboard somebody else got hold of cannot let another App in."""
+    The dashboard cannot change a branch rule, it can only say what it wants. Nor can it let a stranger's App
+    in: GitHub refuses one that the owner did not install on the repository (step_ruleset). Whose App it is
+    cannot be asked: the dashboard's is private, and GitHub shows it to no token but its own."""
     kept = gh.get(f"/repos/{STANDARDS_REPO}/actions/variables/{ANYWAY}", ok404=True)
     if not kept:
-        return None, ""
+        return None
     try:
         said = json.loads(kept["value"])
-        app, slug, on = said["app"], said["slug"], said["on"]
-        if type(app) is not int or type(on) is not bool or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
+        app, on = said["app"], said["on"]
+        if type(app) is not int or type(on) is not bool:
             raise ValueError
     except (ValueError, KeyError, TypeError):
         raise Trouble(f"the variable {ANYWAY} is not as the dashboard writes it; turn \"Merge anyway\" off and on in its Settings") from None
-    if not on:
-        return [], ""
-    real = gh.get(f"/apps/{slug}")
-    if real["id"] != app or (real.get("owner") or {}).get("login", "").lower() != std["owner"].lower():
-        return [], f"{slug} ({app}) is not an App of {std['owner']}: it is let through nowhere"
-    return [app], ""
+    return [app] if on else []
 
 
 def desired_ruleset(std: dict, apps: list[int] = ()) -> dict:
@@ -272,15 +267,27 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
     apps = gh.anyway
     if apps is None:  # nobody has said: an App that is let through as this lets one through stays, and nobody else
         apps = [n for kind, mode, n in through if (kind, mode) == ("Integration", "pull_request")]
-    want = desired_ruleset(std, apps)
-    if mine is None:
-        gh.write("POST", f"/repos/{name}/rulesets", want, f"ruleset: create '{rs['name']}'")
-    else:
+
+    def hold(apps: list[int]) -> None:
+        want = desired_ruleset(std, apps)
+        if mine is None:
+            gh.write("POST", f"/repos/{name}/rulesets", want, f"ruleset: create '{rs['name']}'")
+            return
         same = (full.get("enforcement") == "active" and sorted(through) == sorted(("Integration", "pull_request", a) for a in apps)
                 and normalize_rules(full.get("rules", [])) == normalize_rules(want["rules"])
                 and full.get("conditions", {}).get("ref_name", {}).get("include") == ["~DEFAULT_BRANCH"])
         if not same:
             gh.write("PUT", f"/repos/{name}/rulesets/{mine['id']}", want, f"ruleset: update '{rs['name']}'")
+
+    try:
+        hold(apps)
+    except GitHubError as e:
+        if e.status != 422 or not apps:
+            raise
+        # GitHub lets an App through only where it is installed. The rule itself holds all the same.
+        print(f"    ! ruleset: without \"Merge anyway\": is the dashboard's App installed here? ({e})")
+        apps = []
+        hold(apps)
     for old in existing:
         if old["name"] in rs.get("replaces", []):
             gh.write("DELETE", f"/repos/{name}/rulesets/{old['id']}", what=f"ruleset: remove '{old['name']}' (replaced)")
@@ -496,12 +503,10 @@ def main(argv: list[str] | None = None) -> int:
     failures = 0
     if "ruleset" in steps:
         try:
-            gh.anyway, wrong = merge_anyway(gh, std)
+            gh.anyway = merge_anyway(gh)
         except (GitHubError, Trouble) as e:
-            wrong = f"{e}. Who is let through stays as it is."
-        if wrong:
             failures += 1
-            print(f"::error title=Merge anyway::{wrong}")
+            print(f"::error title=Merge anyway::{e}. Who is let through stays as it is.")
     for repo in repos:
         skip = set(std.get("repos", {}).get(repo["name"], {}).get("skip", []))
         print(f"{repo['full_name']} ({'private' if repo['private'] else 'public'})")

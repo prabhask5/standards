@@ -28,9 +28,8 @@ func (w *world) through(apps string) {
 }
 
 func (w *world) said() (v struct {
-	App  int64
-	Slug string
-	On   bool
+	App int64
+	On  bool
 }) {
 	_ = json.Unmarshal([]byte(w.fake.Variable("alex/standards", anywayVariable)), &v)
 	return v
@@ -53,7 +52,7 @@ func TestMergeAnywayIsASwitch(t *testing.T) {
 	w.must(400, "PUT", "/auth/merge-anyway", M{}, "say whether it is on")
 
 	w.must(200, "PUT", "/auth/merge-anyway", M{"on": true}, `"merge_anyway":true`)
-	if v := w.said(); v.App != 1 || v.Slug != "dash" || !v.On || !w.fake.Did(reconcileCall) {
+	if v := w.said(); v.App != 1 || !v.On || !w.fake.Did(reconcileCall) {
 		t.Errorf("the reconciler is told %+v, started: %v", v, w.fake.Did(reconcileCall))
 	}
 	w.must(200, "GET", "audit", nil, `"turn on","target":"Merge anyway"`)
@@ -122,9 +121,9 @@ func TestAnotherAppNeedsNothingOfTheOwner(t *testing.T) {
 	if w.fake.Variable("alex/standards", anywayVariable) != "by hand" {
 		t.Error("it is said again and again: two dashboards would never agree")
 	}
-	_ = w.s.store.Change(func(v *Settings) error { v.App.ID, v.App.Slug = 2, "dash-2"; return nil })
+	_ = w.s.store.Change(func(v *Settings) error { v.App.ID = 2; return nil })
 	w.s.keepAnyway(context.Background())
-	if v := w.said(); v.App != 2 || v.Slug != "dash-2" || !v.On {
+	if v := w.said(); v.App != 2 || !v.On {
 		t.Errorf("told %+v", v)
 	}
 	// Where GitHub does not answer, it is not kept as said, and said the next time.
