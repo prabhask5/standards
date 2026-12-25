@@ -190,27 +190,32 @@ def lets(*apps):
 class MergeAnyway(unittest.TestCase):
     """The switch in the dashboard's Settings: a variable of the standards repository says which App, and whether."""
     SAID = f"/repos/{reconcile.STANDARDS_REPO}/actions/variables/{reconcile.ANYWAY}"
-    APP = {"id": 77, "slug": "dash", "owner": {"login": STD["owner"]}}
 
-    def run_with(self, said, there=(), app=None, unreadable=()):
+    def run_with(self, said, there=(), unreadable=None, installed=True):
         """What the rule of a repository lets through afterwards, and what the run said."""
         name = STD["ruleset"]["name"]
         data = {"/user/repos": [repo()], "/repos/prabhask5/x": repo(), "/repos/prabhask5/x/contents/.github/workflows/ci.yml": STUB,
                 "/repos/prabhask5/x/rulesets": [{"id": 3, "name": name}],
-                "/repos/prabhask5/x/rulesets/3": {**reconcile.desired_ruleset(STD), "bypass_actors": list(there), "id": 3},
-                "/apps/dash": app or self.APP}
+                "/repos/prabhask5/x/rulesets/3": {**reconcile.desired_ruleset(STD), "bypass_actors": list(there), "id": 3}}
         if said is not None:
             data[self.SAID] = {"value": said if isinstance(said, str) else json.dumps(said)}
-        for path, status in unreadable:
-            data[path] = reconcile.GitHubError(status, "no")
-        gh = FakeGitHub(data)
+        if unreadable:
+            data[self.SAID] = reconcile.GitHubError(unreadable, "no")
+
+        class Strict(FakeGitHub):
+            def call(self, method, path, body=None, ok404=False):
+                if method == "PUT" and body.get("bypass_actors") and not installed:
+                    raise reconcile.GitHubError(422, "Actor dash integration must be part of the ruleset source or owner organization")
+                return super().call(method, path, body, ok404)
+
+        gh = Strict(data)
         with mock.patch.object(reconcile, "GitHub", lambda token, apply: gh), contextlib.redirect_stdout(io.StringIO()) as out:
             code = reconcile.main(["--apply", "--only", "ruleset"])
         sent = [b for m, p, b in gh.sent if p.endswith("/rulesets/3")]
         note = next(x for x in gh.said if x["name"] == reconcile.NAMES["ruleset"])
         return (sent[0]["bypass_actors"] if sent else None), note, code, out.getvalue()
 
-    ON, OFF = {"app": 77, "slug": "dash", "on": True}, {"app": 77, "slug": "dash", "on": False}
+    ON, OFF = {"app": 77, "on": True}, {"app": 77, "on": False}
 
     def test_on_lets_the_app_through_and_says_so_where_the_dashboard_reads_it(self):
         sent, note, code, _ = self.run_with(self.ON)
@@ -233,17 +238,16 @@ class MergeAnyway(unittest.TestCase):
             self.assertEqual(self.run_with(None, there=there)[0], [], there)
         self.assertEqual(self.run_with(self.ON, there=[{**always[0], "actor_id": 77}])[0], lets(77))
 
-    def test_an_app_that_is_not_the_owners_is_let_through_nowhere(self):
-        for app in ({**self.APP, "owner": {"login": "mallory"}}, {**self.APP, "id": 78}):
-            sent, note, code, out = self.run_with(self.ON, there=lets(77), app=app)
-            self.assertEqual((sent, note["apps"], code), ([], [], 1))
-            self.assertIn("not an App of", out)
+    def test_where_the_app_is_not_installed_the_rule_holds_without_it(self):
+        sent, note, code, out = self.run_with(self.ON, installed=False)
+        self.assertEqual((sent, note["ok"], note["apps"], code), (None, True, [], 0))
+        self.assertIn("installed here?", out)
+        self.assertEqual(self.run_with(self.ON, there=lets(12), installed=False)[0], [], "the App of before goes")
 
     def test_what_cannot_be_read_changes_nothing_and_is_told(self):
-        for path, status in ((self.SAID, 500), ("/apps/dash", 404), ("/apps/dash", 500)):
-            sent, note, code, _ = self.run_with(self.ON, there=lets(12), unreadable=[(path, status)])
-            self.assertEqual((sent, note["apps"], code), (None, [12], 1), (path, status))
-        for said in ("no JSON", "[1]", {"app": "77", "slug": "dash", "on": True}, {"app": 77, "slug": "../user", "on": True}, {"app": 77, "on": True}):
+        sent, note, code, _ = self.run_with(self.ON, there=lets(12), unreadable=500)
+        self.assertEqual((sent, note["apps"], code), (None, [12], 1))
+        for said in ("no JSON", "[1]", {"app": "77", "on": True}, {"app": 77, "on": "yes"}, {"app": 77}):
             sent, _, code, _ = self.run_with(said, there=lets(12))
             self.assertEqual((sent, code), (None, 1), said)
 

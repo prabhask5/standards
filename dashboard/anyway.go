@@ -14,7 +14,7 @@ import (
 // "Merge anyway" needs GitHub to let the dashboard's App past the rule that main takes only what passed. The
 // dashboard's App may not change such a rule, so that whoever gets hold of it cannot switch the protection off.
 // It says what the owner wants in a variable of the standards repository; the reconciler, which holds every
-// repository's rule, looks whose App that is and does it.
+// repository's rule, does it, and GitHub takes no App for it that the owner did not install.
 
 const (
 	anywayVariable = "STANDARDS_MERGE_ANYWAY"
@@ -33,7 +33,7 @@ func (s *Server) sayAnyway(ctx context.Context, app *App, on bool) error {
 	if standards == "" {
 		return errors.New("no repository here runs standards yet, so there is no rule to change")
 	}
-	value, err := json.Marshal(map[string]any{"app": app.ID, "slug": app.Slug, "on": on})
+	value, err := json.Marshal(map[string]any{"app": app.ID, "on": on})
 	if err != nil {
 		return err
 	}
