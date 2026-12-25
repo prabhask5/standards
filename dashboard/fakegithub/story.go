@@ -188,7 +188,7 @@ func (g *GitHub) open(repo string, number int, title, author, branch, commit, ho
 }
 
 // What GitHub makes of a description, with a bit of everything.
-const description = `<p dir="auto">Rows are cleaned on every core, so an import of a whole country takes a quarter of the time. Follows <a class="issue-link js-issue-link" href="https://github.com/alex/atlas/issues/198">#198</a>.</p>
+const description = `<p dir="auto">Rows are cleaned on every core, so an import of a whole country takes a quarter of the time. Follows <a class="issue-link js-issue-link" href="https://github.com/alex/atlas/pull/210">#210</a>, for <a class="issue-link js-issue-link" href="https://github.com/alex/atlas/issues/198">#198</a>.</p>
 <h3 dir="auto">What changed</h3>
 <ul dir="auto">
 <li><code class="notranslate">Import::read</code> hands rows to <a href="https://github.com/rayon-rs/rayon">rayon</a></li>
@@ -247,17 +247,17 @@ func New(now time.Time) *GitHub {
 	g.add(run{repo: "atlas", title: "CI", branch: "main", event: "schedule", mode: "nightly", outcome: "passed", at: ago(9 * time.Hour), flaky: "map > zooms where the pointer is"})
 	g.add(run{repo: "harbor", title: "Workers stop when they are told", branch: "main", event: "push", mode: "main", outcome: "passed", at: ago(30 * time.Hour)})
 	g.add(run{repo: "lantern", title: "Drafts are kept offline", branch: "main", event: "push", mode: "main", outcome: "failed", at: ago(50 * time.Minute), fail: "reading > goes on offline"})
-	g.add(run{repo: "atlas", title: "Tiles are read once", branch: "main", event: "push", mode: "main", outcome: "passed", at: ago(2 * time.Hour)})
+	g.add(run{repo: "atlas", title: "Tiles are read once (#210)", branch: "main", event: "push", mode: "main", outcome: "passed", at: ago(2 * time.Hour)})
 
-	_, failed := g.add(run{repo: "atlas", title: "Import rows on every core", branch: "faster-import", event: "pull_request", mode: "pr", pull: 212, outcome: "failed", at: ago(35 * time.Minute), fail: "import::keeps_the_order", flaky: "search > finds a street"})
+	id, failed := g.add(run{repo: "atlas", title: "Import rows on every core", branch: "faster-import", event: "pull_request", mode: "pr", pull: 212, outcome: "failed", at: ago(35 * time.Minute), fail: "import::keeps_the_order", flaky: "search > finds a street"})
 	g.open("atlas", 212, "Import rows on every core", "alex", "faster-import", failed, "blocked", ago(20*time.Minute))
 	_, ready := g.add(run{repo: "harbor", title: "Retries wait longer each time", branch: "backoff", event: "pull_request", mode: "pr", pull: 41, outcome: "passed", at: ago(18 * time.Minute)})
 	g.open("harbor", 41, "Retries wait longer each time", "alex", "backoff", ready, "clean", ago(12*time.Minute))
 	_, held := g.add(run{repo: "atlas", title: "Bump serde from 1.0.219 to 1.0.221", branch: "dependabot/cargo/serde-1.0.221", event: "pull_request", mode: "pr", pull: 211, outcome: "pending", at: ago(3 * time.Hour), broken: "download base images"})
 	g.open("atlas", 211, "Bump serde from 1.0.219 to 1.0.221", "dependabot[bot]", "dependabot/cargo/serde-1.0.221", held, "blocked", ago(170*time.Minute))
-	id, going := g.add(run{repo: "atlas", title: "A legend for the map", branch: "legend", event: "pull_request", mode: "pr", pull: 213, at: ago(150 * time.Second), going: true})
+	moving, going := g.add(run{repo: "atlas", title: "A legend for the map", branch: "legend", event: "pull_request", mode: "pr", pull: 213, at: ago(150 * time.Second), going: true})
 	g.open("atlas", 213, "A legend for the map", "alex", "legend", going, "blocked", ago(2*time.Minute))
-	g.Going = id
+	g.Going = moving
 	g.review[ready], g.review[failed] = "success", "pending"
 
 	// What ended, in another order than GitHub lists it: somebody wrote under the oldest one yesterday.
@@ -272,6 +272,7 @@ func New(now time.Time) *GitHub {
 		{"atlas", 210, "Tiles are read once", "alex", true, 2 * time.Hour, 2 * time.Hour},
 		{"atlas", 207, "Bump rayon from 1.10.0 to 1.11.0", "dependabot[bot]", false, 4 * day, 4 * day},
 		{"lantern", 87, "Drafts are kept offline", "alex", true, 50 * time.Minute, 50 * time.Minute},
+		{"standards", 12, "One issue for each kind of run", "alex", true, 43 * time.Hour, 43 * time.Hour},
 		{"atlas", 150, "Roads that are closed are avoided", "alex", true, 40 * day, day},
 	} {
 		g.open(p.repo, p.number, p.title, p.author, "change", g.sha(), "unknown", ago(p.last))
@@ -283,15 +284,15 @@ func New(now time.Time) *GitHub {
 	}
 
 	at := Owner + "/atlas#212"
-	g.talk[at+"/comments"] = []M{{"user": user("github-actions[bot]"), "body": "<!-- standards:report -->\n❌ **1 test failed** of 17 checks.\n\n`import::keeps_the_order` in `tests/import.rs:58`", "body_html": "<p>❌ <strong>1 test failed</strong> of 17 checks.</p><p><code>import::keeps_the_order</code> in <code>tests/import.rs:58</code></p>", "created_at": ago(28 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#1"},
+	g.talk[at+"/comments"] = []M{{"user": user("github-actions[bot]"), "body": "<!-- standards:report -->\n❌ **1 test failed** of 17 checks.\n\n`import::keeps_the_order` in `tests/import.rs:58`", "body_html": "<p>❌ <strong>1 test failed</strong> of 17 checks.</p><p><code>import::keeps_the_order</code> in <code>tests/import.rs:58</code></p><p><sub><a class=\"commit-link\" href=\"https://github.com/alex/atlas/commit/" + failed + "\"><tt>" + failed[:7] + "</tt></a> · <a href=\"" + fmt.Sprintf("https://github.com/alex/atlas/actions/runs/%d", id) + "\">run</a></sub></p>", "created_at": ago(28 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#1"},
 		{"user": user("alex"), "body": "The order matters to the export. Collect into slots instead of a list?", "body_html": "<p>The order matters to the export. Collect into slots instead of a list?</p>", "created_at": ago(20 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#2"}}
 	g.talk[at+"/line"] = []M{{"user": user("alex"), "body": "`dedup_by_key` only drops neighbours.", "body_html": "<p><code>dedup_by_key</code> only drops neighbours.</p>", "path": "src/import.rs", "line": 48, "created_at": ago(19 * time.Minute), "html_url": "https://github.com/alex/atlas/pull/212#3"}}
 	g.release[Owner+"/atlas"] = M{"id": 77, "tag_name": "v1.4.0", "html_url": "https://github.com/alex/atlas/releases/tag/v1.4.0", "published_at": ago(5 * day)}
 	g.issues[Owner+"/lantern"] = []M{{"number": 88, "title": "CI on main: 1 failure", "body": "<!-- standards:run:main -->", "html_url": "https://github.com/alex/lantern/issues/88", "created_at": ago(44 * time.Minute)}}
-	for i, t := range []string{"Retries read the registry's own wait", "Suites share a runner when they are quick", "One issue for each kind of run", "The first version 2"} {
+	for i, t := range []string{"Retries read the registry's own wait", "Suites share a runner when they are quick", "One issue for each kind of run (#12)", "The first version 2"} {
 		g.commits = append(g.commits, M{"sha": g.sha(), "commit": M{"message": t + "\n\nMore.", "committer": M{"date": ago(time.Duration(i*20+3) * time.Hour)}}})
 	}
-	g.variables[Owner+"/atlas/STANDARD_CHECKLIST"] = `[{"name":"How pull requests are merged","ok":true,"says":""},{"name":"Alerts and secret scanning","ok":true,"says":""},{"name":"What the default branch takes","ok":true,"says":""},{"name":"The files every repository has","ok":false,"says":".githooks/pre-push: pull request #209 brings it"},{"name":"README.md","ok":true,"says":""},{"name":"LICENSE","ok":true,"says":""},{"name":"SECURITY.md","ok":false,"says":"missing"},{"name":"ARCHITECTURE.md","ok":true,"says":""},{"name":"tests/ci.toml","ok":true,"says":""}]`
+	g.variables[Owner+"/atlas/STANDARD_CHECKLIST"] = `[{"name":"How pull requests are merged","ok":true,"says":""},{"name":"Alerts and secret scanning","ok":true,"says":""},{"name":"What the default branch takes","ok":true,"says":""},{"name":"The files every repository has","ok":false,"says":".githooks/pre-push: pull request #210 brings it"},{"name":"README.md","ok":true,"says":""},{"name":"LICENSE","ok":true,"says":""},{"name":"SECURITY.md","ok":false,"says":"missing"},{"name":"ARCHITECTURE.md","ok":true,"says":""},{"name":"tests/ci.toml","ok":true,"says":""}]`
 	g.Channel = g.commits[1]["sha"].(string)
 	g.Permissions = M{"contents": "write", "issues": "write", "pull_requests": "write"}
 	return g

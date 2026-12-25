@@ -28,6 +28,9 @@ export function usePlace() {
   return new URL(place, location.origin);
 }
 
+/** A click that is to open something here, and not in another tab or window. */
+export const here = (e: MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button);
+
 export function Link({
   to,
   children,
@@ -38,7 +41,7 @@ export function Link({
       {...rest}
       href={address(to)}
       onClick={(e: MouseEvent) => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+        if (!here(e)) return;
         e.preventDefault();
         go(to);
       }}

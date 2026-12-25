@@ -186,9 +186,10 @@ type Suite struct {
 
 // Asked is one thing the standard asks of a repository.
 type Asked struct {
-	Name string `json:"name"`
-	OK   bool   `json:"ok"`
-	Says string `json:"says,omitempty"`
+	Name  string `json:"name"`
+	OK    bool   `json:"ok"`
+	Says  string `json:"says,omitempty"`
+	Pulls []int  `json:"pulls,omitempty"` // the pull requests that text names that are here too
 }
 
 type Release struct {

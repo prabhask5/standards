@@ -99,7 +99,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/home", about{id: "home", says: "What waits for the owner, what runs, and how every repository stands."}, s.home)
 	serve(s, m, mine, "GET /api/v1/pulls", about{id: "pulls", says: "Every open pull request, the one that changed last first."}, func(http.ResponseWriter, *http.Request) ([]Pull, error) { return s.pullList(), nil })
 	serve(s, m, mine, "GET /api/v1/pulls/past", about{id: "pastPulls", says: "The merged and closed ones, the one that ended last first. `added`, `merge`, `ci` and what else only an open one has is empty.", asks: []param{ofRepo, most("100")}}, s.pastList)
-	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}", about{id: "pullRequest", says: "One, with its description and conversation as GitHub's HTML, and its last run."}, s.pull)
+	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}", about{id: "pullRequest", says: "One, with its description and conversation as GitHub's HTML, and its last run. A link in them to something the dashboard has a page for leads to that page."}, s.pull)
 	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}/files", about{id: "pullFiles", says: "What it changes, file by file."}, s.pullFiles)
 	serve(s, m, mine, "POST /api/v1/pulls/{owner}/{name}/{number}/{action}", about{id: "actOnPull", says: "Does something to it, and answers how it is from then on.", takes: PullDo{}, may: true,
 		path: []param{{name: "action", says: "merge-anyway: nothing of the change failed, but standards or GitHub could not finish.", one: names(pullActions)}}}, s.pullDo)
@@ -484,12 +484,18 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) repoList() []Repo {
 	s.watch.state.mu.RLock()
-	defer s.watch.state.mu.RUnlock()
 	out := []Repo{}
 	for _, r := range s.watch.state.Repos {
 		one := *r
 		one.Releasing = r.releasing()
+		one.Standard = slices.Clone(r.Standard)
 		out = append(out, one)
+	}
+	s.watch.state.mu.RUnlock()
+	for _, r := range out {
+		for i := range r.Standard {
+			r.Standard[i].Pulls = s.watch.named(r.Name, r.Standard[i].Says)
+		}
 	}
 	slices.SortFunc(out, func(a, b Repo) int { return b.Pushed.Compare(a.Pushed) })
 	return out
@@ -647,10 +653,11 @@ type person struct {
 
 // PullPage is all of one pull request but its files.
 type PullPage struct {
-	Pull *Pull   `json:"pull"`
-	Body string  `json:"body"` // GitHub's own HTML
-	Talk []Said  `json:"talk"`
-	Run  *Detail `json:"run,omitempty"` // of its last commit
+	Pull  *Pull   `json:"pull"`
+	Pulls []int   `json:"pulls,omitempty"` // those its title names that are here too
+	Body  string  `json:"body"`            // GitHub's own HTML, with links to what is here leading here
+	Talk  []Said  `json:"talk"`
+	Run   *Detail `json:"run,omitempty"` // of its last commit
 }
 
 func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (PullPage, error) {
@@ -686,7 +693,7 @@ func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (PullPage, error) 
 		}); err != nil {
 		return PullPage{}, err
 	}
-	return PullPage{p, body.HTML, talk, run}, nil
+	return PullPage{p, s.watch.named(p.Repo, p.Title), s.ours(p.URL, body.HTML), talk, run}, nil
 }
 
 // File is one a pull request changes, as GitHub has it.
@@ -751,7 +758,7 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 			if at.IsZero() {
 				at = n.Sent
 			}
-			out = append(out, Said{n.User.Login, n.User.Avatar, k, strings.ToLower(n.State), n.HTML, n.Path, n.Line, at, n.URL})
+			out = append(out, Said{n.User.Login, n.User.Avatar, k, strings.ToLower(n.State), s.ours(p.URL, n.HTML), n.Path, n.Line, at, n.URL})
 		}
 	}
 	slices.SortFunc(out, func(a, b Said) int { return a.At.Compare(b.At) })
@@ -761,6 +768,7 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 // Detail is a run with its jobs, what each suite of theirs did, and what failed.
 type Detail struct {
 	Run
+	Pulls    []int     `json:"pulls,omitempty"` // the pull requests its title names that are here too
 	Jobs     []Job     `json:"jobs"`
 	Failures []Failure `json:"failures"`
 	Flakes   []Failure `json:"flakes"`
@@ -784,7 +792,7 @@ func (s *Server) detail(ctx context.Context, run Run) (*Detail, error) {
 		}); err != nil {
 		return nil, err
 	}
-	d := &Detail{Run: run, Jobs: jobs, Failures: []Failure{}, Flakes: []Failure{}, Broken: []Step{}}
+	d := &Detail{Run: run, Pulls: s.watch.named(run.Repo, run.Title), Jobs: jobs, Failures: []Failure{}, Flakes: []Failure{}, Broken: []Step{}}
 	ids := []string{}
 	for id := range parts {
 		ids = append(ids, id)
