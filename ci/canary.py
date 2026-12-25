@@ -112,10 +112,11 @@ def end(name: str, sha: str) -> None:
 
 def record(name: str, run: dict) -> dict | None:
     """What a run says of itself, or None where nothing of it can be read."""
-    for a in github.every(f"repos/{name}/actions/runs/{run['id']}/artifacts", "artifacts"):
-        if a["name"] == "standards-record" and not a["expired"]:
-            return json.loads(github.artifact(name, a["id"])["record.json"])
-    return None
+    kept = [a for a in github.every(f"repos/{name}/actions/runs/{run['id']}/artifacts", "artifacts") if a["name"] == "standards-record" and not a["expired"]]
+    if not kept:
+        return None
+    last = max(kept, key=lambda a: a.get("created_at", ""))  # a run that was started again has one of each attempt
+    return json.loads(github.artifact(name, last["id"])["record.json"])
 
 
 def bad(said: dict) -> dict[str, str]:

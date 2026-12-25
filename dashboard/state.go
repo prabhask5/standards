@@ -530,7 +530,8 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 		if known && was.Attempt == r.Attempt {
 			r.Stopping = was.Stopping && r.Ended.IsZero()
 		}
-		if known && was.Attempt == r.Attempt && was.Recorded {
+		// (One that GitHub calls passed and an old record failed is read again.)
+		if known && was.Attempt == r.Attempt && was.Recorded && !(r.Attempt > 1 && r.State == "passed" && was.State == "failed") {
 			r = withRecord(r, was)
 		} else if !r.Ended.IsZero() && r.State != "cancelled" && time.Since(r.Ended) < keptDays*24*time.Hour {
 			r = w.record(ctx, r)
@@ -688,19 +689,27 @@ func withRecord(r, was Run) Run {
 func (w *Watcher) record(ctx context.Context, r Run) Run {
 	rec := w.store.Record(r.Repo, r.ID)
 	if rec == nil || r.Attempt > 1 {
+		type artifact struct {
+			ID      int64     `json:"id"`
+			Expired bool      `json:"expired"`
+			Created time.Time `json:"created_at"`
+		}
 		var got struct {
-			Artifacts []struct {
-				ID      int64  `json:"id"`
-				Name    string `json:"name"`
-				Expired bool   `json:"expired"`
-			} `json:"artifacts"`
+			Artifacts []artifact `json:"artifacts"`
 		}
 		if err := w.gh.Get(ctx, "repos/"+r.Repo+"/actions/runs/"+itoa(r.ID)+"/artifacts?name=standards-record", &got); err != nil {
 			return r
 		}
+		// Each attempt leaves a record of its own, and GitHub keeps them all. An earlier one says nothing of
+		// how the run stands now.
+		slices.SortFunc(got.Artifacts, func(a, b artifact) int { return b.Created.Compare(a.Created) })
 		for _, a := range got.Artifacts {
 			if a.Expired {
 				continue
+			}
+			if r.Attempt > 1 && a.Created.Before(r.Started) {
+				rec = nil
+				break
 			}
 			files, err := w.gh.Artifact(ctx, r.Repo, a.ID)
 			if err != nil {
@@ -714,6 +723,7 @@ func (w *Watcher) record(ctx context.Context, r Run) Run {
 				}
 				rec = &next
 			}
+			break
 		}
 	}
 	if rec == nil {
@@ -763,6 +773,17 @@ func (w *Watcher) record(ctx context.Context, r Run) Run {
 	return r
 }
 
+// began is when what a run shows began: one that was started again is timed from then on, not from its first
+// attempt, which may have been days ago.
+func (r Run) began() time.Time {
+	if r.Attempt > 1 && !r.Started.IsZero() {
+		return r.Started
+	}
+	return r.Created
+}
+
+func (r Run) took() time.Duration { return r.Ended.Sub(r.began()) }
+
 // firstFailure is how many minutes it took until the first job said that something failed.
 func (w *Watcher) firstFailure(ctx context.Context, r Run) float64 {
 	jobs, err := w.jobs(ctx, r.Repo, r.ID)
@@ -778,7 +799,7 @@ func (w *Watcher) firstFailure(ctx context.Context, r Run) float64 {
 	if first.IsZero() {
 		return 0
 	}
-	return first.Sub(r.Created).Minutes()
+	return first.Sub(r.began()).Minutes()
 }
 
 func (w *Watcher) jobs(ctx context.Context, repo string, run int64) ([]Job, error) {

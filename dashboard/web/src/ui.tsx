@@ -341,15 +341,25 @@ export function Command({ text }: { text: string }) {
 
 const jobName = (name: string) => name.slice(name.lastIndexOf(" / ") + 1).replace(/^\/? ?/, "");
 
+/** A job of an earlier attempt that did not run again: GitHub lists it once more, made after it had ended. */
+const kept = (j: Job) => !!j.ended && new Date(j.ended) < new Date(j.queued);
+
+/** How long a run took, or has taken so far. One that was started again is timed from then on. */
+export function took(r: Run): number {
+  const from = new Date(r.attempt > 1 ? r.started : r.created).getTime();
+  return ((r.ended ? new Date(r.ended).getTime() : Date.now()) - from) / 1000;
+}
+
 /** The line: each job over the run's time. A thin rail while it waits for a runner, a train while it
  *  runs. What a person sees at once is where the time went, and where it stopped. */
-export function Line({ jobs, live, tall = false }: { jobs: Job[]; live: boolean; tall?: boolean }) {
+export function Line({ jobs: all, live, tall = false }: { jobs: Job[]; live: boolean; tall?: boolean }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!live) return;
     const t = window.setInterval(() => setNow(Date.now()), 2000);
     return () => window.clearInterval(t);
   }, [live]);
+  const jobs = all.filter((j) => !kept(j)); // they were before the time that is drawn
   if (!jobs.length) return null;
   const at = (s: string | undefined) => (s ? new Date(s).getTime() : now);
   const from = Math.min(...jobs.map((j) => at(j.queued)));
@@ -453,11 +463,18 @@ export function RunBody({ run }: { run: Detail }) {
   const known = new Set(run.failures.map((f) => f.name));
   const early = live ? now.flatMap((g) => g.broken.map((b) => ({ ...b, suite: g.suite }))).filter((b) => !known.has(b.name)) : [];
   if (!run.jobs.length) return <NoJobs run={run} />;
+  const before = run.jobs.filter(kept).length;
   const why = run.failures.length || run.broken.length || run.state !== "failed";
   return (
     <>
       <div class="plate pad">
         <Line jobs={run.jobs} live={live} tall />
+        {before > 0 && (
+          <p class="small quiet" style={{ marginTop: "0.75rem" }}>
+            {before === 1 ? "One job passed in an earlier attempt and was" : `${before} jobs passed in an earlier attempt and were`} not run
+            again.
+          </p>
+        )}
       </div>
       {!why && (
         <section>

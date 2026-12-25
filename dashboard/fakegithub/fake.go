@@ -36,6 +36,7 @@ type GitHub struct {
 	runs        map[string][]M
 	jobs        map[int64][]M
 	artifacts   map[int64]map[string][]byte // run → artifact's name → its JSON file
+	Earlier     map[int64][]byte            // the record of an attempt before
 	pulls       map[string][]M
 	issues      map[string][]M
 	talk        map[string][]M // "owner/name#7/comments", …/reviews, …/line
@@ -192,19 +193,26 @@ func (g *GitHub) routes() {
 		out := []M{}
 		for name := range g.artifacts[number(r, "run")] {
 			if want := r.URL.Query().Get("name"); want == "" || want == name {
-				out = append(out, M{"id": number(r, "run")*100 + int64(slices.Index(g.names(number(r, "run")), name)), "name": name, "expired": false})
+				out = append(out, M{"id": number(r, "run")*100 + int64(slices.Index(g.names(number(r, "run")), name)), "name": name, "expired": false, "created_at": time.Now().UTC()})
 			}
+		}
+		if g.Earlier[number(r, "run")] != nil { // GitHub gives the newest first
+			out = append(out, M{"id": number(r, "run")*100 + 99, "name": "standards-record", "expired": false, "created_at": time.Now().UTC().Add(-time.Hour)})
 		}
 		answer(w, 200, M{"artifacts": out})
 	})
 	m.HandleFunc("GET "+base+"actions/artifacts/{id}/zip", func(w http.ResponseWriter, r *http.Request) {
 		run, at := number(r, "id")/100, int(number(r, "id")%100)
-		name := g.names(run)[at]
+		name, data := "standards-record", g.Earlier[run]
+		if at != 99 {
+			name = g.names(run)[at]
+			data = g.artifacts[run][name]
+		}
 		file := strings.TrimPrefix(name, "standards-") + ".json"
 		var b bytes.Buffer
 		z := zip.NewWriter(&b)
 		f, _ := z.Create(file)
-		_, _ = f.Write(g.artifacts[run][name])
+		_, _ = f.Write(data)
 		_ = z.Close()
 		_, _ = w.Write(b.Bytes())
 	})
@@ -220,7 +228,14 @@ func (g *GitHub) routes() {
 						x["status"], x["conclusion"], x["updated_at"] = "completed", "cancelled", time.Now().UTC()
 						return
 					}
-					x["run_attempt"], x["status"], x["conclusion"] = x["run_attempt"].(int)+1, "queued", nil
+					now := time.Now().UTC()
+					x["run_attempt"], x["status"], x["conclusion"], x["run_started_at"] = x["run_attempt"].(int)+1, "queued", nil, now
+					for _, j := range g.jobs[number(r, "run")] { // each is listed anew; one that passed keeps its times
+						j["created_at"] = now
+						if what != "rerun-failed-jobs" || j["conclusion"] != "success" {
+							j["status"], j["conclusion"], j["started_at"], j["completed_at"] = "queued", nil, nil, nil
+						}
+					}
 				})
 			})
 		}
@@ -374,6 +389,26 @@ func (g *GitHub) Run(repo string, id int64) M {
 		}
 	}
 	return nil
+}
+
+// Again ends a run that failed as one that passed when it was started again: it has two records then.
+func (g *GitHub) Again(repo string, id int64) {
+	g.Set(func() {
+		x := g.Run(repo, id)
+		var said M
+		old := g.artifacts[id]["standards-record"]
+		_ = json.Unmarshal(old, &said)
+		said["outcome"] = "passed"
+		for _, j := range said["jobs"].([]any) {
+			for _, t := range j.(M)["tests"].([]any) {
+				t.(M)["verdict"] = "passed"
+			}
+		}
+		g.artifact(id, "standards-record", said)
+		g.Earlier = map[int64][]byte{id: old}
+		x["run_attempt"], x["status"], x["conclusion"] = x["run_attempt"].(int)+1, "completed", "success"
+		x["run_started_at"], x["updated_at"] = time.Now().UTC().Add(-time.Minute), time.Now().UTC()
+	})
 }
 
 // Variable is what a repository's variable holds.

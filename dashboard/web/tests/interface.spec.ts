@@ -652,3 +652,20 @@ test("a release that is being made cannot be asked for again", async ({ page }) 
   await page.reload();
   await expect(making).toBeDisabled();
 });
+
+test("a run that is started again draws only what runs again", async ({ page }) => {
+  const red = await page.evaluate(async () => {
+    const all = (await (await fetch("/api/v1/repos")).json()) as { name: string; main_run: number }[];
+    return all.find((r) => r.name === "alex/lantern")!.main_run;
+  });
+  await page.goto(`/runs/alex/lantern/${red}`);
+  const again = page.getByRole("button", { name: "Run failed jobs again" });
+  const before = page.getByText(/passed in an earlier attempt and w(as|ere) not run again/);
+  await expect(again.or(before)).toBeVisible();
+  if (await again.count()) await again.click();
+  await expect(before).toBeVisible({ timeout: 15_000 });
+  // The rails begin where the names end.
+  const rails = await page.locator("svg.line .wait").evaluateAll((all) => all.map((el) => Number(el.getAttribute("x1"))));
+  expect(rails.length).toBeGreaterThan(0);
+  expect(Math.min(...rails)).toBeGreaterThanOrEqual(phone(page) ? 90 : 150);
+});

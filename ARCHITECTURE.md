@@ -201,7 +201,7 @@ A run's report comes when a job ends. Until then a job tells the dashboard, and 
 
 ### The run record
 
-`record.json` in the artifact `standards-record`, kept 90 days: every job, test and step with its time and verdict. Its schema (`record.py`) only grows. The dashboard and `standards why` read it.
+`record.json` in the artifact `standards-record`, kept 90 days: every job, test and step with its time and verdict. Its schema (`record.py`) only grows. The dashboard and `standards why` read it. A run that is started again leaves one for each attempt, and GitHub keeps them all: the newest is the run's, and one from before the attempt began says nothing of it.
 
 ### Waiting for a run
 
@@ -406,6 +406,8 @@ What is on a page has four sources, each a net under the one before:
 **Whether it can merge** GitHub works out only when asked, anew after each push to the base, and says `unknown` meanwhile. The page says "GitHub is checking", and it is asked again after 1, 2, 4… seconds, six times.
 
 **The page** reads again at the first event, and takes what comes while it reads together afterwards. It reads everything again when it is looked at after a while, and connects anew when it heard nothing for 40 seconds (the server says something every 15), because a phone that slept does not notice that its connection is dead. While a run goes on its page also asks every ten seconds.
+
+**A run that was started again** is timed from its last attempt, and its line shows only what that attempt ran. GitHub lists the jobs that had passed once more, with their old times and a new `created_at`, which is after they ended: by that they are told apart, and named in a sentence below the line.
 
 **When webhooks do not arrive** the dashboard knows from GitHub, which keeps what each was answered (`GET /app/hook/deliveries`). Home and Settings then say why: a sign-in in front of `/hooks`, another secret, an address that cannot be reached, an event the App does not hear of.
 

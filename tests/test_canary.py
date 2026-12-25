@@ -146,6 +146,11 @@ class Canary(unittest.TestCase):
         gh.runs.insert(0, {"id": 3, "conclusion": "success", "head_sha": "newer"})
         self.assertEqual(self.go(gh), 1)
 
+    def test_of_a_run_that_was_started_again_the_last_record_counts(self):
+        kept = [{"name": "standards-record", "id": i, "expired": False, "created_at": f"2026-12-25T03:{m}:00Z"} for i, m in ((1, "23"), (2, "33"), (3, "02"))]
+        with mock.patch.multiple(github, every=lambda *a, **q: kept, artifact=lambda name, i: {"record.json": json.dumps({"id": i}).encode()}):
+            self.assertEqual(canary.record("o/app", {"id": 7}), {"id": 2})
+
     def test_a_run_without_a_record_is_this_versions(self):
         self.assertEqual(self.go(GitHub(None, said("main"))), 1)
 

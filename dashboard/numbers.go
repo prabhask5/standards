@@ -221,7 +221,7 @@ func metrics(runs []Run, edges []time.Time) []Week {
 				s.green++
 			}
 		case "pr":
-			s.whole = append(s.whole, r.Ended.Sub(r.Created).Minutes())
+			s.whole = append(s.whole, r.took().Minutes())
 			if r.State == "failed" && r.FirstFail > 0 {
 				s.answer = append(s.answer, r.FirstFail)
 			}
@@ -358,7 +358,7 @@ func numbers(runs []Run, days int, now time.Time) *Numbers {
 			place[r.Repo] = at
 			out.Repos = append(out.Repos, r.Repo)
 		}
-		out.Runs = append(out.Runs, Point{at, r.ID, r.Created.Unix(), r.Mode, r.State, float64(int(r.Ended.Sub(r.Created).Minutes()*10)) / 10})
+		out.Runs = append(out.Runs, Point{at, r.ID, r.Created.Unix(), r.Mode, r.State, float64(int(r.took().Minutes()*10)) / 10})
 		if r.Sums == nil {
 			continue
 		}
