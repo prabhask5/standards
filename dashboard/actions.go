@@ -300,6 +300,7 @@ type Channel struct {
 type Commit struct {
 	SHA     string `json:"sha"`
 	Title   string `json:"title"`
+	Pull    int    `json:"pull,omitempty"` // it was made of, where that is here too
 	At      string `json:"at"`
 	Current bool   `json:"current"`
 	Newer   bool   `json:"newer"`
@@ -327,7 +328,7 @@ func (s *Server) channel(ctx context.Context) (*Channel, error) {
 	}
 	for _, g := range list {
 		title, _, _ := strings.Cut(g.Commit.Message, "\n")
-		c.Past = append(c.Past, Commit{SHA: g.SHA, Title: title, At: g.Commit.Committer.Date})
+		c.Past = append(c.Past, Commit{SHA: g.SHA, Title: title, Pull: s.watch.madeOf(s.watch.whose(), title), At: g.Commit.Committer.Date})
 	}
 	return c.at(ref.Object.SHA), nil
 }

@@ -9,6 +9,12 @@
           "ok": {
             "type": "boolean"
           },
+          "pulls": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "says": {
             "type": "string"
           }
@@ -93,6 +99,9 @@
           },
           "newer": {
             "type": "boolean"
+          },
+          "pull": {
+            "type": "integer"
           },
           "sha": {
             "type": "string"
@@ -200,6 +209,12 @@
           },
           "pull": {
             "type": "integer"
+          },
+          "pulls": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
           },
           "recorded": {
             "type": "boolean"
@@ -1310,6 +1325,12 @@
                 "type": "null"
               }
             ]
+          },
+          "pulls": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
           },
           "run": {
             "$ref": "#/components/schemas/Detail"
@@ -2706,7 +2727,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "One, with its description and conversation as GitHub's HTML, and its last run."
+        "summary": "One, with its description and conversation as GitHub's HTML, and its last run. A link in them to something the dashboard has a page for leads to that page."
       }
     },
     "/api/v1/pulls/{owner}/{name}/{number}/files": {

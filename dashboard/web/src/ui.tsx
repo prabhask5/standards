@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { Link } from "./router";
+import { go, here, Link } from "./router";
 import { call, type Detail, type Failure, type Going, type Job, type Run, type State, useData, useNewer } from "./api";
 import { Reading } from "./loading";
 import words from "./words.json";
@@ -217,7 +217,22 @@ export function Act<T>({
   );
 }
 
-/** What somebody wrote on GitHub, as GitHub renders it: links, pictures, tables, task lists. */
+/** A text of a repository that may name pull requests (#7): those of them the dashboard shows are links. */
+export function Named({ repo, text, pulls = [] }: { repo: string; text: string; pulls?: number[] }) {
+  if (!pulls.length) return <>{text}</>;
+  return (
+    <>
+      {text
+        .split(/(?<![\w/&#-])#(\d+)\b/)
+        .map((part, i) =>
+          i % 2 === 0 ? part : pulls.includes(+part) ? <Link to={`/pulls/${repo}/${part}`}>{`#${part}`}</Link> : `#${part}`,
+        )}
+    </>
+  );
+}
+
+/** What somebody wrote on GitHub, as GitHub renders it: links, pictures, tables, task lists. The server has
+ *  put the dashboard's own address on what it has a page for: that opens here, and the rest in another tab. */
 export function Prose({ html }: { html: string }) {
   const clean = useMemo(
     () =>
@@ -231,11 +246,20 @@ export function Prose({ html }: { html: string }) {
   );
   const at = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const here = clean!.cloneNode(true) as DocumentFragment;
-    here.querySelectorAll("a").forEach((a) => Object.assign(a, { target: "_blank", rel: "noreferrer" }));
-    here.querySelectorAll("img").forEach((i) => (i.loading = "lazy"));
-    here.querySelectorAll("input").forEach((i) => (i.disabled = true));
-    at.current?.replaceChildren(here);
+    const copy = clean!.cloneNode(true) as DocumentFragment;
+    copy.querySelectorAll("a").forEach((a) => {
+      if (a.getAttribute("href")?.startsWith(`${location.origin}/`)) {
+        a.removeAttribute("target");
+        a.onclick = (e) => {
+          if (!here(e)) return;
+          e.preventDefault();
+          go(a.pathname + a.search);
+        };
+      } else Object.assign(a, { target: "_blank", rel: "noreferrer" });
+    });
+    copy.querySelectorAll("img").forEach((i) => (i.loading = "lazy"));
+    copy.querySelectorAll("input").forEach((i) => (i.disabled = true));
+    at.current?.replaceChildren(copy);
   }, [clean]);
   return <div class="prose" ref={at} />;
 }

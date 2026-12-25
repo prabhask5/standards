@@ -81,6 +81,8 @@ export interface Failure extends Test {
   suite: string;
 }
 export interface Detail extends Run {
+  /** The pull requests its title names that are here too. */
+  pulls?: number[];
   jobs: Job[];
   failures: Failure[];
   flakes: Failure[];
@@ -130,6 +132,8 @@ export interface Said {
 }
 export interface PullPage {
   pull: Pull;
+  /** Those its title names that are here too. */
+  pulls?: number[];
   /** As GitHub renders it. */
   body: string;
   talk: Said[];
@@ -155,7 +159,7 @@ export interface Repo {
   since: number;
   issues: { repo: string; number: number; title: string; url: string; created: string }[];
   suites: { name: string; tier: number; tests: number; seconds: number; systems?: string[] }[];
-  standard: { name: string; ok: boolean; says?: string }[];
+  standard: { name: string; ok: boolean; says?: string; pulls?: number[] }[];
   releases: boolean;
   /** One is being made: no other can be asked for. `making_run` is its run, once GitHub has one. */
   releasing?: boolean;

@@ -308,8 +308,8 @@ func (w *world) past(query string) (all []string, total int) {
 func TestWhatEndedIsListedInTheOrderItEnded(t *testing.T) {
 	w := signedIn(t)
 	w.connected()
-	first := []string{"lantern#87 merged", "atlas#210 merged", "harbor#40 merged", "atlas#207 closed", "atlas#150 merged"}
-	if got, total := w.past(""); !slices.Equal(got, first) || total != 5 { // 150 is the last that somebody wrote under, and the first that ended
+	first := []string{"lantern#87 merged", "atlas#210 merged", "harbor#40 merged", "standards#12 merged", "atlas#207 closed", "atlas#150 merged"}
+	if got, total := w.past(""); !slices.Equal(got, first) || total != 6 { // 150 is the last that somebody wrote under, and the first that ended
 		t.Errorf("%d: %v", total, got)
 	}
 	if got, total := w.past("repo=alex/atlas&most=2"); !slices.Equal(got, []string{"atlas#210 merged", "atlas#207 closed"}) || total != 3 {
