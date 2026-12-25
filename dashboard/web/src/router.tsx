@@ -5,19 +5,19 @@ import { BASE } from "./mode";
 const moved = "moved";
 /** A page of this dashboard, as the browser has to be told it. */
 export const address = (to: string) => BASE + to;
-const here = () => (location.pathname.slice(BASE.length) || "/") + location.search;
+const shown = () => (location.pathname.slice(BASE.length) || "/") + location.search;
 /** Goes to a page. `instead` is for the same page asked something else: going back does not stop there. */
 export function go(to: string, instead = false) {
-  if (to === here()) return;
+  if (to === shown()) return;
   history[instead ? "replaceState" : "pushState"](null, "", address(to));
   window.dispatchEvent(new Event(moved));
   window.scrollTo(0, 0);
 }
 
 export function usePlace() {
-  const [place, setPlace] = useState(here);
+  const [place, setPlace] = useState(shown);
   useEffect(() => {
-    const on = () => setPlace(here());
+    const on = () => setPlace(shown());
     window.addEventListener("popstate", on);
     window.addEventListener(moved, on);
     return () => {

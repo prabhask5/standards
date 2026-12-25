@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { go, here, Link } from "./router";
+import { address, go, here, Link } from "./router";
 import { call, type Detail, type Failure, type Going, type Job, type Run, type State, useData, useNewer } from "./api";
 import { Reading } from "./loading";
 import words from "./words.json";
@@ -249,11 +249,13 @@ export function Prose({ html }: { html: string }) {
     const copy = clean!.cloneNode(true) as DocumentFragment;
     copy.querySelectorAll("a").forEach((a) => {
       if (a.origin === location.origin && !a.hash && /^\/(pulls|runs|repos)\//.test(a.pathname)) {
+        const to = a.pathname + a.search;
+        a.href = location.origin + address(to);
         a.removeAttribute("target");
         a.onclick = (e) => {
           if (!here(e)) return;
           e.preventDefault();
-          go(a.pathname + a.search);
+          go(to);
         };
       } else Object.assign(a, { target: "_blank", rel: "noreferrer" });
     });

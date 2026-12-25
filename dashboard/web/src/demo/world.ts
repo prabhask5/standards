@@ -103,7 +103,8 @@ class No extends Error {
 
 /** The recording, with every time in it as long ago as it was then. */
 function present(): { answers: Record<string, unknown>; pushes: Push[] } {
-  const story = JSON.parse(raw) as { at: string; answers: Record<string, unknown>; pushes: Push[] };
+  // (what the server writes the dashboard's own address into)
+  const story = JSON.parse(raw.replaceAll("https://ci.example.com", location.origin)) as { at: string; answers: Record<string, unknown>; pushes: Push[] };
   const then = Date.parse(story.at);
   const by = Date.now() - then;
   const midnight = new Date().setHours(0, 0, 0, 0);

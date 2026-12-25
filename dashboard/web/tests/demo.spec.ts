@@ -133,6 +133,9 @@ test("the pushes are shown as they look, and links do not leave the demo", async
   await expect(pushes.nth(1)).toContainText("❌ atlas: main is red");
   await page.getByRole("button", { name: "Close" }).click();
   await page.goto("/demo/pulls/alex/atlas/212");
+  await page.locator(".prose").first().getByRole("link", { name: "#210", exact: true }).click();
+  await expect(page).toHaveURL(/\/demo\/pulls\/alex\/atlas\/210$/);
+  await page.goBack();
   await page.getByRole("link", { name: "atlas #212" }).click();
   await expect(page.getByText("The demo stays here. This opens github.com.")).toBeVisible();
   if (phone(page)) return;
