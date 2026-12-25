@@ -389,6 +389,7 @@ func (s *Server) setPasscode(w http.ResponseWriter, r *http.Request) (SignedIn, 
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) (SignedIn, error) {
 	t, _ := token(r)
+	defer s.hub.check()
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure(r)})
 	return SignedIn{false}, s.store.Change(func(v *Settings) error {
 		delete(v.Sessions, fingerprint(t))
@@ -433,6 +434,7 @@ func (s *Server) useApp(ctx context.Context, id int64, key string) error {
 	if err := s.store.Change(func(v *Settings) error { v.App = app; return nil }); err != nil {
 		return err
 	}
+	s.hub.tell("settings")
 	s.gh.reconnect()
 	s.watch.poke("*")
 	return nil
@@ -454,6 +456,7 @@ func (s *Server) connected(w http.ResponseWriter, r *http.Request) {
 	app, err := s.gh.adopt(r.Context(), code)
 	if err == nil {
 		err = s.store.Change(func(v *Settings) error { v.App = app; return nil })
+		s.hub.tell("settings")
 	}
 	s.done(r, "connect GitHub", "the dashboard", err)
 	if err != nil {
@@ -851,38 +854,54 @@ func (s *Server) live(ctx context.Context, run Run) (map[string]*JobRec, error) 
 		if err != nil {
 			return nil, err
 		}
+		var adding sync.Mutex
+		read := []func() error{}
 		for _, a := range arts {
-			if !strings.HasPrefix(a.Name, "standards-job-") {
-				continue
-			}
-			s.tested.Lock()
-			j, have := s.parts[a.ID]
-			s.tested.Unlock()
-			if !have {
-				files, err := s.gh.Artifact(ctx, run.Repo, a.ID)
-				if err != nil {
-					slog.Warn("a job's record could not be read", "run", run.URL, "error", err)
-					continue
-				}
-				for _, data := range files {
-					var one JobRec
-					if json.Unmarshal(data, &one) == nil && one.ID != "" {
-						j = &one
+			if strings.HasPrefix(a.Name, "standards-job-") {
+				read = append(read, func() error {
+					if j := s.part(ctx, run, a.ID); j != nil {
+						adding.Lock()
+						defer adding.Unlock()
+						out[j.ID] = j
 					}
-				}
-				s.tested.Lock()
-				if len(s.parts) > 500 || s.parts == nil {
-					s.parts = map[int64]*JobRec{}
-				}
-				s.parts[a.ID] = j // an artifact never changes, and the page asks after each job that ends
-				s.tested.Unlock()
+					return nil
+				})
 			}
-			if j != nil {
-				out[j.ID] = j
-			}
+		}
+		for some := range slices.Chunk(read, atOnce) { // (a run can have forty, each a second of GitHub's)
+			_ = together(some...)
 		}
 	}
 	return out, nil
+}
+
+// part is what one job that has ended left. An artifact never changes, and the page asks after each job that
+// ends: it is read once.
+func (s *Server) part(ctx context.Context, run Run, artifact int64) *JobRec {
+	s.tested.Lock()
+	j, have := s.parts[artifact]
+	s.tested.Unlock()
+	if have {
+		return j
+	}
+	files, err := s.gh.Artifact(ctx, run.Repo, artifact)
+	if err != nil {
+		slog.Warn("a job's record could not be read", "run", run.URL, "error", err)
+		return nil
+	}
+	for _, data := range files {
+		var one JobRec
+		if json.Unmarshal(data, &one) == nil && one.ID != "" {
+			j = &one
+		}
+	}
+	s.tested.Lock()
+	defer s.tested.Unlock()
+	if len(s.parts) > 500 || s.parts == nil {
+		s.parts = map[int64]*JobRec{}
+	}
+	s.parts[artifact] = j
+	return j
 }
 
 // Runs is a part of them.
@@ -1075,6 +1094,7 @@ func (s *Server) done(r *http.Request, action, target string, err error) {
 	if err := s.store.audit(e); err != nil {
 		slog.Error("the audit log could not be written", "error", err)
 	}
+	s.hub.tell("log")
 }
 
 // PullDo comes with what is done to a pull request.
@@ -1250,6 +1270,7 @@ func (s *Server) channelDo(_ http.ResponseWriter, r *http.Request) (*Channel, er
 	}
 	c, err := s.moveChannel(r.Context(), in.Commit)
 	s.done(r, "move v2", in.Commit, err)
+	s.hub.tell("standards")
 	if err != nil {
 		return nil, refused(err)
 	}
@@ -1295,6 +1316,7 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (Prefs, 
 		return nil
 	})
 	s.done(r, "change settings", "the dashboard", err)
+	s.hub.tell("settings")
 	if err != nil {
 		return Prefs{}, err
 	}

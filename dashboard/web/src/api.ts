@@ -384,7 +384,7 @@ const LOOK = 10_000;
  *  answers another question than the one that was asked last. */
 export function useData<T>(
   path: string,
-  on: (what: string) => boolean = (what) => !what.startsWith("live:"),
+  on: (what: string) => boolean = (what) => /^(pull|run|repo):|^(standards|first)$/.test(what),
   { keep = false, going }: { keep?: boolean; going?: (now: T) => boolean } = {},
 ) {
   const [data, setData] = useState<T | undefined>(known.get(path) as T | undefined);

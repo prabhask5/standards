@@ -31,10 +31,7 @@ func (w *Watcher) take(kind string, body []byte) error {
 			ghCheck
 			SHA string `json:"head_sha"`
 		} `json:"check_run"`
-		Job *struct {
-			Run    int64  `json:"run_id"`
-			Status string `json:"status"`
-		} `json:"workflow_job"`
+		Job *ghJob `json:"workflow_job"`
 		Run *ghRun `json:"workflow_run"`
 		SHA string `json:"sha"` // of a status
 		At  string `json:"context"`
@@ -49,6 +46,7 @@ func (w *Watcher) take(kind string, body []byte) error {
 	w.state.mu.Lock()
 	w.state.Heard = time.Now()
 	w.deaf = ""
+	defer w.show()
 	known := w.state.Repos[e.Repository.Full]
 	branch := "main"
 	if known != nil && known.Default != "" {
@@ -66,22 +64,23 @@ func (w *Watcher) take(kind string, body []byte) error {
 			return err
 		}
 		w.sawPull(repo, g)
+		w.twice("pull:" + pullKey(repo, g.Number)) // whatever it was: its description is read when it is shown
 		w.poke(pullKey(repo, g.Number))
 	case len(e.Pull) > 0: // a review, a comment on a line
 		var g struct {
 			Number int `json:"number"`
 		}
 		_ = json.Unmarshal(e.Pull, &g)
-		w.hub.tell("pull:" + pullKey(repo, g.Number))
+		w.twice("pull:" + pullKey(repo, g.Number))
 		w.poke(pullKey(repo, g.Number))
 	case e.Issue != nil && e.Issue.Pull != nil:
-		w.hub.tell("pull:" + pullKey(repo, e.Issue.Number))
+		w.twice("pull:" + pullKey(repo, e.Issue.Number))
 	case e.Run != nil:
 		if strings.HasPrefix(e.Run.Path, ciFile) {
 			w.sawRun(repo, branch, *e.Run)
 		}
 	case e.Job != nil:
-		w.sawJob(repo, e.Job.Run, e.Job.Status)
+		w.sawJob(repo, *e.Job)
 	case e.Check != nil:
 		w.sawCheck(repo, e.Check.SHA, e.Check.ghCheck)
 	case kind == "status":
@@ -89,6 +88,9 @@ func (w *Watcher) take(kind string, body []byte) error {
 			w.change(repo, e.SHA, func(p *Pull) { p.Review = reviewWord(e.Is) })
 		}
 	case kind == "push":
+		if repo == w.whose() { // its main moved, or the tag every repository follows
+			w.twice("standards")
+		}
 		if e.Ref == "refs/heads/"+branch {
 			w.pushed(repo)
 		}
@@ -188,6 +190,7 @@ func (w *Watcher) sawRun(repo, branch string, g ghRun) {
 	}
 	r := runOf(repo, branch, g)
 	if r.State == "failed" {
+		w.twice("run:" + runKey(repo, r.ID)) // its jobs have ended
 		w.poke(repo + keyRuns)
 		return
 	}
@@ -196,17 +199,36 @@ func (w *Watcher) sawRun(repo, branch string, g ghRun) {
 	}
 }
 
-func (w *Watcher) sawJob(repo string, run int64, status string) {
-	if status == "in_progress" {
-		for _, r := range w.runsOf(repo) {
-			if r.ID == run && r.State == "queued" {
-				r.State, r.Held = "running", false
-				w.putRun(r)
-				return
-			}
+// sawJob is a job as a webhook has it. It is kept: whoever reads the run now must not get what GitHub's answers
+// still say of it.
+func (w *Watcher) sawJob(repo string, j ghJob) {
+	key := runKey(repo, j.Run)
+	w.state.mu.Lock()
+	if w.jobsSeen[key] == nil {
+		w.jobsSeen[key] = map[int64]ghJob{}
+		if w.jobsOf = append(w.jobsOf, key); len(w.jobsOf) > 200 {
+			delete(w.jobsSeen, w.jobsOf[0])
+			w.jobsOf = w.jobsOf[1:]
 		}
 	}
-	w.hub.tell("run:" + runKey(repo, run))
+	if had, there := w.jobsSeen[key][j.ID]; !there || j.further(had) {
+		w.jobsSeen[key][j.ID] = j
+	}
+	w.state.mu.Unlock()
+	w.twice("run:" + key)
+	for _, r := range w.runsOf(repo) {
+		if r.ID != j.Run {
+			continue
+		}
+		w.state.mu.RLock()
+		by := w.shownBy(r)
+		w.state.mu.RUnlock()
+		w.twice(by...)
+		if j.Status == "in_progress" && r.State == "queued" {
+			r.State, r.Held = "running", false
+			w.putRun(r)
+		}
+	}
 }
 
 // pushed: the default branch has moved, so its open pull requests may be behind it or conflict now. GitHub
@@ -223,7 +245,7 @@ func (w *Watcher) pushed(repo string) {
 		}
 	}
 	w.state.mu.Unlock()
-	w.hub.tell("repo:" + repo)
+	w.show()
 	w.poke(repo + keyAbout)
 	for _, k := range those {
 		w.soon(k, time.Second)
@@ -277,7 +299,6 @@ func (w *Watcher) put(p *Pull, asked time.Time) *Pull {
 	if was == nil || !reflect.DeepEqual(was, p) {
 		w.touch(key)
 	}
-	news := false
 	if p.State == "open" {
 		p.Ended = time.Time{}
 		w.state.Pulls[key] = p
@@ -289,7 +310,6 @@ func (w *Watcher) put(p *Pull, asked time.Time) *Pull {
 				p.Ended = had.Ended
 			}
 		}
-		news = !reflect.DeepEqual(had, ended(p))
 		w.state.Past[key] = ended(p)
 		delete(w.state.Pulls, key)
 	}
@@ -314,17 +334,9 @@ func (w *Watcher) put(p *Pull, asked time.Time) *Pull {
 	}
 	w.state.mu.Unlock()
 	w.dirty.Store(true)
+	w.show()
 	if unsure && try < 6 {
 		w.soon(key, time.Second<<try)
-	}
-	if was == nil && p.State != "open" {
-		if news {
-			w.hub.tell("pull:" + key)
-		}
-		return p
-	}
-	if was == nil || !reflect.DeepEqual(was, p) {
-		w.hub.tell("pull:" + key)
 	}
 	if was != nil && was.Merge != "ready" && p.Merge == "ready" {
 		go w.ready(p)
@@ -370,7 +382,7 @@ func (w *Watcher) putRun(r Run) bool {
 	w.headline(r.Repo)
 	w.state.mu.Unlock()
 	w.dirty.Store(true)
-	w.hub.tell("run:" + runKey(r.Repo, r.ID))
+	w.show()
 	return true
 }
 
@@ -427,6 +439,7 @@ func (w *Watcher) claim(ctx context.Context, repo string) error {
 	if err := w.runs(ctx, repo); err != nil { // one may have been started somewhere else
 		return err
 	}
+	defer w.show()
 	w.state.mu.Lock()
 	defer w.state.mu.Unlock()
 	r := w.state.Repos[repo]
@@ -507,7 +520,7 @@ func (w *Watcher) set(repo string, change func(*Repo)) {
 	}
 	w.state.mu.Unlock()
 	w.dirty.Store(true)
-	w.hub.tell("repo:" + repo)
+	w.show()
 	w.soon(repo+keyAbout, 5*time.Second)
 }
 

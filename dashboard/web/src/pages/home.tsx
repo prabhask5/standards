@@ -38,8 +38,11 @@ function Now({ synced }: { synced: string }) {
   );
 }
 
+/** Read again when anything on it changes, and when GitHub was read: it says how current it is. */
+export const useHome = () => useData<Home>("home", (w) => /^(pull|run|repo):|^(github|first)$/.test(w));
+
 export function HomePage() {
-  const { data, error, again } = useData<Home>("home");
+  const { data, error, again } = useHome();
   if (!data) return <Waiting like="home" error={error} again={again} />;
   const watched = data.repos.filter((r) => r.pipeline !== "none");
   const red = watched.filter((r) => r.main === "failed").length;

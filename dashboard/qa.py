@@ -275,12 +275,13 @@ class Ear(threading.Thread):
 
     def __init__(self, c: Check):
         super().__init__(daemon=True)
-        self.c, self.heard, self.error = c, [], ""
+        self.c, self.heard, self.error, self.head = c, [], "", {}
 
     def run(self):
-        r = urllib.request.Request(self.c.address + "/api/v1/events", headers={"Authorization": "Bearer " + self.c.token, "User-Agent": "standards-qa"})
+        r = urllib.request.Request(self.c.address + "/api/v1/events", headers={"Authorization": "Bearer " + self.c.token, "User-Agent": "standards-qa", "Accept-Encoding": "gzip, br"})
         try:
             with OPEN.open(r, timeout=60) as a:
+                self.head = a.headers
                 for line in a:
                     if line.startswith(b"data:"):
                         self.heard.append((time.monotonic(), line[5:].decode().strip()))
@@ -296,6 +297,15 @@ class Ear(threading.Thread):
                     return at - since
             time.sleep(0.1)
         return None
+
+
+def stream(c: Check, ear: Ear) -> None:
+    """What stands between must neither hold the stream back, nor compress it, nor end it."""
+    head = ear.head
+    c.that("no-transform" in (head.get("Cache-Control") or ""), "the stream may not be compressed on its way", head.get("Cache-Control") or "")
+    c.that(not head.get("Content-Encoding") and not head.get("Content-Length"), "nor is it", str(head.get("Content-Encoding")))
+    c.that((head.get("Content-Type") or "").startswith("text/event-stream"), "it is a stream", head.get("Content-Type") or "")
+    c.that(ear.is_alive(), "and it is still open", ear.error)
 
 
 def github(c: Check, api: str, token: str, all_: dict) -> None:
@@ -367,6 +377,12 @@ def press(c: Check, ear: Ear, repo: str) -> None:
         page = c.get(at) or {}
         c.that(page.get("pull", {}).get("title") == made["title"], "it has its page")
         c.that([f["filename"] for f in c.get(at + "/files") or []] == [f"docs/qa-{branch[3:]}.md"], "and its change")
+        began = time.monotonic()
+        subprocess.run(["gh", "api", f"repos/{repo}/issues/{number}/comments", "-f", "body=For the dashboard's check."], capture_output=True)
+        took = ear.wait(re.escape(f"pull:{repo}#{number}"), 30, time.monotonic())
+        c.that(took is not None, "a comment is told", "")
+        print(f"  (a comment was here {time.monotonic() - began:.1f} s after it was sent to GitHub)")
+        c.that(any("dashboard" in s["body"] and s["kind"] == "comment" for s in (c.get(at) or {}).get("talk", [])), "and is there when it is told")
         status, _, text = c.ask("POST", at + "/merge", {"commit": "0" * 40})
         c.that(status == 409 and "moved_on" in text, "a merge of another commit than the one shown is refused", f"{status} {text[:200]}")
         run = None
@@ -427,8 +443,8 @@ def main() -> int:
     demo(c)
     if not c.token and not let_in(c, a.name):
         return 1
+    ear = Ear(c)
     try:
-        ear = Ear(c)
         ear.start()
         c.that(ear.wait("^build:", 15) is not None, "the stream of events begins", ear.error)
         all_ = reads(c, api)
@@ -438,10 +454,14 @@ def main() -> int:
             if token:
                 github(c, os.environ.get("GITHUB_API", "https://api.github.com"), token, all_)
         c.that(ear.wait("^here$", 40) is not None, "the stream lives", ear.error)
+        stream(c, ear)
         if a.press:
             press(c, ear, a.press)
     finally:
         c.ask("DELETE", "device")
+        if ear.head:
+            ear.join(5)
+            c.that(not ear.is_alive(), "its stream ends with its token")
         status, _, _ = c.ask("GET", "home")
         c.that(status == 401, "it is signed out again", str(status))
     slow = sorted(c.slow, reverse=True)[:3]

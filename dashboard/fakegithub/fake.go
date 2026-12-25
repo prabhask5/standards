@@ -387,6 +387,25 @@ func (g *GitHub) Job(run int64, j M) {
 	g.jobs[run] = append(g.jobs[run], j)
 }
 
+// Leave takes a repository away, as from the App. Call it inside Set.
+func (g *GitHub) Leave(repo string) {
+	g.repos = slices.DeleteFunc(slices.Clone(g.repos), func(r M) bool { return r["full_name"] == repo })
+}
+
+// LastJob is the one that was added last. Call it inside Set.
+func (g *GitHub) LastJob(run int64) M { return g.jobs[run][len(g.jobs[run])-1] }
+
+// Say adds a comment to a pull request. Call it inside Set.
+func (g *GitHub) Say(repo string, number int, text string) {
+	key := fmt.Sprintf("%s#%d/comments", repo, number)
+	g.talk[key] = append(slices.Clone(g.talk[key]), M{"user": user("alex"), "body": text, "body_html": "<p>" + text + "</p>", "created_at": time.Now().UTC(), "html_url": "https://github.com/" + repo})
+}
+
+// Released gives a repository a newer release. Call it inside Set.
+func (g *GitHub) Released(repo, tag string) {
+	g.release[repo] = M{"id": g.id(), "tag_name": tag, "published_at": time.Now().UTC(), "html_url": "https://github.com/" + repo + "/releases/tag/" + tag}
+}
+
 // Run is one of its runs, to be changed inside Set.
 func (g *GitHub) Run(repo string, id int64) M {
 	for _, r := range g.runs[repo] {

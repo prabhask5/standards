@@ -273,6 +273,7 @@ func (s *Server) drop(r *http.Request, id string) error {
 	if err != nil {
 		return err
 	}
+	s.hub.check()
 	s.done(r, "remove an app", name, nil)
 	s.hub.tell("devices")
 	return nil

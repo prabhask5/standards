@@ -111,7 +111,7 @@ func openAPI(all []route) obj {
 		}
 		at[strings.ToLower(r.method)] = op
 	}
-	paths["/api/v1/events"] = obj{"get": obj{"operationId": "events", "summary": "A stream of names, each saying what to read again: pull:owner/name#7, run:owner/name/123, repo:owner/name, live:owner/name/123 (a running run's tests), notice, devices, first (the first reading of GitHub goes on) and all. `build:…` comes first and names the program; `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting.",
+	paths["/api/v1/events"] = obj{"get": obj{"operationId": "events", "summary": eventsSay(),
 		"responses": obj{"200": obj{"description": "It goes on until one side ends it.", "content": obj{"text/event-stream": obj{"schema": obj{"type": "string"}}}}}}}
 	return obj{
 		"openapi": "3.1.0",
@@ -202,4 +202,13 @@ func fields(t reflect.Type, defs obj) obj {
 	}
 	add(t)
 	return obj{"type": "object", "properties": props, "required": must}
+}
+
+// eventsSay is the stream in words, with every name there is.
+func eventsSay() string {
+	out := "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:"
+	for _, n := range nameList {
+		out += "\n- `" + n.name + "`: " + n.says + "."
+	}
+	return out + "\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
 }

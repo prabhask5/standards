@@ -150,7 +150,33 @@ The page is a client of its own API, and an app may be another: everything the p
 
 A program no browser can come back to (a script, a server) has two ways. It opens or prints the same address without `back`, and the first six characters of its `challenge`, which the page shows for the owner to compare. Then it asks `POST /api/v1/pair` with `{"verifier": "<the secret>"}` every few seconds: `not_yet` until the owner has said yes, the token after that, for two minutes. Or the owner makes a code in Settings, *Make a code for an app*, and it sends that without a `verifier`, with its `name`.
 
-**Staying current.** `GET /api/v1/events` is a stream of names (`pull:owner/name#7`, `run:owner/name/123`, `repo:owner/name`, `notice`, `all`), each saying what to read again, and `here` every 15 seconds, which says only that the connection lives. After connecting again, read what is on the screen once more. Every `GET` answers with an `ETag`: send it back as `If-None-Match`, and what did not change is a `304` without a body.
+**Staying current.** `GET /api/v1/events` is one stream of names (server-sent events) that goes on for as long as you hold it. Each name says what to read again:
+
+| Name | What to read again |
+|---|---|
+| `pull:owner/name#7` | That pull request, its conversation, changes and run; the lists of open and of past ones; home |
+| `run:owner/name/123` | That run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards |
+| `live:owner/name/123` | What the tests of that running run have done so far (`runs/owner/name/123/live`) |
+| `repo:owner/name` | That repository in the list and at home; its runs and tests; standards |
+| `notice` | The notices |
+| `settings`, `devices`, `log`, `standards` | The settings; the apps that were let in; `audit`; which commit of standards is in use |
+| `github` | How GitHub is read: home's `synced` and `deaf`, and `settings/hooks`. At most once a minute |
+| `first` | How far the first reading of GitHub is (home) |
+| `all` | Everything: too much changed at once, or you did not keep up |
+| `build:…` | Nothing. It comes first and names the program: another one after a deployment |
+| `here` | Nothing. It comes every 15 seconds and says that the connection lives: without it for 40 seconds, connect again |
+
+What it promises:
+
+- **Nothing the API answers changes without a name**, so a client that reads again only what is named misses nothing. The exception is what only the clock changes: the days and weeks of metrics, and what is over after days (a quarantine by hand, a token nobody uses).
+- **A name comes within 200 ms** of GitHub's webhook or of a job's report. What happened without a webhook is found within a minute or so. A job is answered as far as its webhook had it, even while GitHub's own answers are behind; for the rest of what is read from GitHub, the name comes once more two seconds later. A run that failed is named at once and stays `running` until its record says whose failure it was, a second or two later; then it is named again.
+- **Names that come within 50 ms are sent together**, each once, as events of their own.
+- **It is one connection for hours.** A token does not run out while a stream is open with it. A stream ends at once when its app is removed or signs out. A deployment ends it too: connect again.
+- **Nothing on the way may hold it back**: it says `Cache-Control: no-cache, no-transform`, which keeps Cloudflare from compressing it, and it is never silent for long enough to be cut off (Cloudflare's limit is 100 seconds).
+
+After connecting, read once more what you show: what was told while nobody listened is not told again. Leave out names you do not know. Every `GET` answers with an `ETag`: send it back as `If-None-Match`, and what did not change is a `304` without a body.
+
+A **gateway** between the dashboard and several phones needs one token and one stream: it reads again what is named and hands on what changed. It pairs once, as a program no browser comes back to (above).
 
 **Pushes of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`), its mood (`good`, `caution`, `bad`: how to look), what happened, and the repository, pull request or run it is about. The rules and quiet hours in Settings are for ntfy only: an app has its own. Leave the ntfy topic empty once an app pushes, or everything comes twice.
 

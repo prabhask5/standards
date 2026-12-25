@@ -275,7 +275,6 @@ function Looks() {
   );
 }
 
-const SIGNS: Record<string, string> = { white_check_mark: "✅", warning: "⚠️", x: "❌" };
 /** The pushes as ntfy's app lists them. */
 function Pushes({ world }: { world: World }) {
   const at = useRef<HTMLDialogElement>(null);
@@ -289,7 +288,7 @@ function Pushes({ world }: { world: World }) {
       <ul>
         {world.pushes.map((p) => (
           <li key={p.title}>
-            <p class="title">{`${(p.tags ?? []).map((t) => SIGNS[t] ?? t).join("")} ${p.title}`}</p>
+            <p class="title">{p.title}</p>
             <p class="push">{p.message}</p>
             <p class="links">
               {p.actions.map((a) => (
