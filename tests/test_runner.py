@@ -64,6 +64,12 @@ FLAKY_JS = """
 
 
 @needs("node")
+class Said(unittest.TestCase):
+    def test_what_macos_says_of_every_program_is_left_out(self):
+        said = "one\nPython(24967) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.\ntwo"
+        self.assertEqual(shell.tail(said, 2), "one\ntwo")
+
+
 class Node(unittest.TestCase):
     def setUp(self):
         self.root = repo({

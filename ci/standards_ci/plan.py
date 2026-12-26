@@ -110,7 +110,7 @@ def _on_a_mac(s: Suite) -> bool:
 def limit(s: Suite, t: int, known: float) -> int:
     """Seconds a job may take: three times what it took lately. Compiled code gets no less than a build
     without a cache may need, whatever the last ones took with one."""
-    unknown = UNKNOWN_LIMIT_S[t] * (2 if s.runner in ("ctest", "fuzz", "bench") else 1)
+    unknown = UNKNOWN_LIMIT_S[t] * (2 if s.runner in ("ctest", "fuzz", "bench") or "mac" in s.devices else 1)
     if not known or s.runner in COMPILED:
         return round(max(unknown, known))
     return round(max(optimize.JOB_FLOOR_S * t, known))
