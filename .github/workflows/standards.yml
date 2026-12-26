@@ -164,7 +164,9 @@ jobs:
   collect:
     name: collect
     needs: [plan, run]
-    if: ${{ !cancelled() && (contains(fromJSON('["failure", "cancelled"]'), needs.run.result) || needs.run.outputs.again == 'true') }} # GitHub calls a job that ran out of time cancelled
+    # Anything but a success: a job that ran out of time is cancelled for GitHub, and one it never found a machine for
+    # (its Macs, on a busy day, after 15 minutes) is neither that nor a failure.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.jobs != '[]' && (needs.run.result != 'success' || needs.run.outputs.again == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

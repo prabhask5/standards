@@ -75,7 +75,7 @@ Everything that decides something is Python in `ci/` (3.11 or newer, the standar
 
 - **plan** resolves the tag `v2` to a commit, and every later job uses that one, though the tag may move meanwhile. It works out the mode (pull request, `main`, night, release), reads the history from the cache, writes `plan.json`, and gives the workflow its matrix.
 - **run** is one job for each entry. It checks out the repository, prepares the machine (`actions/job`) and calls `standards job <ids>`. A failure in the repository's code or tests ends the job red. A failure of standards' own ends it *green*, with the output `again`: the check of that job is not what counts.
-- **collect** and **again** exist only when a job failed or was lost. `collect` compares the plan with the results; a job without a result, or with a failure of standards' own, starts over in `again` on a new machine, and waits there for an outage to end: 5, 10, 15 and 20 minutes between its tries.
+- **collect** and **again** exist only when a job failed or was lost. `collect` compares the plan with the results; a job without a result, or with a failure of standards' own, starts over in `again` on a new machine, and waits there for an outage to end: 5, 10, 15 and 20 minutes between its tries. *`collect` runs after anything but a success: GitHub has a third word for a job it never found a machine for, as it does with its Macs on a busy day.*
 - **required** reads every result, writes the report and is the one check a ruleset asks for. It ends green only when everything of the plan passed. *One check instead of many, so that suites can come and go without a change of settings.*
 - **publish** makes the release, when there is one.
 
