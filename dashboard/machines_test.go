@@ -85,6 +85,25 @@ func TestAPullRequestComesFirst(t *testing.T) {
 	}
 }
 
+func TestWhatWaitedBeforeTheDashboardStartedIsKnown(t *testing.T) {
+	w := signedIn(t)
+	now := time.Now().UTC()
+	run := aMachine(99040, "", "in_progress", now)
+	run["display_title"], run["event"] = "Something", "pull_request"
+	w.fake.Set(func() {
+		w.fake.Began("alex/atlas", run, M{"id": int64(7), "run_id": 99040, "run_attempt": 1, "name": "ci / iphone-build", "status": "queued", "created_at": now.Add(-time.Minute), "labels": []string{"xcode-27"}})
+	})
+	w.s.gh.reconnect()
+	if err := w.s.watch.runs(t.Context(), "alex/atlas"); err != nil {
+		t.Fatal(err)
+	}
+	var room Room
+	w.ask("GET", "machines", nil, &room)
+	if room.MacOS.Room || room.MacOS.Waits != 1 {
+		t.Errorf("no webhook has told of it: %+v", room.MacOS)
+	}
+}
+
 func TestTheFreeMinutesOfPrivateRepositories(t *testing.T) {
 	w := signedIn(t)
 	now := time.Now().UTC()
