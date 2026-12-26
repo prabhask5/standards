@@ -33,7 +33,8 @@ type Settings struct {
 	SetupKey string            `json:"setup_key,omitempty"` // shown in the log until the passcode is set
 	RunKey   string            `json:"run_key,omitempty"`   // signs the word a run sends its tests with
 	// AutoPatch merges Dependabot's patch bumps by themselves once everything passed.
-	AutoPatch bool `json:"auto_patch"`
+	AutoPatch bool     `json:"auto_patch"`
+	Silent    []string `json:"silent,omitempty"` // the iPhone apps no push comes about
 	// MergeAnyway is nothing until the switch is used, or found on.
 	MergeAnyway *Anyway `json:"merge_anyway,omitempty"`
 }
@@ -86,6 +87,8 @@ func (s *Store) write(name string, data []byte) error {
 	}
 	return os.Rename(tmp.Name(), path)
 }
+
+func (s *Store) read(name string) ([]byte, error) { return os.ReadFile(filepath.Join(s.dir, name)) }
 
 func (s *Store) load(name string, into any) error {
 	data, err := os.ReadFile(filepath.Join(s.dir, name))

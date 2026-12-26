@@ -1,0 +1,65 @@
+name: iphone
+
+# Signs the owner's iPhone apps and gives them to the page they are installed from (ARCHITECTURE.md § iPhone apps).
+# It is the one place with Apple's keys, and runs nothing of any app. It is told nothing: it looks at what is due.
+# This run may be read by everybody: an app has a number here, and its name nowhere.
+
+on:
+  workflow_dispatch:
+    inputs:
+      wanted:
+        description: "From the dashboard: try <app's number> <pull request>, back <app's number> <version>, or gone <app's number> <version>"
+        type: string
+        default: ""
+  schedule:
+    - cron: "41 * * * *" # what the webhook starts at once is found here an hour later at most
+
+concurrency:
+  group: iphone # one after the other: each does everything that is due
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    name: look
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # shows the page which run this is
+    outputs:
+      due: ${{ steps.look.outputs.due }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }} # reads which versions a private repository tagged
+          WANTED: ${{ inputs.wanted }}
+        run: python3 ci/standards.py iphone look --wanted "$WANTED"
+
+  sign:
+    name: sign
+    needs: look
+    if: needs.look.outputs.due == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    environment: iphone # its secrets are read by this job alone, on main alone
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }} # tags an earlier version again, reads pull requests
+          APPLE_MEMBERSHIP: ${{ vars.APPLE_MEMBERSHIP }} # when it has to go on, for a word a month before
+          APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_KEY: ${{ secrets.APPLE_KEY }}
+          APPLE_SIGNING_KEY: ${{ secrets.APPLE_SIGNING_KEY }}
+        run: python3 ci/standards.py iphone sign

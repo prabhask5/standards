@@ -38,6 +38,7 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
     if ctx.shard[1] > 1:
         ctx.pick = lambda ids: optimize.into(ids, history or {}, ctx.shard[1])[ctx.shard[0] - 1]
     ctx.env.update({"CI": "true", "STANDARDS": "2"} if install else {"STANDARDS": "2"})
+    ctx.env["STANDARDS_KEEP"] = str(out / "traces")  # what a suite leaves here is kept with the run
     if suite.runner not in plan.QUICK:
         ctx.env["STANDARDS_BASE"] = ""  # standards' own; a repository's tests run as if it were not there
     if install and suite.runner in providers.RUST:

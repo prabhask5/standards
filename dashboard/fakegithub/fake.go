@@ -58,6 +58,9 @@ type GitHub struct {
 	Permissions M                 // and what it may do
 	Hook        M                 // where its webhooks go
 	Broken      bool              // answers 502 to everything
+	Wanted      []string          // what the signing was started for
+	App         map[string][]M    // by repository: the commits that changed its iPhone app and are in no version of it
+	Branches    map[string]string // owner/name/branch → its commit
 	mux         *http.ServeMux
 	ids         int64
 	rnd         *rand.Rand
@@ -81,7 +84,7 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(w, 502, M{"message": "Server Error"})
 		return
 	}
-	if r.URL.Path == "/_services/token/.well-known/jwks" {
+	if strings.HasSuffix(r.URL.Path, "/.well-known/jwks") { // its own, and the apps' page's when that is served beside it
 		answer(w, 200, M{"keys": []M{{"kid": "k1", "kty": "RSA", "alg": "RS256", "n": base64.RawURLEncoding.EncodeToString(signer.N.Bytes()), "e": "AQAB"}}})
 		return
 	}
@@ -99,6 +102,9 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.Before(r.URL.Path[1:])
 	}
 }
+
+// Key is what Sign signs with.
+func Key() *rsa.PublicKey { return &signer.PublicKey }
 
 var signer, _ = rsa.GenerateKey(crand.Reader, 2048)
 
@@ -178,6 +184,9 @@ func (g *GitHub) routes() {
 			Inputs map[string]string
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
+		if r.PathValue("file") == "iphone.yml" {
+			g.Wanted = append(g.Wanted, in.Inputs["wanted"])
+		}
 		if name := repo(r); r.PathValue("file") == "ci.yml" {
 			id, title := g.id()+7000, "CI"
 			if s := in.Inputs["suite"]; s != "" {
@@ -355,7 +364,13 @@ func (g *GitHub) routes() {
 		}
 		answer(w, 200, M{"statuses": out})
 	})
-	m.HandleFunc("GET "+base+"commits", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, g.commits) })
+	m.HandleFunc("GET "+base+"commits", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("path") == "ios" { // what changed the app
+			answer(w, 200, append([]M{}, g.App[repo(r)]...))
+			return
+		}
+		answer(w, 200, g.commits)
+	})
 	m.HandleFunc("GET "+base+"releases/latest", func(w http.ResponseWriter, r *http.Request) {
 		if v := g.release[repo(r)]; v != nil {
 			answer(w, 200, v)
@@ -367,7 +382,20 @@ func (g *GitHub) routes() {
 		delete(g.release, repo(r))
 		answer(w, 200, M{})
 	})
-	m.HandleFunc("GET "+base+"compare/{range}", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, M{"ahead_by": 4}) })
+	m.HandleFunc("GET "+base+"compare/{range}", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.PathValue("range"), "iphone-v") {
+			answer(w, 200, M{"commits": append([]M{{"sha": "of the server alone"}}, g.App[repo(r)]...)})
+			return
+		}
+		answer(w, 200, M{"ahead_by": 4})
+	})
+	m.HandleFunc("GET "+base+"git/ref/heads/{branch...}", func(w http.ResponseWriter, r *http.Request) {
+		if at := g.Branches[repo(r)+"/"+r.PathValue("branch")]; at != "" {
+			answer(w, 200, M{"object": M{"sha": at}})
+			return
+		}
+		gone(w)
+	})
 	m.HandleFunc("GET "+base+"issues", func(w http.ResponseWriter, r *http.Request) { answer(w, 200, page(r, g.issues[repo(r)])) })
 	m.HandleFunc("GET "+base+"git/ref/tags/v2", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, 200, M{"object": M{"sha": g.Channel}})

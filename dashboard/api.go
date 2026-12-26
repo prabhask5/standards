@@ -32,6 +32,7 @@ type Server struct {
 	hub      *Hub
 	notify   *Notifier
 	progress *Progress
+	appsKey  *Issuer // the page iPhone apps are installed from
 	guard    *Guard
 	address  string // where people reach it, without a slash at the end
 	web      http.Handler
@@ -63,6 +64,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("POST /hooks/github", s.hook)
 	m.HandleFunc("POST /hooks/run", s.hookRun)
 	m.HandleFunc("POST /hooks/progress", s.hookProgress)
+	m.HandleFunc("POST /hooks/iphone", s.hookPhone)
 
 	// Whoever is not signed in, and what only a browser does. A sign-in in front of the dashboard covers these.
 	serve(s, m, open, "GET /auth/session", about{}, s.session)
@@ -122,6 +124,11 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/repos", about{id: "repos", says: "Every repository, the one that was pushed to last first."}, func(http.ResponseWriter, *http.Request) ([]Repo, error) { return s.repoList(), nil })
 	serve(s, m, mine, "POST /api/v1/repos/{owner}/{name}/{action}", about{id: "actOnRepo", says: "Starts something in a repository. The run it makes comes a few seconds later.", takes: RepoDo{}, may: true,
 		path: []param{{name: "action", one: repoActions}}}, s.repoDo)
+	serve(s, m, mine, "GET /api/v1/iphone", about{id: "phones", says: "The owner's iPhone apps: their versions, the iPhones, and what each has. `page` is where they are installed from."}, s.phoneList)
+	m.HandleFunc("GET /api/v1/iphone/{id}/icon", s.phoneIcon)
+	serve(s, m, mine, "POST /api/v1/iphone/{id}/{action}", about{id: "actOnApp", says: "Does something with an app, and answers how it is from then on. try: signs what a pull request makes of it. back: an earlier version comes out again. withdraw: its page offers the one before. release: what is merged and in no version. pushes: whether they come.", takes: PhoneDo{}, may: true,
+		path: []param{{name: "action", one: phoneActions}}}, s.phoneDo)
+	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}/iphone", about{id: "pullPhone", says: "What it makes of the repository's iPhone app: whether it can be tried, and which screens look different."}, s.pullPhone)
 	serve(s, m, mine, "GET /api/v1/standards", about{id: "standards", says: "Which commit of standards every repository runs, and the runs it held up."}, s.standards)
 	serve(s, m, mine, "POST /api/v1/standards/channel", about{id: "moveChannel", says: "Has every repository run another commit of standards.", takes: ChannelDo{}}, s.channelDo)
 	serve(s, m, mine, "GET /api/v1/machines", about{id: "machines", says: "What a gateway has to know before it starts a machine for a session: whether a runner is to spare, and what is left of the free minutes a private repository's would use."}, s.machines)
@@ -568,19 +575,22 @@ func (s *Server) allRuns() []Run {
 
 // Need is one thing that waits for the owner.
 type Need struct {
-	Kind  string    `json:"kind" one:"merge,red,release,nightly,standards"`
+	Kind  string    `json:"kind" one:"merge,red,release,nightly,standards,apple,app,renew"`
 	Repo  string    `json:"repo"`
 	Title string    `json:"title"`
 	Text  string    `json:"text"`
 	Link  string    `json:"link"`
 	Pull  *Pull     `json:"pull,omitempty"`
 	At    time.Time `json:"at"`
+	URL   string    `json:"url,omitempty"`  // where it is done, when that is somewhere else
+	Days  *int      `json:"days,omitempty"` // that are left, for renew
 }
 
 // Home is the first page.
 type Home struct {
 	Needs  []Need    `json:"needs"`
 	Going  []Run     `json:"going"`
+	Signs  []Signing `json:"signing"` // iPhone apps that are being signed now
 	Repos  []Repo    `json:"repos"`
 	Week   []Week    `json:"week"`   // the week before, and this one
 	Synced time.Time `json:"synced"` // when GitHub was last read, to the minute: an answer nothing changed in stays the same
@@ -594,7 +604,7 @@ type First struct {
 }
 
 func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (Home, error) {
-	needs := []Need{}
+	needs := phoneNeeds(s.phones(), time.Now())
 	repos, runs, pulls := s.repoList(), s.allRuns(), s.pullList()
 	when := map[int64]time.Time{}
 	for _, r := range runs {
@@ -602,23 +612,23 @@ func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (Home, error) {
 	}
 	for _, r := range repos {
 		if r.Main == "failed" {
-			needs = append(needs, Need{"red", r.Name, "Main is red", "The last run on the default branch failed.", fmt.Sprintf("/runs/%s/%d", r.Name, r.MainRun), nil, when[r.MainRun]})
+			needs = append(needs, Need{Kind: "red", Repo: r.Name, Title: "Main is red", Text: "The last run on the default branch failed.", Link: fmt.Sprintf("/runs/%s/%d", r.Name, r.MainRun), At: when[r.MainRun]})
 		}
 		if r.Nightly == "failed" {
-			needs = append(needs, Need{"nightly", r.Name, "The nightly run failed", "Everything, on every system, once a night.", fmt.Sprintf("/runs/%s/%d", r.Name, r.NightRun), nil, when[r.NightRun]})
+			needs = append(needs, Need{Kind: "nightly", Repo: r.Name, Title: "The nightly run failed", Text: "Everything, on every system, once a night.", Link: fmt.Sprintf("/runs/%s/%d", r.Name, r.NightRun), At: when[r.NightRun]})
 		}
 	}
 	for _, r := range runs {
 		if r.Mode == "release" && r.State == "failed" && time.Since(r.Created) < 7*24*time.Hour {
-			needs = append(needs, Need{"release", r.Repo, "The release " + r.Branch + " failed", r.Title, fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), nil, r.Created})
+			needs = append(needs, Need{Kind: "release", Repo: r.Repo, Title: "The release " + r.Branch + " failed", Text: r.Title, Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), At: r.Created})
 		}
 	}
 	for _, p := range pulls {
 		if p.Merge == "ready" || p.Merge == "checking" {
-			needs = append(needs, Need{"merge", p.Repo, p.Title, "Everything passed.", fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), &p, p.Updated})
+			needs = append(needs, Need{Kind: "merge", Repo: p.Repo, Title: p.Title, Text: "Everything passed.", Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), Pull: &p, At: p.Updated})
 		}
 		if p.Merge == "standards" {
-			needs = append(needs, Need{"standards", p.Repo, p.Title, "Nothing of the change failed; standards could not finish.", fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), &p, p.Updated})
+			needs = append(needs, Need{Kind: "standards", Repo: p.Repo, Title: p.Title, Text: "Nothing of the change failed; standards could not finish.", Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), Pull: &p, At: p.Updated})
 		}
 	}
 	going := []Run{}
@@ -628,9 +638,10 @@ func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (Home, error) {
 		}
 	}
 	s.watch.state.mu.RLock()
+	signs := s.watch.state.signing()
 	synced, first, deaf := s.watch.state.Synced, slices.Clone(s.watch.first), s.watch.deaf
 	s.watch.state.mu.RUnlock()
-	out := Home{Needs: needs, Going: going, Repos: repos, Week: weekly(runs, 2, time.Now().UTC()), Synced: synced.Truncate(time.Minute), Deaf: deaf}
+	out := Home{Needs: needs, Going: going, Signs: signs, Repos: repos, Week: weekly(runs, 2, time.Now().UTC()), Synced: synced.Truncate(time.Minute), Deaf: deaf}
 	if first != nil {
 		out.First = &First{first}
 	}

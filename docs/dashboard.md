@@ -45,7 +45,7 @@ health: /health
 
 1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once.
 2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself. If you made one before, see [An App you have already](#an-app-you-have-already).
-3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**. The sign before a push says what kind of news it is: ✅ a pull request is ready, main is green again, a release is out; ⚠️ standards or GitHub could not finish something; ❌ something failed, with the tests that did. Its buttons open the page and GitHub.
+3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**. The sign before a push says what kind of news it is: ✅ a pull request is ready, main is green again, a release is out; ⚠️ standards or GitHub could not finish something; ❌ something failed, with the tests that did. Its buttons open the page and GitHub. With [iPhone apps](iphone.md), a push says that a version can be installed, that one opens for 30 days or less, and what Apple wants, and its first button leads there; each app can be made quiet on its repository's page.
 4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it. Turn it on in Settings, under **Merge anyway**. The reconciler then has every repository's branch rule let the dashboard's App through, on pull requests only, and Settings shows how far it is. Turn it off the same way. Another App needs nothing of you.
 5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
 
@@ -89,6 +89,7 @@ Back up `/data`. Everything in it but `settings.json` can be read from GitHub ag
 | `/health/live` | `ok` while the process runs. For the container's own health check. |
 | `/hooks/github` | GitHub's webhooks. Each is checked against the App's secret, so it needs no sign-in in front of it. |
 | `/demo` | [The demo](#the-demo). It has nothing of yours, so it may be open to the internet. |
+| `/hooks/iphone` | What the page your [iPhone apps](iphone.md) are installed from has. It shows a token it signed itself, with the key it publishes. |
 | `/hooks/run`, `/hooks/progress` | What the tests of a running CI run did so far. Each run shows a token GitHub signed for it. |
 
 On a phone, add the page to the Home Screen: it opens like an app, and the bar at the bottom has everything.
@@ -101,7 +102,7 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 
 It is a mode. **Settings, Demo, Open the demo** turns it on (or `/demo` itself, for somebody who is not signed in). While it is on, every other page opens as its twin under `/demo`, in that browser, until you press **Exit** in the bar at the top, or for a day.
 
-**Show…** in that bar lists everything the dashboard can look like, about 140 steps, most of which you would hardly ever see: the first start and the first reading of GitHub, each page while it is read, what fails and how, every way a pull request or a run can stand, the charts drawing themselves, a run going by in half a minute, a release, a new version, and how each push looks. Go through them with the arrows. **Again** plays one once more, **Let it arrive** lets go of what is held back, and the list lets you choose light or dark, and motion or none. On a phone, add `/demo` to the Home Screen to see it as an app.
+**Show…** in that bar lists everything the dashboard can look like, about 170 steps, most of which you would hardly ever see: the first start and the first reading of GitHub, each page while it is read, what fails and how, every way a pull request or a run can stand, the charts drawing themselves, a run going by in half a minute, a release, a new version, and how each push looks. Go through them with the arrows. **Again** plays one once more, **Let it arrive** lets go of what is held back, and the list lets you choose light or dark, and motion or none. On a phone, add `/demo` to the Home Screen to see it as an app.
 
 ## Is it right?
 
@@ -118,12 +119,12 @@ It prints an address that you open once to let it in, compares every answer with
 
 | Page | What it shows | What you can do there |
 |---|---|---|
-| Home | What waits for you: ready pull requests, a red main, a failed nightly or release, what standards held up | Merge |
-| Pull requests | Every open one, in every repository. In a tab of their own the merged and closed ones, the one that ended last first, of all repositories or of one. One of them: its description as GitHub shows it (links to what the dashboard has a page for open that page, the others GitHub; pictures show in a private repository too), its conversation with the agent's review among it, its CI, its changes with the code coloured | Merge, merge anyway, update the branch, run failed jobs again, close, reopen, revert, delete the branch |
+| Home | What waits for you: ready pull requests, a red main, a failed nightly or release, what standards held up, an iPhone app that can be installed or runs out, what Apple wants | Merge |
+| Pull requests | Every open one, in every repository. In a tab of their own the merged and closed ones, the one that ended last first, of all repositories or of one. One of them: its description as GitHub shows it (links to what the dashboard has a page for open that page, the others GitHub; pictures show in a private repository too), its conversation with the agent's review among it, its CI, its changes with the code coloured, and where it changes an [iPhone app](iphone.md) the app: what looks different, before and now | Merge, merge anyway, update the branch, run failed jobs again, close, reopen, revert, delete the branch, try the app on your iPhone |
 | Runs | Every run, live. One of them: its jobs over time, each test as it ends, each failure with its place and the command that runs it alone, logs | Run again, cancel |
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let one or all decide again |
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
-| Repositories | Each repository: main, nightly, latest release, suites, and what the standard asks of it that is not so yet | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings |
+| Repositories | Each repository: main, nightly, latest release, suites, what the standard asks of it that is not so yet, and its iPhone app: the version, what each iPhone has, until when it opens | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings; of an iPhone app go back to an earlier version, withdraw the newest, release what is in none, turn its pushes off |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
 | Settings | GitHub, pushes, the apps you let in, whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
 
@@ -157,6 +158,7 @@ A program no browser can come back to (a script, a server) has two ways. It open
 | `run:owner/name/123` | That run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards |
 | `live:owner/name/123` | What the jobs of that running run have done so far: the step each is at, the steps that have ended, and its tests as they end (`runs/owner/name/123/live`) |
 | `repo:owner/name` | That repository in the list and at home; its runs and tests; standards |
+| `iphone` | The iPhone apps, their versions, icons and signatures, and what a pull request makes of one (`pulls/owner/name/7/iphone`); home |
 | `notice` | The notices |
 | `settings`, `devices`, `log`, `standards` | The settings; the apps that were let in; `audit`; which commit of standards is in use |
 | `machines` | Whether there is room for a machine for a session, and what is left of the free minutes ([docs/machines.md](machines.md)) |
@@ -179,7 +181,7 @@ After connecting, read once more what you show: what was told while nobody liste
 
 A **gateway** between the dashboard and several phones needs one token and one stream: it reads again what is named and hands on what changed. It pairs once, as a program no browser comes back to (above).
 
-**Pushes of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`), its mood (`good`, `caution`, `bad`: how to look), what happened, and the repository, pull request or run it is about. The rules and quiet hours in Settings are for ntfy only: an app has its own. Leave the ntfy topic empty once an app pushes, or everything comes twice.
+**Pushes of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`, `iphone`), its mood (`good`, `caution`, `bad`: how to look), what happened, and the repository, pull request or run it is about. `go` is a button that leads somewhere else, to where an app is installed for example. The rules and quiet hours in Settings are for ntfy only: an app has its own. Leave the ntfy topic empty once an app pushes, or everything comes twice.
 
 **Links.** In the HTML of descriptions and comments, a link to something the dashboard has a page for has the dashboard's address: `/pulls/{owner}/{name}/{number}`, `/runs/{owner}/{name}/{id}` or `/repos/{owner}/{name}`. An app that has a screen for it opens that. `pulls` beside a title or a text is the pull requests it names as `#7` that are here too.
 

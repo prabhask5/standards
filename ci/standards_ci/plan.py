@@ -25,7 +25,7 @@ MODES = ("pr", "main", "nightly", "release", "one", "canary")
 # one: a suite somebody asked for by its name; canary: what main runs, by a version that is tried
 TIERS = {1: 5 * 60, 2: 15 * 60, 3: 30 * 60}  # target seconds; standards' settings (standard.toml)
 MAX_JOBS_PER_SUITE = 8
-QUICK = {"hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "cmake-lint", "go-vuln"}
+QUICK = {"hygiene", "secrets", "sync", "rust-lint", "cargo-deny", "go-lint", "package-scripts", "ruff", "generated", "cmake-lint", "go-vuln", "iphone-lint"}
 SHARDED = {"go", "node-test", "vitest", "jest", "playwright", "nextest"}  # runners whose suites can be split
 UNKNOWN_LIMIT_S = {1: 25 * 60, 2: 30 * 60, 3: 60 * 60}  # a job whose suite has no history yet
 COMPILED = {"nextest", "go-fuzz", "ctest", "fuzz", "bench", "cmake-lint", "rust-lint", "image"}
@@ -81,12 +81,16 @@ def first_guess(root: Path, s: Suite) -> int:
     return min(MAX_JOBS_PER_SUITE, max(1, len(s.projects) or len(re.findall(r"^\s+name: ", words, re.M))))
 
 
-def touched(s: Suite, changed: list[str] | None, folders: set[str]) -> bool:
+def touched(s: Suite, changed: list[str] | None, folders: set[str], iphone=None) -> bool:
     """Whether a change can matter to a suite. Doubt runs it: only what is certain is left out."""
     if changed is None or any(EVERYTHING.search(f) for f in changed):
         return True
     if s.runner in ("hygiene", "secrets", "sync", "package-scripts"):
         return True  # quick, and prose can break them (a link, a format)
+    if (s.runner or "").startswith("iphone-"):
+        return any(f.startswith("ios/") or f.startswith(iphone.icon + "/") for f in changed)
+    if iphone:  # an app is a program of its own, whatever else the repository holds
+        changed = [f for f in changed if not f.startswith("ios/")]
     if s.runner in ("cargo-deny", "go-vuln"):
         return any(ADVISORY.search(f) for f in changed)
     code = [f for f in changed if not PROSE.search(f)]
@@ -97,6 +101,10 @@ def touched(s: Suite, changed: list[str] | None, folders: set[str]) -> bool:
     if s.dir != ".":
         return any(f.startswith((s.dir + "/", "tests/")) for f in code)  # its tests may be the repository's
     return any(not any(f.startswith(d + "/") for d in others) for f in code)
+
+
+def _on_a_mac(s: Suite) -> bool:
+    return (s.runner or "").startswith("iphone-") and "mac" in s.devices
 
 
 def limit(s: Suite, t: int, known: float) -> int:
@@ -137,7 +145,7 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
         s = suites[name]
         if not runs_in(s, mode):
             continue
-        if mode == "pr" and not touched(s, changed, folders):
+        if changed is not None and (mode == "pr" or _on_a_mac(s) and mode == "main") and not touched(s, changed, folders, cfg.iphone):
             skipped.append(name)
             continue
         t = tier(s)

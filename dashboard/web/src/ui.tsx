@@ -151,6 +151,7 @@ export function Act<T>({
   doing,
   done,
   ask,
+  yes,
   after,
   kind = "",
   off,
@@ -164,7 +165,9 @@ export function Act<T>({
   /** What is said once it is done. */
   done: string;
   /** What will happen, when that is worth a second look. */
-  ask?: string;
+  ask?: ComponentChildren;
+  /** What the button of that says, where it is not what this one says. */
+  yes?: string;
   /** Gets what the dashboard answered: how the thing is now. */
   after?: (now: T) => void;
   kind?: "main" | "danger" | "";
@@ -202,13 +205,13 @@ export function Act<T>({
       {ask && (
         <dialog ref={dialog}>
           <h2>{children}?</h2>
-          <p style={{ marginTop: "0.5rem" }}>{ask}</p>
+          <div style={{ marginTop: "0.5rem" }}>{ask}</div>
           <div class="acts">
             <button type="button" class="button" onClick={() => dialog.current?.close()}>
               Not now
             </button>
             <button type="button" class={`button ${kind || "main"}`} onClick={() => void go()}>
-              {children}
+              {yes ?? children}
             </button>
           </div>
         </dialog>

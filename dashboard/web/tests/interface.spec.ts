@@ -650,6 +650,36 @@ test("what happens on GitHub shows on an open page by itself", async ({ page, re
   await expect(row).toBeVisible({ timeout });
 });
 
+test("an iPhone app is shown as its page has it, and what is pressed reaches standards", async ({ page, request }) => {
+  const board = "http://localhost:8093/board";
+  type App = { newest: { version: string }; here: { version: string; build: number }[]; previews: object[] };
+  const say = async (change: (apps: App[]) => void) => {
+    const has = (await (await request.get(board)).json()) as { apps: App[] };
+    change(has.apps);
+    expect((await request.post(board, { data: has })).status()).toBe(200);
+  };
+  await say((apps) => Object.assign(apps[1]!.here[0]!, { version: "1.4.0", build: 12 }));
+  const need = page.locator(".entry", { hasText: "Lantern 1.5.0 is ready" });
+  await expect(need).toContainText("You have 1.4.0.");
+  await expect(need.getByRole("link", { name: "Install" })).toHaveAttribute("href", "http://localhost:8093/apps/lantern");
+  await need.getByRole("link", { name: "Lantern 1.5.0 is ready" }).click();
+  await expect(page.locator(".row", { hasText: "On your iPhone" })).toContainText("1.4.0, since");
+  const icon = page.locator("img.app-icon");
+  await expect.poll(() => icon.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(90);
+
+  await page.goto("/pulls/alex/harbor/41");
+  await page.getByRole("tab", { name: "iPhone" }).click();
+  await expect(page.getByText("5 of 8 pictures changed")).toBeVisible();
+  await page.getByRole("button", { name: "Try it" }).click();
+  await expect(page.getByText("Waiting for a Mac")).toBeVisible();
+  await say((apps) => Object.assign(apps[0]!.previews[0]!, { ready: true, size: 18_000_000 }));
+  await expect(page.getByRole("link", { name: "Install preview" })).toHaveAttribute("href", "http://localhost:8093/apps/harbor/41");
+  await say((apps) => {
+    Object.assign(apps[0]!.previews[0]!, { ready: false, size: null });
+    Object.assign(apps[1]!.here[0]!, { version: "1.5.0", build: 14 });
+  });
+});
+
 test("a page from before a deployment says that a new version is live, and loads it", async ({ page }) => {
   const notice = page.getByText("A new version is live.");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

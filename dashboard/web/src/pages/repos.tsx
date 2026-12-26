@@ -1,8 +1,9 @@
 import { useId, useState } from "preact/hooks";
-import { type Pull, type Repo, type Run, useData } from "../api";
+import { type Phones, type Pull, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
 import { Act, Empty, Entry, lasted, Named, short, Status, Time } from "../ui";
 import { RunRow } from "./home";
+import { AppRows } from "./iphone";
 import { Reading, Waiting } from "../loading";
 
 export function ReposPage() {
@@ -59,14 +60,15 @@ const TIERS = ["At once", "On every pull request", "On every pull request", "On 
 
 export function RepoPage({ repo }: { repo: string }) {
   const { data, error, again } = useData<Repo[]>("repos");
+  const phones = useData<Phones>("iphone", (w) => w === "iphone");
   const runs = useData<{ runs: Run[] }>(`runs?repo=${repo}&most=15`);
   const pulls = useData<Pull[]>("pulls").data ?? [];
   const [kind, setKind] = useState("minor");
   // What a release goes out without, if nobody says so: a dependency's newer version that waits to be merged.
   const updates = pulls.filter((p) => p.repo === repo && p.bot && p.state === "open").map((p) => p.title);
   const r = data?.find((x) => x.name === repo);
-  if (!r)
-    return data ? (
+  if (!r || !(phones.data || phones.error))
+    return data && !r ? (
       <Empty title="The dashboard cannot see this repository">
         It was renamed or deleted, or the dashboard's GitHub App is not allowed to see it: <Link to="/settings">Settings</Link>, Choose
         repositories.
@@ -179,6 +181,7 @@ export function RepoPage({ repo }: { repo: string }) {
             </div>
           </div>
         )}
+        {phones.data && <AppRows repo={r} all={phones.data} again={phones.again} />}
         {r.issues.map((i) => (
           <div class="row" key={i.number}>
             <a href={i.url}>{i.title}</a>

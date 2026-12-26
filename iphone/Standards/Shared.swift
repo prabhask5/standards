@@ -1,0 +1,62 @@
+import Foundation
+import Security
+
+/// A small store in the keychain the parts of an app share: the sign-in, what a widget shows, what the share sheet
+/// hands over. An app group would do for more, but Apple lets nobody make one without a person on its site.
+public struct Shared: Sendable {
+  /// The most one key holds.
+  public static let limit = 1_000_000
+  private static let service = "standards.shared"
+
+  init() { Self.forgetWhatWasDeleted() }
+
+  public func data(for key: String) -> Data? {
+    var found: CFTypeRef?
+    let asked = Self.item(key).merging([kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) {
+      $1
+    }
+    return SecItemCopyMatching(asked as CFDictionary, &found) == errSecSuccess
+      ? found as? Data : nil
+  }
+
+  /// Writes it, or removes it when it is nil. False when it is too large or the keychain refused.
+  @discardableResult
+  public func set(_ data: Data?, for key: String) -> Bool {
+    guard let data else {
+      let gone = SecItemDelete(Self.item(key) as CFDictionary)
+      return gone == errSecSuccess || gone == errSecItemNotFound
+    }
+    guard data.count <= Self.limit else { return false }
+    let what: [CFString: Any] = [kSecValueData: data]
+    let changed = SecItemUpdate(Self.item(key) as CFDictionary, what as CFDictionary)
+    if changed != errSecItemNotFound { return changed == errSecSuccess }
+    // Readable while the iPhone is locked, for widgets and pushes, and on this iPhone alone.
+    let new = Self.item(key).merging(what) { $1 }
+      .merging([kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 }
+    return SecItemAdd(new as CFDictionary, nil) == errSecSuccess
+  }
+
+  public func value<Value: Decodable>(_ type: Value.Type, for key: String) -> Value? {
+    data(for: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
+  }
+
+  @discardableResult
+  public func set<Value: Encodable>(_ value: Value, for key: String) -> Bool {
+    guard let data = try? JSONEncoder().encode(value) else { return false }
+    return set(data, for: key)
+  }
+
+  private static func item(_ key: String) -> [CFString: Any] {
+    [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: key]
+  }
+
+  /// The keychain outlives an app that is deleted. One that is installed again begins with nothing, as it does with
+  /// everything else.
+  private static func forgetWhatWasDeleted() {
+    let known = "standards.shared.known"
+    guard Bundle.main.bundleURL.pathExtension == "app", !UserDefaults.standard.bool(forKey: known)
+    else { return }
+    SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+    UserDefaults.standard.set(true, forKey: known)
+  }
+}

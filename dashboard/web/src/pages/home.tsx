@@ -1,12 +1,15 @@
-import { goes, type Need, type Repo, type Run, useData, useLine, type Week } from "../api";
+import { goes, type Need, type Repo, type Run, type Signing, useData, useLine, type Week } from "../api";
 import { Link } from "../router";
 import { Act, Dotted, Empty, Entry, lasted, short, Status, Time, took } from "../ui";
 import { type FirstRead, Waiting } from "../loading";
 import words from "../words.json";
+import { daysLeft, Signs } from "./iphone";
 
 export interface Home {
   needs: Need[];
   going: Run[];
+  /** iPhone apps that are being signed. */
+  signing: Signing[];
   repos: Repo[];
   week: Week[];
   synced: string;
@@ -16,7 +19,16 @@ export interface Home {
   first?: FirstRead;
 }
 
-const KIND: Record<Need["kind"], string> = { merge: "ready", red: "failed", release: "failed", nightly: "failed", standards: "standards" };
+const KIND: Record<Need["kind"], string> = {
+  merge: "ready",
+  red: "failed",
+  release: "failed",
+  nightly: "failed",
+  standards: "standards",
+  apple: "failed",
+  app: "ready",
+  renew: "none",
+};
 
 function headline(needs: number, first: boolean): string {
   if (first) return "Nothing is watched yet";
@@ -39,7 +51,7 @@ function Now({ synced }: { synced: string }) {
 }
 
 /** Read again when anything on it changes, and when GitHub was read: it says how current it is. */
-export const useHome = () => useData<Home>("home", (w) => /^(pull|run|repo):|^(github|first)$/.test(w));
+export const useHome = () => useData<Home>("home", (w) => /^(pull|run|repo):|^(github|first|iphone)$/.test(w));
 
 export function HomePage() {
   const { data, error, again } = useHome();
@@ -73,13 +85,20 @@ export function HomePage() {
           {data.needs.map((n) => (
             <Entry
               key={n.link + n.kind}
-              to={n.link}
+              {...(n.link === "/" ? {} : { to: n.link })}
               title={n.title}
-              lines={[short(n.repo) + (n.pull ? ` #${n.pull.number}` : "")]}
+              lines={[
+                n.repo ? short(n.repo) + (n.pull ? ` #${n.pull.number}` : "") : "For every iPhone app",
+                n.days !== undefined && daysLeft(n.days),
+              ]}
               state={<Status of={KIND[n.kind]} text={n.text} />}
-              when={<Time at={n.at} />}
+              when={n.days === undefined && <Time at={n.at} />}
               act={
-                n.kind === "merge" && n.pull ? (
+                n.url ? (
+                  <a class={`button ${n.kind === "app" ? "main" : ""}`} href={n.url}>
+                    {n.kind !== "apple" ? "Install" : /\.apple\.com\//.test(n.url) ? "Open Apple" : "Open its page"}
+                  </a>
+                ) : n.kind === "merge" && n.pull ? (
                   <Act
                     path={`pulls/${n.repo}/${n.pull.number}/merge`}
                     doing="Merging…"
@@ -102,10 +121,24 @@ export function HomePage() {
       )}
       <section>
         <h2>Running now</h2>
-        {data.going.length === 0 ? (
+        {data.going.length + data.signing.length === 0 ? (
           <Empty title="Nothing is running">A run shows here from the moment something is pushed, until it has ended.</Empty>
         ) : (
           <ul class="plate entries">
+            {data.signing.map((s) => (
+              <Entry
+                key={s.name}
+                to={s.link}
+                title={`Signing ${s.name}`}
+                lines={[
+                  short(s.repo),
+                  <>
+                    {s.making.state === "waiting" ? "Asked for" : "Began"} <Time at={s.making.at} />
+                  </>,
+                ]}
+                state={<Signs it={s.making} />}
+              />
+            ))}
             {data.going.map((r) => (
               <RunRow run={r} key={r.id} />
             ))}

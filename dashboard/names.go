@@ -21,6 +21,7 @@ var nameList = []struct{ name, says string }{
 	{"run:owner/name/123", "that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards"},
 	{"live:owner/name/123", "what the jobs of that running run have done so far: the step each is at, and its tests (its `live`)"},
 	{"repo:owner/name", "that repository in the list and at home; its runs and tests; the list of tests; standards"},
+	{"iphone", "the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home"},
 	{"notice", "the notices"},
 	{"settings", "the settings"},
 	{"devices", "the apps that were let in"},
@@ -40,6 +41,14 @@ type told struct {
 	first       []ReadRepo
 	github      heard
 	standard    string
+	phones      phonesTold
+}
+
+type phonesTold struct {
+	page    string
+	board   *phoneBoard
+	icons   map[string]int64
+	changes map[string]int
 }
 
 type heard struct {
@@ -129,6 +138,10 @@ func (w *Watcher) show() {
 	}
 	if now.standard = w.standard; now.standard != was.standard {
 		names = append(names, "standards")
+	}
+	now.phones = phonesTold{w.state.AppsPage, w.state.Board, w.state.Icons, w.state.AppChanges}
+	if !reflect.DeepEqual(now.phones, was.phones) {
+		names = append(names, "iphone")
 	}
 	w.state.mu.RUnlock()
 	w.told = now

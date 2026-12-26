@@ -8,10 +8,14 @@ import {
   type Hooks,
   type Job,
   type Line,
+  type Making,
   type Need,
+  type PhoneApp,
+  type Phones,
   type Prefs,
   type Pull,
   type PullPage,
+  type PullPhone,
   type Repo,
   type Run,
   type State,
@@ -21,6 +25,7 @@ import {
 import type { FirstRead } from "../loading";
 import type { Home } from "../pages/home";
 import type { Session } from "../pages/gate";
+import { dayOf } from "../pages/iphone";
 import raw from "./story.json?raw";
 
 interface Push {
@@ -84,6 +89,8 @@ export interface How {
   /** No update of a dependency is open. */
   people?: boolean;
   measured?: "nothing" | "little";
+  /** Nobody has an iPhone app. */
+  noApps?: boolean;
 }
 const NORMAL: How = { pace: "quick" };
 
@@ -113,7 +120,8 @@ function present(): { answers: Record<string, unknown>; pushes: Push[] } {
   const midnight = new Date().setHours(0, 0, 0, 0);
   const move = (x: unknown, key = ""): unknown => {
     if (typeof x === "string") {
-      if (key === "since" && /^\d{4}-\d\d-\d\d$/.test(x)) return new Date(Date.parse(x) + by).toISOString().slice(0, 10);
+      if (/^(since|ends|membership)$/.test(key) && /^\d{4}-\d\d-\d\d$/.test(x))
+        return new Date(Date.parse(x) + by).toISOString().slice(0, 10);
       if (!/^2\d{3}-\d\d-\d\dT[\d:.]+Z$/.test(x)) return x;
       // A day or a week of the metrics begins at the reader's midnight.
       if (key === "start") return new Date(midnight - Math.floor(then / DAY) * DAY + Date.parse(x) + HOUR).toISOString();
@@ -157,6 +165,9 @@ export class World {
   private readonly past: Pull[];
   private readonly repos: Repo[];
   private readonly tests: TestLine[];
+  /** The iPhone apps, and what each pull request makes of one. */
+  readonly phones: Phones;
+  readonly previews = new Map<string, PullPhone>();
   private readonly specimens = { runs: new Map<string, Detail>(), pulls: new Map<string, PullPage>() };
   private standards: Standards;
   private settings: Prefs;
@@ -185,7 +196,10 @@ export class World {
     this.repos = this.got<Repo[]>("repos");
     this.tests = this.got<{ tests: TestLine[] }>("tests?most=5000").tests;
     this.standards = this.got<Standards>("standards");
+    this.phones = this.got<Phones>("iphone");
+    for (const a of this.phones.apps) a.icon = drawn(icon(a.name));
     for (const [path, x] of Object.entries(answers)) {
+      if (/^pulls\/.*\/iphone$/.test(path)) this.previews.set(path.slice("pulls/".length, -"/iphone".length), looks(x as PullPhone));
       const id = path.split("/").slice(1).join("/");
       if (path.startsWith("runs/")) this.details.set(id, x as Detail);
       if (/^pulls\/.*\/files$/.test(path)) this.files.set(id.replace("/files", ""), x as File[]);
@@ -214,9 +228,40 @@ export class World {
       { at: ago(27 * HOUR), action: "rerun-failed", target: "alex/harbor/7628", error: "GitHub: This workflow run cannot be retried" },
     ];
     this.clock = window.setInterval(() => this.tick(), 400);
+    this.onAMac("alex/harbor", this.pages.get("alex/harbor/41")!.run!.id);
     // The run that goes on when the demo is opened is somewhere in its middle, and ends.
     const going = this.runs.find((r) => r.state === "running");
     if (going) this.play(going, this.passed(going.repo, "pr"), () => this.settled(going), Date.now() - WAITS - PLANS - RUNS / 3);
+  }
+
+  /** The suites of an iPhone app, on a run of a repository that has one. */
+  private onAMac(repo: string, id: number): void {
+    const d = this.details.get(`${repo}/${id}`);
+    const like = d?.jobs[0];
+    if (!d || !like) return;
+    const suite = (name: string, n: number, runner_seconds: number) => ({
+      id: name,
+      suite: name,
+      tier: 2,
+      runner_seconds,
+      steps: [],
+      tests: Array.from({ length: n }, (_, i) => ({
+        name: `${name} ${i + 1}`,
+        seconds: runner_seconds / n,
+        verdict: "passed",
+        attempts: 1,
+      })),
+    });
+    d.jobs = [
+      ...d.jobs,
+      {
+        ...like,
+        id: like.id + 900,
+        name: "ci / iphone",
+        runner: "xcode-27",
+        suites: [suite("iphone-build", 1, 170), suite("iphone-unit", 96, 110), suite("iphone-ui", 31, 280), suite("iphone-look", 8, 60)],
+      },
+    ];
   }
 
   private got = <T>(path: string) => this.answers[path] as T;
@@ -299,6 +344,7 @@ export class World {
         case "repos":
           return this.shownRepos();
         case "pulls":
+          if (more[0] === "iphone") return this.preview(repo, id);
           if (id) return more[0] === "files" ? this.filesOf(repo, id) : this.pullPage(repo, id);
           if (owner === "past") return this.pastPulls(q("repo"), most);
           return how.empty
@@ -317,6 +363,8 @@ export class World {
           return this.metrics(q("repo"), Number(q("days")) || 30);
         case "standards":
           return how.empty ? { channel: null, incidents: [], repos: {}, repository: "" } : { ...this.standards, ...how.standards };
+        case "iphone":
+          return how.empty || how.noApps ? { page: "", phones: [], apps: [] } : this.phones;
         case "settings":
           return owner === "hooks" ? (how.hooks ?? { app: true, heard: ago(40_000), every: 7 }) : { ...this.settings, ...how.settings };
         case "audit":
@@ -419,10 +467,10 @@ export class World {
     const first = how.first ? { first: how.first } : {};
     const synced = ago(how.stale ? 47 * 60_000 : 30_000);
     const week = this.got<Home>("home").week;
-    if (how.empty) return { needs: [], going: [], repos: [], week: [], synced, ...deaf, ...first };
-    if (how.first) return { needs: [], going: [], repos: [], week: [], synced, ...first };
+    if (how.empty) return { needs: [], going: [], signing: [], repos: [], week: [], synced, ...deaf, ...first };
+    if (how.first) return { needs: [], going: [], signing: [], repos: [], week: [], synced, ...first };
     const repos = this.shownRepos();
-    const needs: Need[] = [];
+    const needs: Need[] = how.noApps ? [] : this.phoneNeeds();
     for (const r of repos) {
       const run = this.runs.find((x) => x.id === r.main_run);
       if (r.main === "failed" && run)
@@ -463,6 +511,7 @@ export class World {
     return {
       needs: how.needs ?? needs,
       going: this.runs.filter((r) => !r.ended && r.state !== "cancelled"),
+      signing: how.noApps ? [] : this.signing(),
       repos,
       week,
       synced,
@@ -636,6 +685,8 @@ export class World {
         write(body["held"] ? "quarantine" : "release-test", owner ? `${repo} ${String(body["test"])}` : "every test");
         return { ok: true };
       }
+      case "iphone":
+        return this.onApp(owner, repo.split("/")[1]!, body, write);
       case "standards": {
         const c = this.standards.channel!;
         const to = c.past.findIndex((x) => x.sha === body["commit"]);
@@ -789,6 +840,145 @@ export class World {
         r.since = 9;
     }
     return { ok: true };
+  }
+
+  // ---- iPhone apps ---------------------------------------------------------------------------------
+
+  app = (repo: string): PhoneApp => this.phones.apps.find((a) => a.repo === repo)!;
+
+  private preview(repo: string, number: string): PullPhone {
+    const it = this.previews.get(`${repo}/${number}`);
+    if (!it || this.how.noApps) return { state: "none" };
+    const app = this.phones.apps.find((a) => a.repo === repo);
+    return { ...it, ...(app ? { app } : {}) };
+  }
+
+  private phoneNeeds(): Need[] {
+    const out: Need[] = [];
+    const wrong = this.phones.trouble ?? this.phones.apps.find((a) => a.trouble && !a.trouble.again)?.trouble;
+    if (wrong)
+      out.push({
+        kind: "apple",
+        repo: "",
+        title: wrong.title,
+        text: wrong.text,
+        link: "/",
+        url: wrong.link ?? this.phones.page,
+        at: ago(20 * 60_000),
+      });
+    for (const a of this.phones.apps) {
+      const has = a.installed[0];
+      if (!has?.newer || !a.newest) continue;
+      const days = Math.max(0, Math.round((Date.parse(has.ends ?? "2099-01-01") - Date.now()) / DAY));
+      const all = { repo: a.repo, link: `/repos/${a.repo}`, url: a.page, at: a.newest.released };
+      if (has.version !== a.newest.version)
+        out.push({ ...all, kind: "app", title: `${a.name} ${a.newest.version} is ready`, text: `You have ${has.version}.` });
+      else if (days <= 30)
+        out.push({
+          ...all,
+          kind: "renew",
+          title: `${a.name} opens until ${dayOf(has.ends!)}`,
+          text: "Signed again. Install it once.",
+          days,
+        });
+    }
+    return out;
+  }
+
+  private signing(): Home["signing"] {
+    const of = (a: PhoneApp, name: string, link: string, making: Making | undefined) =>
+      making ? [{ app: a.id, name, repo: a.repo, link, making }] : [];
+    return [
+      ...this.phones.apps.flatMap((a) => of(a, `${a.name} ${a.making?.version ?? ""}`.trim(), `/repos/${a.repo}`, a.making)),
+      ...[...this.previews].flatMap(([key, x]) => {
+        const [owner, name, number] = key.split("/");
+        const a = this.phones.apps.find((y) => y.repo === `${owner}/${name}`);
+        return a ? of(a, `${a.name} #${number}`, `/pulls/${key}`, x.making) : [];
+      }),
+    ];
+  }
+
+  /** A signature, step by step in some seconds. */
+  sign(show: (it: Making | undefined) => void, version: string | undefined, then: () => void): void {
+    const from = Date.now();
+    const timer = window.setInterval(() => {
+      const step = Math.floor((Date.now() - from - 2000) / 250);
+      const base = { ...(version ? { version } : {}), of: 26, at: new Date(from).toISOString() };
+      if (step >= 26) {
+        window.clearInterval(timer);
+        show(undefined);
+        then();
+      } else show(step < 0 ? { ...base, state: "waiting", step: 0 } : { ...base, state: "signing", step });
+      this.tell("iphone");
+    }, 250);
+  }
+
+  /** A version is signed, and is on the page. */
+  comesOut(app: PhoneApp, version: string, notes: string[]): void {
+    this.sign(
+      (it) => (it ? (app.making = it) : delete app.making),
+      version,
+      () => {
+        if (app.newest) app.earlier = [app.newest, ...app.earlier];
+        app.newest = {
+          version,
+          released: ago(0),
+          ends: new Date(Date.now() + 364 * DAY).toISOString().slice(0, 10),
+          size: 18_000_000,
+          notes,
+        };
+        app.changes = 0;
+        for (const h of app.installed) h.newer = true;
+      },
+    );
+  }
+
+  private onApp(id: string, what: string, body: Record<string, unknown>, write: (action: string, target: string) => void): PhoneApp {
+    const a = this.phones.apps.find((x) => x.id === id);
+    if (!a) throw new No(404, "It is not there.");
+    const [, minor = 0, patch = 0] = (a.newest?.version ?? "1.0.0").split(".").map(Number);
+    switch (what) {
+      case "try": {
+        const key = `${a.repo}/${String(body["pull"])}`;
+        const p = this.previews.get(key)!;
+        write("try", `${a.repo}#${String(body["pull"])}`);
+        this.sign(
+          (it) => {
+            if (it) Object.assign(p, { making: it, state: it.state });
+            else delete p.making;
+          },
+          undefined,
+          () => Object.assign(p, { state: "ready", size: 18_000_000 }),
+        );
+        Object.assign(p, { state: "waiting", making: { state: "waiting", step: 0, of: 26, at: ago(0) } });
+        break;
+      }
+      case "back":
+        write("back", `${a.name} ${String(body["version"])}`);
+        this.comesOut(a, `1.${minor}.${patch + 1}`, [`${String(body["version"])} again`]);
+        break;
+      case "withdraw":
+        write("withdraw", `${a.name} ${String(body["version"])}`);
+        window.setTimeout(() => {
+          const [first, ...rest] = a.earlier;
+          if (first) Object.assign(a, { newest: { ...a.newest, ...first }, earlier: rest });
+          this.tell("iphone");
+        }, 2500);
+        break;
+      case "release": {
+        write("release", `${a.name} ${String(body["kind"])}`);
+        const version = body["kind"] === "patch" ? `1.${minor}.${patch + 1}` : `1.${minor + 1}.0`;
+        window.setTimeout(() => {
+          this.start(a.repo, "main", "CI", "main", undefined, () => this.comesOut(a, version, ["What was merged since"]));
+        }, 2500);
+        break;
+      }
+      case "pushes":
+        a.pushes = !!body["on"];
+        write(a.pushes ? "pushes on" : "pushes off", a.name);
+    }
+    this.tell("iphone");
+    return a;
   }
 
   // ---- runs that go by -----------------------------------------------------------------------------
@@ -1001,6 +1191,39 @@ const encoded = (s: string) =>
     .replace(/\)/g, "%29")
     .replace(/!/g, "%21")
     .replace(/\*/g, "%2A");
+
+const drawn = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
+/** What the invented apps have for an icon. */
+const icon = (name: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><rect width="90" height="90" fill="${name === "Harbor" ? "#0f4c5c" : "#f2b544"}"/>${
+    name === "Harbor"
+      ? '<path d="M18 58h54l-9 14H27z" fill="#fff"/><path d="M43 18v34H24zM49 26v26h16z" fill="#9ad1d4"/>'
+      : '<path d="M33 30h24l6 34H27z" fill="#3a2a12"/><circle cx="45" cy="48" r="8" fill="#fff3d0"/><path d="M36 30a9 9 0 0 1 18 0" fill="none" stroke="#3a2a12" stroke-width="5"/>'
+  }</svg>`;
+/** A screen of the invented app: a list, and at its end what the pull request adds to it. */
+const screen = (night: boolean, now: boolean, rows: number) => {
+  const [ground, plate, ink, soft] = night ? ["#0b1416", "#162427", "#dfe9ea", "#5d7276"] : ["#eef4f4", "#ffffff", "#16292c", "#a9bcbf"];
+  const row = (i: number) => {
+    const y = 210 + i * 120;
+    const late = now && i === 1;
+    return `<rect x="24" y="${y}" width="342" height="104" rx="18" fill="${plate}"/><rect x="44" y="${y + 24}" width="${150 + ((i * 53) % 90)}" height="16" rx="8" fill="${ink}"/><rect x="44" y="${y + 58}" width="${late ? 120 : 90}" height="12" rx="6" fill="${late ? "#d8762a" : soft}"/>${late ? `<rect x="270" y="${y + 50}" width="76" height="30" rx="15" fill="#d8762a"/>` : ""}`;
+  };
+  return drawn(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 844"><rect width="390" height="844" fill="${ground}"/><rect x="24" y="96" width="190" height="34" rx="10" fill="${ink}"/><rect x="24" y="150" width="130" height="14" rx="7" fill="${soft}"/>${Array.from({ length: rows }, (_, i) => row(i)).join("")}<rect x="130" y="826" width="130" height="5" rx="2.5" fill="${ink}"/></svg>`,
+  );
+};
+/** The pictures of a recording are nowhere: they are drawn. */
+function looks(it: PullPhone): PullPhone {
+  it.pictures?.steps.forEach((s, i) => {
+    for (const light of ["day", "night"] as const) {
+      const shot = s[light];
+      if (!shot) continue;
+      shot.now = screen(light === "night", true, 4 - i);
+      if (shot.before) shot.before = screen(light === "night", false, 4 - i);
+    }
+  });
+  return it;
+}
 
 /** The same thing at another time. */
 export function moved<T>(x: T, by: number): T {
