@@ -1,0 +1,132 @@
+# An iPhone app in your repository
+
+A folder `ios/` and one section in `tests/ci.toml` are all of it. standards makes the Xcode project, builds and tests on GitHub's Macs, photographs every screen for the pull request, signs, and puts the app on your iPhone from your own page, without the App Store, TestFlight or a Mac of yours. There is no list of apps anywhere: any repository can have one.
+
+```
+standards iphone new        # a small app that already works, in ios/, and its section in tests/ci.toml
+standards suites            # what it is tested with
+```
+
+It asks for a name and a colour for the icon; `--name`, `--id`, `--colour` and `--with widgets,share,notifications` answer beforehand.
+
+## The folder
+
+```
+ios/
+  App/             the app: SwiftUI, screens, pictures
+    Demo/          steps.json, every step of its demo, and what shows them
+    Icon.icon      its icon, as Icon Composer saves it
+  Core/            what has no screen: data, sync, rules. Built on Linux too, in seconds
+  Widgets/         widgets and Live Activities
+  Share/           "Share to …"
+  Notifications/   changes a push before it is shown
+  Tests/
+    Core/          Swift Testing, on Linux
+    App/           in the simulator, with `@testable import App`
+    Screens/       XCTest: a finger walks through the demo
+```
+
+Only `App/` has to be there. A part exists when its folder has a Swift file. No `.xcodeproj`, no Info.plist, no entitlements and no signing settings are committed; one that is there is refused.
+
+- **Swift 6** with strict concurrency, warnings are errors. In `App`, `Widgets`, `Share` and `Notifications` everything is on the main actor unless it says otherwise; in `Core` nothing is.
+- **iPhone only, iOS 27 or newer.**
+- `Core` is a module: `import Core`, and what the app uses of it is `public`. It has no SwiftUI and no UIKit.
+- `Share/` has a class `Share`, `Notifications/` a class `Notifications`: iOS starts them by that name.
+- **The format** is `swift format`'s own, or your `ios/.swift-format`.
+
+## `[iphone]` in `tests/ci.toml`
+
+```toml
+[iphone]
+name = "Notes"
+
+[iphone.asks]                       # what iOS asks the owner, in the app's words
+location = "Each note keeps the place you wrote it."
+
+[iphone.packages]                   # Swift packages, each at one version
+GRDB = "https://github.com/groue/GRDB.swift 7.8.0"
+```
+
+| Key | What | If it is not there |
+|---|---|---|
+| `name` | What stands under the icon, at most 30 characters | Refused |
+| `id` | The end of its name at Apple and of its page, `/apps/notes`. **Can never change**: another one is another app, without the data | The repository's name |
+| `icon` | The icon | `ios/App/Icon.icon` |
+| `asks` | Why iOS should allow `location`, `microphone`, `camera`, `photos`, `face-id`, `speech`, `calendar`, `contacts`, `health`, `home`, `motion`, `bluetooth`, `local-network`, `siri`, `nfc` | Never asked. `iphone-lint` finds what uses one without a reason: iOS would end the app |
+| `background` | What goes on with the screen locked: `audio`, `downloads`, `location` | Pushes alone |
+| `passkeys` | The subdomain it signs in at (`"notes"`), or a whole domain | None |
+| `rights` | What else Apple gives a right for: `health`, `home`, `nfc`, `siri`, `weather`, `urgent` (pushes that break through a Focus) | None |
+| `opens` | Beginnings of links that open the app: `["notes"]` for `notes://` | None |
+| `packages` | The product, its address and one exact version. `Core` and `App` can both import it | None |
+
+Pushes, Live Activities and widgets are ready for every app without a word.
+
+## What it is tested with
+
+| Suite | On | What it shows |
+|---|---|---|
+| `iphone-lint` | Linux | The format; a reason for what iOS asks; no file that nothing builds |
+| `iphone-core` | Linux | `Core/` builds, and `Tests/Core` pass |
+| `iphone-build` | Mac | It builds as it is released |
+| `iphone-unit` | Mac | `Tests/App` |
+| `iphone-ui` | Mac | `Tests/Screens` |
+| `iphone-look` | Mac | A picture of every step of the demo, by day and by night. What differs from `main` is on the pull request, before and after |
+| `iphone-budgets` | Mac | Its size, the time to its first screen, and what it holds up while it scrolls |
+
+They run when `ios/` or `[iphone]` changed, all of them on one Mac. `standards run iphone-core` runs on Linux with Swift; `standards run iphone-look empty --on ci` sends your checkout to a Mac, here for one step. `standards check` runs the first two.
+
+## The demo
+
+Every app opens without a server, on invented data, for the tests, the pictures and the previews.
+
+- `ios/App/Demo/steps.json` lists every screen and state: `[{"id": "empty", "name": "Nothing yet"}]`. An `id` is small letters, digits and dashes. A new screen or state gets a line there in the same pull request.
+- `-demo <id>` opens the app at that step, and `-still` lets nothing move: no animation, no clock that runs, no blinking. The data is the same each time, dates too.
+- A menu *Show…* jumps to each step.
+
+## The module `Standards`
+
+`import Standards` in the app and its parts.
+
+```swift
+Standards.version          // "1.5.0"; "0.0.0" before it is signed
+Standards.build            // higher at each signing
+Standards.preview          // the pull request's number in a preview, or nil
+Standards.demo             // the step to open with, or nil. A preview opens in the demo until leaveDemo()
+Standards.steps            // Demo/steps.json
+Standards.still            // nothing may move
+
+Standards.shared.data(for: "session")          // Data?
+Standards.shared.set(data, for: "session")     // nil removes it; false when it is refused
+Standards.shared.value(Session.self, for: "session")
+Standards.shared.set(session, for: "session")  // any Codable
+```
+
+`shared` is what the app, its widgets, its share sheet and its notifications have in common: small things in the shared keychain, at most 1 MB a key. It is no app group, because Apple lets nobody make one without a person on its site. The app's database stays in the app; after a change the app writes what its widgets show and reloads them.
+
+**Updates.** The app says that it is old, or that its signature ends, in its own look:
+
+```swift
+.onChange(of: phase, initial: true) { if phase == .active { Task { await Updates.shared.check() } } }
+
+if let newer = Updates.shared.newer {          // newer.version, newer.notes
+  Button("Install") { Updates.shared.install() }
+  Button("Later") { Updates.shared.shown() }   // this one is not said again
+}
+if let end = Updates.shared.runsOut {          // a Date, from 14 days before
+  Button("Renew") { Updates.shared.install() }
+}
+Updates.shared.pretend(newer: …, runsOut: …)   // for the demo: asks nobody
+```
+
+`check()` asks at most once an hour and does nothing without a connection.
+
+## What its server has to do
+
+An app without a server works the same way. One with a server:
+
+- **Answers the version before too.** An iPhone may be weeks behind: no answer changes its meaning, and what the server cannot serve any more it says, so that the app can show its update.
+- **Pushes to the name the app gives.** The app sends its push token together with `Bundle.main.bundleIdentifier`; that name is the topic, so a preview gets a preview's pushes. Always Apple's production address, `api.push.apple.com`, also for previews.
+- **Lets passkeys in**, with `passkeys` declared: `/.well-known/apple-app-site-association` names the app and its preview, with your team at Apple (`webcredentials.apps`).
+- **Knows nothing of installing.** Versions, links and iPhones are the page's.
+
+And the app: data of a newer version that it does not know is kept as it is and never written over, so that going back is safe.

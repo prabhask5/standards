@@ -1124,7 +1124,7 @@ class Runners(unittest.TestCase):
         self.assertEqual(self.packs(jobs, {"js-unit": 4, "slow": 200, "browser": 3, "part": 9}), [["js-unit", "hygiene"], ["slow"], ["browser"], ["part"]])
 
     def test_a_full_runner_is_followed_by_another_and_systems_do_not_mix(self):
-        jobs = [self.job(f"s{i}") for i in range(5)] + [self.job("mac", runs_on="macos-15")]
+        jobs = [self.job(f"s{i}") for i in range(5)] + [self.job("mac", runs_on="xcode-27")]
         self.assertEqual(self.packs(jobs, {**{f"s{i}": 60 for i in range(5)}, "mac": 5}), [["s0", "s1"], ["s2", "s3"], ["s4"], ["mac"]])
 
     def test_a_shared_runner_has_what_each_of_its_jobs_needs(self):

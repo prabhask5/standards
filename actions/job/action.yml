@@ -90,6 +90,13 @@ runs:
       uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
       with:
         tool: ${{ fromJSON(inputs.job).tools }}
+    # Main's pictures of an iPhone app, fetched before the app runs: what runs it has no token.
+    - if: contains(fromJSON(inputs.job).jobs, 'iphone-look')
+      continue-on-error: true
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 "$RUNNER_TEMP/standards/ci/standards.py" iphone before --to "$RUNNER_TEMP/before"
     # A machine for a session has everything from here on to itself, and leaves nothing: no record, no cache.
     # (`exec env -u`: what vouches for the run at GitHub is not in the environment of anything it starts.)
     - if: fromJSON(inputs.job).machine

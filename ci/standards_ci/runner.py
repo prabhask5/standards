@@ -82,8 +82,9 @@ def minutes(limit: float) -> int:
     return min(int(limit * 2 // 60) + 15, 350)
 
 
-def matrix(root: Path, jobs: list[dict], seconds: dict[str, float] | None = None, today: date | None = None) -> list[dict]:
-    """The workflow's matrix: one entry for each runner, with the jobs it runs one after another."""
+def matrix(root: Path, jobs: list[dict], seconds: dict[str, float] | None = None, today: date | None = None, second: bool = False) -> list[dict]:
+    """The workflow's matrix: one entry for each runner, with the jobs it runs one after another. What several share
+    has another name in the second round, so that its results do not take the place of the first one's."""
     out, quick = [], 0
     packs = together(jobs, seconds or {})
     several = sum(len(p) > 1 and not on_a_mac(p[0]) for p in packs) > 1
@@ -100,6 +101,8 @@ def matrix(root: Path, jobs: list[dict], seconds: dict[str, float] | None = None
                    "docker": any(p["docker"] for p in parts), "cache": f"{hashlib.sha256(keys.encode()).hexdigest()[:16]}" if keys else "",
                    "cache_paths": "\n".join(dict.fromkeys(x for p in parts for x in p["cache_paths"].splitlines())),
                    "minutes": minutes(sum(min(j["limit_s"], 300) for j in pack))}
+        if second and len(pack) > 1 or second and on_a_mac(pack[0]):
+            one = {**one, "id": "again-" + one["id"]}
         out.append({**one, "jobs": " ".join(j["id"] for j in pack)})
     return out
 

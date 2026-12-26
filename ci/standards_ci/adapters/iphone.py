@@ -10,7 +10,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from .. import apple, config, iphone, pictures, shell
+from .. import apple, config, iphone, looks, shell
 from ..providers import Failed
 from . import Context, Outcome, Test, junit
 
@@ -163,8 +163,10 @@ def _said(ctx: Context, kind: str) -> dict | None:
 def _errors(text: str) -> str:
     """The errors of a build, before the thousand lines of what went well."""
     lines, kept = shell.clean(text).splitlines(), []
+    at = r"^\S[^:\n]*:\d+:\d+: (fatal )?error: "  # (where there are some with a place, the others only repeat them)
+    said = at if any(re.search(at, x) for x in lines) else r"(^|\s)(fatal )?error: "
     for n, line in enumerate(lines):
-        if re.search(r"(^|\s)(fatal )?error: ", line) and line not in kept:
+        if re.search(said, line) and line not in kept:
             kept += [line, *[x for x in lines[n + 1:n + 4] if not re.search(r"(error|warning|note): ", x)]]
     return "\n".join(kept[:80]) or shell.tail(text, 60, 6000)
 
@@ -256,7 +258,7 @@ def look(ctx: Context, only: list[str] | None = None) -> Outcome:
     phone, sim = ctx.env["SIMULATOR_UDID"], ["xcrun", "simctl"]
     _must(ctx, [*sim, "install", phone, str(out)], 300)
     ctx.shell([*sim, "status_bar", phone, "override", "--time", "9:41", "--dataNetwork", "wifi", "--wifiBars", "3", "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "charged", "--batteryLevel", "100"], limit=60)
-    folder = ctx.out / "pictures"
+    folder = ctx.out / "traces/pictures"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     tests = {}
@@ -273,7 +275,7 @@ def look(ctx: Context, only: list[str] | None = None) -> Outcome:
     ctx.shell([*sim, "ui", phone, "appearance", "light"], limit=60)
     ctx.shell([*sim, "terminate", phone, found.bundle()], limit=60)
     if only is None:
-        pictures.compared(ctx.root, folder, Path(os.environ.get("RUNNER_TEMP", "/nowhere")) / "before", lambda a, b: ctx.shell(["sips", "-s", "format", "bmp", str(a), "--out", str(b)], limit=60).ok)
+        looks.compared(ctx.root, folder, Path(os.environ.get("RUNNER_TEMP", "/nowhere")) / "before", lambda a, b: ctx.shell(["sips", "-s", "format", "bmp", str(a), "--out", str(b)], limit=60).ok)
     return Outcome(list(tests.values()))
 
 

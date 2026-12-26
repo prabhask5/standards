@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, history, iphone, job, live, machine, release, remote, report, review, runner, tidy, wait  # noqa: E402
+from standards_ci import agents, backends, changes, config, coverage, discover, github, history, iphone, job, live, looks, machine, release, remote, report, review, runner, tidy, wait  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -198,6 +198,11 @@ def cmd_iphone(args) -> int:
             print(f"+ {f}")
         config.load(root)  # (says what is wrong with the name)
         print(f"\n{name} opens, keeps notes, has a demo and knows when it is old. Its pull request builds and tests it; `standards suites` says with what.")
+    elif args.what == "before":  # in CI, before anything of the repository runs
+        print("Main's pictures are here." if looks.before(os.environ["GITHUB_REPOSITORY"], Path(args.to)) else "Main has no pictures yet.")
+    elif args.what == "pictures":
+        found = sorted(Path(args.results).rglob("pictures/pictures.json"), key=lambda p: report.SECOND in str(p))
+        print(looks.post(os.environ["GITHUB_REPOSITORY"], found[-1].parent, args.pull, args.commit) if found else "No pictures were taken.")
     return 0
 
 
@@ -386,7 +391,7 @@ def cmd_again(args) -> int:
     states = {r["id"]: job.state(r) for r in report.gather(Path(args.results))}
     again = [j for j in plan["jobs"] if states.get(j["id"], "broken") == "broken"]
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
-        f.write(f"jobs={json.dumps(runner.matrix(root, again))}\nany={'true' if again else 'false'}\n")
+        f.write(f"jobs={json.dumps(runner.matrix(root, again, second=True))}\nany={'true' if again else 'false'}\n")
     print("Tried again on a new runner: " + ", ".join(j["id"] for j in again) if again else "Every job finished.")
     return 0
 
@@ -493,6 +498,12 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--id", default="", help="the end of its name at Apple and of its page, which can never change (the repository's name)")
     n.add_argument("--colour", default="", help="its icon's, like #2663eb")
     n.add_argument("--with", dest="with_", default="", metavar="PARTS", help="also widgets, share, notifications")
+    b = phone.add_parser("before", help=argparse.SUPPRESS)
+    b.add_argument("--to", required=True)
+    k = phone.add_parser("pictures", help=argparse.SUPPRESS)
+    k.add_argument("--results", required=True)
+    k.add_argument("--pull", type=int)
+    k.add_argument("--commit", default="")
     t = add("tidy", cmd_tidy, "remove build output nobody uses, below a folder")
     t.add_argument("dir", nargs="?", default=".")
     t.add_argument("--dry-run", action="store_true")

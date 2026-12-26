@@ -105,7 +105,7 @@ def read(table, root: Path | None, problems: list[str]) -> App | None:
     background, rights, opens = texts("background"), texts("rights"), texts("opens")
     problems += [f"iphone.background: {b!r} is not one of {', '.join(BACKGROUND)}" for b in background if b not in BACKGROUND]
     problems += [f"iphone.rights: {r!r} is not one of {', '.join(RIGHTS)}" for r in rights if r not in RIGHTS]
-    problems += [f"iphone.opens: {o!r} is not the beginning of a link (feed, for feed://)" for o in opens if not re.fullmatch(r"[a-z][a-z0-9+.-]*", o) or o in ("http", "https")]
+    problems += [f"iphone.opens: {o!r} is not the beginning of a link (notes, for notes://)" for o in opens if not re.fullmatch(r"[a-z][a-z0-9+.-]*", o) or o in ("http", "https")]
     passkeys = table.get("passkeys", "")
     if not isinstance(passkeys, str) or passkeys and not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*", passkeys):
         problems.append("iphone.passkeys: the subdomain it signs in at (dev), or a whole domain")
