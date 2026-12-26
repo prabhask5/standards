@@ -27,11 +27,12 @@ def timed(run):
         import threading, time
         if stop.wait(75):
             return
-        for who in ("App.app/App", "RuntimeRoot/usr/libexec/securityd"):
-            pid = subprocess.run(["pgrep", "-f", who], capture_output=True, text=True).stdout.split()
-            for x in pid[-1:]:
-                got = subprocess.run(["sample", x, "1", "-mayDie"], capture_output=True, text=True).stdout
-                graph = got[got.find("Call graph"):got.find("Total number")]
+        TOOK.append("PS " + " | ".join(y[:200] for y in subprocess.run(["ps", "-axo", "pid,stat,%cpu,etime,command"], capture_output=True, text=True).stdout.splitlines() if "App.app/App" in y))
+        for who in ("App",):
+            pid = subprocess.run(["pgrep", "-x", who], capture_output=True, text=True).stdout.split()
+            for x in pid[-2:]:
+                got = subprocess.run(["sample", x, "1"], capture_output=True, text=True).stdout
+                graph = got[got.find("Call graph"):] or got
                 lines = [re.sub(r"\s+", " ", y).strip(" +!:|")[:90] for y in graph.splitlines()]
                 TOOK.append(f"SAMPLE {who}: " + " | ".join(lines)[:3800])
 
@@ -47,6 +48,9 @@ def timed(run):
 
     def of_(command, *a, **kw):
         done = run(command, *a, **kw)
+        said = re.findall(r"^.*(?:KC .*|measured \[.*)$", done.output, re.M)
+        if said:
+            TOOK.append("SAID " + " | ".join(x.strip()[-330:] for x in dict.fromkeys(said))[:5000])
         if done.seconds >= 20:
             said = command if isinstance(command, str) else " ".join(map(str, command))
             words = re.sub(r"/\S*/|-(skip|clonedS|IDE)\S+( /\S+)?|[A-Z_]+=\S+|-destination platform=\S+ \S+", "", said)
@@ -58,10 +62,55 @@ def timed(run):
     return of
 
 
+KC = """import Foundation
+import Security
+import Testing
+
+@testable import App
+
+nonisolated final class Box: @unchecked Sendable { var said = "" }
+
+nonisolated func tried(_ name: String, _ call: @escaping @Sendable () -> OSStatus) {
+  let box = Box()
+  let done = DispatchSemaphore(value: 0)
+  Thread.detachNewThread {
+    box.said = String(call())
+    done.signal()
+  }
+  let began = Date()
+  let ended = done.wait(timeout: .now() + 15) == .success
+  print("KC \\(name): \\(ended ? box.said : "HANGS") after \\(Date().timeIntervalSince(began))")
+}
+
+nonisolated let base: [String: String] = ["class": "genp", "svce": "try.kc", "acct": "a"]
+
+nonisolated func q(_ more: [String: Any] = [:], account: Bool = true) -> CFDictionary {
+  var all: [String: Any] = ["class": "genp", "svce": "try.kc"]
+  if account { all["acct"] = "a" }
+  return all.merging(more) { $1 } as CFDictionary
+}
+
+@Suite(.serialized) nonisolated struct AKeychainTests {
+  @Test func one() {
+    tried("find") { SecItemCopyMatching(q(["m_Limit": "m_LimitOne", "r_Data": true]), nil) }
+    tried("update what is not there") { SecItemUpdate(q(), ["v_Data": Data("x".utf8)] as CFDictionary) }
+    tried("delete one that is not there") { SecItemDelete(q()) }
+    tried("add") { SecItemAdd(q(["v_Data": Data("x".utf8)]), nil) }
+    tried("update") { SecItemUpdate(q(), ["v_Data": Data("y".utf8)] as CFDictionary) }
+    tried("delete it") { SecItemDelete(q()) }
+    tried("add for after the first unlock, here") { SecItemAdd(q(["v_Data": Data("x".utf8), "pdmn": "cku"]), nil) }
+    tried("delete all of a service") { SecItemDelete(q(account: false)) }
+    tried("delete all of a service that has none") { SecItemDelete(q(account: false)) }
+  }
+}
+"""
+
+
 def make(root: Path) -> None:
     run = lambda *a: subprocess.run(a, cwd=root, check=True)
     run("git", "init", "-q", "-b", "main")
     run(sys.executable, str(HERE / "ci/standards.py"), "iphone", "new", "--name", "Hello", "--id", "hello", "--with", "widgets,share,notifications")
+    (root / "ios/Tests/App/KeychainTests.swift").write_text(KC)
     run("git", "add", "-A")
     run("git", "-c", "user.name=alex", "-c", "user.email=alex@example.com", "commit", "-qm", "An iPhone app")
 
