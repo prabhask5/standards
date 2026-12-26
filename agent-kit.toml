@@ -9,4 +9,6 @@ hooks = [
   { agent = "codex", event = "PreToolUse", matcher = "Bash", command = "python3 {kit}/agents/hooks/tests-stay-in-ci.py", timeout = 10 },
   { agent = "opencode", event = "tool.execute.before", matcher = "bash", command = "python3 {kit}/agents/hooks/tests-stay-in-ci.py", timeout = 10 },
   { agent = "claude", event = "SessionStart", command = "{kit}/agents/bin/standards hello", timeout = 10 },
+  { agent = "codex", event = "SessionStart", command = "{kit}/agents/bin/standards hello", timeout = 10 },
+  { agent = "opencode", event = "session.created", command = "{kit}/agents/bin/standards hello", timeout = 10 },
 ]

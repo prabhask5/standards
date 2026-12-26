@@ -87,15 +87,34 @@ def _hooks(path: Path, hooks: list[dict]) -> bool:
 
 
 PLUGIN = """// standards: written by `standards agents setup`, and again by each run of it.
-// OpenCode has plugins and no hooks: this runs the agent kit's before a tool, as other agents do.
-import { spawnSync } from "node:child_process";
+// OpenCode has plugins and no hooks: this runs the agent kit's before a tool and at the start of a session, as
+// other agents do. What one says at the start is part of what the model is told in that session, the same each time.
+import { execFile, spawnSync } from "node:child_process";
 
 const HOOKS = %s;
+const said = new Map();
+
+const start = (directory) =>
+  Promise.all(
+    HOOKS.filter((h) => h.event === "session.created").map(
+      ({ command, timeout }) =>
+        new Promise((done) => {
+          execFile("bash", ["-c", command], { cwd: directory, timeout: (timeout ?? 60) * 1000 }, (wrong, out) => done(wrong ? "" : out.trim()));
+        }),
+    ),
+  ).then((all) => all.filter(Boolean).join("\\n\\n"));
 
 export const Standards = async ({ directory }) => ({
+  "experimental.chat.system.transform": async (input, output) => {
+    const session = input.sessionID;
+    if (!session) return; // OpenCode asks a model for more than a session's answers, its title for one
+    if (!said.has(session)) said.set(session, start(directory));
+    const lines = await said.get(session);
+    if (lines) output.system.push(lines);
+  },
   "tool.execute.before": async (input, output) => {
-    for (const { matcher, command, timeout } of HOOKS) {
-      if (matcher && matcher !== input.tool) continue;
+    for (const { event, matcher, command, timeout } of HOOKS) {
+      if (event !== "tool.execute.before" || (matcher && matcher !== input.tool)) continue;
       const call = { tool_name: input.tool, tool_input: output.args, cwd: output.args?.workdir ?? directory };
       const said = spawnSync("bash", ["-c", command], { input: JSON.stringify(call), encoding: "utf8", timeout: (timeout ?? 60) * 1000 });
       if (said.status === 2) throw new Error(said.stderr || "refused by " + command);
@@ -106,7 +125,7 @@ export const Standards = async ({ directory }) => ({
 
 
 def _plugin(path: Path, hooks: list[dict]) -> bool:
-    text = PLUGIN % json.dumps([{"matcher": h.get("matcher", ""), "command": h["command"].replace("{kit}", str(KIT)), "timeout": h.get("timeout")} for h in hooks], indent=2)
+    text = PLUGIN % json.dumps([{"event": h["event"], "matcher": h.get("matcher", ""), "command": h["command"].replace("{kit}", str(KIT)), "timeout": h.get("timeout")} for h in hooks], indent=2)
     if path.is_file() and path.read_text() == text:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)

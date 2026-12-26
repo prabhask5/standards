@@ -32,7 +32,7 @@ WORK = {
               ("test -w /dev/kvm && echo it has KVM", "it has KVM"), ("env | grep -c 'ACTIONS_ID_TOKEN\\|GH_TOKEN' ; echo counted", "0\ncounted"), ("echo said >&2; exit 3", "said"),
               ("node --version; go version; ls ~/.cache/ms-playwright", "chromium")],
     "macos": [("pwd", os.environ.get("GITHUB_WORKSPACE", "/")), ("xcodebuild -version", "Xcode 27"), ("xcrun simctl list devices booted", "Booted"),
-              ("xcrun simctl openurl $SIMULATOR_UDID https://example.com && sleep 5 && axe describe-ui --udid $SIMULATOR_UDID | head -c 300", "AX"),
+              ("xcrun simctl openurl $SIMULATOR_UDID https://example.com; for i in 1 2 3 4 5 6; do sleep 10; axe describe-ui --udid $SIMULATOR_UDID > $TMPDIR/ui.json && break; done; head -c 300 $TMPDIR/ui.json", "AX"),
               ("axe tap -x 200 -y 400 --udid $SIMULATOR_UDID && echo tapped", "tapped"),
               ("xcrun simctl io $SIMULATOR_UDID screenshot $TMPDIR/a.png && echo pictured", "pictured"), ("env | grep -c 'ACTIONS_ID_TOKEN\\|GH_TOKEN' ; echo counted", "0\ncounted")],
 }
