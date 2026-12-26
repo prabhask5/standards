@@ -13,6 +13,7 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 | `templates/` | The files that are the same in every repository (`ci.yml`, and `pre-push`, which stays executable) |
 | `reconcile/reconcile.py`, `standard.toml` | Repository settings, ruleset, files, the audit issue |
 | `agent-kit.toml`, `agents/` | The agent kit (format: `docs/agent-kit.md`): rules, skills, the command, the hook |
+| `iphone/`, `templates/iphone/` | What every iPhone app gets: the module `Standards`, the budgets' tests, and the small app `standards iphone new` writes ([docs/iphone.md](docs/iphone.md), ARCHITECTURE.md § iPhone apps) |
 | `webhook/` | Optional Cloudflare Worker: a GitHub App's events start the reconciler, and Cloudflare's cron starts the nights; `setup.mjs` sets it up |
 | `dashboard/`, `docs/dashboard.md` | The optional dashboard: one Go program (standard library only) with a Preact interface built in. It reads GitHub and the runs' records, presses GitHub's buttons, and decides nothing |
 | `install.sh` | Installs and updates the command on a computer; get.prabhas.io serves it from `main` |
@@ -35,6 +36,7 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 - **The owner's name appears only where `scripts/adopt.sh` rewrites it.** The reconciler reads its own repository from `GITHUB_REPOSITORY`. `tests/test_adopt.py` fails when a new reference is missed.
 - **Every state of the dashboard is a step of its demo** (`dashboard/web/src/demo/scenes.ts`), in the same pull request: the owner checks the design in `/demo` alone, and everything else is checked by the tests and `dashboard/qa.py`.
 - **The agent kit changes with the pipeline**, in the same pull request. `tests/test_agent_kit.py` fails when a file, heading or key it names is gone.
+- **No app is named** in standards or in get: any repository can have one. Apple's keys are in `iphone.yml` alone, which runs nothing of an app and names it by a number.
 - **The reconciler only converges.** Every step compares first and changes only what differs. It never pushes to a default branch, and it deletes only what `standard.toml` names as replaced.
 - Update ARCHITECTURE.md in the same pull request as a change to how something works.
 - GitHub's limits: a reusable workflow cannot loop steps, a matrix holds 256 jobs, and matrix values reach a step as text (`fromJSON(inputs.job)`).

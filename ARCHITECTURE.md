@@ -25,6 +25,7 @@ What shaped them:
 - [On a computer](#on-a-computer)
 - [Releases](#releases)
 - [Where jobs run](#where-jobs-run)
+- [iPhone apps](#iphone-apps)
 - [The reconciler](#the-reconciler)
 - [The webhook](#the-webhook)
 - [The workflow file and the pre-push hook](#the-workflow-file-and-the-pre-push-hook)
@@ -266,6 +267,55 @@ Build output is what fills a development machine. CI builds Rust with line table
 ## Where jobs run
 
 `backends.py` gives each job its runner labels: GitHub's Ubuntu machines (the newest for Playwright, whose WebKit is built for each), Arm for an image's second platform, a Mac for `devices = ["mac"]`. With `[ci.backends]` in `standard.toml`, some or all go to machines of the owner's ([docs/self-hosting.md](docs/self-hosting.md)). Nothing else knows the difference. A pull request from a fork never leaves GitHub's machines.
+
+## iPhone apps
+
+A repository has an iPhone app when it has a folder `ios/` and `[iphone]` in `tests/ci.toml` ([docs/iphone.md](docs/iphone.md), for who writes one). Nothing here or in [get](https://github.com/prabhask5/get), whose Worker serves the page it is installed from, has a list of apps; `tests/test_iphone.py` fails on a name of one.
+
+```
+repository ──▶ pipeline, on a Mac ──▶ job `app` ──▶ get: /ci/built       not signed yet
+                     │                                   ▲  │
+                     └─ main is green ─▶ job `app version`  │  /ci/work, /ci/file, /ci/signed
+                                            │ tag iphone-v1.5.0
+                                            ▼               ▼
+                                  the webhook's Worker ─▶ iphone.yml in standards ─▶ App Store Connect
+                                            ▲               the one place with Apple's keys
+     get: try, go back, an iPhone was added ┘
+```
+
+**Building and signing are apart.** The Mac that runs an app's code has no key and may write nothing. The job that has Apple's keys runs nothing of an app: it takes a zip apart, writes property lists and calls `codesign`.
+
+**The project is made, not kept.** `ci/standards_ci/iphone.py` writes `App.xcodeproj` into the runner's temporary folder: a property list whose targets are folders Xcode reads by itself (`PBXFileSystemSynchronizedRootGroup`), so no file is named in it, and a Swift package `Kit` with `Core/` and the module `Standards` (`iphone/Standards/`), which every app gets. Names, Info.plist, rights and the scheme follow from `[iphone]` and the folders that are there. The same input gives the same bytes. Paths in what a compiler says are put back to the repository's (`ours`).
+
+**The suites** (`adapters/iphone.py`) run on one Mac after another, in one order, because they share two builds: as it is released, for an iPhone (`iphone-build`), and for the simulator, for the rest. An app that does not build fails once. What needs no Mac runs on Linux: the format, and `Core/` as a package. A pull request runs them when `ios/`, the icon or `[iphone]` changed; `main` runs those on a Mac only for what the last version does not have (`iphone.changed`, from the tag on).
+
+**The pictures** (`looks.py`). `iphone-look` opens the app at each step of its demo with `-still`, by day and by night, waits until two pictures in a row are the same, and compares each, at a width of 603, with main's last one: a colour 16 of 255 apart is the same, and so is a picture in which fewer than 0.02% of the pixels differ. Main's are fetched before anything of the app runs. A job of its own, which runs nothing of the repository's, keeps main's on the branch `standards/pictures-iphone` and puts a pull request's on `standards/pictures-iphone-<number>` and in one comment. A picture that changed is never red: it is design. A step at which the app ends by itself is.
+
+**Versions.** `1.N.P` for each app, by its tags `iphone-v…`: a green `main` that changed the app is the next N, going back the next P. A tag and never a GitHub release: "latest" stays what the repository releases. Every signing has a higher build number, which get counts; iOS compares that one.
+
+### Signing
+
+`.github/workflows/iphone.yml` runs `standards iphone sign` (`signing.py`), started by the webhook's Worker for a tag, by get for what somebody pressed, by the dashboard, and every hour. **It is told nothing.** It reads what get has, which versions the repositories tagged and which iPhones Apple knows, and does what is missing: a version that was tagged, one that came back (a tag on an older version's commit is signed again from that version's file), an iPhone that was added, a signature with 45 days left, a preview somebody wants. So a run that was missed or stopped is done by the next one, runs that wait are one (the `concurrency` group), and nothing about a private repository has to stand in an input. A first job on Linux looks whether anything is due, so a Mac is only taken for work.
+
+One signing: take the app and check its fingerprint; Apple's side; write in the version, the build number, the app's own key and the end; sign every part inside, then the app; check it as an iPhone would (each signature, each right against its profile, each iPhone in it); give it to get. get tells every open page of each step.
+
+- **A preview gets a preview's name here** (`dress`), whatever it was built as: its own name at Apple, keychain, links and pushes. A pull request cannot come out as the app.
+- **Apple's side** (`appstore.py`) looks first and makes only what is missing: iPhones, names, rights (those `[iphone]` no longer asks for are taken back), profiles (one for each name, called after what is in it, so an unchanged one is used again) and the certificate. There is **one key**, the owner's, in the secret `APPLE_SIGNING_KEY`; its certificate is found at Apple by that key, and two months before it ends a new one is made for the same key, so no secret ever has to be stored again.
+- **No app group.** Apple's API cannot make one. The parts of an app share a keychain group instead, which needs no registration.
+- **What fails is said where it helps**: new terms, a revoked key and a right Apple has to allow are named on the app's page with the link, and the next run tries again. One app never holds up another.
+- **The log names an app by its number**, because it is public (`test_no_app_is_named_in_the_log`).
+
+### Who believes whom
+
+| Who | Shows | May |
+|---|---|---|
+| The job `app` of any repository's run | GitHub's word (OIDC): the owner's repository, by standards' `standards.yml` | Hand over an unsigned app of its own. The first one ties an app's id to its repository, by number, so a renamed one keeps it; another repository's is refused, and that run is red |
+| `iphone.yml` | GitHub's word: standards itself, on `main` | Everything under `/ci` |
+| get, to the webhook's Worker | A binding between two Workers of one account (`webhook/main.js`) | Start `iphone.yml`, without a word about what |
+| An app on an iPhone | The key signed into that version | Ask what is newest, and say what it is |
+| iOS | A link that ends after ten minutes | Fetch one file |
+
+Tests: `tests/test_iphone.py`, `tests/test_signing.py` (against `tests/fakes/iphone`, a stand-in for Apple with a certificate authority of its own, and a year that goes by in a test), and `tests/iphone/hello.py`: at night an empty folder becomes an app with the one command and goes through every suite and through Apple's own `codesign` on a Mac.
 
 ## The reconciler
 
