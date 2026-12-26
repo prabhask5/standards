@@ -242,6 +242,25 @@ class TheFiles(Repo):
             self.assertIn("pre-release", release.publish_crates(self.root, {"crates": ["core-lib"]}, "1.1.0-rc.1"))
 
 
+class Mac(unittest.TestCase):
+    def test_a_go_program_is_built_for_a_mac_too_and_once(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "cmd/qa").mkdir(parents=True)
+        (root / "go.mod").write_text("module example.com/x\n\ngo 1.21\n")
+        (root / "cmd/qa/main.go").write_text('package main\n\nvar version = "dev"\n\nfunc main() { println(version) }\n')
+        conf = {"binaries": ["qa"], "mac": ["qa"], "files": {"qa-linux-{arch}": "qa"}}
+        self.assertEqual([p.name for p in release.build(root, conf, "1.2.3", "amd64", root / "a", stamped=False)], ["qa-linux-amd64", "qa-darwin-arm64"])
+        self.assertEqual([p.name for p in release.build(root, conf, "1.2.3", "arm64", root / "b", stamped=False)], ["qa-linux-arm64"])
+        made = (root / "a/qa-darwin-arm64").read_bytes()
+        self.assertEqual(made[:8], bytes.fromhex("cffaedfe0c000001"), "a Mach-O program for ARM")
+        self.assertIn(b"1.2.3", made)
+        said = config.parse('version = 2\n[release]\nbinaries = ["qa"]\nmac = ["qa"]\n', root).release
+        self.assertEqual(said["mac"], ["qa"])
+        for bad, why in (('mac = ["other"]', "not in release.binaries"), ('mac = ["tool"]', "not a Go program")):
+            with self.assertRaisesRegex(config.ConfigError, why):
+                config.parse(f'version = 2\n[release]\nbinaries = ["qa", "tool"]\n{bad}\n', root)
+
+
 class Publishing(unittest.TestCase):
     ABOUT = {"version": "1.1.0", "tag": "v1.1.0", "last": "1.0.0", "pre": False, "commit": "abc"}
 

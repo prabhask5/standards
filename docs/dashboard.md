@@ -159,6 +159,7 @@ A program no browser can come back to (a script, a server) has two ways. It open
 | `repo:owner/name` | That repository in the list and at home; its runs and tests; standards |
 | `notice` | The notices |
 | `settings`, `devices`, `log`, `standards` | The settings; the apps that were let in; `audit`; which commit of standards is in use |
+| `machines` | Whether there is room for a machine for a session, and what is left of the free minutes ([docs/machines.md](machines.md)) |
 | `github` | How GitHub is read: home's `synced` and `deaf`, and `settings/hooks`. At most once a minute |
 | `first` | How far the first reading of GitHub is (home) |
 | `all` | Everything: too much changed at once, or you did not keep up |

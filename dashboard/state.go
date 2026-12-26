@@ -46,10 +46,13 @@ type State struct {
 	Whole  map[string]bool  `json:"whole"` // of which repositories Past has all
 	Synced time.Time        `json:"synced"`
 	Heard  time.Time        `json:"heard,omitzero"` // the last webhook
+
+	Machines map[string]Machine `json:"machines"`        // those of sessions that are there, by run
+	Spent    *Spent             `json:"spent,omitempty"` // of this month's free minutes
 }
 
 func newState() *State {
-	return &State{Repos: map[string]*Repo{}, Pulls: map[string]*Pull{}, Runs: map[string][]Run{}, Past: map[string]*Pull{}, Whole: map[string]bool{}}
+	return &State{Repos: map[string]*Repo{}, Pulls: map[string]*Pull{}, Runs: map[string][]Run{}, Past: map[string]*Pull{}, Whole: map[string]bool{}, Machines: map[string]Machine{}}
 }
 
 func pullKey(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
@@ -68,6 +71,7 @@ type Watcher struct {
 	told     told        // guarded by telling
 	rounds   sync.Mutex  // one full round at a time
 	taking   sync.Mutex  // one webhook or action at a time
+	counting sync.Mutex  // the free minutes once at a time
 
 	// Guarded by state.mu.
 	first   []ReadRepo           // while all of it is read for the first time
@@ -534,7 +538,7 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 	w.state.mu.RUnlock()
 	next, news, recorded, any := map[int64]Run{}, []Run{}, false, len(before) > 0
 	for _, g := range got.Runs {
-		if strings.HasPrefix(g.Branch, canaries) {
+		if w.apart(repo, g) {
 			continue
 		}
 		r := runOf(repo, branch, g)
@@ -841,6 +845,8 @@ type ghJob struct {
 	Ended      *time.Time `json:"completed_at"`
 	Runner     string     `json:"runner_name"`
 	Group      string     `json:"runner_group_name"`
+	Labels     []string   `json:"labels"`
+	Branch     string     `json:"head_branch"`
 	URL        string     `json:"html_url"`
 }
 

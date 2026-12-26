@@ -722,6 +722,31 @@
         ],
         "type": "object"
       },
+      "Machine": {
+        "properties": {
+          "created": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "run": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "system": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "run",
+          "system",
+          "created"
+        ],
+        "type": "object"
+      },
       "Mark": {
         "properties": {
           "at": {
@@ -751,6 +776,39 @@
           "mode",
           "verdict",
           "seconds"
+        ],
+        "type": "object"
+      },
+      "Minutes": {
+        "properties": {
+          "again": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "counted": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "included": {
+            "type": "integer"
+          },
+          "left": {
+            "type": "integer"
+          },
+          "mac_is": {
+            "type": "integer"
+          },
+          "used": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used",
+          "included",
+          "left",
+          "again",
+          "mac_is",
+          "counted"
         ],
         "type": "object"
       },
@@ -1107,6 +1165,35 @@
           "total",
           "pulls",
           "repos"
+        ],
+        "type": "object"
+      },
+      "Places": {
+        "properties": {
+          "going": {
+            "items": {
+              "$ref": "#/components/schemas/Machine"
+            },
+            "type": "array"
+          },
+          "most": {
+            "type": "integer"
+          },
+          "room": {
+            "type": "boolean"
+          },
+          "waits": {
+            "type": "integer"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "going",
+          "most",
+          "waits",
+          "room"
         ],
         "type": "object"
       },
@@ -1569,6 +1656,25 @@
           }
         },
         "required": [],
+        "type": "object"
+      },
+      "Room": {
+        "properties": {
+          "linux": {
+            "$ref": "#/components/schemas/Places"
+          },
+          "macos": {
+            "$ref": "#/components/schemas/Places"
+          },
+          "minutes": {
+            "$ref": "#/components/schemas/Minutes"
+          }
+        },
+        "required": [
+          "minutes",
+          "linux",
+          "macos"
+        ],
         "type": "object"
       },
       "Run": {
@@ -2445,7 +2551,7 @@
             "description": "It goes on until one side ends it."
           }
         },
-        "summary": "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the apps that were let in.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
+        "summary": "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the apps that were let in.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: whether there is room for a machine: one came or went, or a job of CI got a runner or waits for one.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
       }
     },
     "/api/v1/home": {
@@ -2503,6 +2609,34 @@
         },
         "security": [],
         "summary": "What this server is. An answer that is not this JSON means that a sign-in in front of it covers /api/v1."
+      }
+    },
+    "/api/v1/machines": {
+      "get": {
+        "operationId": "machines",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Room"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "What a gateway has to know before it starts a machine for a session: whether a runner is to spare, and what is left of the free minutes a private repository's would use."
       }
     },
     "/api/v1/metrics": {

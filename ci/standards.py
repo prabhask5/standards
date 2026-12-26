@@ -12,7 +12,7 @@ On a developer's machine or an agent's:
     standards tidy [DIR]               remove build output nobody uses, below a folder
     standards agents setup|check       tell the agents of this computer how standards works
 
-In CI, called by .github/workflows/standards.yml: `plan`, `job`, `report`.
+In CI, called by .github/workflows/standards.yml: `plan`, `job`, `report`; by machine.yml: `machine`.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, history, job, live, release, remote, report, review, runner, tidy, wait  # noqa: E402
+from standards_ci import agents, backends, changes, config, coverage, discover, github, history, job, live, machine, release, remote, report, review, runner, tidy, wait  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -370,6 +370,28 @@ def cmd_again(args) -> int:
     return 0
 
 
+def cmd_machine(args) -> int:
+    """A machine for a session (docs/machines.md). It is no check: a machine that cannot be had is said to the
+    gateway and in a warning, and the run is not red for it."""
+    root = Path(args.root)
+    try:
+        if args.what == "hello":
+            machine.hello(root, args.system, args.address, args.session)
+            with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
+                f.write(f"job={json.dumps(machine.needs(root, args.system))}\n")
+            print("The gateway let this machine in.")
+        elif args.what == "run":
+            machine.run(root)
+        else:
+            return machine.close(root)
+    except machine.Over:
+        print("The gateway does not want this machine any more.")
+    except machine.Refused as e:
+        print(f"::warning title=No machine::{e}")
+        return 1 if machine.tried(args.address) else 0
+    return 0
+
+
 def cmd_report(args) -> int:
     plan = json.loads(Path(args.plan).read_text())
     past = history.load(Path(args.history) if args.history else None)
@@ -469,6 +491,11 @@ def main(argv: list[str] | None = None) -> int:
     j.add_argument("--plan", required=True)
     j.add_argument("--out", required=True)
     j.add_argument("--history")
+    m = add("machine", cmd_machine)
+    m.add_argument("what", choices=("hello", "run", "close"))
+    m.add_argument("--system", choices=sorted(machine.SYSTEMS), default="linux")
+    m.add_argument("--address", default="")
+    m.add_argument("--session", default="")
     g = add("again", cmd_again)
     g.add_argument("--plan", required=True)
     g.add_argument("--results", required=True)

@@ -21,7 +21,7 @@ BUILD_KEYS = {"script", "fetch", "files"}
 TOP_KEYS = {"version", "suite", "build", "release", "hygiene", "generated", "container"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
 FORBID_KEYS = {"match", "why", "in", "not-in", "unless"}
-RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include"}
+RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include", "mac"}
 RELEASE_WHEN = ("asked", "merge")
 PACKAGES = ("deb", "rpm")
 
@@ -154,7 +154,7 @@ def _release(table: dict, problems: list[str], root: Path | None) -> dict:
     out = {**table, "when": table.get("when", "asked")}
     if out["when"] not in RELEASE_WHEN:
         problems.append(f"release.when: {out['when']!r} is not one of {', '.join(RELEASE_WHEN)}")
-    for key in ("crates", "binaries", "packages", "include"):
+    for key in ("crates", "binaries", "packages", "include", "mac"):
         if key in table:
             out[key] = _strings(table[key], f"release.{key}", problems)
     for kind in out.get("packages", []):
@@ -163,6 +163,11 @@ def _release(table: dict, problems: list[str], root: Path | None) -> dict:
     for extra in out.get("include", []):
         if root is not None and not (root / extra).exists():
             problems.append(f"release.include: {extra} does not exist")
+    for name in out.get("mac", []):
+        if name not in out.get("binaries", []):
+            problems.append(f"release.mac: {name!r} is not in release.binaries")
+        elif root is not None and not (root / "cmd" / name).is_dir():
+            problems.append(f"release.mac: {name!r} is not a Go program in cmd/, which is what can be built for a Mac without one")
     installer = table.get("installer")
     if installer is not None:
         if not isinstance(installer, str):

@@ -1,4 +1,5 @@
 name: CI
+run-name: ${{ inputs.system && format('Machine ({0})', inputs.system) || inputs.suite && format('One suite, {0}', inputs.suite) || inputs.mode == 'nightly' && 'Nightly' || '' }}
 
 # This repository tests the pipeline with the pipeline, from the commit under test.
 on:
@@ -20,9 +21,18 @@ on:
       tests:
         description: "With a suite: only these of its tests, one a line"
         type: string
+      system:
+        description: "Not a check but a machine for a session of devbox: linux or macos"
+        type: string
+      address:
+        description: "With a system: the machine's address at devbox's gateway; without one it tries itself"
+        type: string
+      session:
+        description: "With a system: which session it is for"
+        type: string
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.suite || (github.event_name == 'schedule' && 'nightly' || 'run') }}
+  group: ci-${{ github.ref }}-${{ inputs.system && github.run_id || inputs.suite || (github.event_name == 'schedule' && 'nightly' || 'run') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The most a job of standards may ask for; each asks for its own.
@@ -37,7 +47,38 @@ permissions:
   actions: read
 
 jobs:
+  machine:
+    if: ${{ inputs.system }}
+    uses: ./.github/workflows/machine.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      system: ${{ inputs.system }}
+      address: ${{ inputs.address || 'http://127.0.0.1:8099/api/v1/machines/try' }}
+      session: ${{ inputs.session || 'try' }}
+      standards-ref: ${{ github.sha }}
+
+  # A machine for a session, from the first word to the last, against a stand-in for devbox's gateway that checks
+  # GitHub's own signature (docs/machines.md). The Mac is tried at night and on main.
+  machine-try:
+    if: ${{ !inputs.system && !inputs.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(github.event_name == 'pull_request' && '["linux"]' || '["linux", "macos"]') }}
+    uses: ./.github/workflows/machine.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      system: ${{ matrix.system }}
+      address: http://127.0.0.1:8099/api/v1/machines/try
+      session: try
+      standards-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
   ci:
+    if: ${{ !inputs.system }}
     uses: ./.github/workflows/standards.yml
     secrets: inherit
     with:
@@ -118,7 +159,7 @@ jobs:
   # Their own tests, private repositories' too, each in its own repository from a branch that calls this
   # commit. What fails there twice and not on their main keeps the tag where it is.
   canary:
-    needs: [ci, neighbours]
+    needs: [ci, neighbours, machine-try]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 220

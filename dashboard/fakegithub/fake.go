@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -189,6 +190,14 @@ func (g *GitHub) routes() {
 				"created_at": now, "run_started_at": now, "updated_at": now, "html_url": fmt.Sprintf("https://github.com/%s/actions/runs/%d", name, id), "pull_requests": []M{}}}, g.runs[name]...)
 		}
 		answer(w, 204, nil)
+	})
+	m.HandleFunc("GET "+base+"actions/runs", func(w http.ResponseWriter, r *http.Request) { // every workflow's
+		some := page(r, g.runs[repo(r)])
+		for i, x := range some {
+			some[i] = maps.Clone(x)
+			some[i]["path"] = ".github/workflows/ci.yml"
+		}
+		answer(w, 200, M{"workflow_runs": some})
 	})
 	m.HandleFunc("GET "+base+"actions/runs/{run}/jobs", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, M{"jobs": page(r, g.jobs[number(r, "run")])})
@@ -462,3 +471,9 @@ func (g *GitHub) Variable(repo, name string) string {
 
 // File puts a file into a repository, at every commit of it.
 func (g *GitHub) File(repo, path, text string) { g.files[repo+"/"+path] = text }
+
+// Began puts a run into a repository, as the newest, with its jobs.
+func (g *GitHub) Began(repo string, run M, jobs ...M) {
+	g.runs[repo] = append([]M{run}, g.runs[repo]...)
+	g.jobs[run["id"].(int64)] = jobs
+}

@@ -259,6 +259,10 @@ def build(root: Path, release: dict, version: str, arch: str, out: Path, stamped
             shutil.copyfile(made[binary], to)
             to.chmod(0o755)
         files.append(to)
+    for name in release.get("mac", []) if arch == "amd64" else []:  # (one of the two builds them; Go signs them as a Mac asks)
+        to = out / f"{name}-darwin-arm64"
+        _run(root, ["go", "build", "-trimpath", "-ldflags", f"-s -w -X main.version={version}", "-o", str(to.resolve()), f"./cmd/{name}"], CGO_ENABLED="0", GOOS="darwin", GOARCH="arm64")
+        files.append(to)
     if not named:
         for binary, path in made.items():
             folder = f"{binary}-{version}-{target}"

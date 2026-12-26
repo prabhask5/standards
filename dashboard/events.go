@@ -187,7 +187,7 @@ func (w *Watcher) sawCheck(repo, commit string, g ghCheck) {
 // sawRun is a run as a webhook has it. One that failed is not said to have failed yet: whether it was the
 // change or standards itself is in its record, which is read at once.
 func (w *Watcher) sawRun(repo, branch string, g ghRun) {
-	if strings.HasPrefix(g.Branch, canaries) {
+	if w.apart(repo, g) {
 		return
 	}
 	r := runOf(repo, branch, g)
@@ -204,6 +204,9 @@ func (w *Watcher) sawRun(repo, branch string, g ghRun) {
 // sawJob is a job as a webhook has it. It is kept: whoever reads the run now must not get what GitHub's answers
 // still say of it.
 func (w *Watcher) sawJob(repo string, j ghJob) {
+	if strings.HasPrefix(j.Branch, canaries) || strings.HasPrefix(j.Name, "machine / ") {
+		return // no page shows the run
+	}
 	key := runKey(repo, j.Run)
 	w.state.mu.Lock()
 	if w.jobsSeen[key] == nil {
@@ -215,6 +218,7 @@ func (w *Watcher) sawJob(repo string, j ghJob) {
 	}
 	if had, there := w.jobsSeen[key][j.ID]; !there || j.further(had) {
 		w.jobsSeen[key][j.ID] = j
+		defer w.hub.tell("machines")
 	}
 	w.state.mu.Unlock()
 	w.twice("run:" + key)
