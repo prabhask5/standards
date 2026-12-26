@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, history, job, live, machine, release, remote, report, review, runner, tidy, wait  # noqa: E402
+from standards_ci import agents, backends, changes, config, coverage, discover, github, history, iphone, job, live, machine, release, remote, report, review, runner, tidy, wait  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -180,6 +180,27 @@ def cmd_review(args) -> int:
     return 0
 
 
+def cmd_iphone(args) -> int:
+    """An iPhone app of the repository (docs/iphone.md)."""
+    root = root_of(args.root)
+    if args.what == "new":
+        ask = lambda question, given, other: given or (input(f"{question} [{other}] ").strip() or other if sys.stdin.isatty() else other)
+        name = ask("What stands under its icon?", args.name, root.name.replace("-", " ").title()[:30])
+        colour = ask("The colour of its icon?", args.colour, "#2663eb")
+        if not re.fullmatch(r"#?[0-9a-fA-F]{6}", colour):
+            print(f"{colour} is not a colour like #2663eb.", file=sys.stderr)
+            return 2
+        toml = (root / "tests/ci.toml").read_text() if (root / "tests/ci.toml").is_file() else ""
+        if "iphone" in tomllib.loads(toml) or (root / "ios").exists():
+            print("This repository has an iPhone app already.", file=sys.stderr)
+            return 2
+        for f in iphone.new(root, name, args.id, colour, [w.strip().title() for w in args.with_.split(",") if w.strip()]):
+            print(f"+ {f}")
+        config.load(root)  # (says what is wrong with the name)
+        print(f"\n{name} opens, keeps notes, has a demo and knows when it is old. Its pull request builds and tests it; `standards suites` says with what.")
+    return 0
+
+
 def cmd_hello(args) -> int:
     """For the start of an agent's session: what this repository tests, and how its branch stands. Says
     nothing outside a repository of the standard, and never fails a session."""
@@ -295,7 +316,7 @@ def _releasing(cfg: dict) -> list[str]:
 def cmd_plan(args) -> int:
     root = Path(args.root)
     base = changes.base(root) if args.mode == "pr" else None
-    changed = changes.files(root, base) if base else None
+    changed = changes.files(root, base) if base else iphone.changed(root) if args.mode == "main" else None
     past = history.load(Path(args.history) if args.history else None)
     p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past),
                      one=args.suite or None, only=[t for t in (args.tests or "").splitlines() if t.strip()] or None)
@@ -465,6 +486,13 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--check", action="store_true", help="only say what is still due: the review, the pictures")
     add("suites", cmd_suites, "the repository's suites")
     add("hello", cmd_hello)
+    o = add("iphone", cmd_iphone, "an iPhone app of this repository, installed without the App Store")
+    phone = o.add_subparsers(dest="what", required=True, metavar="WHAT")
+    n = phone.add_parser("new", help="a small app that already works, in ios/, and [iphone] in tests/ci.toml", description="A small app that already works, in ios/, and [iphone] in tests/ci.toml. Asks what it is not told.")
+    n.add_argument("--name", default="", help="what stands under its icon")
+    n.add_argument("--id", default="", help="the end of its name at Apple and of its page, which can never change (the repository's name)")
+    n.add_argument("--colour", default="", help="its icon's, like #2663eb")
+    n.add_argument("--with", dest="with_", default="", metavar="PARTS", help="also widgets, share, notifications")
     t = add("tidy", cmd_tidy, "remove build output nobody uses, below a folder")
     t.add_argument("dir", nargs="?", default=".")
     t.add_argument("--dry-run", action="store_true")

@@ -13,6 +13,8 @@ from .providers import CCACHE, CMAKE, GO, NODE, RUST, cargo_project
 
 SHORT_S = 60    # a suite that takes no longer shares a runner
 PACK_S = 150.0  # and the ones that share take no longer together
+MAC = ("iphone-build", "iphone-unit", "iphone-ui", "iphone-look", "iphone-budgets")  # in this order
+MAC_MINUTES = 75
 FIRST_GUESS = {"hygiene": 15, "sync": 5, "secrets": 45, "ruff": 10}
 TOOLS = {"nextest": "cargo-nextest@0.9.154", "cargo-deny": "cargo-deny@0.22.1", "rust-lint": "cargo-machete@0.10.1"}
 PACKAGERS = {"deb": "cargo-deb", "rpm": "cargo-generate-rpm"}
@@ -44,11 +46,19 @@ def language(root: Path, job: dict) -> str:
     return ""
 
 
+def on_a_mac(job: dict) -> bool:
+    """A suite of an iPhone app that needs Xcode."""
+    return job["runner"] in MAC
+
+
 def together(jobs: list[dict], seconds: dict[str, float]) -> list[list[dict]]:
     """The jobs by runner: quick ones share one, because a runner takes longer to come than they take to
     run. `seconds` is what each suite took lately; before anything is known, only what cannot be long shares."""
     alone, shared = [], {}
+    apple = sorted((j for j in jobs if on_a_mac(j)), key=lambda j: MAC.index(j["runner"]))  # one Mac, one build for all
     for j in jobs:
+        if on_a_mac(j):
+            continue
         took = seconds.get(j["suite"], FIRST_GUESS.get(j["runner"]))
         if j["tier"] == 1 and took is not None and took <= SHORT_S and not j["machines"] and j["shard"][1] == 1:
             shared.setdefault(json.dumps(j["runs_on"]), []).append((took, j))
@@ -63,7 +73,7 @@ def together(jobs: list[dict], seconds: dict[str, float]) -> list[list[dict]]:
                 room = PACK_S
             packs[-1].append(j)
             room -= took
-    return packs + alone
+    return packs + alone + ([apple] if apple else [])
 
 
 def minutes(limit: float) -> int:
@@ -76,11 +86,13 @@ def matrix(root: Path, jobs: list[dict], seconds: dict[str, float] | None = None
     """The workflow's matrix: one entry for each runner, with the jobs it runs one after another."""
     out, quick = [], 0
     packs = together(jobs, seconds or {})
-    several = sum(len(p) > 1 for p in packs) > 1
+    several = sum(len(p) > 1 and not on_a_mac(p[0]) for p in packs) > 1
     for pack in packs:
         parts = [entry(root, j, today) for j in pack]
         one = parts[0]
-        if len(parts) > 1:
+        if on_a_mac(pack[0]):
+            one = {**one, "id": "iphone", "minutes": MAC_MINUTES}
+        elif len(parts) > 1:
             quick += 1
             keys = "".join(p["cache"] for p in parts)
             one = {**one, "id": f"quick-{quick}" if several else "quick", "node": next((p["node"] for p in parts if p["node"]), ""),

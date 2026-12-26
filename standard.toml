@@ -84,6 +84,19 @@ wants = [
   { name = "Stand-ins for outside services, which can fail on request", when = "screens", any = ["*fake*", "*mock*", "*stub*", "*stand-in*"] },
 ]
 
+# iPhone apps (docs/iphone.md). `prefix` is what their names at Apple begin with, which can never change; `get`
+# is where they are installed from, and `domain` whose passkeys they may use.
+[iphone]
+prefix = "io.prabhas"
+get = "https://get.prabhas.io"
+domain = "prabhas.io"
+
+# What an app may take, measured in every run on GitHub's Mac.
+[iphone.budgets]
+size_mb = 100
+open_ms = 3000
+hitch_ms_per_s = 20
+
 # Exceptions, by repository name.
 [repos.dotfiles]
 # Private on the free plan: GitHub allows no rulesets, protection or auto-merge there.

@@ -9,3 +9,9 @@ nightly = { systems = ["ubuntu", "debian", "fedora", "rocky", "arch", "opensuse"
 
 [suite.workflows]
 run = "pipx run --spec actionlint-py==1.7.12.24 actionlint -shellcheck= .github/workflows/*.yml templates/*.yml"
+
+# An empty repository becomes an iPhone app and goes through all of its suites (tests/iphone/hello.py).
+[suite.hello]
+run = "tests/iphone/hello.py"
+devices = ["mac"]
+nightly = true

@@ -1,0 +1,365 @@
+"""An iPhone app as a repository declares it: the folder `ios/` and `[iphone]` in tests/ci.toml (docs/iphone.md).
+Everything Apple's tools want beside that is worked out here: names, Info.plist, rights, and the Xcode project, which
+is made anew each time and never committed (ARCHITECTURE.md § iPhone apps)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import plistlib
+import re
+import shutil
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parents[2]
+IOS = "27.0"
+TAG = "iphone-v"
+KEYS = {"name", "id", "icon", "asks", "background", "passkeys", "rights", "opens", "packages"}
+ID = re.compile(r"^[a-z][a-z0-9-]{1,29}$")
+STEP = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
+
+# What iOS asks the owner before an app may: the key of Info.plist for each.
+ASKS = {"location": ["NSLocationWhenInUseUsageDescription"], "microphone": ["NSMicrophoneUsageDescription"], "camera": ["NSCameraUsageDescription"],
+        "photos": ["NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"], "face-id": ["NSFaceIDUsageDescription"], "speech": ["NSSpeechRecognitionUsageDescription"],
+        "calendar": ["NSCalendarsFullAccessUsageDescription"], "contacts": ["NSContactsUsageDescription"], "health": ["NSHealthShareUsageDescription", "NSHealthUpdateUsageDescription"],
+        "home": ["NSHomeKitUsageDescription"], "motion": ["NSMotionUsageDescription"], "bluetooth": ["NSBluetoothAlwaysUsageDescription"], "local-network": ["NSLocalNetworkUsageDescription"], "siri": ["NSSiriUsageDescription"], "nfc": ["NFCReaderUsageDescription"]}
+BACKGROUND = {"audio": ["audio"], "downloads": ["fetch", "processing"], "location": ["location"]}
+# What Apple has to grant: its name for App Store Connect, and what the app is signed with.
+RIGHTS = {"health": ("HEALTHKIT", {"com.apple.developer.healthkit": True}), "home": ("HOMEKIT", {"com.apple.developer.homekit": True}),
+          "nfc": ("NFC_TAG_READING", {"com.apple.developer.nfc.readersession.formats": ["TAG"]}), "siri": ("SIRIKIT", {"com.apple.developer.siri": True}),
+          "weather": ("WEATHERKIT", {"com.apple.developer.weatherkit": True}), "urgent": ("USERNOTIFICATIONS_TIMESENSITIVE", {"com.apple.developer.usernotifications.time-sensitive": True})}
+# The parts an app may have besides itself: the folder, the end of its name at Apple, and what iOS runs it as.
+PARTS = {"Widgets": ("widgets", {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}),
+         "Share": ("share", {"NSExtensionPointIdentifier": "com.apple.share-services", "NSExtensionPrincipalClass": "$(PRODUCT_MODULE_NAME).Share",
+                             "NSExtensionAttributes": {"NSExtensionActivationRule": {"NSExtensionActivationSupportsText": True, "NSExtensionActivationSupportsWebURLWithMaxCount": 1, "NSExtensionActivationSupportsImageWithMaxCount": 10}}}),
+         "Notifications": ("notifications", {"NSExtensionPointIdentifier": "com.apple.usernotifications.service", "NSExtensionPrincipalClass": "$(PRODUCT_MODULE_NAME).Notifications"})}
+
+
+@dataclass
+class App:
+    name: str
+    id: str
+    icon: str = "ios/App/Icon.icon"
+    asks: dict[str, str] = field(default_factory=dict)
+    background: list[str] = field(default_factory=list)
+    passkeys: str = ""
+    rights: list[str] = field(default_factory=list)
+    opens: list[str] = field(default_factory=list)
+    packages: dict[str, tuple[str, str]] = field(default_factory=dict)  # product → (address, version)
+    root: Path = Path(".")
+
+    @property
+    def ios(self) -> Path:
+        return self.root / "ios"
+
+    @property
+    def parts(self) -> list[str]:
+        """Those of its folders that iOS runs beside the app."""
+        return [p for p in PARTS if any((self.ios / p).rglob("*.swift"))]
+
+    @property
+    def core(self) -> bool:
+        return any((self.ios / "Core").rglob("*.swift"))
+
+    def bundle(self, part: str = "", preview: bool = False) -> str:
+        """The name at Apple. A preview is an app of its own beside the real one."""
+        return ".".join(x for x in (prefix(), self.id, "preview" if preview else "", PARTS[part][0] if part else "") if x)
+
+
+def standard() -> dict:
+    return tomllib.loads((KIT / "standard.toml").read_text())
+
+
+def prefix() -> str:
+    return standard()["iphone"]["prefix"]
+
+
+def read(table, root: Path | None, problems: list[str]) -> App | None:
+    """[iphone] of tests/ci.toml, or None with what is wrong in `problems`."""
+    before = len(problems)
+    if not isinstance(table, dict):
+        problems.append("iphone: must be a table")
+        return None
+    for key in sorted(set(table) - KEYS):
+        problems.append(f"iphone.{key}: unknown key")
+    name, own = table.get("name"), (re.sub(r"[^a-z0-9-]+", "-", root.resolve().name.lower()).strip("-") if root else "app")
+    if not isinstance(name, str) or not name.strip() or len(name) > 30:
+        problems.append("iphone.name: what stands under the icon, at most 30 characters")
+        name = ""
+    id_ = table.get("id", os.environ.get("GITHUB_REPOSITORY", "").rpartition("/")[2].lower() or own)
+    if not isinstance(id_, str) or not ID.match(id_) or id_.endswith("-") or id_ == "preview":
+        problems.append(f"iphone.id: {id_!r} is not one: small letters, digits and dashes, 2 to 30, beginning with a letter")
+    texts = lambda key: [x for x in table.get(key, [])] if isinstance(table.get(key, []), list) and all(isinstance(x, str) for x in table.get(key, [])) else problems.append(f"iphone.{key}: must be a list of words") or []
+    asks = table.get("asks", {})
+    if not isinstance(asks, dict):
+        problems.append("iphone.asks: must be a table of what = why")
+        asks = {}
+    for what, why in asks.items():
+        if what not in ASKS:
+            problems.append(f"iphone.asks.{what}: not one of {', '.join(ASKS)}")
+        elif not isinstance(why, str) or len(why.split()) < 3:
+            problems.append(f"iphone.asks.{what}: say in a sentence what it is for; the owner reads it when iOS asks")
+    background, rights, opens = texts("background"), texts("rights"), texts("opens")
+    problems += [f"iphone.background: {b!r} is not one of {', '.join(BACKGROUND)}" for b in background if b not in BACKGROUND]
+    problems += [f"iphone.rights: {r!r} is not one of {', '.join(RIGHTS)}" for r in rights if r not in RIGHTS]
+    problems += [f"iphone.opens: {o!r} is not the beginning of a link (feed, for feed://)" for o in opens if not re.fullmatch(r"[a-z][a-z0-9+.-]*", o) or o in ("http", "https")]
+    passkeys = table.get("passkeys", "")
+    if not isinstance(passkeys, str) or passkeys and not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*", passkeys):
+        problems.append("iphone.passkeys: the subdomain it signs in at (dev), or a whole domain")
+    packages: dict[str, tuple[str, str]] = {}
+    for product, at in (table.get("packages", {}) if isinstance(table.get("packages", {}), dict) else {}).items():
+        m = re.fullmatch(r"(https://\S+?)(?:\.git)?\s+(\d+\.\d+\.\d+)", at) if isinstance(at, str) else None
+        if m:
+            packages[product] = (m[1], m[2])
+        else:
+            problems.append(f"iphone.packages.{product}: an address and one exact version (\"https://github.com/groue/GRDB.swift 7.8.0\")")
+    icon = table.get("icon", "ios/App/Icon.icon")
+    if root is not None:
+        if not any((root / "ios/App").rglob("*.swift")):
+            problems.append("iphone: ios/App has no Swift files")
+        if not isinstance(icon, str) or not (root / icon / "icon.json").is_file():
+            problems.append(f"iphone.icon: {icon} is not an icon of Icon Composer's (a folder with icon.json)")
+        for p in (root / "ios").rglob("*.xcodeproj") if (root / "ios").is_dir() else ():
+            problems.append(f"iphone: {p.relative_to(root)} is made by standards: take it out of the repository")
+        problems += steps(root)[1]
+    if len(problems) > before:
+        return None
+    return App(name.strip(), id_, icon, asks, background, passkeys, rights, opens, packages, root or Path("."))
+
+
+def steps(root: Path) -> tuple[list[dict], list[str]]:
+    """The steps of its demo, and what is wrong with the list."""
+    path = root / "ios/App/Demo/steps.json"
+    try:
+        listed = json.loads(path.read_text())
+    except OSError:
+        return [], ["iphone: ios/App/Demo/steps.json is not there: the list of every screen and state of the demo"]
+    except ValueError as e:
+        return [], [f"iphone: ios/App/Demo/steps.json is not JSON: {e}"]
+    if not isinstance(listed, list) or not listed or not all(isinstance(s, dict) and STEP.match(str(s.get("id", ""))) and isinstance(s.get("name"), str) and s["name"] for s in listed):
+        return [], ['iphone: ios/App/Demo/steps.json: a list of {"id": "small-letters-and-dashes", "name": "What it shows"}']
+    twice = {s["id"] for s in listed if [x["id"] for x in listed].count(s["id"]) > 1}
+    return listed, [f"iphone: ios/App/Demo/steps.json has {t!r} twice" for t in sorted(twice)]
+
+
+def changed(root: Path) -> list[str] | None:
+    """What main changed since its last version of the app: nothing of that is built and signed again. None before
+    there is one."""
+    from . import changes
+    last = changes.git(root, "describe", "--tags", "--abbrev=0", "--match", TAG + "*").strip()
+    if not last:
+        return None
+    before = tomllib.loads(changes.git(root, "show", f"{last}:tests/ci.toml") or "")
+    now = tomllib.loads((root / "tests/ci.toml").read_text()) if (root / "tests/ci.toml").is_file() else {}
+    return [f for f in changes.files(root, last) or [] if f != "tests/ci.toml" or before.get("iphone") != now.get("iphone")]
+
+
+# ---- What each part is ----------------------------------------------------------------------------
+
+
+def info(app: App, part: str = "") -> dict:
+    """What stands in the Info.plist of the app, or of a part, beside what Xcode writes itself. What begins with
+    `Standards` is filled in when it is signed (iphone/Standards reads it)."""
+    out: dict = {"CFBundleDisplayName": app.name, "StandardsVersion": "0.0.0", "StandardsPreview": 0, "StandardsUpdates": "", "StandardsKey": "", "StandardsEnds": "", "ITSAppUsesNonExemptEncryption": False}
+    if part:
+        return {**out, "NSExtension": PARTS[part][1]}
+    out |= {"NSSupportsLiveActivities": True, "NSSupportsLiveActivitiesFrequentUpdates": True, "UILaunchScreen": {}, "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
+            "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False}}
+    for what, why in app.asks.items():
+        out |= {key: why for key in ASKS[what]}
+    modes = ["remote-notification", *(m for b in app.background for m in BACKGROUND[b])]
+    out["UIBackgroundModes"] = modes
+    if "downloads" in app.background:
+        out["BGTaskSchedulerPermittedIdentifiers"] = ["$(PRODUCT_BUNDLE_IDENTIFIER).refresh"]
+    if app.opens:
+        out["CFBundleURLTypes"] = [{"CFBundleURLName": "$(PRODUCT_BUNDLE_IDENTIFIER)", "CFBundleURLSchemes": list(app.opens)}]
+    return out
+
+
+def entitlements(app: App, part: str = "", preview: bool = False, team: str = "TEAM", domain: str = "") -> dict:
+    """The rights it is signed with. The parts of an app share a keychain; a preview has one of its own."""
+    shared = f"{team}.{app.bundle(preview=preview)}.shared"
+    out: dict = {"application-identifier": f"{team}.{app.bundle(part, preview)}", "com.apple.developer.team-identifier": team, "keychain-access-groups": [shared], "get-task-allow": False}
+    if part:
+        return out
+    out["aps-environment"] = "production"
+    if app.passkeys:
+        at = app.passkeys if "." in app.passkeys else f"{app.passkeys}.{domain or 'example.com'}"
+        out["com.apple.developer.associated-domains"] = [f"webcredentials:{at}", f"applinks:{at}"]
+    for r in app.rights:
+        out |= RIGHTS[r][1]
+    return out
+
+
+def capabilities(app: App, part: str = "") -> list[str]:
+    """What App Store Connect has to switch on for its name."""
+    if part:
+        return []
+    return sorted({"PUSH_NOTIFICATIONS", *(["ASSOCIATED_DOMAINS"] if app.passkeys else []), *(RIGHTS[r][0] for r in app.rights)})
+
+
+# ---- The Xcode project ----------------------------------------------------------------------------
+
+
+def package(app: App, tests: bool) -> str:
+    """The Swift package of what has no screen, which Linux builds too, and of the module every app gets."""
+    q = json.dumps
+    names = {p: re.sub(r"\.git$", "", a).rstrip("/").rpartition("/")[2] for p, (a, _) in app.packages.items()}
+    needs = ", ".join(f".product(name: {q(p)}, package: {q(names[p])})" for p in app.packages)
+    strict = "swiftSettings: [.treatAllWarnings(as: .error)]"
+    lines = ["// swift-tools-version: 6.2", "import PackageDescription", "", "var products: [Product] = []", "var targets: [Target] = []"]
+    if app.core:
+        lines += ['products.append(.library(name: "Core", targets: ["Core"]))', f'targets.append(.target(name: "Core", dependencies: [{needs}], {strict}))']
+        if tests:
+            lines.append('targets.append(.testTarget(name: "CoreTests", dependencies: ["Core"]))')
+    lines += ["#if !os(Linux)", 'products.append(.library(name: "Standards", targets: ["Standards"]))', f'targets.append(.target(name: "Standards", {strict}))', "#endif", "",
+              f'let package = Package(name: "Kit", platforms: [.iOS({q(IOS)}), .macOS("26.0")], products: products,',
+              "  dependencies: [" + ", ".join(f".package(url: {q(a)}, exact: {q(v)})" for a, v in sorted(set(app.packages.values()))) + "],", "  targets: targets, swiftLanguageModes: [.v6])", ""]
+    return "\n".join(lines)
+
+
+def uid(*parts: str) -> str:
+    return hashlib.sha256("/".join(parts).encode()).hexdigest()[:24].upper()
+
+
+def project(app: App, at: Path) -> dict:
+    """project.pbxproj as a property list: folders that Xcode reads by itself, so no file is named in it."""
+    rel = lambda p: os.path.relpath(p, at)
+    objects: dict[str, dict] = {}
+
+    def add(isa: str, *name: str, **kw) -> str:
+        key = uid(isa, *name)
+        objects[key] = {"isa": isa, **{k: v for k, v in kw.items() if v is not None}}
+        return key
+
+    def configurations(owner: str, both: dict, release: dict | None = None) -> str:
+        each = [add("XCBuildConfiguration", owner, n, name=n, buildSettings={**both, **(release or {} if n == "Release" else {})}) for n in ("Debug", "Release")]
+        return add("XCConfigurationList", owner, buildConfigurations=each, defaultConfigurationIsVisible=0, defaultConfigurationName="Release")
+
+    kit = add("XCLocalSwiftPackageReference", "Kit", relativePath="Kit")
+    remote = {a: add("XCRemoteSwiftPackageReference", a, repositoryURL=a, requirement={"kind": "exactVersion", "version": v}) for a, v in sorted(set(app.packages.values()))}
+    groups, products, targets = [], [], {}
+
+    def target(name: str, kind: str, folders: list[Path], settings: dict, needs: list[str], modules: bool, embeds: list[str] = ()) -> str:
+        ending = {"application": "app", "app-extension": "appex", "bundle.unit-test": "xctest", "bundle.ui-testing": "xctest"}[kind]
+        product = add("PBXFileReference", name, explicitFileType="wrapper." + {"app": "application", "appex": "app-extension", "xctest": "cfbundle"}[ending], includeInIndex=0, path=f"{name}.{ending}", sourceTree="BUILT_PRODUCTS_DIR")
+        products.append(product)
+        own = [add("PBXFileSystemSynchronizedRootGroup", name, str(n), path=rel(f), name=f"{name}{n or ''}", sourceTree="<group>") for n, f in enumerate(folders)]
+        groups.extend(own)
+        wanted = [*(["Core"] if app.core else []), "Standards", *app.packages] if modules else []
+        uses = [add("XCSwiftPackageProductDependency", name, w, productName=w, package=remote[app.packages[w][0]] if w in app.packages else kit) for w in wanted]
+        linked = [add("PBXBuildFile", name, w, productRef=u) for w, u in zip(wanted, uses, strict=True)]
+        phases = [add(isa, name, buildActionMask=2147483647, files=files, runOnlyForDeploymentPostprocessing=0) for isa, files in (("PBXSourcesBuildPhase", []), ("PBXFrameworksBuildPhase", linked), ("PBXResourcesBuildPhase", []))]
+        if embeds:
+            files = [add("PBXBuildFile", name, "embeds", e, fileRef=uid("PBXFileReference", e), settings={"ATTRIBUTES": ["RemoveHeadersOnCopy"]}) for e in embeds]
+            phases.append(add("PBXCopyFilesBuildPhase", name, buildActionMask=2147483647, dstPath="", dstSubfolderSpec=13, files=files, name="Embed Foundation Extensions", runOnlyForDeploymentPostprocessing=0))
+        waits = [add("PBXTargetDependency", name, n, target=uid("PBXNativeTarget", n), targetProxy=add("PBXContainerItemProxy", name, n, containerPortal=uid("PBXProject", "it"), proxyType=1, remoteGlobalIDString=uid("PBXNativeTarget", n), remoteInfo=n)) for n in needs]
+        targets[name] = add("PBXNativeTarget", name, name=name, productName=name, productType=f"com.apple.product-type.{kind}", productReference=product, buildPhases=phases, buildRules=[], dependencies=waits,
+                            fileSystemSynchronizedGroups=own, packageProductDependencies=uses, buildConfigurationList=configurations(name, settings))
+        return targets[name]
+
+    of = lambda part: {"INFOPLIST_FILE": f"{part or 'App'}.plist", "GENERATE_INFOPLIST_FILE": "YES", "PRODUCT_BUNDLE_IDENTIFIER": app.bundle(part), "PRODUCT_NAME": "$(TARGET_NAME)", "CODE_SIGN_ENTITLEMENTS": f"{part or 'App'}.entitlements",
+                       "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor", "SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES", "SWIFT_EMIT_LOC_STRINGS": "NO"}
+    folder = lambda part: [app.ios / part]
+    for part in app.parts:
+        target(part, "app-extension", folder(part), {**of(part), "SKIP_INSTALL": "YES", "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"}, [], True)
+    icon = Path(app.icon)
+    beside = [] if (app.root / icon).is_relative_to(app.ios / "App") else [(app.root / icon).parent]
+    target("App", "application", folder("App") + beside, {**of(""), "ASSETCATALOG_COMPILER_APPICON_NAME": icon.stem, "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks"}, app.parts, True, app.parts)
+    tests = {"SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES", "GENERATE_INFOPLIST_FILE": "YES", "PRODUCT_NAME": "$(TARGET_NAME)", "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor"}
+    if any((app.ios / "Tests/App").rglob("*.swift")):
+        target("AppTests", "bundle.unit-test", [app.ios / "Tests/App"], {**tests, "PRODUCT_BUNDLE_IDENTIFIER": app.bundle() + ".tests", "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/App.app/App", "BUNDLE_LOADER": "$(TEST_HOST)"}, ["App"], True)
+    if any((app.ios / "Tests/Screens").rglob("*.swift")):
+        target("ScreenTests", "bundle.ui-testing", [app.ios / "Tests/Screens"], {**tests, "PRODUCT_BUNDLE_IDENTIFIER": app.bundle() + ".screens", "TEST_TARGET_NAME": "App"}, ["App"], False)
+    target("Budgets", "bundle.ui-testing", [KIT / "iphone/Budgets"], {**tests, "PRODUCT_BUNDLE_IDENTIFIER": app.bundle() + ".budgets", "TEST_TARGET_NAME": "App"}, ["App"], False)
+
+    made = add("PBXGroup", "products", children=products, name="Products", sourceTree="<group>")
+    main = add("PBXGroup", "main", children=[*groups, made], sourceTree="<group>")
+    settings = {"SDKROOT": "iphoneos", "IPHONEOS_DEPLOYMENT_TARGET": IOS, "SWIFT_VERSION": "6.0", "SWIFT_STRICT_CONCURRENCY": "complete", "TARGETED_DEVICE_FAMILY": "1", "MARKETING_VERSION": "0.0.0", "CURRENT_PROJECT_VERSION": "0",
+                "SUPPORTS_MACCATALYST": "NO", "SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD": "NO", "CODE_SIGN_STYLE": "Manual", "ENABLE_USER_SCRIPT_SANDBOXING": "YES", "CLANG_ENABLE_MODULES": "YES", "ALWAYS_SEARCH_USER_PATHS": "NO"}
+    objects[uid("PBXProject", "it")] = {
+        "isa": "PBXProject", "attributes": {"BuildIndependentTargetsInParallel": 1, "LastUpgradeCheck": "2700"}, "buildConfigurationList": configurations("project", {**settings, "ONLY_ACTIVE_ARCH": "YES", "SWIFT_OPTIMIZATION_LEVEL": "-Onone", "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "DEBUG", "ENABLE_TESTABILITY": "YES"},
+                                                                                   {"SWIFT_OPTIMIZATION_LEVEL": "-O", "SWIFT_COMPILATION_MODE": "wholemodule", "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "", "ENABLE_TESTABILITY": "NO", "ONLY_ACTIVE_ARCH": "NO", "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym", "VALIDATE_PRODUCT": "YES"}),
+        "developmentRegion": "en", "hasScannedForEncodings": 0, "knownRegions": ["en", "Base"], "mainGroup": main, "minimizedProjectReferenceProxies": 1, "packageReferences": [kit, *remote.values()], "preferredProjectObjectVersion": 77,
+        "productRefGroup": made, "projectDirPath": "", "projectRoot": "", "targets": list(targets.values())}
+    return {"archiveVersion": 1, "classes": {}, "objectVersion": 77, "objects": objects, "rootObject": uid("PBXProject", "it")}
+
+
+def scheme(app: App, tests: list[str]) -> str:
+    """What `xcodebuild` is told to build, and which tests go with it."""
+    ref = lambda name, ending: f'<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{uid("PBXNativeTarget", name)}" BuildableName="{name}.{ending}" BlueprintName="{name}" ReferencedContainer="container:App.xcodeproj"/>'
+    each = "".join(f'<TestableReference skipped="NO" parallelizable="NO">{ref(t, "xctest")}</TestableReference>' for t in tests)
+    run = f'<BuildableProductRunnable runnableDebuggingMode="0">{ref("App", "app")}</BuildableProductRunnable>'
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2700" version="1.7">'
+            f'<BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">{ref("App", "app")}</BuildActionEntry></BuildActionEntries></BuildAction>'
+            f'<TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.PosixSpawn" shouldUseLaunchSchemeArgsEnv="YES"><Testables>{each}</Testables></TestAction>'
+            f'<LaunchAction buildConfiguration="Debug" launchStyle="0" useCustomWorkingDirectory="NO">{run}</LaunchAction><ProfileAction buildConfiguration="Release">{run}</ProfileAction><ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="NO"/></Scheme>\n')
+
+
+def write(app: App, at: Path) -> Path:
+    """The project of an app in a folder of its own, beside nothing of the repository's."""
+    shutil.rmtree(at, ignore_errors=True)
+    kit = at / "Kit"
+    kit.mkdir(parents=True)
+    tests = app.core and any((app.ios / "Tests/Core").rglob("*.swift"))
+    if app.core:
+        shutil.copytree(app.ios / "Core", kit / "Sources/Core")
+    if tests:
+        shutil.copytree(app.ios / "Tests/Core", kit / "Tests/CoreTests")
+    shutil.copytree(KIT / "iphone/Standards", kit / "Sources/Standards")
+    (kit / "Package.swift").write_text(package(app, tests))
+    here = at / "App.xcodeproj"
+    made = project(app, at)
+    names = [o["name"] for o in made["objects"].values() if o["isa"] == "PBXNativeTarget" and "bundle" in o["productType"]]
+    (here / "xcshareddata/xcschemes").mkdir(parents=True)
+    (here / "project.pbxproj").write_bytes(plistlib.dumps(made))
+    (here / "xcshareddata/xcschemes/App.xcscheme").write_text(scheme(app, names))
+    for part in ("", *app.parts):
+        (at / f"{part or 'App'}.plist").write_bytes(plistlib.dumps(info(app, part)))
+        # (in the simulator nothing is granted by Apple: only what the parts share has to be there)
+        (at / f"{part or 'App'}.entitlements").write_bytes(plistlib.dumps({"keychain-access-groups": [f"$(AppIdentifierPrefix){app.bundle()}.shared"]}))
+    return here
+
+
+def digest(app: App) -> str:
+    """What the app is built from, in one word."""
+    h = hashlib.sha256(json.dumps([app.name, app.id, app.icon, app.asks, app.background, app.passkeys, app.rights, app.opens, app.packages]).encode())
+    for f in sorted(p for top in {app.ios, app.root / app.icon, KIT / "iphone"} for p in top.rglob("*") if p.is_file()):
+        h.update(str(f).encode() + b"\0" + f.read_bytes())
+    return h.hexdigest()
+
+
+def ours(app: App, at: Path, text: str) -> str:
+    """Paths of the copies in a compiler's words, as the repository has them."""
+    for a, b in ((at / "Kit/Sources/Core", "ios/Core"), (at / "Kit/Tests/CoreTests", "ios/Tests/Core"), (at / "Kit/Sources/Standards", "standards"), (app.root, ".")):
+        for p in {str(a), str(a.resolve()), "/private" + str(a)}:
+            text = text.replace(p + "/", "" if b == "." else b + "/")
+    return text
+
+
+# ---- A new one ------------------------------------------------------------------------------------
+
+
+def new(root: Path, name: str, id_: str = "", colour: str = "#2663eb", with_: list[str] = ()) -> list[str]:
+    """A small app that already works, in a repository that has none: what was written."""
+    template, made = KIT / "templates/iphone", []
+    if (root / "ios").exists():
+        raise FileExistsError("this repository has an ios/ already")
+    rgb = [int(colour.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    for f in sorted(template.rglob("*")):
+        rel = f.relative_to(template)
+        if f.is_file() and (rel.parts[0] not in PARTS or rel.parts[0] in with_):
+            to = root / "ios" / rel
+            to.parent.mkdir(parents=True, exist_ok=True)
+            text = f.read_text().replace("NAME", name)
+            to.write_text(text.replace("extended-srgb:0.14902,0.38824,0.92157,1.00000", "extended-srgb:" + ",".join(f"{x:.5f}" for x in (*rgb, 1))))
+            made.append(str(to.relative_to(root)))
+    toml = root / "tests/ci.toml"
+    toml.parent.mkdir(exist_ok=True)
+    before = toml.read_text().rstrip() + "\n\n" if toml.is_file() else "version = 2\n\n"
+    section = f"# The iPhone app in ios/ (docs/iphone.md in the standards repository).\n[iphone]\nname = {json.dumps(name, ensure_ascii=False)}\n" + (f"id = {json.dumps(id_)}\n" if id_ else "")
+    toml.write_text(before + section)
+    return [*made, "tests/ci.toml"]
