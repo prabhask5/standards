@@ -155,7 +155,7 @@ A program no browser can come back to (a script, a server) has two ways. It open
 |---|---|
 | `pull:owner/name#7` | That pull request, its conversation, changes and run; the lists of open and of past ones; home |
 | `run:owner/name/123` | That run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards |
-| `live:owner/name/123` | What the tests of that running run have done so far (`runs/owner/name/123/live`) |
+| `live:owner/name/123` | What the jobs of that running run have done so far: the step each is at, the steps that have ended, and its tests as they end (`runs/owner/name/123/live`) |
 | `repo:owner/name` | That repository in the list and at home; its runs and tests; standards |
 | `notice` | The notices |
 | `settings`, `devices`, `log`, `standards` | The settings; the apps that were let in; `audit`; which commit of standards is in use |
@@ -168,7 +168,8 @@ A program no browser can come back to (a script, a server) has two ways. It open
 What it promises:
 
 - **Nothing the API answers changes without a name**, so a client that reads again only what is named misses nothing. The exception is what only the clock changes: the days and weeks of metrics, and what is over after days (a quarantine by hand, a token nobody uses).
-- **A name comes within 200 ms** of GitHub's webhook or of a job's report. What happened without a webhook is found within a minute or so. A job is answered as far as its webhook had it, even while GitHub's own answers are behind; for the rest of what is read from GitHub, the name comes once more two seconds later. A run that failed is named at once and stays `running` until its record says whose failure it was, a second or two later; then it is named again.
+- **A name comes within 200 ms** of GitHub's webhook or of a job's report. What happened without a webhook is found within a minute or so; a run that goes on is looked at for that as a whole, its jobs and what they wrote down, for as long as somebody listens. A job is answered as far as its webhook had it, even while GitHub's own answers are behind; for the rest of what is read from GitHub, the name comes once more two seconds later. A run that failed is named at once and stays `running` until its record says whose failure it was, a second or two later; then it is named again.
+- **A job tells its steps and tests itself**, every two seconds while there is something new. GitHub has no webhook for a step.
 - **Names that come within 50 ms are sent together**, each once, as events of their own.
 - **It is one connection for hours.** A token does not run out while a stream is open with it. A stream ends at once when its app is removed or signs out. A deployment ends it too: connect again.
 - **Nothing on the way may hold it back**: it says `Cache-Control: no-cache, no-transform`, which keeps Cloudflare from compressing it, and it is never silent for long enough to be cut off (Cloudflare's limit is 100 seconds).

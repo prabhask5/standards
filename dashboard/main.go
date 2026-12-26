@@ -56,6 +56,7 @@ func run() error {
 		return err
 	}
 	go s.watch.run(ctx)
+	go s.follow(ctx)
 	go s.connectGiven(ctx, os.Getenv("GITHUB_APP_ID"), os.Getenv("GITHUB_APP_KEY"))
 	go func() {
 		for t := range time.Tick(30 * time.Second) {

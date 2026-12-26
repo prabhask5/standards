@@ -74,6 +74,9 @@ export interface Going {
   failed: number;
   skipped: number;
   ended: boolean;
+  /** The step it is at before its tests, or nothing. */
+  doing: string;
+  steps: Step[];
   last: { name: string; verdict: string; seconds: number }[];
   broken: { name: string; verdict: string; seconds: number }[];
 }

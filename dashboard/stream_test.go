@@ -255,11 +255,17 @@ func (w *world) jobToken(run int64) string {
 	return got.Token
 }
 
-func (w *world) tests(token string, run int64, ended bool, tests ...[]any) {
+// letter is one of a job's.
+func (w *world) letter(token string, body M) {
 	w.t.Helper()
-	if code, text := letterOf(w.t, w, "/hooks/progress", token, M{"repository": "alex/atlas", "run_id": run, "job": "unit", "suite": "unit", "tests": tests, "ended": ended}); code != 200 {
+	if code, text := letterOf(w.t, w, "/hooks/progress", token, body); code != 200 {
 		w.t.Fatalf("%d %s", code, text)
 	}
+}
+
+func (w *world) tests(token string, run int64, ended bool, tests ...[]any) {
+	w.t.Helper()
+	w.letter(token, M{"repository": "alex/atlas", "run_id": run, "job": "unit", "suite": "unit", "tests": tests, "ended": ended})
 }
 
 func ciRun(id int64, attempt int, status string, conclusion any, more M) M {
@@ -278,6 +284,8 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	go w.s.watch.run(ctx) // as it lives: webhooks, looks and rounds side by side
+	w.s.looks = 300 * time.Millisecond
+	go w.s.follow(ctx)
 	going := w.fake.Going
 	m := &mirror{app: a, l: a.listen(), kept: map[string]string{}}
 	for _, p := range []string{"home", "repos", "pulls", "pulls/past?most=100", "runs?most=400", "tests?most=5000", "standards", "settings", "settings/hooks", "audit", "notices",
@@ -333,6 +341,11 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 		}},
 		{"its job ends", func() {
 			w.webhook("workflow_job", M{"action": "completed", "workflow_job": M{"id": 1, "run_id": 99002, "name": "ci / unit", "status": "completed", "conclusion": "success", "created_at": time.Now().UTC(), "started_at": time.Now().UTC(), "completed_at": time.Now().UTC(), "runner_name": "x"}})
+		}},
+		{"a job ends, and no webhook says so", func() {
+			w.fake.Set(func() {
+				w.fake.Job(going, M{"name": "ci / unsaid", "status": "completed", "conclusion": "success", "created_at": time.Now().UTC(), "started_at": time.Now().UTC(), "completed_at": time.Now().UTC(), "runner_name": "x"})
+			})
 		}},
 		{"a run ends", func() { w.webhook("workflow_run", ciRun(99001, 1, "completed", "success", nil)) }},
 		{"tests end", func() { w.tests(token, going, false, []any{"a", "passed", 0.1}, []any{"b", "failed", 2}) }},
@@ -632,4 +645,157 @@ func TestAJobIsAsFarAsTheWebhookSaid(t *testing.T) {
 	if got := read()["ci / behind"]; got != "failed" {
 		t.Errorf("GitHub's answer is behind, and it is shown as %q", got)
 	}
+}
+
+// GitHub sends no webhook for everything a run shows: one may be lost, and none says that a job has written down
+// what it did. So a run that goes on is looked at, for as long as somebody listens.
+func TestWhatNoWebhookSaysOfARunIsNamedToo(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	w.s.looks = 50 * time.Millisecond
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go w.s.follow(ctx)
+	id := w.fake.Going
+	name := "run:alex/atlas/" + itoa(id)
+	l := w.letIn().listen()
+	time.Sleep(400 * time.Millisecond) // (the first look)
+	from := time.Now()
+	time.Sleep(300 * time.Millisecond)
+	if got := l.since(from); len(got) > 0 {
+		t.Errorf("nothing happened, and %q was told", got)
+	}
+	now := time.Now().UTC()
+	from = time.Now()
+	w.fake.Set(func() {
+		w.fake.Job(id, M{"name": "ci / unsaid", "status": "in_progress", "conclusion": nil, "created_at": now, "started_at": now, "runner_name": "x"})
+	})
+	l.within(time.Second, from, name)
+	time.Sleep(200 * time.Millisecond)
+	from = time.Now()
+	w.fake.Set(func() {
+		j := w.fake.LastJob(id)
+		j["status"], j["conclusion"], j["completed_at"] = "completed", "success", now
+	})
+	l.within(time.Second, from, name)
+
+	// With nobody there GitHub is not asked.
+	l.end()
+	time.Sleep(200 * time.Millisecond)
+	before := w.asked()
+	time.Sleep(300 * time.Millisecond)
+	if n := w.asked() - before; n > 0 {
+		t.Errorf("nobody listens, and GitHub was asked %d times", n)
+	}
+}
+
+// What a job does before its first test is told as it happens, like its tests.
+func TestAJobsStepsAreTold(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	a := w.letIn()
+	l := a.listen()
+	token := w.jobToken(99001)
+	send := func(more M) time.Time {
+		t.Helper()
+		time.Sleep(120 * time.Millisecond)
+		from := time.Now()
+		body := M{"repository": "alex/atlas", "run_id": 99001, "job": "unit", "suite": "unit", "tests": []any{}, "ended": false}
+		maps.Copy(body, more)
+		w.letter(token, body)
+		l.within(200*time.Millisecond, from, "live:alex/atlas/99001")
+		return from
+	}
+	read := func() Tests {
+		t.Helper()
+		var all []Tests
+		if status, _, text := a.send("GET", "runs/alex/atlas/99001/live", nil, "", &all); status != 200 || len(all) != 1 {
+			t.Fatalf("%d %s", status, text)
+		}
+		return all[0]
+	}
+	send(M{"doing": "Rust toolchain"})
+	if got := read(); got.Doing != "Rust toolchain" || got.Steps == nil || len(got.Steps) != 0 {
+		t.Errorf("a job that sets up its machine is told as %+v", got)
+	}
+	send(M{"doing": "crates", "steps": []any{[]any{"Rust toolchain", 12.5, true, 2}, "nonsense"}})
+	if got := read(); got.Doing != "crates" || !slices.Equal(got.Steps, []Step{{Name: "Rust toolchain", Seconds: 12.5, OK: true, Tries: 2}}) {
+		t.Errorf("the next step is told as %+v", got)
+	}
+	send(M{"ended": true, "doing": "crates", "steps": []any{[]any{"crates", 3, false, 3}}})
+	if got := read(); got.Doing != "" || len(got.Steps) != 2 || got.Steps[1].OK {
+		t.Errorf("a job that ended is told as %+v", got)
+	}
+	send(M{"doing": "Rust toolchain"}) // tried again: from nothing
+	if got := read(); got.Doing != "Rust toolchain" || len(got.Steps) != 0 {
+		t.Errorf("the second try begins as %+v", got)
+	}
+	send(M{}) // by a job of a standards from before there were steps
+	if got := read(); got.Doing != "" {
+		t.Errorf("a letter without a step left %q", got.Doing)
+	}
+}
+
+// Only so many runs are remembered. The one that makes way changes too.
+func TestARunThatIsForgottenIsNamed(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	l := w.letIn().listen()
+	for i := range int64(keptRunsOf) {
+		w.tests(w.jobToken(5000+i), 5000+i, false, []any{"a", "passed", 0.1})
+	}
+	time.Sleep(200 * time.Millisecond)
+	from := time.Now()
+	w.tests(w.jobToken(6000), 6000, false, []any{"a", "passed", 0.1})
+	l.within(200*time.Millisecond, from, "live:alex/atlas/5000")
+	l.within(200*time.Millisecond, from, "live:alex/atlas/6000")
+}
+
+// Settings says when each app was last there.
+func TestAnAppThatWasThereAgainIsNamed(t *testing.T) {
+	w := signedIn(t)
+	a, b := w.letIn(), w.letIn()
+	l := b.listen()
+	if err := w.s.store.Change(func(v *Settings) error { v.Devices[0].Seen = time.Now().Add(-3 * time.Hour); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(120 * time.Millisecond)
+	from := time.Now()
+	a.gets(200, "GET", "words", nil, "")
+	l.within(200*time.Millisecond, from, "devices")
+}
+
+// The same fifth of a second when there is much of everything and all of it happens at once.
+func TestANameIsNotLateInABusyHour(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	w.s.watch.state.mu.Lock()
+	long := time.Now().UTC().Add(-48 * time.Hour)
+	for r := range 30 {
+		repo := fmt.Sprintf("alex/more-%d", r)
+		w.s.watch.state.Repos[repo] = &Repo{Name: repo, Default: "main", Pushed: long, Issues: []Issue{}, Suites: []Suite{}}
+		for i := range 400 {
+			w.s.watch.state.Runs[repo] = append(w.s.watch.state.Runs[repo], Run{ID: int64(r*1000 + i), Repo: repo, State: "passed", Commit: fmt.Sprintf("%040d", i), Created: long, Ended: long.Add(time.Minute)})
+			k := pullKey(repo, i+1)
+			w.s.watch.state.Past[k] = &Pull{Repo: repo, Number: i + 1, Commit: fmt.Sprintf("%040d", i), Updated: long}
+		}
+	}
+	w.s.watch.state.mu.Unlock()
+	began := time.Now()
+	w.s.watch.show()
+	if took := time.Since(began); took > time.Second { // (nothing else is told meanwhile)
+		t.Errorf("12,000 runs were told of in %s", took)
+	}
+	l := w.letIn().listen()
+	time.Sleep(200 * time.Millisecond)
+	token := w.jobToken(99001)
+	worst := time.Duration(0)
+	for i := range 40 { // a release of standards starts everything at once
+		repo, id := fmt.Sprintf("alex/more-%d", i%30), int64(i%30*1000+399)
+		go w.tests(token, 99001, false, []any{fmt.Sprint(i), "passed", 0.1})
+		from := time.Now()
+		w.webhook("workflow_job", M{"action": "in_progress", "workflow_job": M{"id": 7000 + i, "run_id": id, "name": "ci / unit", "status": "in_progress"}, "repository": M{"full_name": repo}})
+		worst = max(worst, l.within(200*time.Millisecond, from, "run:"+runKey(repo, id)))
+	}
+	t.Logf("the latest came after %s", worst)
 }

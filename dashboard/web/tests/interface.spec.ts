@@ -500,6 +500,24 @@ test("a run shows its tests as they end", async ({ page }) => {
   await expect(page.getByRole("list", { name: "The newest tests" }).getByText("Passed").first()).toBeVisible();
 });
 
+test("before its first test a suite shows what it is getting ready", async ({ page }) => {
+  await page.route("**/api/v1/runs/alex/atlas/*/live", async (route) => {
+    const got = await (await route.fetch()).json();
+    const steps = [{ name: "Rust toolchain", seconds: 12.5, ok: true }];
+    await route.fulfill({
+      json: got.map((g: object) => ({ ...g, passed: 0, failed: 0, skipped: 0, last: [], broken: [], doing: "crates", steps })),
+    });
+  });
+  await page.goto("/runs");
+  await page.getByRole("link", { name: "A legend for the map" }).click();
+  const suite = page.getByRole("group").filter({ hasText: "e2e" }).last();
+  await expect(suite.locator("summary")).toContainText("Getting ready: crates");
+  await suite.locator("summary").click();
+  const ready = suite.getByRole("list", { name: "What is ready" }).getByRole("listitem");
+  await expect(ready).toHaveCount(1);
+  await expect(ready).toContainText(/Ready\s*Rust toolchain/);
+});
+
 test("a repository says what is missing, and runs one suite where it is asked to", async ({ page }) => {
   await page.goto("/repos/alex/atlas");
   await expect(page.getByText("7 of 9 are as the standard asks.")).toBeVisible();

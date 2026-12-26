@@ -193,7 +193,7 @@ A run in which nothing of the repository's failed and something of standards' di
 
 ### Live results
 
-A run's report comes when a job ends. Until then a job tells the dashboard, and nobody else, what each test did as it ended (`live.py`): it reads its test program's output line by line, knows how each program says that a test has ended, and posts the names and verdicts every two seconds.
+A run's report comes when a job ends. Until then a job tells the dashboard, and nobody else, what it is at (`live.py`): each step that gets its machine ready, by name, time and whether it went well, and then what each test did as it ended. It reads its test program's output line by line, knows how each program says that a test has ended, and posts what is new every two seconds. *GitHub has no webhook for a step of a job.* What a step printed is not sent: it is in the record.
 
 - **It decides nothing.** What became of a test is read from the program's own report afterwards. A line that is not understood is left out, a dashboard that does not answer three times is not asked again, and without one nothing is sent.
 - **Who may send.** The plan, the one job in which nothing of a repository runs, shows the dashboard a word GitHub signed for it (an OpenID token, whose `job_workflow_ref` has to be standards' own workflow). The dashboard gives back a token for that run alone, an HMAC over its number, which the jobs find beside the plan. *The jobs do not get GitHub's word: it would let a repository's code sign as the repository anywhere.* Somebody who reads that token can at most show made-up test names beside one run for as long as it goes on.
@@ -360,10 +360,10 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `github.go` | The GitHub client: App tokens, conditional requests (an unchanged answer costs no quota), artifacts, webhook signatures, the manifest that makes the App |
 | `api.go`, `actions.go` | What the page asks for, and what it can do. Every action is written into `audit.jsonl` with who asked and how it ended |
 | `links.go` | Which of GitHub's addresses the dashboard has a page for: links in descriptions and comments, and `#7` in a title, lead there |
-| `progress.go` | What the tests of a run that goes on have done so far ([Live results](#live-results)): in memory, for the last 60 runs, and checked against GitHub's keys |
+| `progress.go` | What the jobs of a run that goes on have done so far, steps and tests ([Live results](#live-results)): in memory, for the last 60 runs, and checked against GitHub's keys |
 | `numbers.go` | Tests and metrics, worked out from the records. An index of every test's runs is kept in memory and follows the records, so a search over many thousands of tests is one pass over names, and a page of them is all that leaves |
 | `notify.go` | Pushes through ntfy: three kinds, each at once, collected or never, with quiet hours. What was said and what waits is on the disk, so a restart loses none and two copies on one directory (a new version while the old one still runs) say a thing once |
-| `names.go`, `hub.go` | What changed, by name, and one event stream for each open page or app. It carries names ("this pull request changed"), not data: whoever listens reads again what it shows |
+| `names.go`, `hub.go` | What changed, by name, and one event stream for each open page or app. It carries names ("this pull request changed"), not data: whoever listens reads again what it shows. A run that goes on is looked at while somebody listens (`follow`): what a job wrote down, or a webhook that was lost, is said by no webhook |
 | `describe.go`, `openapi.json` | Every route is made with the type it answers (`serve`), and the description of the API is read from those types; a test holds the committed file to it |
 | `apps.go`, `notices.go` | Letting other programs in, and what is worth telling the owner, kept for them |
 | `store.go`, `auth.go` | Files in `DATA_DIR`, each written whole and moved into place; the passcode (PBKDF2), sessions (kept as hashes), and the slowing down of guesses |

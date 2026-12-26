@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"time"
@@ -17,7 +19,7 @@ import (
 var nameList = []struct{ name, says string }{
 	{"pull:owner/name#7", "that pull request, its conversation, changes and run; the lists of open and of past ones; home"},
 	{"run:owner/name/123", "that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards"},
-	{"live:owner/name/123", "what the tests of that running run have done so far (its `live`)"},
+	{"live:owner/name/123", "what the jobs of that running run have done so far: the step each is at, and its tests (its `live`)"},
 	{"repo:owner/name", "that repository in the list and at home; its runs and tests; the list of tests; standards"},
 	{"notice", "the notices"},
 	{"settings", "the settings"},
@@ -77,6 +79,18 @@ func (w *Watcher) show() {
 	}
 	pulls(was.pulls, w.state.Pulls, now.pulls)
 	pulls(was.past, w.state.Past, now.past)
+	var by map[string][]string // the pull requests of each commit: a repository that is read has hundreds of runs at once
+	shownBy := func(r Run) []string {
+		if by == nil {
+			by = map[string][]string{}
+			for _, all := range []map[string]*Pull{w.state.Pulls, w.state.Past} {
+				for k, p := range all {
+					by[p.Repo+" "+p.Commit] = append(by[p.Repo+" "+p.Commit], "pull:"+k)
+				}
+			}
+		}
+		return by[r.Repo+" "+r.Commit]
+	}
 	for repo, runs := range w.state.Runs {
 		now.runs[repo] = runs
 		had := was.runs[repo]
@@ -93,10 +107,10 @@ func (w *Watcher) show() {
 				continue
 			}
 			delete(old, r.ID)
-			names = append(append(names, "run:"+runKey(repo, r.ID)), w.shownBy(r)...)
+			names = append(append(names, "run:"+runKey(repo, r.ID)), shownBy(r)...)
 		}
 		for id, r := range old {
-			names = append(append(names, "run:"+runKey(repo, id)), w.shownBy(r)...)
+			names = append(append(names, "run:"+runKey(repo, id)), shownBy(r)...)
 		}
 	}
 	for k := range was.repos {
@@ -148,4 +162,58 @@ func (w *Watcher) every() int {
 	last := w.state.Heard
 	w.state.mu.RUnlock()
 	return int(pace(max(1, w.hub.pages()), time.Since(last) < 10*time.Minute, w.gh.left()) / time.Second)
+}
+
+// follow looks at the runs that go on, for as long as somebody listens. A webhook that says that a job went on
+// may be lost, and none says that a job has written down what it did: without this a run could show something
+// new and nobody be told. GitHub answers "nothing new" at no cost.
+func (s *Server) follow(ctx context.Context) {
+	ctx = behind(ctx)
+	had := map[string]string{} // what each run showed when it was looked at last
+	for {
+		s.watch.state.mu.RLock()
+		heard := time.Since(s.watch.state.Heard) < 10*time.Minute
+		s.watch.state.mu.RUnlock()
+		next := s.looks
+		if next == 0 {
+			next = pace(s.hub.pages(), heard, s.gh.left())
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(next):
+		}
+		if s.hub.pages() == 0 { // (who comes reads everything anew)
+			clear(had)
+			continue
+		}
+		s.watch.state.mu.RLock()
+		going := []Run{}
+		for _, runs := range s.watch.state.Runs {
+			for _, r := range runs {
+				if r.Ended.IsZero() {
+					going = append(going, r)
+				}
+			}
+		}
+		s.watch.state.mu.RUnlock()
+		still := map[string]string{}
+		for _, r := range going {
+			key := runKey(r.Repo, r.ID)
+			d, err := s.detail(ctx, r)
+			if err != nil {
+				still[key] = had[key]
+				continue
+			}
+			d.Run = Run{} // (of that every change is told already: show)
+			now, _ := json.Marshal(d)
+			if still[key] = fingerprint(string(now)); still[key] != had[key] {
+				s.watch.state.mu.RLock()
+				by := s.watch.shownBy(r)
+				s.watch.state.mu.RUnlock()
+				s.hub.tell(append(by, "run:"+key)...)
+			}
+		}
+		had = still
+	}
 }

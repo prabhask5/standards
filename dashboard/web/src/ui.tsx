@@ -623,11 +623,28 @@ function Moving({ job, now }: { job: Job; now: Going }) {
     <details class="file">
       <summary class="suite">
         <span class="title">{jobName(job.name)}</span>
-        <span class="quiet small">{ran ? `${ran.toLocaleString()} ${ran === 1 ? "test" : "tests"} so far` : "Getting ready"}</span>
+        <span class="quiet small">
+          {ran
+            ? `${ran.toLocaleString()} ${ran === 1 ? "test" : "tests"} so far`
+            : now.doing
+              ? `Getting ready: ${now.doing}`
+              : "Getting ready"}
+        </span>
         <Status of={now.failed ? "failed" : "running"} text={now.failed ? `${now.failed} failed` : undefined} />
       </summary>
       {!now.last.length && (
         <p class="pad quiet">No test of it has ended yet. First its machine is set up: tools, packages, and what the tests need running.</p>
+      )}
+      {!now.last.length && now.steps.length > 0 && (
+        <ul class="newest" aria-label="What is ready">
+          {now.steps.map((s, i) => (
+            <li key={i} class={i === now.steps.length - 1 ? "arrives" : ""}>
+              <Status of={s.ok ? "passed" : "standards"} text={s.ok ? "Ready" : undefined} />
+              <span class="name">{s.name}</span>
+              <span class="num small quiet">{lasted(s.seconds)}</span>
+            </li>
+          ))}
+        </ul>
       )}
       <ul class="newest" aria-label="The newest tests">
         {now.last.map((t, i) => (

@@ -44,8 +44,8 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
         # No debug information and nothing incremental: a test build of a third of the size, and a
         # cache that fits. A panic still names its line.
         ctx.env.update({"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "line-tables-only", "CARGO_PROFILE_TEST_DEBUG": "line-tables-only", "CARGO_TERM_COLOR": "never"})
-    bench = ctx.bench = providers.Bench()
     ctx.live = live.follow(plan_file, job, suite.runner or "")
+    bench = ctx.bench = providers.Bench(live=ctx.live)
     ctx.env[live.ADDRESS] = ""  # not for the tests
     tests: list[dict] = []
     adapter = adapters.get(suite.runner or "")
@@ -62,11 +62,11 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
     except providers.Theirs as e:
         tests = [_broken(e.message, e.output, e.command)]
     except adapters.Outside as e:
-        bench.steps.append(providers.Step(e.args[0], 0, False, error=shell.tail(e.args[1], 20, 3000)))
+        bench.note(providers.Step(e.args[0], 0, False, error=shell.tail(e.args[1], 20, 3000)))
     except providers.Failed:
         pass  # the step is in bench.steps, or is added below
     except Exception:  # an adapter that broke is standards' bug, whatever the repository did
-        bench.steps.append(providers.Step(f"the {suite.runner} adapter", 0, False, error=shell.tail(traceback.format_exc(), 20, 3000)))
+        bench.note(providers.Step(f"the {suite.runner} adapter", 0, False, error=shell.tail(traceback.format_exc(), 20, 3000)))
     finally:
         bench.close()
         if ctx.live:

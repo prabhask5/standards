@@ -58,23 +58,31 @@ class Bench:
     """What was set up for one job, and how to take it down."""
     steps: list[Step] = field(default_factory=list)
     undo: list = field(default_factory=list)
+    live: object = None  # who is told of each step as it happens (live.Live)
+
+    def note(self, step: Step) -> None:
+        self.steps.append(step)
+        if self.live:
+            self.live.stepped(step)
 
     def step(self, name: str, work, tries: int = TRIES, pause: float = 5) -> object:
         started, error = time.monotonic(), ""
+        if self.live:
+            self.live.does(name)
         for n in range(1, tries + 1):
             try:
                 got = work()
-                self.steps.append(Step(name, time.monotonic() - started, True, n))
+                self.note(Step(name, time.monotonic() - started, True, n))
                 return got
             except Theirs:
-                self.steps.append(Step(name, time.monotonic() - started, True, n))
+                self.note(Step(name, time.monotonic() - started, True, n))
                 raise
             except (Failed, OSError) as e:
                 error = str(e)
                 if n < tries:
                     print(f"standards: {name} failed, trying again in {pause * n:.0f} s ({n} of {tries}): {error.splitlines()[-1] if error else ''}", flush=True)
                     time.sleep(pause * n)
-        self.steps.append(Step(name, time.monotonic() - started, False, tries, error=shell.tail(error, 20, 2000)))
+        self.note(Step(name, time.monotonic() - started, False, tries, error=shell.tail(error, 20, 2000)))
         raise Failed(f"{name}: {error}")
 
     def close(self) -> None:

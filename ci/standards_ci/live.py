@@ -1,8 +1,9 @@
 """What a run says while it runs, to the dashboard and to nobody else (ARCHITECTURE.md § Live results).
 
-A job reads its test program's output as it comes and sends the name and the verdict of each test that
-ends, a few at a time. It decides nothing: the report of the program does, later. So a line that is not
-understood, a dashboard that is away or one that nobody set up change nothing."""
+A job sends each step that gets its machine ready as it begins and ends. Then it reads its test program's
+output as it comes and sends the name and the verdict of each test that ends, a few at a time. It decides
+nothing: the report of the program does, later. So a line that is not understood, a dashboard that is away or
+one that nobody set up change nothing."""
 
 from __future__ import annotations
 
@@ -88,6 +89,8 @@ class Live:
     def __init__(self, address: str, token: str, about: dict, runner: str):
         self.url, self.token, self.about, self.runner = f"{address.rstrip('/')}/hooks/progress", token, about, runner
         self.waiting: list[tuple[str, str, float]] = []
+        self.steps: list[tuple[str, float, bool, int]] = []
+        self.doing = self.told = ""  # the step it is at, and the one that was said last
         self.lock, self.over, self.lost = threading.Lock(), threading.Event(), 0
         self.post = threading.Thread(target=self._send, daemon=True)
         self.post.start()
@@ -101,6 +104,16 @@ class Live:
         with self.lock:
             self.waiting.append((name[:300], verdict, round(seconds, 2)))
 
+    def does(self, step: str) -> None:
+        with self.lock:
+            self.doing = step[:200]
+
+    def stepped(self, step) -> None:
+        """A step has ended (providers.Step). What it printed is not sent: it is in the record."""
+        with self.lock:
+            self.steps.append((step.name[:200], round(step.seconds, 2), step.ok, step.attempts))
+            self.doing = ""
+
     def _send(self) -> None:
         self._letter(False)  # it has started
         while not self.over.wait(EVERY) and self.lost < GIVEN_UP:
@@ -109,11 +122,12 @@ class Live:
     def _letter(self, ended: bool) -> None:
         with self.lock:
             some, self.waiting = self.waiting[:500], self.waiting[500:]
-        if not some and not ended and self.lost == 0 and getattr(self, "began", False):
+            steps, self.steps, doing = self.steps, [], self.doing
+        if not some and not steps and doing == self.told and not ended and self.lost == 0 and getattr(self, "began", False):
             return
-        self.began = True
+        self.began, self.told = True, doing
         try:
-            _post(self.url, self.token, {**self.about, "tests": some, "ended": ended})
+            _post(self.url, self.token, {**self.about, "doing": doing, "steps": steps, "tests": some, "ended": ended})
             self.lost = 0
         except (OSError, ValueError):
             self.lost += 1

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ci"))
-from standards_ci import live, shell  # noqa: E402
+from standards_ci import live, providers, shell  # noqa: E402
 
 
 class Dashboard:
@@ -89,6 +89,39 @@ class Letters(unittest.TestCase):
         self.assertEqual({(x["repository"], x["run_id"], x["job"], x["suite"]) for x in letters}, {("o/app", 7, "unit-1", "unit")})
         self.assertEqual([t for x in letters for t in x["tests"]], [["a b", "passed", 0.1], ["a c", "failed", 0.2]])
         self.assertTrue(letters[-1]["ended"])
+
+    def test_its_steps_come_before_its_tests(self):
+        there = Dashboard(self)
+        ready = threading.Event()
+
+        def heard(what):  # what the dashboard was sent, once it says so
+            for _ in range(200):
+                if any(what(b) for _, _, b in list(there.got)):
+                    return True
+                ready.wait(0.02)
+            return False
+
+        with mock.patch.object(live, "EVERY", 0.02):
+            job = live.Live(there.url, "FAKE", {}, "nextest")
+            bench = providers.Bench(live=job)
+            tries = []
+
+            def second_time():
+                if not tries:
+                    tries.append(1)
+                    raise providers.Failed("the network\nis away")
+                self.assertTrue(heard(lambda b: b["doing"] == "crates"), "the step it is at was not said")
+            with mock.patch("time.sleep"), mock.patch("builtins.print"):
+                bench.step("crates", second_time)
+                with self.assertRaises(providers.Failed):
+                    bench.step("musl", mock.Mock(side_effect=providers.Failed("FAKE secret in what it printed")), tries=2)
+            self.assertTrue(heard(lambda b: any(s[0] == "musl" for s in b["steps"])))
+            job.close()
+        said = [s for _, _, b in there.got for s in b["steps"]]
+        self.assertEqual([(n, ok, n_) for n, _, ok, n_ in said], [("crates", True, 2), ("musl", False, 2)])
+        self.assertNotIn("FAKE secret", json.dumps([b for _, _, b in there.got]))
+        self.assertEqual([s.name for s in bench.steps], ["crates", "musl"], "the record has them as before")
+        self.assertEqual(there.got[-1][2]["doing"], "")
 
     def test_without_a_dashboard_nothing_is_sent(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ):
