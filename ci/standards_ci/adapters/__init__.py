@@ -110,7 +110,7 @@ class Context:
 
 def get(name: str):
     """The adapter of a runner, or None. Imported here so that a missing one is a plain answer."""
-    from . import bench, checks, cmake, gotest, image, javascript, nextest, python, scenario
+    from . import bench, checks, cmake, gotest, image, iphone, javascript, nextest, python, scenario
     return {
         "nextest": nextest.run, "go": gotest.run,
         "vitest": javascript.vitest, "jest": javascript.jest, "node-test": javascript.node_test,
@@ -118,5 +118,5 @@ def get(name: str):
         "pytest": python.pytest, "unittest": python.unittest,
         "ctest": cmake.ctest, "fuzz": cmake.fuzz, "go-fuzz": gotest.fuzz,
         "image": image.run, "bench": bench.run, "scenario": scenario.run,
-        **{c: checks.run for c in checks.SUITES},
+        **{c: checks.run for c in checks.SUITES}, **iphone.SUITES,
     }.get(name)

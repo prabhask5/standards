@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"time"
 )
 
@@ -205,7 +206,7 @@ func user(name string) M { return M{"login": name, "avatar_url": ""} }
 // New is the fake with its story: twelve weeks of runs, and one of each thing the dashboard shows.
 func New(now time.Time) *GitHub {
 	g := &GitHub{Now: now.UTC().Truncate(time.Second), files: map[string]string{}, runs: map[string][]M{}, jobs: map[int64][]M{}, artifacts: map[int64]map[string][]byte{}, pulls: map[string][]M{}, issues: map[string][]M{},
-		talk: map[string][]M{}, diffs: map[string][]M{}, checks: map[string][]M{}, review: map[string]string{}, release: map[string]M{}, variables: map[string]string{}, rnd: rand.New(rand.NewPCG(4, 7))}
+		talk: map[string][]M{}, diffs: map[string][]M{}, checks: map[string][]M{}, review: map[string]string{}, release: map[string]M{}, variables: map[string]string{}, App: map[string][]M{}, Branches: map[string]string{}, rnd: rand.New(rand.NewPCG(4, 7))}
 	g.routes()
 	ago := func(d time.Duration) time.Time { return g.Now.Add(-d) }
 	const day = 24 * time.Hour
@@ -217,6 +218,12 @@ func New(now time.Time) *GitHub {
 		}
 	}
 	g.files[Owner+"/atlas/tests/ci.toml"] = "[release]\npackages = [\"crates\"]\n"
+	g.files[Owner+"/standards/standard.toml"] = "[iphone]\nprefix = \"com.example\"\nget = \"" + AppsPage + "\"\n\n[iphone.budgets]\nsize_mb = 100\n"
+	g.Branches[Owner+"/harbor/standards/pictures-iphone-41"] = strings.Repeat("4", 40)
+	g.files[Owner+"/harbor/pictures.json"] = Looks
+	for name, shot := range shots() {
+		g.files[Owner+"/harbor/"+name] = shot
+	}
 	titles := []string{"Tiles are read once", "Search says when nothing is found", "Roads that are closed are avoided", "The map keeps its place after a reload", "Imports name the broken file", "Smaller tiles"}
 	for d := 60; d > 0; d-- {
 		for _, r := range []string{"atlas", "lantern", "harbor"} {

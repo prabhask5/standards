@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)")
+NOISE = re.compile(r"^\S+\(\d+\) MallocStackLogging: .*\n?", re.M)  # what macOS says of each program a program starts
 KEEP = 200_000  # characters of a command's output kept in memory
 
 
@@ -31,7 +32,7 @@ class Done:
 
 
 def clean(text: str) -> str:
-    return ANSI.sub("", text).replace("\r\n", "\n")
+    return NOISE.sub("", ANSI.sub("", text).replace("\r\n", "\n"))
 
 
 def tail(text: str, lines: int = 40, chars: int = 4000) -> str:

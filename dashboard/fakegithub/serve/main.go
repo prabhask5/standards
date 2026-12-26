@@ -8,9 +8,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"log"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"standards/dashboard/fakegithub"
@@ -22,18 +26,83 @@ func main() {
 		port = "8081"
 	}
 	fake := fakegithub.New(time.Now())
-	if to := os.Getenv("DASHBOARD"); to != "" {
-		go play(to, "http://localhost:"+port, fake.Going)
+	apps := &page{at: "http://localhost:" + port, has: fakegithub.Board(time.Now())}
+	if apps.to = os.Getenv("DASHBOARD"); apps.to != "" {
+		fake.AppsAt(apps.at)
+		go play(apps.to, apps.at, fake.Going)
+		go func() {
+			for apps.say() != nil {
+				time.Sleep(time.Second)
+			}
+		}()
 	}
 	slow, _ := time.ParseDuration(os.Getenv("SLOW"))
 	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(slow)
+		if r.URL.Path == "/board" {
+			apps.ServeHTTP(w, r)
+			return
+		}
 		fake.ServeHTTP(w, r)
 	})))
 }
 
+// page is where the invented owner's iPhone apps are installed from. A test reads what it has at /board, and
+// has it say something else there.
+type page struct {
+	at, to string
+	mu     sync.Mutex
+	has    fakegithub.M
+}
+
+func (p *page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		now := fakegithub.M{}
+		if json.NewDecoder(r.Body).Decode(&now) != nil {
+			http.Error(w, "not a board", 400)
+			return
+		}
+		p.mu.Lock()
+		p.has = now
+		p.mu.Unlock()
+		if err := p.say(); err != nil {
+			http.Error(w, err.Error(), 502)
+			return
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(p.has)
+}
+
+// say tells the dashboard, and gives it the icons it asks for: a square of one colour each.
+func (p *page) say() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	word := fakegithub.Sign(fakegithub.M{"iss": p.at, "aud": "standards-dashboard", "exp": time.Now().Add(time.Minute).Unix()})
+	var said struct{ Icons []string }
+	if err := send(p.to+"/hooks/iphone", word, p.has, &said); err != nil {
+		return err
+	}
+	for i, id := range said.Icons {
+		square := image.NewPaletted(image.Rect(0, 0, 90, 90), color.Palette{color.RGBA{uint8(200 - i*90), 120, uint8(60 + i*90), 255}})
+		var b bytes.Buffer
+		if err := png.Encode(&b, square); err != nil {
+			return err
+		}
+		if err := send(p.to+"/hooks/iphone?icon="+id, word, b.Bytes(), nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func send(url, token string, body, into any) error {
-	raw, _ := json.Marshal(body)
+	raw, is := body.([]byte)
+	if !is {
+		raw, _ = json.Marshal(body)
+	}
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
 		return err

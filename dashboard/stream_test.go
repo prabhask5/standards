@@ -135,13 +135,15 @@ func covers(name, path string) bool {
 		return true
 	case "pull":
 		page := "pulls/" + strings.Replace(what, "#", "/", 1)
-		return is("home", "pulls", "pulls/past", page, page+"/files")
+		return is("home", "pulls", "pulls/past", page, page+"/files", page+"/iphone")
 	case "run":
 		return is("home", "runs", "tests", "metrics", "standards", "runs/"+what) || strings.HasPrefix(path, "tests/"+repo)
 	case "live":
 		return is("runs/" + what + "/live")
 	case "repo":
 		return is("home", "repos", "runs", "tests", "standards") || strings.HasPrefix(path, "tests/"+repo)
+	case "iphone":
+		return is("home", "iphone") || strings.HasPrefix(path, "pulls/") && strings.HasSuffix(path, "/iphone")
 	case "github":
 		return is("home", "settings/hooks")
 	case "notice":
@@ -289,7 +291,7 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 	going := w.fake.Going
 	m := &mirror{app: a, l: a.listen(), kept: map[string]string{}}
 	for _, p := range []string{"home", "repos", "pulls", "pulls/past?most=100", "runs?most=400", "tests?most=5000", "standards", "settings", "settings/hooks", "audit", "notices",
-		"metrics?days=7", "metrics?repo=alex/atlas&days=30", "pulls/alex/atlas/212", "pulls/alex/atlas/212/files", "pulls/alex/atlas/213", "pulls/alex/harbor/41", "pulls/alex/atlas/300",
+		"metrics?days=7", "metrics?repo=alex/atlas&days=30", "pulls/alex/atlas/212", "pulls/alex/atlas/212/files", "pulls/alex/atlas/213", "pulls/alex/harbor/41", "iphone", "pulls/alex/harbor/41/iphone", "pulls/alex/atlas/300",
 		"runs/alex/atlas/" + itoa(going), "runs/alex/atlas/" + itoa(going) + "/live", "runs/alex/atlas/99001", "runs/alex/atlas/99002",
 		"tests/alex/atlas?test=unit::import::keeps_the_order"} {
 		m.kept[p] = m.fetch(p)
@@ -387,6 +389,21 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 			var s Standing
 			w.ask("GET", "standards", nil, &s)
 			a.gets(200, "POST", "standards/channel", M{"commit": s.Channel.Past[1].SHA}, s.Channel.Past[1].SHA)
+		}},
+		{"an app is signed", func() {
+			w.board(func(b M) {
+				appOf(b, 0)["making"] = M{"version": "1.4.0", "step": 9, "of": 26, "word": "signing", "at": time.Now().UnixMilli()}
+			})
+		}},
+		{"its icon comes", func() { w.icon("harbor") }},
+		{"what changed it is merged", func() {
+			w.fake.Set(func() { w.fake.App["alex/lantern"] = []M{{"sha": "one"}} })
+			w.webhook("push", M{"ref": "refs/heads/main", "repository": M{"full_name": "alex/lantern"}})
+		}},
+		{"an app is quiet", func() { a.gets(200, "POST", "iphone/lantern/pushes", M{"on": false}, `"pushes":false`) }},
+		{"a pull request is wanted on the iPhone", func() {
+			w.board(nil)
+			a.gets(200, "POST", "iphone/harbor/try", M{"pull": 41}, "harbor")
 		}},
 		{"a setting", func() {
 			var p Prefs

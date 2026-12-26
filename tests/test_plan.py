@@ -328,7 +328,7 @@ class Backends(unittest.TestCase):
         jobs = self.jobs()
         self.assertTrue(all(j["backend"] == "github" for j in jobs.values()))
         self.assertEqual(jobs["rust-unit"]["runs_on"], ["ubuntu-24.04"])
-        self.assertEqual(jobs["ios"]["runs_on"], ["macos-15"])
+        self.assertEqual(jobs["ios"]["runs_on"], ["xcode-27"])
 
     def test_a_preferred_need_goes_to_the_server_and_the_rest_stays_hosted(self):
         jobs = self.jobs(backends=SERVER)

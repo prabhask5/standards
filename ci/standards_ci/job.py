@@ -38,6 +38,7 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
     if ctx.shard[1] > 1:
         ctx.pick = lambda ids: optimize.into(ids, history or {}, ctx.shard[1])[ctx.shard[0] - 1]
     ctx.env.update({"CI": "true", "STANDARDS": "2"} if install else {"STANDARDS": "2"})
+    ctx.env["STANDARDS_KEEP"] = str(out / "traces")  # what a suite leaves here is kept with the run
     if suite.runner not in plan.QUICK:
         ctx.env["STANDARDS_BASE"] = ""  # standards' own; a repository's tests run as if it were not there
     if install and suite.runner in providers.RUST:
@@ -63,8 +64,9 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
         tests = [_broken(e.message, e.output, e.command)]
     except adapters.Outside as e:
         bench.note(providers.Step(e.args[0], 0, False, error=shell.tail(e.args[1], 20, 3000)))
-    except providers.Failed:
-        pass  # the step is in bench.steps, or is added below
+    except providers.Failed as e:
+        if adapter and all(s.ok for s in bench.steps):  # it could not run its tests: nothing passed
+            bench.note(providers.Step(f"{suite.name} runs", 0, False, error=shell.tail(str(e), 40, 4000)))
     except Exception:  # an adapter that broke is standards' bug, whatever the repository did
         bench.note(providers.Step(f"the {suite.runner} adapter", 0, False, error=shell.tail(traceback.format_exc(), 20, 3000)))
     finally:
@@ -149,7 +151,10 @@ def _verdicts(ctx: adapters.Context, adapter, first: adapters.Outcome, only: lis
     checks = ctx.suite.runner in plan.QUICK or ctx.suite.runner in ("command", "bench")  # the same input gives the same answer
     if failed and len(failed) <= AGAIN and not checks and all(t.id for _, t in failed):
         print(f"standards: {len(failed)} failed; each runs once more by itself", flush=True)
-        second = adapter(ctx, [t.id for _, t in failed])
+        try:
+            second = adapter(ctx, [t.id for _, t in failed])
+        except providers.Failed:
+            second = adapters.Outcome()  # what the first run said stands
         passed = {t.id for t in second.tests if t.verdict == "passed"} - {t.id for t in second.tests if t.verdict in ("failed", "timed-out")}
         for i, t in failed:
             tests[i]["attempts"] = 2

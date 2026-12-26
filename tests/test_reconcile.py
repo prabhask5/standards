@@ -252,6 +252,22 @@ class MergeAnyway(unittest.TestCase):
             self.assertEqual((sent, code), (None, 1), said)
 
 
+class Gone(unittest.TestCase):
+    def main_of(self, answer):
+        gh, out = FakeGitHub({"/repos/prabhask5/x": answer}), io.StringIO()
+        with mock.patch.object(reconcile, "GitHub", lambda *_: gh), contextlib.redirect_stdout(out):
+            return reconcile.main(["--apply", "--repo", "x", "--only", "settings"]), gh.sent, out.getvalue()
+
+    def test_a_repository_deleted_since_the_run_was_asked_for_is_nothing_to_do(self):
+        code, sent, said = self.main_of(reconcile.GitHubError(404, "Not Found"))
+        self.assertEqual((code, sent), (0, []))
+        self.assertIn("deleted", said)
+
+    def test_any_other_answer_is_a_failure(self):
+        with self.assertRaises(reconcile.GitHubError):
+            self.main_of(reconcile.GitHubError(500, "Trouble"))
+
+
 class Files(unittest.TestCase):
     STUB = base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode()
     HOOK = base64.b64encode((ROOT / "templates/pre-push").read_bytes()).decode()

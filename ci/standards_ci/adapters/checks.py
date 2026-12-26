@@ -171,7 +171,7 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
         t = Test(id=c.name, name=c.name, seconds=done.seconds, verdict="passed" if ok else "timed-out" if done.timed_out else "failed",
                  command=ctx.where() + c.command)
         if not ok:
-            t.output = shell.tail(done.output, 80, 8000)
+            t.output = shell.tail(done.output, 80, 14000)
             t.file, t.line, t.message = where(ctx, done.output)
             if "cargo deny" in c.command:
                 t.message = advisories(done.output) or t.message

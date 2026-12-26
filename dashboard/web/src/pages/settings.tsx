@@ -6,6 +6,11 @@ import { Connect } from "./gate";
 import { Reading, Waiting } from "../loading";
 
 const RULES: [string, string, string][] = [
+  [
+    "iphone",
+    "Your iPhone apps",
+    "A new version can be installed, one opens for 30 days or less, an iPhone was added, or Apple wants something",
+  ],
   ["needs", "Something needs you", "A pull request is ready to merge, main turned red or green again, a release is out or failed"],
   ["ci", "A pull request failed", "Agents see this by themselves"],
   ["system", "Standards or GitHub has a problem", "Runs are held up, or GitHub cannot be read"],
@@ -264,7 +269,7 @@ export function SettingsPage({ github }: { github: boolean }) {
               <label class="field" key={id}>
                 {name}
                 <select
-                  value={n.rules[id] ?? "off"}
+                  value={n.rules[id] ?? (id === "iphone" ? "instant" : "off")}
                   onChange={(e) => set({ rules: { ...n.rules, [id]: e.currentTarget.value as "instant" } })}
                 >
                   <option value="instant">At once</option>
