@@ -4,7 +4,7 @@ import XCTest
 final class ScreensTests: XCTestCase {
   override func setUp() { continueAfterFailure = false }
 
-  func testSomethingWrittenIsInTheList() {
+  @MainActor func testSomethingWrittenIsInTheList() {
     let app = XCUIApplication()
     app.launchArguments = ["-demo", "empty"]
     app.launch()
@@ -18,7 +18,7 @@ final class ScreensTests: XCTestCase {
         .waitForExistence(timeout: 5))
   }
 
-  func testEveryStepCanBeShownFromTheMenu() {
+  @MainActor func testEveryStepCanBeShownFromTheMenu() {
     let app = XCUIApplication()
     app.launchArguments = ["-demo", "notes"]
     app.launch()

@@ -143,7 +143,9 @@ public final class Updates {
     private static var phone: String { UIDevice.current.identifierForVendor?.uuidString ?? "" }
 
     @available(iOSApplicationExtension, unavailable)
-    private static func open(_ link: URL) async { await UIApplication.shared.open(link) }
+    private static func open(_ link: URL) async {
+      _ = await UIApplication.shared.open(link)
+    }
   #else
     private static var phone: String { "" }
 

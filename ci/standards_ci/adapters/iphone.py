@@ -128,7 +128,9 @@ def xcodebuild(ctx: Context, kind: str) -> list[str]:
     signing = ["CODE_SIGNING_ALLOWED=NO"] if kind == "release" else ["CODE_SIGN_IDENTITY=-", "CODE_SIGNING_REQUIRED=NO", "AD_HOC_CODE_SIGNING_ALLOWED=YES"]
     return ["xcodebuild", "-project", str(at / "App.xcodeproj"), "-scheme", "App", "-configuration", "Release" if kind == "release" else "Debug",
             "-destination", "generic/platform=iOS" if kind == "release" else f"platform=iOS Simulator,id={ctx.env.get('SIMULATOR_UDID', '')}",
-            "-derivedDataPath", str(work(ctx) / kind), "-clonedSourcePackagesDirPath", str(work(ctx) / "packages"), "-skipPackagePluginValidation", "-skipMacroValidation", "COMPILER_INDEX_STORE_ENABLE=NO", *signing]
+            "-derivedDataPath", str(work(ctx) / kind), "-clonedSourcePackagesDirPath", str(work(ctx) / "packages"), "-skipPackagePluginValidation", "-skipMacroValidation",
+            "-IDEBuildingContinueBuildingAfterErrors=YES",  # every mistake at once
+            "COMPILER_INDEX_STORE_ENABLE=NO", *signing]
 
 
 def built(ctx: Context, kind: str) -> tuple[Path, float]:

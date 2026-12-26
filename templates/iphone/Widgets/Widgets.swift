@@ -21,7 +21,7 @@ struct Newest: Widget {
   }
 }
 
-struct Entry: TimelineEntry {
+nonisolated struct Entry: TimelineEntry {
   let date: Date
   let text: String
 }

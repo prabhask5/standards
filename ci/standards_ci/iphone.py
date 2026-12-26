@@ -270,7 +270,7 @@ def project(app: App, at: Path) -> dict:
     icon = Path(app.icon)
     beside = [] if (app.root / icon).is_relative_to(app.ios / "App") else [(app.root / icon).parent]
     target("App", "application", ([at / "App"] if (at / "App").is_dir() else folder("App")) + beside, {**of(""), "ASSETCATALOG_COMPILER_APPICON_NAME": icon.stem, "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks"}, app.parts, True, app.parts)
-    tests = {"SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES", "GENERATE_INFOPLIST_FILE": "YES", "PRODUCT_NAME": "$(TARGET_NAME)", "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor"}
+    tests = {"SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES", "GENERATE_INFOPLIST_FILE": "YES", "PRODUCT_NAME": "$(TARGET_NAME)"}
     if any((app.ios / "Tests/App").rglob("*.swift")):
         target("AppTests", "bundle.unit-test", [app.ios / "Tests/App"], {**tests, "PRODUCT_BUNDLE_IDENTIFIER": app.bundle() + ".tests", "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/App.app/App", "BUNDLE_LOADER": "$(TEST_HOST)"}, ["App"], True)
     if any((app.ios / "Tests/Screens").rglob("*.swift")):

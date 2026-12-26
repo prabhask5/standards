@@ -37,7 +37,7 @@ ios/
 
 Only `App/` has to be there. A part exists when its folder has a Swift file. No `.xcodeproj`, no Info.plist, no entitlements and no signing settings are committed; one that is there is refused.
 
-- **Swift 6** with strict concurrency, warnings are errors. In `App`, `Widgets`, `Share` and `Notifications` everything is on the main actor unless it says otherwise; in `Core` nothing is.
+- **Swift 6** with strict concurrency, warnings are errors. In `App`, `Widgets`, `Share` and `Notifications` everything is on the main actor unless it says otherwise; in `Core` and in the tests nothing is, so a test that touches the app says `@MainActor`. A class that iOS calls from elsewhere, as it does a notification service, begins with `nonisolated`.
 - **iPhone only, iOS 27 or newer.**
 - `Core` is a module: `import Core`, and what the app uses of it is `public`. It has no SwiftUI and no UIKit.
 - `Share/` has a class `Share`, `Notifications/` a class `Notifications`: iOS starts them by that name.
