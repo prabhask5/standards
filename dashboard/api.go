@@ -502,7 +502,7 @@ func (s *Server) repoList() []Repo {
 			r.Standard[i].Pulls = s.watch.named(r.Name, r.Standard[i].Says)
 		}
 	}
-	slices.SortFunc(out, func(a, b Repo) int { return b.Pushed.Compare(a.Pushed) })
+	slices.SortFunc(out, func(a, b Repo) int { return cmp.Or(b.Pushed.Compare(a.Pushed), cmp.Compare(a.Name, b.Name)) })
 	return out
 }
 
@@ -513,7 +513,9 @@ func (s *Server) pullList() []Pull {
 	for _, p := range s.watch.state.Pulls {
 		out = append(out, *p)
 	}
-	slices.SortFunc(out, func(a, b Pull) int { return b.Updated.Compare(a.Updated) })
+	slices.SortFunc(out, func(a, b Pull) int {
+		return cmp.Or(b.Updated.Compare(a.Updated), cmp.Compare(a.Repo, b.Repo), b.Number-a.Number)
+	})
 	return out
 }
 
@@ -545,6 +547,12 @@ func (s *Server) pastList(_ http.ResponseWriter, r *http.Request) (PastPulls, er
 	return PastPulls{len(out), out[:min(most, len(out))], slices.AppendSeq([]string{}, slices.Values(slices.Sorted(maps.Keys(repos))))}, nil
 }
 
+// newest is the order runs are listed in. Two that began in the same second have one too, always the same: an
+// answer that nothing changed in stays as it was, to the byte (its ETag, and what the stream of events promises).
+func newest(a, b Run) int {
+	return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(b.ID, a.ID))
+}
+
 func (s *Server) allRuns() []Run {
 	s.watch.state.mu.RLock()
 	defer s.watch.state.mu.RUnlock()
@@ -552,7 +560,7 @@ func (s *Server) allRuns() []Run {
 	for _, runs := range s.watch.state.Runs {
 		out = append(out, runs...)
 	}
-	slices.SortFunc(out, func(a, b Run) int { return b.Created.Compare(a.Created) })
+	slices.SortFunc(out, newest)
 	return out
 }
 
@@ -766,7 +774,7 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 			out = append(out, Said{n.User.Login, n.User.Avatar, k, strings.ToLower(n.State), s.ours(p.URL, n.HTML), n.Path, n.Line, at, n.URL})
 		}
 	}
-	slices.SortFunc(out, func(a, b Said) int { return a.At.Compare(b.At) })
+	slices.SortStableFunc(out, func(a, b Said) int { return a.At.Compare(b.At) })
 	return out, nil
 }
 
@@ -1019,9 +1027,9 @@ func (s *Server) testList(_ http.ResponseWriter, r *http.Request) (TestPage, err
 	slices.SortFunc(found, func(a, b TestLine) int {
 		slower := cmp.Compare(b.Seconds, a.Seconds)
 		if q.Get("order") == "slow" {
-			return cmp.Or(slower, cmp.Compare(a.Name, b.Name))
+			return cmp.Or(slower, byName(a, b))
 		}
-		return cmp.Or(cmp.Compare(trouble(b), trouble(a)), slower, cmp.Compare(a.Name, b.Name))
+		return cmp.Or(cmp.Compare(trouble(b), trouble(a)), slower, byName(a, b))
 	})
 	held := 0
 	for _, l := range found {

@@ -376,7 +376,7 @@ func (w *Watcher) putRun(r Run) bool {
 		all[at] = r
 	} else {
 		all = append(all, r)
-		slices.SortFunc(all, func(a, b Run) int { return b.Created.Compare(a.Created) })
+		slices.SortFunc(all, newest)
 		all = all[:min(len(all), keptRuns)]
 	}
 	w.touch(runKey(r.Repo, r.ID))

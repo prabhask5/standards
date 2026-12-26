@@ -110,9 +110,14 @@ func (s *Server) tests(repo, only string) []TestLine {
 		out = append(out, *l)
 	}
 	slices.SortFunc(out, func(a, b TestLine) int {
-		return cmp.Or(cmp.Compare(b.Flakes, a.Flakes), cmp.Compare(b.Failures, a.Failures), cmp.Compare(b.Seconds, a.Seconds), cmp.Compare(a.Name, b.Name))
+		return cmp.Or(cmp.Compare(b.Flakes, a.Flakes), cmp.Compare(b.Failures, a.Failures), cmp.Compare(b.Seconds, a.Seconds), byName(a, b))
 	})
 	return out
+}
+
+// byName has no two tests alike: two suites may each have one of the same name.
+func byName(a, b TestLine) int {
+	return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Repo, b.Repo), cmp.Compare(a.Suite, b.Suite), cmp.Compare(a.ID, b.ID))
 }
 
 func median(v []float64) float64 { return percentile(v, 0.5) }
@@ -435,7 +440,7 @@ func (s *Server) index(repo string) *index {
 		order[i] = i
 		made.names = append(made.names, strings.ToLower(repo[strings.LastIndex(repo, "/")+1:]+" "+l.Suite+" "+l.Name))
 	}
-	slices.SortFunc(order, func(a, b int) int { return cmp.Compare(made.lines[b].Seconds, made.lines[a].Seconds) })
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(made.lines[b].Seconds, made.lines[a].Seconds) })
 	made.slowness = make([]int, len(order))
 	for at, i := range order {
 		made.slowness[i] = at
