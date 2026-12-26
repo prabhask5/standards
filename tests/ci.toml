@@ -9,3 +9,13 @@ nightly = { systems = ["ubuntu", "debian", "fedora", "rocky", "arch", "opensuse"
 
 [suite.workflows]
 run = "pipx run --spec actionlint-py==1.7.12.24 actionlint -shellcheck= .github/workflows/*.yml templates/*.yml"
+
+# The three agents themselves, their newest versions, with a stand-in for their model: each is told the start lines.
+[build.agents]
+fetch = "npm install --silent --no-audit --no-fund --prefix build/agents @anthropic-ai/claude-code@latest @openai/codex@latest opencode-ai@latest"
+files = ["build/agents/node_modules/.bin/codex"]
+
+[suite.agents]
+run = "python3 tests/agents/start.py build/agents"
+needs = ["build:agents"]
+nightly = "only"

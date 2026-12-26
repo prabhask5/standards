@@ -370,6 +370,8 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 - **`repo-standards`** audits a repository and brings it to the standard. Its links are relative, so an agent reads the standard of the kit it loaded, and it names no account: owner and license holder come from `standard.toml`.
 - **The hook** `agents/hooks/tests-stay-in-ci.py` runs before a shell command of Claude Code and Codex (`PreToolUse`) and of OpenCode (a plugin on `tool.execute.before`, since it has no hooks). It splits the command as a shell would (quotes, here-documents, redirections, `&&`, `bash -c`, wrappers such as `timeout`) and refuses one that runs a whole suite: `cargo test` without `--exact`, `go test` without `-run`, `pytest` without `::` or `-k`, a script a suite of the repository's `tests/ci.toml` runs. `OWNER_ASKED=1` in front lets a command through. Exit 2 refuses, with the form that runs one test. *Anything it cannot parse it lets through: it is a guard against a habit, not a sandbox.*
 
+- **The start lines**: `standards hello` runs at the start of a session of Claude Code and Codex (`SessionStart`) and of OpenCode (the plugin, for `session.created`), and says what the repository tests and how the branch's pull request stands. It says nothing outside a repository of the standard. `tests/agents/start.py` starts the three programs themselves, with a stand-in for their model, and looks at what the model was sent; it runs at night with their newest versions, because each may change how it is told.
+
 `tests/test_agent_kit.py` keeps the kit honest: every link leads to a file and heading here, every key of `tests/ci.toml` it writes exists, and nothing in it names the owner.
 
 ## The dashboard
@@ -497,7 +499,9 @@ The switch is `PUT /auth/merge-anyway` (`anyway.go`; [the ruleset](#the-reconcil
 | `tests/test_runner.py` | every adapter against its real tool, in small repositories made for the purpose; the providers; the built-in checks; coverage; budgets against real commits; images in real containers (in CI) |
 | `tests/test_scenario.py`, `tests/machines/` | scenarios with stand-ins, and on real machines of every system |
 | `tests/test_gateway.py` | the gateway between a client and upstreams that fail |
-| `tests/test_agents.py` | `wait`, `why` and the review against a stand-in for GitHub; `agents setup`; `tidy` |
+| `tests/test_agents.py` | `wait`, `why`, the review and the pictures against a stand-in for GitHub; `agents setup`; `tidy` |
+| `tests/agents/start.py` | Claude Code, Codex and OpenCode, started for real at night: each is told the start lines, once |
+| `tests/test_machine.py` | a machine for a session, from its first word to its last, against the stand-in for devbox's gateway |
 | `tests/test_release.py` | versions, stamping, files, the order of publishing and going on after a stop, against stand-ins for GitHub and crates.io |
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |
 | `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, "Merge anyway" on, off, for another App, for an App that is not installed and where nothing can be read, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |

@@ -349,7 +349,9 @@ class Setup(Folder):
             (self.root / folder).mkdir(parents=True)
         self.assertTrue(any("/hooks in Codex" in x for x in agents.setup(self.root)))
         self.assertEqual(agents.setup(self.root), [])
-        hook = json.loads((self.root / ".codex/hooks.json").read_text())["hooks"]["PreToolUse"][0]
+        hooks = json.loads((self.root / ".codex/hooks.json").read_text())["hooks"]
+        self.assertTrue(hooks["SessionStart"][0]["hooks"][0]["command"].endswith("/agents/bin/standards hello"))
+        hook = hooks["PreToolUse"][0]
         self.assertEqual(hook["matcher"], "Bash")
         asked = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "cargo test"}, "cwd": str(self.root)})
         done = subprocess.run(["bash", "-c", hook["hooks"][0]["command"]], input=asked, capture_output=True, text=True)
@@ -365,6 +367,17 @@ class Setup(Folder):
         out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         refused, *let = json.loads(out.stdout)
+        # … and at the start of a session, whose lines stay the same however often its model is asked.
+        script = f"""
+            const { "{" } Standards { "}" } = await import({json.dumps(plugin.as_uri())});
+            const told = (await Standards({ "{" } directory: {json.dumps(str(ROOT))} { "}" }))["experimental.chat.system.transform"];
+            const system = async (input) => { "{" } const out = { "{" } system: ["first"] { "}" }; await told(input, out); return out.system; { "}" };
+            console.log(JSON.stringify([await system({ "{" } sessionID: "a" { "}" }), await system({ "{" } sessionID: "a" { "}" }), await system({ "{" } { "}" })]));"""
+        out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        one, two, title = json.loads(out.stdout)
+        self.assertIn("standards wait", one[1])
+        self.assertEqual((one, title), (two, ["first"]))
         self.assertIn("this is a whole test suite", refused)
         self.assertEqual(let, ["runs", "runs"])
 
