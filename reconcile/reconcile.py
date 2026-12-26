@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # repository running the reconciler, so a fork needs no edit here.
 STANDARDS_REPO = os.environ.get("STANDARDS_REPO") or os.environ.get("GITHUB_REPOSITORY") or "prabhask5/standards"
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-STEPS = ("settings", "people", "security", "ruleset", "secrets", "files", "leftovers", "audit")
+STEPS = ("settings", "people", "security", "start", "ruleset", "secrets", "files", "leftovers", "audit")
 ISSUE_TITLE = "Repository standards"
 BRANCH = "standard/files"
 CHECKLIST = "STANDARD_CHECKLIST"
@@ -71,7 +71,7 @@ class GitHub:
                 raw = resp.read()
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
-            if ok404 and e.code == 404:
+            if ok404 and (e.code == 404 or method == "GET" and e.code == 409):  # (409: a repository without a commit)
                 return None
             try:
                 msg = json.loads(e.read()).get("message", "")
@@ -118,6 +118,8 @@ def step_settings(gh: GitHub, repo: dict, std: dict) -> None:
     # GitHub answers 200 and quietly keeps a setting the plan doesn't offer (auto-merge on a private
     # repository on the free plan). Say so, or the run would re-send it every hour without end.
     for k in [k for k in diff if got and k in got and got[k] != diff[k]]:
+        if k == "allow_auto_merge" and repo["private"]:
+            continue  # the one a private repository lacks on the Free plan, which does not say so anywhere
         print(f"    ! settings: GitHub kept {k}={got[k]} (not offered here); "
               f'add it to leave = [...] under [repos.{repo["name"]}] in standard.toml')
 
@@ -259,6 +261,7 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
     except GitHubError as e:
         if e.status == 403:
             print(f"    ! ruleset: not available ({e}); make the repository public or upgrade the plan")
+            gh.note(NAMES["ruleset"], True, "GitHub offers a private repository no rules on this plan")
             return
         raise
     mine = next((r for r in existing if r["name"] == rs["name"]), None)
@@ -346,6 +349,64 @@ def mode_of(src: str) -> str:
     return "100755" if os.access(ROOT / src, os.X_OK) else "100644"
 
 
+def license_text(std: dict, year: int) -> str:
+    return (ROOT / "reconcile/LICENSE.txt").read_text().format(year=year, holder=std["audit"]["license_holder"])
+
+
+def step_start(gh: GitHub, repo: dict, std: dict) -> None:
+    """A repository without any workflow is given the standard's files on its default branch at once: there is no
+    check yet that a pull request could pass, and no rule yet that asks for one. An empty one gets its first
+    commit this way. Where other CI is, or the branch is protected already, the pull request of `files` brings them."""
+    name, base = repo["full_name"], repo["default_branch"]
+    files = std.get("repos", {}).get(repo["name"], {}).get("files") or std["files"]
+    if gh.get(f"/repos/{name}/contents/.github/workflows?ref={urllib.parse.quote(base)}", ok404=True):
+        return
+    for n in range(3):
+        ref = gh.get(f"/repos/{name}/git/ref/heads/{urllib.parse.quote(base)}", ok404=True)
+        modes = file_modes(gh, name, base) if ref else {}
+        todo = [(d, (ROOT / s).read_text(), mode_of(s)) for s, d in files.items()]
+        if not any(re.match(r"(LICEN[SC]E|COPYING)", p, re.I) for p in modes):
+            todo.append(("LICENSE", license_text(std, datetime.now().year), "100644"))
+        try:
+            if not ref:  # git's own API has nothing to build on before there is a commit
+                first = gh.write("PUT", f"/repos/{name}/contents/LICENSE", {"message": "Start with the standard's licence", "content": base64.b64encode(todo[-1][1].encode()).decode()}, "start: the first commit")
+                head, todo = ((first or {}).get("commit") or {}).get("sha"), todo[:-1]
+            else:
+                head = ref["object"]["sha"]
+            tree = gh.write("POST", f"/repos/{name}/git/trees", {"base_tree": gh.get(f"/repos/{name}/git/commits/{head}")["tree"]["sha"] if head else None,
+                            "tree": [{"path": d, "mode": m, "type": "blob", "content": w} for d, w, m in todo]}, "start: " + ", ".join(d for d, _, _ in todo))
+            commit = gh.write("POST", f"/repos/{name}/git/commits", {"message": "Use the shared pipeline\n\nBrought by the standards reconciler.", "tree": (tree or {}).get("sha"), "parents": [head]}, "start: commit")
+            gh.write("PATCH", f"/repos/{name}/git/refs/heads/{urllib.parse.quote(base)}", {"sha": (commit or {}).get("sha")}, f"start: on {base}")
+            return
+        except GitHubError as e:
+            if e.status not in (403, 409, 422):
+                raise
+            # Somebody pushed meanwhile, which is how a repository with code in it begins; or it is protected.
+            print(f"    ! start: {e}")
+            time.sleep(2 * n)
+
+
+def merge_ours(gh: GitHub, repo: dict, std: dict, number: int, managed: set[str]) -> bool:
+    """The reconciler's own pull request merges by itself once the gate passed, while it holds nothing but the
+    files the standard keeps."""
+    name, rs = repo["full_name"], std["ruleset"]
+    pr = gh.get(f"/repos/{name}/pulls/{number}", ok404=True) or {}
+    sha = (pr.get("head") or {}).get("sha")
+    if not sha or pr.get("mergeable") is False or not {f["filename"] for f in gh.get(f"/repos/{name}/pulls/{number}/files?per_page=100", ok404=True) or [{"filename": ""}]} <= managed:
+        return False
+    runs = (gh.get(f"/repos/{name}/commits/{sha}/check-runs?check_name={urllib.parse.quote(rs['required_check'])}", ok404=True) or {}).get("check_runs", [])
+    if not any(r.get("conclusion") == "success" and (r.get("app") or {}).get("id") == rs["github_actions_app_id"] for r in runs):
+        return False
+    try:
+        gh.write("PUT", f"/repos/{name}/pulls/{number}/merge", {"merge_method": "squash", "sha": sha}, f"files: merge #{number}, whose checks passed")
+    except GitHubError as e:
+        if e.status not in (405, 409, 422):
+            raise
+        print(f"    ! files: #{number} is not merged yet ({e})")  # the next run tries again
+        return False
+    return True
+
+
 def step_files(gh: GitHub, repo: dict, std: dict) -> None:
     name, base = repo["full_name"], repo["default_branch"]
     files = std.get("repos", {}).get(repo["name"], {}).get("files") or std["files"]
@@ -394,6 +455,8 @@ def step_files(gh: GitHub, repo: dict, std: dict) -> None:
         else:
             gh.write("POST", f"/repos/{name}/git/refs", {"ref": f"refs/heads/{BRANCH}", "sha": sha},
                      f"files: branch {BRANCH}")
+    if prs and not todo and merge_ours(gh, repo, std, prs[0]["number"], set(files.values())):
+        return
     if not prs:
         dests = [d for d, _, _ in stale]
         made = gh.write("POST", f"/repos/{name}/pulls", {
@@ -459,6 +522,9 @@ def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
         if text and (aud["license_kind"] not in text or aud["license_holder"] not in text):
             missing.append(f"LICENSE as {aud['license_kind']}, copyright {aud['license_holder']}")
             gh.note("The licence", False, f"it is not the {aud['license_kind']} of {aud['license_holder']}")
+    gh.note("A description", bool(repo.get("description")), "" if repo.get("description") else "one sentence on the repository's page at GitHub (About)")
+    if not repo.get("description"):
+        missing.append("A description: one sentence on the repository's page at GitHub (About)")
     unchecked = []
     for want, there in checkable(paths, aud["checkable"]).items():
         if want not in exempt:
@@ -541,12 +607,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{repo['full_name']} ({'private' if repo['private'] else 'public'})")
         gh.said = []
         for step in steps:
-            if step in skip:
+            if step in skip or step == "start" and "files" in skip:
                 continue
             try:
                 {"settings": lambda: step_settings(gh, repo, std),
                  "people": lambda: step_people(gh, repo, std),
                  "security": lambda: step_security(gh, repo, std, skip),
+                 "start": lambda: step_start(gh, repo, std),
                  "ruleset": lambda: step_ruleset(gh, repo, std),
                  "secrets": lambda: step_secrets(gh, repo, std),
                  "files": lambda: step_files(gh, repo, std),

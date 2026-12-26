@@ -49,7 +49,8 @@ remove_branch_protection = true
 copy = ["STANDARDS_DASHBOARD"]
 
 [files]
-# Kept identical in every repository, by pull request (never pushed to the default branch).
+# Kept identical in every repository, by a pull request that merges by itself once its checks passed. A repository
+# without any workflow gets them on its default branch at once, with a LICENSE if it has none.
 "templates/ci.yml" = ".github/workflows/ci.yml"
 "templates/pre-push" = ".githooks/pre-push"
 
