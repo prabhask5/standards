@@ -115,7 +115,7 @@ def put(root: Path, repo: str, number: int, files: dict[str, str]) -> str:
 def _shown(repo: str, commit: str, name: str, width: int) -> str:
     at = f"https://github.com/{repo}/blob/{commit}/{quote(name)}?raw=true"
     alt = re.sub(r"[^\w .-]+", " ", name.rpartition(".")[0]).strip()
-    return f'<a href="{at}"><img src="{at}" width="{width}" alt="{alt}"></a>'
+    return f'<img src="{at}" width="{width}" alt="{alt}">'  # (GitHub makes each a link to itself)
 
 
 def comment(repo: str, commit: str, files: dict[str, str], head: str) -> str:
@@ -131,11 +131,12 @@ def comment(repo: str, commit: str, files: dict[str, str], head: str) -> str:
     out = [MARK, "### What it looks like", "", f"_Taken at `{head[:7]}`. Each opens in its own size._", ""]
     for screen, views in by.items():
         have = [s for s in SEEN if any((*s, b) in views for b in BROWSERS)]
-        out += [f"#### {screen}", "", "| | " + " | ".join(f"{d}, {li}" for d, li in have) + " |", "|---" * (len(have) + 1) + "|"]
+        out += [f"#### {screen}", "", "<table>", "<tr><th></th>" + "".join(f"<th>{d}, {li}</th>" for d, li in have) + "</tr>"]
         for b in BROWSERS:
             row = [views.get((*s, b)) for s in have]
             if any(row):
-                out.append(f"| {b} | " + " | ".join(_shown(repo, commit, n, 120 if s[0] == "phone" else 250) if n else "" for s, n in zip(have, row, strict=True)) + " |")
+                out.append(f"<tr><td>{b}</td>" + "".join(f"<td>{_shown(repo, commit, n, 120 if s[0] == 'phone' else 250) if n else ''}</td>" for s, n in zip(have, row, strict=True)) + "</tr>")
+        out.append("</table>")
         lacks = [f"{d} {li} {b}" for d, li in SEEN for b in BROWSERS if (d, li, b) not in views]
         out += ["", *([f"<sub>Not taken: {', '.join(lacks)}.</sub>", ""] if lacks else [])]
     for folder, names in rest.items():

@@ -211,7 +211,7 @@ func TestAPictureOfAPrivateRepositoryIsFetchedForItsReader(t *testing.T) {
 	if res.status != 200 || res.kind != "image/png" || res.body != "\x89PNG its bytes" || !strings.HasPrefix(res.cache, "private,") {
 		t.Errorf("the picture is %+v", res)
 	}
-	for _, no := range []string{"alex/recipes/" + sha + "/gone.png", "alex/recipes/" + sha + "/page.svg", "alex/recipes/main/b.png", "alex/strangers/" + sha + "/b.png"} {
+	for _, no := range []string{"alex/recipes/" + sha + "/gone.png", "alex/recipes/" + sha + "/%2e%2e%2f%2e%2e%2fatlas%2fb.png", "alex/recipes/" + sha + "/page.svg", "alex/recipes/main/b.png", "alex/strangers/" + sha + "/b.png"} {
 		if res := w.fetch("pictures/" + no); res.status != 404 {
 			t.Errorf("%s: %+v", no, res)
 		}

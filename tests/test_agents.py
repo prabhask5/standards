@@ -173,7 +173,7 @@ class Pictures(Checkout):
         at = git(self.remote, "rev-parse", "refs/heads/standards/pictures-7")
         self.assertEqual(git(self.remote, "rev-list", "--count", at), "1")
         self.assertEqual(git(self.remote, "ls-tree", "-r", "--name-only", at).splitlines(), ["a list (long)/before.jpg", "home/computer-night-webkit.png", "home/phone-day-chromium.png"])
-        self.assertIn("| | phone, day | computer, night |", said)
+        self.assertIn("<tr><th></th><th>phone, day</th><th>computer, night</th></tr>", said)
         self.assertIn(f'<img src="https://github.com/o/r/blob/{at}/home/phone-day-chromium.png?raw=true" width="120" alt="home phone-day-chromium">', said)
         self.assertIn(f"/{at}/a%20list%20%28long%29/before.jpg?raw=true", said)
         self.assertIn("Not taken: phone day webkit, phone night chromium,", said)

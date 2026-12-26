@@ -95,7 +95,7 @@ func (s *Server) picture(w http.ResponseWriter, r *http.Request) {
 	}
 	repo, err := s.known(repoOf(r))
 	kind, commit := pictureTypes[strings.ToLower(path.Ext(r.PathValue("path")))], r.PathValue("commit")
-	if err != nil || kind == "" || !fullCommit.MatchString(commit) {
+	if name := "/" + r.PathValue("path"); err != nil || kind == "" || !fullCommit.MatchString(commit) || path.Clean(name) != name {
 		fail(w, errNotThere)
 		return
 	}
