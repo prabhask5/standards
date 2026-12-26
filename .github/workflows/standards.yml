@@ -35,6 +35,10 @@ on:
         description: Another repository to run, instead of the caller's (standards' own canary)
         type: string
         default: ""
+    outputs:
+      passed:
+        description: "'true' when the gate passed, also where a job was lost and passed on another machine"
+        value: ${{ jobs.required.outputs.passed }}
 
 permissions:
   contents: read
@@ -234,6 +238,8 @@ jobs:
       contents: read
       pull-requests: write # its one comment
       issues: write # the one issue of a failure on main, at night or in a release
+    outputs:
+      passed: ${{ steps.passed.outputs.passed }}
     env:
       CANCELLED: ${{ needs.cancelled.result == 'success' }}
     steps:
@@ -282,6 +288,8 @@ jobs:
         with:
           path: history.json
           key: standards-history-${{ github.run_id }}-${{ github.run_attempt }}
+      - id: passed
+        run: echo passed=true >> "$GITHUB_OUTPUT"
 
   # What an iPhone app looks like now, beside what it did: shown on a pull request, kept on main. Nothing of the
   # repository runs here, and nothing here can turn a run red.
