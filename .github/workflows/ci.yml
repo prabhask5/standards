@@ -160,7 +160,8 @@ jobs:
   # commit. What fails there twice and not on their main keeps the tag where it is.
   canary:
     needs: [ci, neighbours, machine-try]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # (The gate's word, not the run's: for GitHub a run failed whose lost job passed on its second machine.)
+    if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' && needs.neighbours.result == 'success' && needs.machine-try.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 220
     permissions:
@@ -180,7 +181,7 @@ jobs:
   # passed on it, and only forward.
   channel:
     needs: [ci, neighbours, canary]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' && needs.canary.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -205,7 +206,7 @@ jobs:
   # one the webhook is not set up in this copy, and there is nothing to deploy.
   webhook:
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: webhook
