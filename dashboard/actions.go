@@ -370,14 +370,3 @@ func (s *Server) moveChannel(ctx context.Context, to string) (*Channel, error) {
 	}
 	return c.at(to), nil
 }
-
-var bump = regexp.MustCompile(`(?i)\bfrom v?(\d+)\.(\d+)\.(\d+)\S* to v?(\d+)\.(\d+)\.(\d+)\b`)
-
-// patchBump says whether a Dependabot pull request only raises patch versions.
-func patchBump(p *Pull) bool {
-	if p.Author != "dependabot[bot]" {
-		return false
-	}
-	m := bump.FindStringSubmatch(p.Title)
-	return m != nil && m[1] == m[4] && m[2] == m[5]
-}

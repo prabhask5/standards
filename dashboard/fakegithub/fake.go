@@ -49,6 +49,7 @@ type GitHub struct {
 	Going       int64 // the run that is going on
 	commits     []M
 	Channel     string
+	Refuse      int               // so many merges are refused for the moment
 	Calls       []string          // every change that was asked for: "PUT repos/…/merge"
 	Asked       []string          // everything that was read: "GET repos/…/pulls/7"
 	Before      func(path string) // runs before something is read, as if it happened meanwhile
@@ -305,7 +306,24 @@ func (g *GitHub) routes() {
 		}
 		answer(w, 200, p)
 	})
+	m.HandleFunc("GET "+base+"pulls/{k}/commits", func(w http.ResponseWriter, r *http.Request) {
+		p := g.Pull(repo(r), int(number(r, "k")))
+		if p == nil {
+			gone(w)
+			return
+		}
+		some, _ := p["commits"].([]M)
+		if some == nil {
+			some = []M{{"sha": p["head"].(M)["sha"], "author": p["user"], "commit": M{"message": p["title"], "verification": M{"verified": true}}}}
+		}
+		answer(w, 200, page(r, some))
+	})
 	m.HandleFunc("PUT "+base+"pulls/{k}/merge", func(w http.ResponseWriter, r *http.Request) {
+		if g.Refuse > 0 {
+			g.Refuse--
+			answer(w, 405, M{"message": "Base branch was modified. Review and try the merge again."})
+			return
+		}
 		var in struct{ SHA string }
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		p := pull(r)
@@ -476,4 +494,25 @@ func (g *GitHub) File(repo, path, text string) { g.files[repo+"/"+path] = text }
 func (g *GitHub) Began(repo string, run M, jobs ...M) {
 	g.runs[repo] = append([]M{run}, g.runs[repo]...)
 	g.jobs[run["id"].(int64)] = jobs
+}
+
+// Open adds a pull request whose CI stands as `ci` says: passed, failed, running, or nothing yet. Call it inside Set.
+func (g *GitHub) Open(repo string, number int, title, author, branch, ci string) {
+	commit := g.sha()
+	g.open(strings.TrimPrefix(repo, Owner+"/"), number, title, author, branch, commit, "clean", time.Now().UTC())
+	if ci == "" {
+		return
+	}
+	check := M{"id": g.id() + 95000, "name": "ci / required", "status": "completed", "conclusion": map[string]any{"passed": "success", "failed": "failure"}[ci], "head_sha": commit,
+		"started_at": time.Now().UTC(), "completed_at": time.Now().UTC(), "app": M{"slug": "github-actions"}, "html_url": "https://github.com/" + repo}
+	if ci == "running" {
+		check["status"], check["name"] = "in_progress", "ci / unit"
+	}
+	g.checks[commit] = append(g.checks[commit], check)
+}
+
+// Merged says whether a pull request was merged.
+func (g *GitHub) Merged(repo string, number int) (is bool) {
+	g.Set(func() { is, _ = g.Pull(repo, number)["merged"].(bool) })
+	return is
 }

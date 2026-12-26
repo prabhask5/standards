@@ -79,7 +79,9 @@ type Watcher struct {
 	did     map[string]did       // what was done here to a pull request, until GitHub's answers have it
 	tries   map[string]tried     // how often GitHub was asked again whether one can merge
 	looked  time.Time
-	deaf    string // why GitHub's webhooks do not arrive, where that is known
+	merging map[string]*merging // Dependabot's pull requests that were looked at, to merge by themselves
+	pause   time.Duration       // before a merge GitHub refused for the moment is tried again
+	deaf    string              // why GitHub's webhooks do not arrive, where that is known
 	// The jobs of the last runs as webhooks had them, and those runs in the order they came.
 	jobsSeen map[string]map[int64]ghJob
 	jobsOf   []string
@@ -87,7 +89,7 @@ type Watcher struct {
 
 func newWatcher(gh *GitHub, store *Store, state *State, hub *Hub, notify *Notifier, standard string) *Watcher {
 	return &Watcher{gh: gh, store: store, state: state, hub: hub, notify: notify, standard: standard, queue: newQueue(),
-		touched: map[string]time.Time{}, did: map[string]did{}, tries: map[string]tried{}, jobsSeen: map[string]map[int64]ghJob{}}
+		touched: map[string]time.Time{}, did: map[string]did{}, tries: map[string]tried{}, jobsSeen: map[string]map[int64]ghJob{}, merging: map[string]*merging{}, pause: 2 * time.Second}
 }
 
 // whose is the standards repository that the watched ones call.
@@ -286,6 +288,7 @@ func (w *Watcher) everything(ctx context.Context) bool {
 	}
 	w.state.mu.Unlock()
 	w.keep()
+	w.patches()
 	w.store.forget(time.Now().AddDate(0, 0, -keptDays))
 	w.show()
 	return good
@@ -1165,25 +1168,12 @@ func (w *Watcher) review(ctx context.Context, repo, commit string) string {
 	return "none"
 }
 
-// ready is told once for each commit of a pull request that becomes ready: Dependabot's patch bumps merge
-// by themselves where the owner chose that, and for the rest the owner hears of it.
+// ready is told once for each commit of a pull request that becomes ready: Dependabot's patch updates merge
+// by themselves where the owner chose that (patches.go), and for the rest the owner hears of it.
 func (w *Watcher) ready(p *Pull) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if v, err := w.store.Settings(); err == nil && v.AutoPatch && patchBump(p) {
-		err := w.gh.Send(ctx, "PUT", pullPath(p)+"/merge", map[string]string{"merge_method": "squash", "sha": p.Commit}, nil)
-		e := Entry{At: time.Now().UTC(), Action: "merge (patch bump, by itself)", Target: pullKey(p.Repo, p.Number)}
-		if err != nil {
-			e.Error = err.Error()
-		}
-		_ = w.store.audit(e)
-		w.hub.tell("log")
-		if err == nil {
-			w.after("merge", p)
-			return
-		}
+	if !w.mergePatch(p) {
+		w.notify.ready(p)
 	}
-	w.notify.ready(p)
 }
 
 // ci is the state of the pull request's gate. A gate that is red though nothing of the change failed is
@@ -1235,6 +1225,8 @@ func mergeWord(p *Pull) string {
 		return "standards"
 	case p.How == "behind":
 		return "behind"
+	case p.CI == "running": // (a private repository on GitHub's Free plan has no rule that says to wait for it)
+		return "waiting"
 	case p.How == "clean" || p.How == "unstable" || p.How == "has_hooks":
 		return "ready"
 	case p.CI == "passed" && (p.How == "" || p.How == "unknown"):
