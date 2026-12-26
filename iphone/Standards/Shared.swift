@@ -36,6 +36,10 @@ public struct Shared: Sendable {
     return SecItemAdd(new as CFDictionary, nil) == errSecSuccess
   }
 
+  /// Without this one, Swift takes `Data` that is not optional for something to encode, over and over.
+  @discardableResult
+  public func set(_ data: Data, for key: String) -> Bool { set(Optional(data), for: key) }
+
   public func value<Value: Decodable>(_ type: Value.Type, for key: String) -> Value? {
     data(for: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
   }

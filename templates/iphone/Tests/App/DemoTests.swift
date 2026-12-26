@@ -1,4 +1,5 @@
 import Core
+import Foundation
 import Standards
 import Testing
 
@@ -13,6 +14,8 @@ import Testing
   @Test func whatThePartsShareIsKeptAndForgotten() {
     #expect(Standards.shared.set(["a": 1], for: "test"))
     #expect(Standards.shared.value([String: Int].self, for: "test") == ["a": 1])
+    #expect(Standards.shared.set(Data("as it is".utf8), for: "test"))
+    #expect(Standards.shared.data(for: "test") == Data("as it is".utf8))
     #expect(Standards.shared.set(nil, for: "test"))
     #expect(Standards.shared.data(for: "test") == nil)
   }

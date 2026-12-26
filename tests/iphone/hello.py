@@ -48,7 +48,14 @@ def timed(run):
 
     def of_(command, *a, **kw):
         done = run(command, *a, **kw)
-        said = re.findall(r"^.*(?:KC .*|measured \[.*)$", done.output, re.M)
+        said = re.findall(r"^.*(?:easure|etric|testOpens).*$", done.output, re.M) if "-only-testing:Budgets" in str(command) else []
+        if said:
+            path = str(command[list(command).index("-resultBundlePath") + 1])
+            got = subprocess.run(["xcrun", "xcresulttool", "get", "object", "--legacy", "--format", "json", "--path", path], capture_output=True, text=True)
+            TOOK.append("OBJECT " + (got.stderr + " ".join(got.stdout.split()))[:1500])
+            for what in ("summary", "tests"):
+                got = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", what, "--path", path], capture_output=True, text=True)
+                TOOK.append(what + " " + (got.stderr + " ".join(got.stdout.split()))[:2500])
         if said:
             TOOK.append("SAID " + " | ".join(x.strip()[-330:] for x in dict.fromkeys(said))[:5000])
         if done.seconds >= 20:
@@ -110,7 +117,6 @@ def make(root: Path) -> None:
     run = lambda *a: subprocess.run(a, cwd=root, check=True)
     run("git", "init", "-q", "-b", "main")
     run(sys.executable, str(HERE / "ci/standards.py"), "iphone", "new", "--name", "Hello", "--id", "hello", "--with", "widgets,share,notifications")
-    (root / "ios/Tests/App/KeychainTests.swift").write_text(KC)
     run("git", "add", "-A")
     run("git", "-c", "user.name=alex", "-c", "user.email=alex@example.com", "commit", "-qm", "An iPhone app")
 
