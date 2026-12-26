@@ -569,7 +569,7 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 	for _, r := range next {
 		fresh = append(fresh, r)
 	}
-	slices.SortFunc(fresh, func(a, b Run) int { return b.Created.Compare(a.Created) })
+	slices.SortFunc(fresh, newest)
 	fresh = fresh[:min(len(fresh), keptRuns)]
 	w.state.Runs[repo] = fresh
 	w.headline(repo)

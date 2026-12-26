@@ -799,3 +799,42 @@ func TestANameIsNotLateInABusyHour(t *testing.T) {
 	}
 	t.Logf("the latest came after %s", worst)
 }
+
+// An answer that nothing changed in is the same to the byte, also where many things have the same time.
+func TestAnAnswerStaysInItsOrder(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	a := w.letIn()
+	same := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	w.s.watch.state.mu.Lock()
+	id := int64(70000)
+	for name, r := range w.s.watch.state.Repos {
+		r.Pushed = same
+		for i := range 12 {
+			id++
+			state, ended := "running", time.Time{}
+			if i > 2 {
+				state, ended = "passed", same.Add(time.Minute)
+			}
+			w.s.watch.state.Runs[name] = append(w.s.watch.state.Runs[name], Run{ID: id, Repo: name, State: state, Mode: "main", Created: same, Ended: ended})
+		}
+	}
+	for k, p := range w.s.watch.state.Pulls {
+		next := *p
+		next.Updated = same
+		w.s.watch.state.Pulls[k] = &next
+	}
+	w.s.watch.state.mu.Unlock()
+	for _, path := range []string{"home", "repos", "pulls", "pulls/past", "runs?most=5000", "tests?most=2000", "tests?most=2000&order=slow"} {
+		_, _, first := a.send("GET", path, nil, "", nil)
+		for range 12 {
+			w.s.tested.Lock()
+			clear(w.s.indexes)
+			w.s.tested.Unlock()
+			if _, _, again := a.send("GET", path, nil, "", nil); again != first {
+				t.Errorf("%s is in another order the next time", path)
+				break
+			}
+		}
+	}
+}

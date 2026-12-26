@@ -236,7 +236,7 @@ func (s *Server) devices(_ http.ResponseWriter, _ *http.Request) ([]DeviceLine, 
 			out = append(out, DeviceLine{d.ID, d.Name, d.Made, d.Seen})
 		}
 	}
-	slices.SortFunc(out, func(a, b DeviceLine) int { return b.Seen.Compare(a.Seen) })
+	slices.SortStableFunc(out, func(a, b DeviceLine) int { return b.Seen.Compare(a.Seen) })
 	return out, err
 }
 
