@@ -3189,7 +3189,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "What a gateway has to know before it starts a machine for a session: whether a runner is to spare, and what is left of the free minutes a private repository's would use."
+        "summary": "What whoever starts a machine (docs/machines.md) has to know before: whether a runner is to spare, and what is left of the free minutes a private repository's would use."
       }
     },
     "/api/v1/metrics": {

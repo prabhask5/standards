@@ -49,18 +49,19 @@ type GitHub struct {
 	Going       int64 // the run that is going on
 	commits     []M
 	Channel     string
-	Refuse      int               // so many merges are refused for the moment
-	Calls       []string          // every change that was asked for: "PUT repos/…/merge"
-	Asked       []string          // everything that was read: "GET repos/…/pulls/7"
-	Before      func(path string) // runs before something is read, as if it happened meanwhile
-	Sent        []M               // what became of the App's webhooks, the newest first
-	Events      []string          // what the App is subscribed to
-	Permissions M                 // and what it may do
-	Hook        M                 // where its webhooks go
-	Broken      bool              // answers 502 to everything
-	Wanted      []string          // what the signing was started for
-	App         map[string][]M    // by repository: the commits that changed its iPhone app and are in no version of it
-	Branches    map[string]string // owner/name/branch → its commit
+	Refuse      int                 // so many merges are refused for the moment
+	Calls       []string            // every change that was asked for: "PUT repos/…/merge"
+	Asked       []string            // everything that was read: "GET repos/…/pulls/7"
+	Before      func(path string)   // runs before something is read, as if it happened meanwhile
+	Sent        []M                 // what became of the App's webhooks, the newest first
+	Events      []string            // what the App is subscribed to
+	Permissions M                   // and what it may do
+	Hook        M                   // where its webhooks go
+	Broken      bool                // answers 502 to everything
+	Wanted      []string            // what the signing was started for
+	Machines    []map[string]string // what each machine was started with
+	App         map[string][]M      // by repository: the commits that changed its iPhone app and are in no version of it
+	Branches    map[string]string   // owner/name/branch → its commit
 	mux         *http.ServeMux
 	ids         int64
 	rnd         *rand.Rand
@@ -187,10 +188,16 @@ func (g *GitHub) routes() {
 		if r.PathValue("file") == "iphone.yml" {
 			g.Wanted = append(g.Wanted, in.Inputs["wanted"])
 		}
+		var started M
 		if name := repo(r); r.PathValue("file") == "ci.yml" {
 			id, title := g.id()+7000, "CI"
 			if s := in.Inputs["suite"]; s != "" {
 				title = "One suite, " + s
+			}
+			if s := in.Inputs["system"]; s != "" {
+				title = "Machine (" + s + ")"
+				g.Machines = append(g.Machines, in.Inputs)
+				started = M{"workflow_run_id": id}
 			}
 			if s := in.Inputs["release"]; s != "" {
 				title = "Release (" + s + ")"
@@ -198,6 +205,10 @@ func (g *GitHub) routes() {
 			now := time.Now().UTC().Truncate(time.Second)
 			g.runs[name] = append([]M{{"id": id, "run_attempt": 1, "display_title": title, "head_branch": in.Ref, "head_sha": g.sha(), "event": "workflow_dispatch", "status": "queued",
 				"created_at": now, "run_started_at": now, "updated_at": now, "html_url": fmt.Sprintf("https://github.com/%s/actions/runs/%d", name, id), "pull_requests": []M{}}}, g.runs[name]...)
+		}
+		if started != nil {
+			answer(w, 200, started)
+			return
 		}
 		answer(w, 204, nil)
 	})
@@ -263,6 +274,22 @@ func (g *GitHub) routes() {
 			})
 		}
 		answer(w, 201, M{})
+	})
+	m.HandleFunc("GET "+base+"actions/runs/{run}", func(w http.ResponseWriter, r *http.Request) {
+		if x := g.Run(repo(r), number(r, "run")); x != nil {
+			answer(w, 200, x)
+			return
+		}
+		gone(w)
+	})
+	m.HandleFunc("GET /repos/{o}/{n}", func(w http.ResponseWriter, r *http.Request) {
+		for _, x := range g.repos {
+			if x["full_name"] == repo(r) {
+				answer(w, 200, x)
+				return
+			}
+		}
+		gone(w)
 	})
 	m.HandleFunc("GET "+base+"actions/variables/{name}", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := g.variables[repo(r)+"/"+r.PathValue("name")]

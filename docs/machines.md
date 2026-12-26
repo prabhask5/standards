@@ -1,27 +1,64 @@
-# Machines for sessions
+# Machines
 
-A session of devbox can have a machine of GitHub's: it stays for hours and does what it is told, for what devbox is too small for. Two sides make it, and this page is what each may count on: **standards** starts the machine, gets it ready and ends it; **devbox** has the gateway it calls and the program `qa` that runs on it. Version 1. Fields are added and never change their meaning; leave out what you do not know.
+A computer can be too small for a build, or no system for a test. GitHub's runners are large, and there are Macs among them. With standards anybody who may push to a repository, an agent above all, has one that stays and does what it is told, as if it were here:
+
+```bash
+standards machine run -- cargo build --release      # Linux: Docker, KVM, Android's tools
+standards machine run --mac -- xcodebuild …         # a Mac: Xcode, an iPhone that is on, AXe that taps it
+```
+
+The first command of a checkout starts a machine and takes a minute or more; the next ones begin at once. The machine has the repository's toolchains, packages and browsers, as its CI has them. It needs nothing but the sign-in of [`gh`](https://cli.github.com) and a repository of the standard: no agent, editor or server in particular.
+
+| Command | |
+|---|---|
+| `standards machine run [--mac] [--no-files] -- COMMAND` | Sends the checkout as it is, committed or not, and runs the command in the same folder there. Its output comes as it is printed, and its exit code is the command's. Several can run beside each other |
+| `standards machine start [--mac]` | Starts it and waits until it is ready, to have it later without a wait |
+| `standards machine get [--mac] [--to DIR] PATH …` | Files and folders from there: pictures, a build |
+| `standards machine list`, `standards machine stop` | This checkout's machines, one of each system; ends them |
+
+- **What git ignores is not sent**, so no secret in an `.env` leaves this computer. Over there it stays between commands: the second build is quick. What a command changes in files of the repository is there until the next command brings the checkout again; `get` fetches it.
+- **It ends** ten minutes after its last command, after 5 hours 50 at the latest, and at once with `stop`.
+- **A pull request comes first.** While CI waits for a runner no machine is started, and one that has had no work for a minute goes. The command says so and ends with 3: run it here, or later.
+- **Nothing costs money.** A public repository's machines are free. A private one's use the 2,000 free minutes a month, a Mac's ten times as fast; with none left, none is started.
+- **It works for its own repository alone**, as GitHub's terms ask, and it has no secret of it.
+- **Nobody sees what runs there.** The run's log, which anybody can read where the repository is public, says only that there was a machine.
+
+For one suite of `tests/ci.toml`, `standards run <suite> --on ci` is simpler: it needs no machine that stays.
+
+## How the two meet
+
+Neither can call the other: a runner has no address, and neither has a laptop or an agent's sandbox. So both call a **host**. `standards machine` uses the [dashboard](dashboard.md) as its host, at `[dashboard] address` in `standard.toml` (or `STANDARDS_DASHBOARD`). A program can also be a host of its own; that is the rest of this page.
 
 ```mermaid
 sequenceDiagram
-  participant G as devbox's gateway
-  participant H as GitHub
-  participant M as the machine (standards)
-  participant Q as qa (devbox)
-  G->>H: start ci.yml with system, address, session
-  H->>M: a runner
-  M->>G: POST /hello, with GitHub's word on the run
-  G-->>M: a key
-  M->>G: POST /state preparing … ready
-  M->>Q: starts it
-  Q->>G: whatever the two agree on, with the key
-  Q-->>M: ends, or is ended
-  M->>G: POST /state ended
+  participant A as an agent
+  participant H as the host
+  participant G as GitHub
+  participant M as the machine
+  A->>G: start ci.yml with system, address, session
+  G->>M: a runner
+  M->>H: POST /hello, with GitHub's word on the run
+  H-->>M: a key
+  M->>H: POST /state preparing … ready
+  A->>H: a command
+  M->>H: POST /next
+  H-->>M: the command
+  M->>H: POST /said, /came
+  H-->>A: its output and exit code
+  M->>H: POST /state ended
 ```
+
+**Who may use a machine**: the agent makes a secret and starts the run with that secret's SHA-256 as `session`. GitHub lets only somebody start it who may write to the repository, and signs for the machine which run it is. The dashboard then lets in whoever shows the secret. Nobody signs in anywhere else, and nothing in the inputs is secret.
+
+The dashboard keeps what passes in memory, and a file on its way until it is fetched. When it starts anew, it forgets its machines: they end, and the next command starts another.
+
+# A host of your own
+
+For a program that has a server and wants machines of its own kind: other files, a terminal, forwarded ports. This is the interface, version 1. Fields are added and never change their meaning; leave out what you do not know. [`tests/fakes/machine/host.py`](../tests/fakes/machine/host.py) is a whole one in two hundred lines.
 
 ## Starting one
 
-First ask the dashboard whether there is room: `GET /api/v1/machines`.
+First ask the dashboard whether there is room. `GET /api/v1/machines` says it to an app that was let in:
 
 ```json
 {"minutes": {"used": 128, "included": 2000, "left": 1872, "again": "2027-01-01T00:00:00Z", "mac_is": 10, "counted": "2026-12-26T06:40:00Z"},
@@ -33,27 +70,29 @@ First ask the dashboard whether there is room: `GET /api/v1/machines`.
 - **`waits`** above 0 while a machine of yours has had no command for a minute: end it, because a pull request waits for its runner.
 - **`minutes`** matter to a private repository only; a public one's machines cost nothing. A minute of Linux counts one, a Mac's `mac_is`. With none left, start none: GitHub would refuse it or, where the account allows spending, charge for it. `again` is when the count starts anew. They are counted from the jobs of the private repositories, at most five minutes old.
 
+`GET /hooks/machines?system=linux&private=false` says only `{"room": true, "why": ""}`, to anybody.
+
 Then start it at GitHub:
 
 ```
 POST /repos/{owner}/{repository}/actions/workflows/ci.yml/dispatches
 {"ref": "<the default branch>", "return_run_details": true,
- "inputs": {"system": "linux", "address": "https://dev.example.com/api/v1/machines/<id>", "session": "<id>"}}
+ "inputs": {"system": "linux", "address": "https://host.example.com/machines/<id>", "session": "<anything>"}}
 ```
 
 | Input | |
 |---|---|
 | `system` | `linux` (Ubuntu 24.04, x86) or `macos` (macOS 27 on ARM, with Xcode 27) |
-| `address` | Where this machine finds the gateway. `https`, no user, no `?`, no `#`. Below, `<address>` |
-| `session` | Any word of the gateway's. It is given back in the hello and is used for nothing else |
+| `address` | Where this machine finds its host. `https`, no user, no `?`, no `#`. Below, `<address>` |
+| `session` | Any word of the host's. It is given back in the hello and is used for nothing else |
 
 The answer has `workflow_run_id`. Keep it with the machine: it is what the hello is held against, and what cancels it (`POST …/actions/runs/{id}/cancel`). **Anybody can read the inputs in a public repository**, so nothing in them may be secret, the machine's id included. It takes the App or token `actions: write`.
 
-A repository needs the workflow file as [`templates/ci.yml`](../templates/ci.yml) has it now. One with an older file answers 422 (`Unexpected inputs`): say that the standard's pull request there has to be merged first.
+A repository needs the workflow file as [`templates/ci.yml`](../templates/ci.yml) has it now. One with an older file answers 422 (`Unexpected inputs`): the standard's pull request there has to be merged first.
 
-## What the gateway answers
+## What the host answers
 
-All are `POST`, with JSON. The machine follows no redirect, waits 15 seconds for an answer, and sends the hello, `ready` and `ended` again when there is none or it is a 5xx. **410 to anything ends the machine.** So does cancelling the run.
+All are JSON unless it says otherwise. The machine follows no redirect, waits 15 seconds for an answer, and sends the hello, `ready` and `ended` again when there is none or it is a 5xx. **410 to anything ends the machine.** So does cancelling the run.
 
 ### `POST <address>/hello`
 
@@ -66,11 +105,11 @@ All are `POST`, with JSON. The machine follows no redirect, waits 15 seconds for
 
 `ends` is when the machine ends at the latest (seconds since 1970), and `idle` after how many seconds without work.
 
-The gateway checks the token before it believes a word of the body, all of it:
+The host checks the token before it believes a word of the body, all of it:
 
 1. It is signed (RS256) by a key of `https://token.actions.githubusercontent.com/.well-known/jwks`.
 2. `iss` is `https://token.actions.githubusercontent.com`.
-3. `aud` is the gateway's own origin, `https://dev.example.com`: scheme and host of `<address>`, without a path.
+3. `aud` is the host's own origin, `https://host.example.com`: scheme and host of `<address>`, without a path.
 4. `exp` is not over, and `nbf` has come (give it a minute).
 5. `repository` is the one the machine was started in.
 6. `event_name` is `workflow_dispatch`.
@@ -87,41 +126,52 @@ How the machine stands. Any 2xx will do; a letter that is lost changes nothing.
 | `state` | With | When |
 |---|---|---|
 | `preparing` | `doing`: "crates", "browsers (chromium)", "an iPhone" | Each step of getting ready, as it begins |
-| `ready` | `folder` (the repository there), `tools` (`{"node": "24.1.0", …}`), `lacks` (a list of sentences: what could not be got ready) | `qa` starts now |
-| `ended` | `why`, and `says`: the last lines `qa` printed, or what went wrong | The last word |
+| `ready` | `folder` (the repository there), `tools` (`{"node": "24.1.0", …}`), `lacks` (a list of sentences: what could not be got ready), `has` (commits that are there, to send only what is new) | The worker starts now |
+| `ended` | `why`, and `says`: the last lines the worker printed, or what went wrong | The last word |
 
-`why` is `exit` (`qa` ended with 0), `failed` (with another number, or the machine could not be made ready), `idle`, `limit`, or `cancelled`. A machine GitHub lost says nothing: when its run has ended at GitHub, it is gone.
+`why` is `exit` (the worker ended with 0), `failed` (with another number, or the machine could not be made ready), `idle`, `limit`, or `cancelled`. A machine GitHub lost says nothing: when its run has ended at GitHub, it is gone.
 
-## What `qa` is given
+## The worker
 
-**A file of devbox's latest release** for each system: `qa-linux-amd64` and `qa-darwin-arm64`, a program that needs nothing beside it. standards builds both from a Go program in `cmd/qa` with this in devbox's `tests/ci.toml`, and attests them; a file without an attestation is not run:
+What does the work is a program on the machine. There are two kinds.
 
-```toml
-[release]
-binaries = ["…", "qa"]
-mac = ["qa"]                               # qa-darwin-arm64
-files = { "qa-linux-{arch}" = "qa" }       # beside the names that are there
+**standards' own**, unless the host says otherwise. It asks the host for work:
+
+| It sends | The host answers |
+|---|---|
+| `POST <address>/next?wait=20` | `{"work": {…}}`, or `{}` when there was none for `wait` seconds. 410: no more, end |
+| `POST <address>/said/<n>?at=<offset>`, with bytes that work `n` printed, from that offset on | Any 2xx. One that is sent again has the same offset |
+| `POST <address>/came/<n>` `{"code": 0, "seconds": 1.2, "says": ""}` | Any 2xx. Work `n` has ended; `says` is why it could not be done |
+| `GET <address>/files`, `PUT <address>/files` | The file that lies there for the machine; the one the machine brings. At most 90 MB |
+
+| `do` | With | |
+|---|---|---|
+| `run` | `n`, `run` (for `bash -c`), `folder` (below the repository) | Commands run beside each other |
+| `take` | `n`, `commit` | The checkout becomes the one in `files`: a git bundle with a commit whose parent is the `HEAD` to have, and whose files are the checkout's. What git ignores stays |
+| `give` | `n`, `paths` | Packs them (`.tar.gz`) and brings that to `files` |
+| `stop` | `of` | Ends the command with that number, and all it started |
+
+**A program of the host's**, when the answer to the hello names one:
+
+```json
+{"key": "…", "program": {"repository": "alex/atlas", "release": "v1.2.0", "file": "atlas-worker-linux-amd64", "args": ["…"]}}
 ```
 
-
-It is started as `qa machine`, in the repository, with:
+It is a file of a release of the same owner (`release` may be left out: the latest), which standards built (`[release]` in that repository's `tests/ci.toml`; `mac = […]` for a Mac's), and it runs only once GitHub vouches for that. The hello says for which `system` and `arch`. It starts in the repository with:
 
 | Variable | |
 |---|---|
-| `QA_ADDRESS`, `QA_KEY` | `<address>` and the key. Take the key out of the environment of what you start |
-| `QA_FOLDER` | The repository, at the default branch, with its whole history. Its remote has no credentials |
-| `QA_SYSTEM` | `linux` or `macos` |
-| `QA_ENDS` | When the machine ends at the latest, seconds since 1970 |
-| `QA_ALIVE` | A file. **Touch it when a command comes, at least once a minute while one runs, and when it ends.** Ten minutes without, and the machine ends |
+| `MACHINE_ADDRESS`, `MACHINE_KEY` | `<address>` and the key. Take the key out of the environment of what you start |
+| `MACHINE_FOLDER` | The repository, at the default branch, with its whole history. Its remote has no credentials |
+| `MACHINE_SYSTEM` | `linux` or `macos` |
+| `MACHINE_ENDS` | When the machine ends at the latest, seconds since 1970 |
+| `MACHINE_ALIVE` | A file. **Touch it when a command comes, at least once a minute while one runs, and when it ends.** Ten minutes without, and the machine ends |
 | `PATH` and the rest | The repository's Node, Go, Rust, Python and browsers. On Linux Docker, `/dev/kvm` and `ANDROID_HOME`. On a Mac `DEVELOPER_DIR`, `SIMULATOR_UDID` (an iPhone that is on) and `axe`, which taps and types in it |
 
-**What it does** is devbox's: it calls out to the gateway and gets its work there (the session's files, commands, output, ports). Nothing can call in.
-
-**What it must keep**
-- **Print nothing of the session.** Its output is kept off the log, which is public in a public repository; only its last lines go to the gateway, when it ends.
-- **Work on this repository alone.** GitHub's terms allow its runners for building and testing the repository they were started in, and nothing else. The machine has no right to any other.
-- **End** when the session does, with 0. On `SIGTERM` it has 20 seconds; then everything it started is ended with it. It may start processes that outlive a command, but none in a process group it leaves without ending it.
+- **It prints nothing of what it does.** Its output is kept off the log, which is public in a public repository; only its last lines go to the host, when it ends.
+- **It works on this repository alone.** GitHub's terms allow its runners for building and testing the repository they were started in, and nothing else.
+- **It ends** when it is no longer needed, with 0. On `SIGTERM` it has 20 seconds; then everything it started is ended with it.
 
 ## Trying it
 
-Start `ci.yml` with `address` `http://127.0.0.1:8099/api/v1/machines/try`: standards then puts a stand-in for the gateway and one for `qa` on the machine itself, runs a few commands and is red if anything was not as this page says. The stand-in for the gateway ([`tests/fakes/machine/devbox_gateway.py`](../tests/fakes/machine/devbox_gateway.py)) makes every check above on GitHub's real token, and can be read as an example.
+Start `ci.yml` of the standards repository with `system` alone: the machine is its own host then, runs a few commands and is red if anything was not as this page says. That host makes every check above on GitHub's real token.

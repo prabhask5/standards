@@ -1,7 +1,7 @@
 name: machine
 
-# A machine for a session of devbox: a runner that stays and takes commands (docs/machines.md, the interface).
-# devbox's gateway starts a repository's ci.yml with `system`, `address` and `session`; that calls this file.
+# A machine: a runner that stays and takes commands (docs/machines.md, the interface). Whoever wants one starts a
+# repository's ci.yml with `system`, `address` and `session`, as `standards machine` does; that calls this file.
 # It is no check: nothing is reported, and nothing of it is red but a try of itself.
 
 on:
@@ -12,11 +12,11 @@ on:
         type: string
         required: true
       address:
-        description: The machine's address at the gateway, https. One on the machine itself (http://127.0.0.1:8099/…) has it try itself against stand-ins
+        description: Where this machine finds its host, https. One on the machine itself (http://127.0.0.1:8099/…) has it try itself
         type: string
         required: true
       session:
-        description: Which session it is for. Anybody may read it where the repository is public
+        description: A word of the host's, given back in the hello. Anybody may read it where the repository is public
         type: string
         default: ""
       standards-ref:
@@ -34,7 +34,7 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: read
-      id-token: write # shows the gateway which run this is; no secret is
+      id-token: write # shows the host which run this is; no secret is
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,17 +48,17 @@ jobs:
           persist-credentials: false
       - run: mv .standards "$RUNNER_TEMP/standards"
       - if: startsWith(inputs.address, 'http://127.0.0.1:')
-        name: A stand-in for the gateway
+        name: The smallest host
         env:
           SYSTEM: ${{ inputs.system }}
           ADDRESS: ${{ inputs.address }}
-        run: python3 "$RUNNER_TEMP/standards/tests/fakes/machine/devbox_gateway.py" --begin "$ADDRESS" --system "$SYSTEM"
+        run: python3 "$RUNNER_TEMP/standards/tests/fakes/machine/host.py" --begin "$ADDRESS" --system "$SYSTEM"
       - id: hello
         env:
           SYSTEM: ${{ inputs.system }}
           ADDRESS: ${{ inputs.address }}
           SESSION: ${{ inputs.session }}
-        run: python3 "$RUNNER_TEMP/standards/ci/standards.py" machine hello --system "$SYSTEM" --address "$ADDRESS" --session "$SESSION"
+        run: python3 "$RUNNER_TEMP/standards/ci/standards.py" on-machine hello --system "$SYSTEM" --address "$ADDRESS" --session "$SESSION"
       - if: steps.hello.outputs.job != ''
         uses: ./../../_temp/standards/actions/job
         with:
@@ -66,4 +66,4 @@ jobs:
       - if: always() && steps.hello.outputs.job != ''
         env:
           MACHINE_CANCELLED: ${{ job.status == 'cancelled' }}
-        run: python3 "$RUNNER_TEMP/standards/ci/standards.py" machine close
+        run: python3 "$RUNNER_TEMP/standards/ci/standards.py" on-machine close

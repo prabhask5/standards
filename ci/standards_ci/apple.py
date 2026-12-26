@@ -1,5 +1,5 @@
 """What a Mac needs before it can build and try an iPhone app: the newest Xcode, an iPhone that is on, and a
-finger (ARCHITECTURE.md § Machines for sessions). Every step is standards' own and is tried again."""
+finger (ARCHITECTURE.md § Machines). Every step is standards' own and is tried again."""
 
 from __future__ import annotations
 

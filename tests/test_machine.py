@@ -1,4 +1,5 @@
-"""A machine for a session, against the stand-in for devbox's gateway (docs/machines.md)."""
+"""A machine of GitHub's, its own side, with the smallest host there can be (docs/machines.md). The side of whoever
+wants one, and the dashboard between the two, are tested together in dashboard/line_test.go."""
 
 import base64
 import hashlib
@@ -15,7 +16,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "ci"), str(ROOT / "tests/fakes/machine")]
-import devbox_gateway as gateway  # noqa: E402
+import host as hosting  # noqa: E402
 from standards_ci import apple, config, machine, providers  # noqa: E402
 
 # A key pair made for these tests: it signs nothing else.
@@ -32,16 +33,16 @@ def text(b: bytes) -> str:
 
 def word(kid="k", **more) -> str:
     """What GitHub would sign for a run."""
-    about = {"iss": gateway.ISSUER, "aud": "http://127.0.0.1", "nbf": time.time() - 5, "exp": time.time() + 300, "repository": "alex/atlas", "run_id": "77",
+    about = {"iss": hosting.ISSUER, "aud": "http://127.0.0.1", "nbf": time.time() - 5, "exp": time.time() + 300, "repository": "alex/atlas", "run_id": "77",
              "event_name": "workflow_dispatch", "job_workflow_ref": WORKFLOW + "refs/tags/v2", **more}
     body = f"{text(json.dumps({'alg': 'RS256', 'kid': kid}).encode())}.{text(json.dumps(about).encode())}"
-    size, digest = (N.bit_length() + 7) // 8, gateway.SHA256 + hashlib.sha256(body.encode()).digest()
+    size, digest = (N.bit_length() + 7) // 8, hosting.SHA256 + hashlib.sha256(body.encode()).digest()
     padded = b"\x00\x01" + b"\xff" * (size - len(digest) - 3) + b"\x00" + digest
     return f"{body}.{text(pow(int.from_bytes(padded), D, N).to_bytes(size))}"
 
 
 class Machine(unittest.TestCase):
-    WORK = [("echo $QA_SYSTEM; echo ${QA_KEY:-no key}", "linux\nno key"), ("exit 3", "")]
+    WORK = [("echo $MACHINE_SYSTEM; echo ${MACHINE_KEY:-no key}", "linux\nno key"), ("exit 3", "")]
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -50,8 +51,8 @@ class Machine(unittest.TestCase):
         self.root.mkdir()
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         self.want = {"audience": "", "repository": "alex/atlas", "run": "77", "workflow": WORKFLOW}
-        self.gateway = gateway.Gateway(self.want, lambda: {"k": (N, E)}, self.WORK)
-        server = gateway.serve(self.gateway, 0, "/m/1")
+        self.host = hosting.Host(self.want, lambda: {"k": (N, E)}, self.WORK)
+        server = hosting.serve(self.host, 0, "/m/1")
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         self.origin = f"http://127.0.0.1:{server.server_port}"
@@ -66,17 +67,17 @@ class Machine(unittest.TestCase):
         return machine.hello(self.root, "linux", self.address, "s1")
 
     def states(self):
-        return [s["state"] for s in self.gateway.states]
+        return [s["state"] for s in self.host.states]
 
     def test_from_the_first_word_to_the_last(self):
         self.hello()
-        self.assertEqual((self.gateway.hello["repository"], self.gateway.hello["run"], self.gateway.hello["session"], self.gateway.hello["idle"]), ("alex/atlas", 77, "s1", 600))
+        self.assertEqual((self.host.hello["repository"], self.host.hello["run"], self.host.hello["session"], self.host.hello["idle"]), ("alex/atlas", 77, "s1", 600))
         self.assertEqual(machine.run(self.root), "exit")
-        self.assertEqual([d["code"] for d in self.gateway.done], [0, 3])
-        self.assertEqual(self.gateway.done[0]["output"], "linux\nno key\n")
-        self.assertEqual((self.states()[-2:], self.gateway.states[-1]["why"]), (["ready", "ended"], "exit"))
-        self.assertEqual(self.gateway.states[-2]["folder"], str(self.root.resolve()))
-        self.assertEqual(machine.close(self.root), 0, self.gateway.verdict())
+        self.assertEqual([d["code"] for d in self.host.done], [0, 3])
+        self.assertEqual(self.host.done[0]["output"], "linux\nno key\n")
+        self.assertEqual((self.states()[-2:], self.host.states[-1]["why"]), (["ready", "ended"], "exit"))
+        self.assertEqual(self.host.states[-2]["folder"], str(self.root.resolve()))
+        self.assertEqual(machine.close(self.root), 0, self.host.verdict())
         self.assertFalse((Path(self.tmp.name) / "machine").exists(), "its key is gone")
 
     def test_only_the_run_that_was_asked_for_is_let_in(self):
@@ -99,7 +100,7 @@ class Machine(unittest.TestCase):
         self.assertEqual(machine.checked("https://dev.example.com/api/v1/machines/7/"), "https://dev.example.com/api/v1/machines/7")
 
     def test_a_key_does_not_follow_a_redirect(self):
-        class Away(gateway.BaseHTTPRequestHandler):
+        class Away(hosting.BaseHTTPRequestHandler):
             seen = []
 
             def do_POST(self):  # noqa: N802
@@ -109,7 +110,7 @@ class Machine(unittest.TestCase):
                 self.end_headers()
 
             log_message = lambda *_: None
-        server = gateway.ThreadingHTTPServer(("127.0.0.1", 0), Away)
+        server = hosting.ThreadingHTTPServer(("127.0.0.1", 0), Away)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -119,28 +120,45 @@ class Machine(unittest.TestCase):
 
     def test_a_session_that_ended_meanwhile_ends_the_machine(self):
         self.hello()
-        self.gateway.gone = True
+        self.host.gone = True
         self.assertEqual(machine.run(self.root), "cancelled")
-        self.assertEqual(self.gateway.done, [])
+        self.assertEqual(self.host.done, [])
 
     def test_what_cannot_be_got_ready_is_said_and_the_machine_is_there(self):
         (self.root / "package.json").write_text('{"dependencies": {"x": "1"}}')
         (self.root / "a.test.js").write_text("")
         self.hello()
         self.assertEqual(machine.run(self.root), "exit")
-        self.assertIn("no lockfile", self.gateway.states[-2]["lacks"][0])
+        self.assertIn("no lockfile", self.host.states[-2]["lacks"][0])
 
-    def test_a_program_that_cannot_be_had_is_the_gateways_to_know(self):
+    def test_a_host_may_bring_a_program_of_its_own(self):
+        self.host.program = {"repository": f"{machine.owner()}/atlas", "file": "atlas-worker", "release": "v1.2.0", "args": ["--quiet"]}
         self.hello()
-        with mock.patch.object(machine, "program", side_effect=machine.Refused("devbox's latest release gave no qa-linux-amd64")):
+        said = []
+
+        def gh(words, cwd, **_):
+            said.append(" ".join(words))
+            if "download" in words:
+                (cwd / "atlas-worker").write_text('#!/bin/sh\necho "$1 for $MACHINE_ADDRESS"; exit 4\n')
+            return subprocess.CompletedProcess(words, 0, "", "")
+        real = subprocess.run
+        with mock.patch.object(machine.subprocess, "run", side_effect=lambda words, **kw: gh(words, **kw) if words[0] == "gh" else real(words, **kw)):
             self.assertEqual(machine.run(self.root), "failed")
-        self.assertEqual(self.gateway.states[-1], {"state": "ended", "why": "failed", "says": "devbox's latest release gave no qa-linux-amd64"})
+        self.assertEqual(said, [f"gh release download v1.2.0 --repo {machine.owner()}/atlas --pattern atlas-worker --clobber",
+                                f"gh attestation verify atlas-worker --repo {machine.owner()}/atlas --signer-workflow {machine.owner()}/standards/.github/workflows/standards.yml"])
+        self.assertEqual((self.host.states[-1]["why"], self.host.states[-1]["says"]), ("failed", f"--quiet for {self.address}"))
+
+    def test_no_other_program_is_run(self):
+        for bad in ({"repository": "somebody/atlas", "file": "x"}, {"repository": f"{machine.owner()}/atlas", "file": "../x"}, {"repository": f"{machine.owner()}/atlas"},
+                    {"repository": f"{machine.owner()}/atlas", "file": "x", "release": "--all"}, {"repository": f"{machine.owner()}/atlas", "file": "x", "args": "rm"}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(machine.Refused, "no file of a release"):
+                machine.program(bad, self.root)
 
     def test_a_step_before_it_that_failed_is_said_in_the_end(self):
         self.hello()
         with mock.patch.dict(os.environ, MACHINE_CANCELLED="true"):
             self.assertEqual(machine.close(self.root), 1)
-        self.assertEqual(self.gateway.states[-1]["why"], "cancelled")
+        self.assertEqual(self.host.states[-1]["why"], "cancelled")
 
 
 class Watch(unittest.TestCase):
@@ -155,7 +173,7 @@ class Watch(unittest.TestCase):
     def watch(self, script, ends=3600.0, **kw):
         began = time.monotonic()
         with mock.patch.object(machine, "GRACE", 1):
-            why, said = machine.watch(["bash", "-c", script], self.d, {**os.environ, "QA_ALIVE": str(self.alive)}, time.time() + ends, self.d / "log", every=0.05, **kw)
+            why, said = machine.watch(["bash", "-c", script], self.d, {**os.environ, "MACHINE_ALIVE": str(self.alive)}, time.time() + ends, self.d / "log", every=0.05, **kw)
         self.assertLess(time.monotonic() - began, 8)
         return why, said
 
@@ -165,7 +183,7 @@ class Watch(unittest.TestCase):
 
     def test_without_a_command_and_not_while_one_runs(self):
         self.assertEqual(self.watch("sleep 60", idle=0.4)[0], "idle")
-        self.assertEqual(self.watch('for i in 1 2 3 4 5 6 7 8; do touch "$QA_ALIVE"; sleep 0.1; done', idle=0.6)[0], "exit")
+        self.assertEqual(self.watch('for i in 1 2 3 4 5 6 7 8; do touch "$MACHINE_ALIVE"; sleep 0.1; done', idle=0.6)[0], "exit")
 
     def test_at_the_end_of_its_time_also_when_it_does_not_listen(self):
         left = self.d / "left"

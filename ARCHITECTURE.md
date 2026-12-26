@@ -65,7 +65,7 @@ Everything that decides something is Python in `ci/` (3.11 or newer, the standar
 | `adapters/` | One for each test runner |
 | `builtin.py` | The checks nobody asks for |
 | `record.py`, `report.py`, `history.py` | What a run leaves: its record, its report, what each test did lately |
-| `machine.py`, `apple.py` | A machine for a session, and what a Mac needs ([§ Machines for sessions](#machines-for-sessions)) |
+| `hired.py`, `machine.py`, `worker.py`, `apple.py` | A machine of GitHub's that stays: the command, its own side, what works there, and what a Mac needs ([§ Machines](#machines)) |
 | `wait.py`, `review.py`, `pictures.py`, `agents.py`, `tidy.py`, `coverage.py`, `changes.py` | The command on a computer |
 | `release.py` | Releases |
 
@@ -221,21 +221,25 @@ GitHub's API takes no picture for a comment, so they are pushed to a branch of t
 
 In a private repository GitHub shows such a picture only on its own pages, to a browser it knows. The dashboard therefore fetches it (`/api/v1/pictures/…`, only for whoever is signed in, only kinds that cannot hold a script) and gives its own address in what it shows (`links.go`).
 
-### Machines for sessions
+### Machines
 
-An agent on devbox needs more machine than devbox has: for a suite, an app with its services, an emulator of Android, an iPhone. devbox's gateway starts `ci.yml` in the session's repository with `system`, `address` and `session`; that calls [`machine.yml`](.github/workflows/machine.yml), one job that gets the repository's tools ready and then runs devbox's `qa`, which calls the gateway for work. **[docs/machines.md](docs/machines.md) is the interface**, for both sides.
+A computer can be too small for a build, an app with its services or an emulator, or no system for an iPhone. `standards machine` gives whoever works in a checkout a runner of GitHub's that stays ([docs/machines.md](docs/machines.md), for its users and as the interface). It starts the repository's `ci.yml` with `system`, `address` and `session`; that calls [`machine.yml`](.github/workflows/machine.yml), one job that gets the repository's tools ready and then does what it is told. *It is for any agent: it asks for nothing but a sign-in of `gh`, and knows nothing of what program the agent runs in.*
 
-- **Which run it is, GitHub says.** The job shows the gateway an OIDC token, made for that gateway, and gets a key of its own for it. *Nothing secret can be in the inputs, which anybody can read where a repository is public, and a key kept in each repository would be one more to lose.* The token names the workflow file, so no other workflow of the repository, a pull request's least of all, can be taken for a machine.
-- **It has no secret and no right but to read its repository.** What vouches for it at GitHub is taken out of the environment before anything of the repository or of devbox starts. Whoever can start it can already push.
-- **`qa` comes from devbox's latest release**, and runs only once `gh attestation verify` says that this pipeline built it from devbox's code.
-- **What is said on it stays between the two.** `qa`'s output goes to a file, and its last words to the gateway: a run's log may be public.
-- **It uses the providers of CI** (`machine.py prepare`): every toolchain, package and browser any suite of the repository needs, and the build cache of the heaviest. What fails is told and the machine comes anyway, because the session may be there to mend it.
-- **It ends** when `qa` does, after ten minutes without a command (the time of a file that `qa` touches, so that a `qa` that hangs ends too), after 5 hours 50, or when the run is cancelled; `machine close` tells the gateway in every case.
+- **Neither side can be called, so both call a host.** For `standards machine` that is the dashboard (`dashboard/line.go`), which passes on commands, output and files and understands none of it. *A tunnel would need a program and an account on both sides; plain requests that wait up to 25 seconds go through every proxy an agent's sandbox has.* Any program can be a host of its own by the same interface, with its own worker on the machine. standards names none.
+- **Which run it is, GitHub says.** The job shows its host an OIDC token, made for that host, and gets a key of its own for it. *Nothing secret can be in the inputs, which anybody can read where a repository is public, and a key kept in each repository would be one more to lose.* The token names the workflow file, so no other workflow of the repository, a pull request's least of all, can be taken for a machine.
+- **Whose machine it is, a fingerprint says.** The command makes a secret and starts the run with its SHA-256; the dashboard lets in whoever has the secret. *So who may start a workflow in the repository, and nobody else, has the machine, without another sign-in: an agent in a new sandbox works at once.* The dashboard takes only machines of repositories it watches.
+- **It has no secret and no right but to read its repository.** What vouches for it at GitHub is taken out of the environment before anything of the repository or of a host starts. Whoever can start it can already push.
+- **The checkout goes as a git bundle** (`hired.py send`) of a commit that holds what is not committed too, with only what the machine does not have; there the worker makes it uncommitted again (`worker.py take`), so that `git status` says the same on both sides. What git ignores is not sent.
+- **What is said twice counts once.** Output has its offset and work a word of its asker's, so a letter whose answer was lost is sent again.
+- **A program of a host's own** runs only once `gh attestation verify` says that this pipeline built it from a repository of the same owner.
+- **What is said on it stays between the two.** The worker's output goes to a file, and its last words to the host: a run's log may be public.
+- **It uses the providers of CI** (`machine.py prepare`): every toolchain, package and browser any suite of the repository needs, and the build cache of the heaviest. What fails is told and the machine comes anyway, because somebody may want it to mend just that.
+- **It ends** when the worker does, after ten minutes without a command (the time of a file that the worker touches, so that one that hangs ends too), after 5 hours 50, or when the run is cancelled; `on-machine close` tells the host in every case. The dashboard keeps nothing of its machines when it starts anew: they are told that nobody needs them.
 - **It is no CI.** Its run is called `Machine (linux)`, and by that name `wait`, the canary and the dashboard leave it out. In the caller it is a job of its own beside `ci`, so that no check named `ci / required` comes of it, not even a skipped one, which GitHub would take for a pass.
-- **A pull request comes first.** GitHub cannot put one job before another, so the gateway asks `GET /api/v1/machines` before it starts one: there is no room while a job of CI waits for a runner, or with 5 machines of Linux or 2 Macs there.
+- **A pull request comes first.** GitHub cannot put one job before another, so the dashboard is asked before one is started: there is no room while a job of CI waits for a runner, or with 5 machines of Linux or 2 Macs there. One that has had no work for a minute is sent away when CI waits.
 - **The free minutes are counted from the jobs** (`dashboard/machines.go`). *GitHub tells what is used only to a person's own token, and the dashboard signs in as an App.*
 
-In this repository `machine-try` runs a machine whose gateway is a stand-in on the machine itself (`tests/fakes/machine/`): the workflow, the token and its signature are GitHub's own. A push tries a Linux machine and the night a Mac as well: *GitHub has few Macs, and gives a job up that found none in 15 minutes. `main` was red for it, and the tag stayed where it was.* An address `http://127.0.0.1:…` does the same in any repository.
+In this repository `machine-try` runs a machine that is its own host (`tests/fakes/machine/host.py`): the workflow, the token and its signature are GitHub's own. A push tries a Linux machine and the night a Mac as well: *GitHub has few Macs, and gives a job up that found none in 15 minutes. `main` was red for it, and the tag stayed where it was.* An address `http://127.0.0.1:…` does the same in any repository. `dashboard/line_test.go` runs the command, the dashboard and the machine's side together.
 
 ## On a computer
 
@@ -567,7 +571,7 @@ The switch is `PUT /auth/merge-anyway` (`anyway.go`; [the ruleset](#the-reconcil
 | `tests/test_gateway.py` | the gateway between a client and upstreams that fail |
 | `tests/test_agents.py` | `wait`, `why`, the review and the pictures against a stand-in for GitHub; `agents setup`; `tidy` |
 | `tests/agents/start.py` | Claude Code, Codex and OpenCode, started for real at night: each is told the start lines, once |
-| `tests/test_machine.py` | a machine for a session, from its first word to its last, against the stand-in for devbox's gateway |
+| `tests/test_machine.py` | a machine's own side, from its first word to its last, with the smallest host there can be; the command and the dashboard with it are in `dashboard/line_test.go` |
 | `tests/test_release.py` | versions, stamping, files, the order of publishing and going on after a stop, against stand-ins for GitHub and crates.io |
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |
 | `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, "Merge anyway" on, off, for another App, for an App that is not installed and where nothing can be read, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |

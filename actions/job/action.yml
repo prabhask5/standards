@@ -97,13 +97,13 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: python3 "$RUNNER_TEMP/standards/ci/standards.py" iphone before --to "$RUNNER_TEMP/before"
-    # A machine for a session has everything from here on to itself, and leaves nothing: no record, no cache.
+    # A machine has everything from here on to itself, and leaves nothing: no record, no cache.
     # (`exec env -u`: what vouches for the run at GitHub is not in the environment of anything it starts.)
     - if: fromJSON(inputs.job).machine
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-      run: exec env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL python3 "$RUNNER_TEMP/standards/ci/standards.py" machine run
+      run: exec env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL python3 "$RUNNER_TEMP/standards/ci/standards.py" on-machine run
     - id: run
       if: ${{ !fromJSON(inputs.job).machine }}
       shell: bash

@@ -71,6 +71,7 @@ The same line updates it. [The script](install.sh) needs no root: it keeps the v
 | `standards why <run>` | The failures of any run, by its number or address |
 | `standards run <suite> [<test>]` | One suite, or one test of it, with the services it needs |
 | `standards run <suite> --on ci` | The same on GitHub's machines, from what is in your checkout now, committed or not: for what your computer cannot run |
+| `standards machine run [--mac] -- <command>` | Any command on [a machine of GitHub's that stays](docs/machines.md), Linux or Mac, with your checkout: its output and exit code as if it ran here |
 | `standards suites` | What was found to test here |
 | `standards release <patch\|minor\|major\|pre>` | [Starts a release](#releases) |
 | `standards tidy <folder>` | Removes build output nobody has used for two weeks, in every repository below a folder |

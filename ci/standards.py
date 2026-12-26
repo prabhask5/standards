@@ -7,12 +7,13 @@ On a developer's machine or an agent's:
     standards wait [--now] [SHA]       after a push: every failure of its CI run, as each job ends
     standards why RUN                  the failures of any run (its number or its address)
     standards run SUITE [TEST …]       one suite, or some of its tests, as CI runs it (--on ci: on GitHub's machines)
+    standards machine run -- COMMAND   any command on a machine of GitHub's that stays, with this checkout (--mac: a Mac)
     standards review                   what to give a fresh agent that reviews the change
     standards suites                   the repository's suites, and what is wrong in tests/ci.toml
     standards tidy [DIR]               remove build output nobody uses, below a folder
     standards agents setup|check       tell the agents of this computer how standards works
 
-In CI, called by .github/workflows/standards.yml: `plan`, `job`, `report`; by machine.yml: `machine`.
+In CI, called by .github/workflows/standards.yml: `plan`, `job`, `report`; by machine.yml: `on-machine`.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, history, iphone, job, live, looks, machine, phones, release, remote, report, review, runner, signing, tidy, wait  # noqa: E402
+from standards_ci import agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, phones, release, remote, report, review, runner, signing, tidy, wait, worker  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -435,21 +436,27 @@ def cmd_again(args) -> int:
 
 
 def cmd_machine(args) -> int:
-    """A machine for a session (docs/machines.md). It is no check: a machine that cannot be had is said to the
-    gateway and in a warning, and the run is not red for it."""
+    return hired.command(Path(args.root), args)
+
+
+def cmd_on_machine(args) -> int:
+    """A machine's own side (docs/machines.md). It is no check: a machine that cannot be had is said to the
+    host and in a warning, and the run is not red for it."""
     root = Path(args.root)
+    if args.what == "work":
+        return worker.main()
     try:
         if args.what == "hello":
             machine.hello(root, args.system, args.address, args.session)
             with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
                 f.write(f"job={json.dumps(machine.needs(root, args.system))}\n")
-            print("The gateway let this machine in.")
+            print("The host let this machine in.")
         elif args.what == "run":
             machine.run(root)
         else:
             return machine.close(root)
     except machine.Over:
-        print("The gateway does not want this machine any more.")
+        print("The host does not want this machine any more.")
     except machine.Refused as e:
         print(f"::warning title=No machine::{e}")
         return 1 if machine.tried(args.address) else 0
@@ -525,6 +532,22 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--limit", type=int)
     r.add_argument("--on", choices=("ci",), help="on GitHub's machines, from what is in the checkout now")
     r.add_argument("--system", help="with --on ci: which of the suite's systems")
+    z = add("machine", cmd_machine, "a machine of GitHub's that stays and runs what you tell it, with this checkout")
+    kind = z.add_subparsers(dest="what", required=True, metavar="WHAT")
+
+    def one(name, help_):
+        q = kind.add_parser(name, help=help_, description=help_[0].upper() + help_[1:] + ".")
+        q.add_argument("--mac", action="store_true", help="a Mac, with Xcode and an iPhone (else Linux, with Docker and KVM)")
+        return q
+    x = one("run", "runs a command there as if it ran here: starts the machine if there is none, sends the checkout as it is, gives back output and exit code")
+    x.add_argument("--no-files", action="store_true", help="leave the files there as they are")
+    x.add_argument("command", nargs=argparse.REMAINDER, metavar="COMMAND")
+    one("start", "starts it and waits until it is ready, to have it later without a wait")
+    x = one("get", "fetches files and folders from it")
+    x.add_argument("paths", nargs="+", metavar="PATH")
+    x.add_argument("--to", default=".", help="a folder here (this one)")
+    kind.add_parser("list", help="this checkout's machines")
+    kind.add_parser("stop", help="ends them; without it one ends after ten minutes without work")
     v = add("review", cmd_review, "what to give a fresh agent that reviews the change")
     v.add_argument("--check", action="store_true", help="only say what is still due: the review, the pictures")
     add("suites", cmd_suites, "the repository's suites")
@@ -578,8 +601,8 @@ def main(argv: list[str] | None = None) -> int:
     j.add_argument("--plan", required=True)
     j.add_argument("--out", required=True)
     j.add_argument("--history")
-    m = add("machine", cmd_machine)
-    m.add_argument("what", choices=("hello", "run", "close"))
+    m = add("on-machine", cmd_on_machine)
+    m.add_argument("what", choices=("hello", "run", "work", "close"))
     m.add_argument("--system", choices=sorted(machine.SYSTEMS), default="linux")
     m.add_argument("--address", default="")
     m.add_argument("--session", default="")

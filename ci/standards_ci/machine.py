@@ -1,11 +1,12 @@
-"""A machine for a session: a runner of GitHub's that stays and takes commands (docs/machines.md is the
-interface, ARCHITECTURE.md § Machines for sessions why it is so).
+"""A machine: a runner of GitHub's that stays and takes commands (docs/machines.md is the interface, ARCHITECTURE.md
+§ Machines why it is so). This is its own side, on the runner; `hired.py` is the side of whoever wants one.
 
-    standards machine hello    proves to the gateway which run this is, and gets this machine's key
-    standards machine run      gets the repository's tools ready, then runs devbox's `qa` and watches it
-    standards machine close    tells the gateway that it is over, however it ended
+    standards on-machine hello    proves to the host which run this is, and gets this machine's key
+    standards on-machine run      gets the repository's tools ready, then runs the worker and watches it
+    standards on-machine close    tells the host that it is over, however it ended
 
-What a machine is told and answers is the session's and never reaches the run's log, which may be public."""
+The host is whoever started it: the dashboard, for `standards machine`, or a program of anybody's. What a machine is
+told and answers is theirs and never reaches the run's log, which may be public."""
 
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ VERSION = 1
 SYSTEMS = {"linux": "ubuntu-24.04", "macos": apple.LABEL}
 IDLE = 10 * 60          # seconds without a command
 LONGEST = 350 * 60      # GitHub ends a job after six hours: before that it ends by itself
-GRACE = 20              # seconds `qa` has to end when it is told to
+GRACE = 20              # seconds the worker has to end when it is told to
 KIT = Path(__file__).resolve().parents[2]
 HERE = ("127.0.0.1", "localhost", "[::1]")  # an address on the machine itself: the stand-in answers there
 
@@ -49,7 +50,7 @@ class Refused(Exception):
 
 
 class Over(Exception):
-    """The gateway does not want this machine any more."""
+    """The host does not want this machine any more."""
 
 
 def folder() -> Path:
@@ -61,7 +62,7 @@ def owner() -> str:
 
 
 def checked(address: str) -> str:
-    """The gateway's address, or Refused: the key goes there, so nothing between may read it."""
+    """The host's address, or Refused: the key goes there, so nothing between may read it."""
     at = urllib.parse.urlsplit(address.strip())
     if at.username or at.password or at.query or at.fragment or not at.hostname:
         raise Refused("the address is not one of a machine: https://host/path and nothing more")
@@ -83,7 +84,7 @@ _open = urllib.request.build_opener(_Stay).open
 
 
 def post(url: str, bearer: str, body: dict, tries: int = 1, pause: float = 3) -> dict:
-    """One letter to the gateway. An answer of 5xx or none is tried again; 410 ends the machine."""
+    """One letter to the host. An answer of 5xx or none is tried again; 410 ends the machine."""
     data = json.dumps(body).encode()
     for n in range(1, tries + 1):
         req = urllib.request.Request(url, data=data, method="POST", headers={
@@ -96,10 +97,10 @@ def post(url: str, bearer: str, body: dict, tries: int = 1, pause: float = 3) ->
             if e.code == 410:
                 raise Over from None
             if e.code < 500 or n == tries:
-                raise Refused(f"the gateway answered {e.code}") from None
+                raise Refused(f"the host answered {e.code}") from None
         except (OSError, ValueError) as e:
             if n == tries:
-                raise Refused(f"the gateway did not answer ({type(e).__name__})") from None
+                raise Refused(f"the host did not answer ({type(e).__name__})") from None
         time.sleep(pause * n)
     raise AssertionError
 
@@ -139,8 +140,8 @@ def hello(root: Path, system: str, address: str, session: str) -> dict:
         "commit": subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip(),
         "ends": int(began + LONGEST), "idle": IDLE}, tries=5)
     if not isinstance(said.get("key"), str) or not said["key"]:
-        raise Refused("the gateway gave no key")
-    known = {"address": address, "key": said["key"], "system": system, "ends": int(began + LONGEST)}
+        raise Refused("the host gave no key")
+    known = {"address": address, "key": said["key"], "system": system, "ends": int(began + LONGEST), "program": said.get("program")}
     folder().mkdir(parents=True, exist_ok=True)
     file = folder() / "known.json"
     file.touch(0o600)
@@ -163,15 +164,15 @@ def tell(state: str, tries: int = 1, **more) -> None:
     try:
         post(f"{k['address']}/state", k["key"], {"state": state, **more}, tries=tries)
     except Refused as e:
-        print(f"standards: the gateway was not told {state!r}: {e}", flush=True)
+        print(f"standards: the host was not told {state!r}: {e}", flush=True)
 
 
 # ---- What the repository needs --------------------------------------------------------------------
 
 
 def suites(root: Path) -> list[config.Suite]:
-    """The repository's suites. A mistake in tests/ci.toml is no reason to have no machine: it is what the
-    session may be there to mend."""
+    """The repository's suites. A mistake in tests/ci.toml is no reason to have no machine: it is what
+    somebody may want the machine for."""
     try:
         return list(discover.suites(root, config.load(root)).values())
     except config.ConfigError as e:
@@ -196,7 +197,7 @@ def needs(root: Path, system: str) -> dict:
 
 
 class Bench(providers.Bench):
-    """Tells the gateway each step, does none twice, and goes on where one fails: a machine without its browsers
+    """Tells the host each step, does none twice, and goes on where one fails: a machine without its browsers
     is still a machine."""
 
     def __init__(self):
@@ -257,40 +258,49 @@ def tools(root: Path, env: dict[str, str]) -> dict[str, str]:
     return out
 
 
-# ---- qa -------------------------------------------------------------------------------------------
+# ---- The worker -----------------------------------------------------------------------------------
 
 
-def program(system: str, address: str, to: Path) -> list[str]:
-    """devbox's `qa`, from its latest release, once GitHub vouches that standards built it from devbox."""
-    if tried(address):
-        return [sys.executable, str(KIT / "tests/fakes/machine/qa.py")]
-    name, repo = f"qa-{'darwin' if system == 'macos' else 'linux'}-{arch()}", f"{owner()}/devbox"
+def program(wanted: dict | None, to: Path) -> list[str]:
+    """What does the work: standards' own worker, or a program the host named: a file of a release of the owner's,
+    once GitHub vouches that standards built it from that repository."""
+    if not wanted:
+        return [sys.executable, str(KIT / "ci/standards.py"), "on-machine", "work"]
+    repo, name, release, args = (wanted.get(k) or d for k, d in (("repository", ""), ("file", ""), ("release", ""), ("args", [])))
+    if not re.fullmatch(rf"{re.escape(owner())}/[\w.-]+", str(repo)) or not re.fullmatch(r"\w[\w.-]*", str(name)) or not re.fullmatch(r"(\w[\w.-]*)?", str(release)) or not isinstance(args, list):
+        raise Refused("the program the host named is no file of a release of this owner's")
     to.mkdir(parents=True, exist_ok=True)
 
-    def gh(*args: str) -> None:
-        done = subprocess.run(["gh", *args], cwd=to, capture_output=True, text=True, timeout=300)
+    def gh(*words: str) -> None:
+        done = subprocess.run(["gh", *words], cwd=to, capture_output=True, text=True, timeout=300)
         if done.returncode:
             raise Refused(f"{name}: {(done.stderr or done.stdout).strip().splitlines()[-1][:300] if (done.stderr or done.stdout).strip() else 'gh failed'}")
 
     for n in range(1, 4):
         try:
-            gh("release", "download", "--repo", repo, "--pattern", name, "--clobber")
+            gh("release", "download", *([release] if release else []), "--repo", repo, "--pattern", name, "--clobber")
             break
         except (Refused, subprocess.TimeoutExpired) as e:
             if n == 3:
-                raise Refused(f"devbox's latest release gave no {name}: {e}") from None
+                raise Refused(f"no release of {repo} gave {name}: {e}") from None
             time.sleep(5 * n)
     gh("attestation", "verify", name, "--repo", repo, "--signer-workflow", f"{owner()}/standards/.github/workflows/standards.yml")
     (to / name).chmod(0o755)
-    return [str(to / name)]
+    return [str(to / name), *map(str, args)]
+
+
+def has(root: Path) -> list[str]:
+    """Commits that are here, the newest of each branch: whoever sends a checkout sends only what is not."""
+    done = subprocess.run(["git", "for-each-ref", "--sort=-committerdate", "--count=200", "--format=%(objectname)", "refs/remotes", "refs/heads"], cwd=root, capture_output=True, text=True)
+    return list(dict.fromkeys(done.stdout.split()))
 
 
 NOT_ITS = re.compile(r"^(ACTIONS_|GITHUB_TOKEN$|GH_TOKEN$|STANDARDS_|INPUT_|MACHINE_)")
 
 
 def watch(command: list[str], root: Path, env: dict[str, str], ends: float, out: Path, now=time.time, every: float = 2, idle: float = IDLE) -> tuple[str, str]:
-    """Runs `qa` until it ends or its time is over. (why it ended, its last words, which only the gateway hears)"""
-    alive = Path(env["QA_ALIVE"])
+    """Runs the worker until it ends or its time is over. (why it ended, its last words, which only the host hears)"""
+    alive = Path(env["MACHINE_ALIVE"])
     alive.touch()
     stopped: list[int] = []
     before = {s: signal.signal(s, lambda n, _f: stopped.append(n)) for s in (signal.SIGTERM, signal.SIGINT)}
@@ -315,7 +325,7 @@ def watch(command: list[str], root: Path, env: dict[str, str], ends: float, out:
 
 
 def end(p: subprocess.Popen) -> None:
-    """Asks `qa` to end, and everything it started; then ends what is left."""
+    """Asks the worker to end, and everything it started; then ends what is left."""
     for sign, wait in ((signal.SIGTERM, GRACE), (signal.SIGKILL, 5)):
         try:
             os.killpg(p.pid, sign)
@@ -335,17 +345,17 @@ def run(root: Path) -> str:
     here = folder()
     try:
         env, bench = prepare(root, k["system"], here / "prepare")
-        tell("preparing", doing="qa")
-        command = program(k["system"], k["address"], here / "bin")
+        tell("preparing", doing="the worker")
+        command = program(k.get("program"), here / "bin")
         (here / "alive").touch()
-        whole = {**{n: v for n, v in os.environ.items() if not NOT_ITS.match(n)}, **env, "QA_ADDRESS": k["address"], "QA_KEY": k["key"], "QA_FOLDER": str(root.resolve()),
-                 "QA_SYSTEM": k["system"], "QA_ENDS": str(k["ends"]), "QA_ALIVE": str(here / "alive")}
-        tell("ready", tries=5, folder=str(root.resolve()), tools=tools(root, env), lacks=bench.lacks)
+        whole = {**{n: v for n, v in os.environ.items() if not NOT_ITS.match(n)}, **env, "MACHINE_ADDRESS": k["address"], "MACHINE_KEY": k["key"], "MACHINE_FOLDER": str(root.resolve()),
+                 "MACHINE_SYSTEM": k["system"], "MACHINE_ENDS": str(k["ends"]), "MACHINE_ALIVE": str(here / "alive")}
+        tell("ready", tries=5, folder=str(root.resolve()), tools=tools(root, env), lacks=bench.lacks, has=has(root))
     except Over:
         return over("cancelled")
     except (Refused, OSError, subprocess.SubprocessError) as e:
         return over("failed", str(e))
-    return over(*watch([*command, "machine"], root, whole, k["ends"], here / "qa.log"))
+    return over(*watch(command, root, whole, k["ends"], here / "worker.log"))
 
 
 def over(why: str, says: str = "") -> str:
@@ -360,7 +370,7 @@ def over(why: str, says: str = "") -> str:
 
 def close(root: Path) -> int:
     """After everything, also where the run was cancelled or a step before `run` failed. On a machine that tries
-    itself it is what decides: the stand-in for the gateway saw what `qa` did."""
+    itself it is what decides: the stand-in for the host saw what the worker did."""
     k = known()
     if k and not (folder() / "over").exists():
         over("cancelled" if os.environ.get("MACHINE_CANCELLED") == "true" else "failed", "" if os.environ.get("MACHINE_CANCELLED") == "true" else "the machine could not be made ready")

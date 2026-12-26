@@ -1,0 +1,303 @@
+"""`standards machine`: a machine of GitHub's for whoever works in this checkout, an agent above all, for what this
+computer is too small for or is no system of (docs/machines.md). It is started in this checkout's repository, gets the
+checkout as it is, and runs what it is told until nobody needs it.
+
+The machine and this command cannot call each other, so both call the dashboard, which passes on what they say."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import secrets
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from . import github, machine, remote, worker
+
+COMES = 25 * 60     # seconds a machine may take to be there: GitHub gives up on a Mac after 15 minutes
+WAIT = 20
+
+
+class Refused(Exception):
+    """There is no machine; the text says why, and what helps."""
+
+
+class Lost(Exception):
+    """The machine is gone, or the dashboard does not know it any more."""
+
+
+def dashboard() -> str:
+    """Where both sides meet: this standard's dashboard."""
+    at = os.environ.get("STANDARDS_DASHBOARD") or tomllib.loads((machine.KIT / "standard.toml").read_text()).get("dashboard", {}).get("address", "")
+    if not at:
+        raise Refused("this standard has no dashboard, over which a machine and this computer talk (docs/dashboard.md); its address belongs in standard.toml, [dashboard]")
+    return at.rstrip("/")
+
+
+def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60, to: Path | None = None, tries: int = 6):
+    for n in range(1, tries + 1):
+        body = data.open("rb") if isinstance(data, Path) else data
+        head = {"User-Agent": "standards-machine", **({"Authorization": f"Bearer {secret}"} if secret else {}), **({"Content-Type": "application/octet-stream"} if data is not None else {})}
+        if isinstance(data, Path):
+            head["Content-Length"] = str(data.stat().st_size)
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data=body, method=method, headers=head), timeout=timeout) as r:
+                if to:
+                    with to.open("wb") as f:
+                        while part := r.read(1 << 20):
+                            f.write(part)
+                    return {}
+                return json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            said = e.read().decode("utf-8", "replace").strip()[:300]
+            if e.code in (404, 410):
+                raise Lost(said) from None
+            if e.code < 500 or n == tries:
+                raise Refused(f"the dashboard answered {e.code}: {said}") from None
+        except (OSError, ValueError) as e:
+            if n == tries:
+                raise Refused(f"the dashboard does not answer ({getattr(e, 'reason', e)})") from None
+        finally:
+            if isinstance(data, Path):
+                body.close()
+        time.sleep(min(2 * n, 10))
+    raise AssertionError
+
+
+def kept() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "standards/machines"
+
+
+class One:
+    """The machine of a checkout, one of each system. What is known of it lies in a file only this person can read."""
+
+    def __init__(self, root: Path, system: str):
+        self.root, self.system = root.resolve(), system
+        self.file = kept() / f"{hashlib.sha256(str(self.root).encode()).hexdigest()[:16]}-{system}.json"
+        try:
+            self.is_ = json.loads(self.file.read_text())
+        except (OSError, ValueError):
+            self.is_ = {}
+
+    @property
+    def at(self) -> str:
+        return f"{self.is_['dashboard']}/hooks/machines/{self.is_['id']}"
+
+    def keep(self, **more) -> None:
+        self.is_.update(more)
+        self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.file.touch(0o600)
+        self.file.write_text(json.dumps(self.is_))
+
+    def forget(self) -> None:
+        self.is_ = {}
+        self.file.unlink(missing_ok=True)
+
+    def ask(self, method: str, path: str = "", data=None, **kw):
+        return ask(method, self.at + path, self.is_["secret"], data, **kw)
+
+    def work(self, **what) -> int:
+        """Leaves a piece of work for the machine; its number."""
+        return self.ask("POST", "/work", json.dumps({"id": secrets.token_hex(8), **what}).encode())["n"]
+
+    def stands(self) -> dict | None:
+        """How it stands, or None where there is none."""
+        if not self.is_:
+            return None
+        try:
+            now = self.ask("GET")
+        except Lost:
+            now = {"stands": {"state": "ended"}}
+        if now["stands"]["state"] == "ended":
+            self.forget()
+            return None
+        return now
+
+
+def start(one: One, say=lambda text: print(text, file=sys.stderr, flush=True)) -> dict:
+    """The machine of this checkout, once it is ready; a new one where there is none."""
+    now = one.stands()
+    if not now:
+        _begin(one, say)
+        now = {"is": "", "stands": {"state": "asked"}}
+    try:
+        return _ready(one, now, say)
+    except BaseException:
+        if now["stands"]["state"] != "ready":
+            stop(one)
+        raise
+
+
+def _begin(one: One, say) -> None:
+    at, repo = dashboard(), github.here(one.root)
+    try:
+        about = github.get(f"repos/{repo}")
+    except github.Error as e:
+        raise Refused(f"{repo}: {e}") from None
+    room = ask("GET", f"{at}/hooks/machines?" + urllib.parse.urlencode({"system": one.system, "private": str(about["private"]).lower()}))
+    if not room["room"]:
+        raise Refused(f"no machine now: {room['why']}. Run it here, or try again later")
+    secret, id_ = secrets.token_urlsafe(32), secrets.token_hex(12)
+    try:
+        run = github.call("POST", f"repos/{repo}/actions/workflows/ci.yml/dispatches", {"ref": about["default_branch"], "return_run_details": True, "inputs": {
+            "system": one.system, "address": f"{at}/hooks/machines/{id_}", "session": hashlib.sha256(secret.encode()).hexdigest()}})
+    except github.Error as e:
+        raise Refused(f"{repo} cannot start a machine: " + ("its .github/workflows/ci.yml is an older one; the standard's pull request there brings the new one" if e.status == 422 else str(e))) from None
+    one.keep(dashboard=at, id=id_, secret=secret, repo=repo, run=run.get("workflow_run_id"), sent=[])
+    say(f"A machine of GitHub's is asked for ({one.system}): https://github.com/{repo}/actions/runs/{one.is_['run']}")
+
+
+def _ready(one: One, now: dict, say) -> dict:
+    began, looked = time.monotonic(), time.monotonic()
+    while now["stands"]["state"] != "ready":
+        if now["stands"]["state"] == "ended":
+            raise Refused("the machine did not come up: " + (now["stands"].get("says") or now["stands"].get("why") or "it ended"))
+        try:
+            new = one.ask("GET", f"?wait={WAIT}&was={urllib.parse.quote(now['is'])}", timeout=WAIT + 30)
+            if new["is"] != now["is"] and new["stands"].get("doing"):
+                say(f"  {new['stands']['doing']}")
+            now = new
+        except Lost:  # it has not called yet
+            if time.monotonic() - looked > 15:
+                looked = time.monotonic()
+                if one.is_["run"] and github.get(f"repos/{one.is_['repo']}/actions/runs/{one.is_['run']}")["status"] == "completed":
+                    raise Refused("GitHub had no machine to give, or it did not begin. Try again, or run it here") from None
+            time.sleep(3)
+        if time.monotonic() - began > COMES:
+            raise Refused("GitHub gave no machine within 25 minutes")
+    for lack in now["stands"].get("lacks") or []:
+        say(f"  it lacks {lack}")
+    return now
+
+
+def send(one: One, now: dict) -> None:
+    """The checkout as it is now, uncommitted and new files too, but nothing git ignores."""
+    commit = remote.snapshot(one.root)
+    git = lambda *a, ok=True: remote._git(one.root, *a) if ok else subprocess.run(["git", *a], cwd=one.root, capture_output=True).returncode == 0
+    if one.is_["sent"] and git("rev-parse", f"{one.is_['sent'][-1]}^{{tree}}", f"{one.is_['sent'][-1]}^") == git("rev-parse", f"{commit}^{{tree}}", f"{commit}^"):
+        return  # as it was
+    there = [c for c in [*(now["stands"].get("has") or []), *one.is_["sent"][-3:]] if git("cat-file", "-e", f"{c}^{{commit}}", ok=False)]
+    with tempfile.TemporaryDirectory() as d:
+        bundle, ref = Path(d) / "bundle", f"{worker.OURS}-{secrets.token_hex(4)}"
+        # (A bundle needs a name for what is in it: one of its own, gone again at once.)
+        git("update-ref", ref, commit)
+        try:
+            remote._git(one.root, "-c", "pack.compression=9", "bundle", "create", "-q", str(bundle), ref, "--not", *there)
+        finally:
+            git("update-ref", "-d", ref)
+        if bundle.stat().st_size > 90_000_000:
+            raise Refused("what is new in this checkout is larger than 90 MB")
+        one.ask("PUT", "/files", bundle, timeout=600)
+    done = finished(one, one.work(do="take", commit=commit))
+    if done["code"]:
+        raise Refused(f"the machine could not take the checkout: {done.get('says')}")
+    one.keep(sent=[*one.is_["sent"][-3:], commit])
+
+
+def finished(one: One, n: int, out=None) -> dict:
+    """Follows a piece of work to its end; what it prints goes to `out` as it comes."""
+    at = 0
+    while True:
+        got = one.ask("GET", f"/work/{n}?from={at}&wait={WAIT}", timeout=WAIT + 30)
+        if out:
+            if got["lost"]:
+                out.write(f"\n[… {got['lost']} bytes came too fast and are not here]\n".encode())
+            out.write(base64.b64decode(got["output"] or ""))
+            out.flush()
+        at = got["next"]
+        if got["came"]:
+            return got["came"]
+
+
+def run(one: One, command: list[str], files: bool = True) -> int:
+    """The command on the machine, as if it ran here: its output, and its exit code."""
+    now = start(one)
+    if files:
+        send(one, now)
+    here = Path.cwd().resolve()
+    folder = str(here.relative_to(one.root)) if here.is_relative_to(one.root) else "."
+    line = command[0] if len(command) == 1 else shlex.join(command)
+    n = one.work(do="run", run=line, folder=folder)
+    try:
+        came = finished(one, n, sys.stdout.buffer)
+    except KeyboardInterrupt:
+        one.work(do="stop", of=n)
+        return 130
+    if came.get("says"):
+        print(f"standards: {came['says']}", file=sys.stderr)
+    return came["code"] if came["code"] >= 0 else 1
+
+
+def get(one: One, paths: list[str], to: Path) -> None:
+    """Files of the machine, into a folder here."""
+    if not one.stands():
+        raise Refused("this checkout has no machine")
+    came = finished(one, one.work(do="give", paths=paths))
+    if came["code"]:
+        raise Refused(came.get("says") or "it could not pack them")
+    with tempfile.TemporaryDirectory() as d:
+        packed = Path(d) / "files.tgz"
+        one.ask("GET", "/files", timeout=600, to=packed)
+        to.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(packed) as t:
+            t.extractall(to, filter="data")
+
+
+def stop(one: One) -> None:
+    if not one.is_:
+        return
+    try:
+        one.ask("DELETE", tries=2)
+    except (Lost, Refused):
+        pass
+    try:  # also where it waits for its runner still
+        if one.is_["run"]:
+            github.call("POST", f"repos/{one.is_['repo']}/actions/runs/{one.is_['run']}/cancel")
+    except github.Error:
+        pass  # it has ended
+    one.forget()
+
+
+def command(root: Path, args) -> int:
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, text=True).stdout.strip()
+    if not top:
+        print("standards: this is no git checkout", file=sys.stderr)
+        return 2
+    one = One(Path(top), "macos" if getattr(args, "mac", False) else "linux")
+    try:
+        if args.what == "run":
+            line = args.command[1:] if args.command[:1] == ["--"] else args.command
+            if not line:
+                raise Refused("say what to run: standards machine run -- cargo test")
+            try:
+                return run(one, line, not args.no_files)
+            except Lost as e:
+                raise Refused(f"the machine is gone ({e}). What ran there ended with it; run this again for a new one") from None
+        if args.what == "start":
+            now = start(one)
+            print("ready: " + ", ".join(f"{k} {v}" for k, v in (now["stands"].get("tools") or {}).items()))
+        elif args.what == "get":
+            get(one, args.paths, Path(args.to))
+        elif args.what == "stop":
+            for system in ("linux", "macos"):
+                stop(One(Path(top), system))
+        else:
+            for system in ("linux", "macos"):
+                other = One(Path(top), system)
+                now = other.stands()
+                print(f"{system}: " + (f"{now['stands']['state']}, {len(now['going'])} at work, https://github.com/{other.is_['repo']}/actions/runs/{other.is_['run']}" if now else "none"))
+    except (Refused, Lost, remote.Refused, github.Error) as e:
+        print(f"standards: {e}", file=sys.stderr)
+        return 3
+    return 0
