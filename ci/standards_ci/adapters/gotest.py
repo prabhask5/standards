@@ -156,6 +156,11 @@ def events(ctx: Context, command: str) -> Outcome:
                 unfinished = "".join("".join(v) for k, v in said.items() if k.startswith(package))
                 out.tests.append(Test(id=f"{package}::", name=package, verdict="failed", message="the package's tests stopped before the end",
                                       output=shell.tail(unfinished), command=f"{ctx.where()}go test {package}"))
+    if done.timed_out and not out.broken:  # what was going on is the news, not the lines that came before
+        going = [k.partition("::")[2] for k in said if "::" in k and k not in tests]
+        out.tests.append(Test(id="", name="the module's tests", verdict="timed-out", message="ran out of time" + (f" in {', '.join(going[:5])}" if going else ""),
+                              output="".join("".join(said[k]) for k in said if k.partition("::")[2] in going)[-4000:]))
+        return out
     if not done.ok and not out.broken and not any(t.verdict == "failed" for t in out.tests):
         out.broken = shell.tail("\n".join(build) or done.output, 80, 8000)
         out.broken_command = ctx.where() + command.replace(" -json", "")

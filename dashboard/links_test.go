@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -178,4 +179,61 @@ func TestACommitOfStandardsKnowsItsPullRequest(t *testing.T) {
 			t.Errorf("%q is of %d, not %d", title, got, want)
 		}
 	}
+}
+
+func TestAPictureOfAPrivateRepositoryIsFetchedForItsReader(t *testing.T) {
+	w := signedIn(t)
+	sha := strings.Repeat("a1", 20)
+	at := func(repo, name string) string {
+		return theirs + "alex/" + repo + "/blob/" + sha + "/" + name + "?raw=true"
+	}
+	show := func(src string) string {
+		return `<a href="` + at("recipes", "x.png") + `"><img width="160" src="` + src + `" alt="a > b"></a>`
+	}
+	mine := ours + "/api/v1/pictures/alex/recipes/" + sha + "/"
+	for from, to := range map[string]string{
+		at("recipes", "home/phone-day-webkit.png"):     mine + "home/phone-day-webkit.png",
+		at("recipes", "a%20list%20%28long%29/b.png"):   mine + "a%20list%20%28long%29/b.png",
+		at("atlas", "home/phone-day-webkit.png"):       "", // public: everybody can load it
+		at("strangers", "home/phone-day-webkit.png"):   "",
+		theirs + "alex/recipes/blob/main/x.png":        "", // a branch: not what was shown then
+		"https://example.com/alex/recipes/blob/" + sha: "",
+	} {
+		if to == "" {
+			to = from
+		}
+		if got := w.described(show(from)); got != show(to) {
+			t.Errorf("%s became\n%s", from, got)
+		}
+	}
+	w.fake.Set(func() { w.fake.File("alex/recipes", "a list (long)/b.png", "\x89PNG its bytes") })
+	res := w.fetch("pictures/alex/recipes/" + sha + "/a%20list%20%28long%29/b.png")
+	if res.status != 200 || res.kind != "image/png" || res.body != "\x89PNG its bytes" || !strings.HasPrefix(res.cache, "private,") {
+		t.Errorf("the picture is %+v", res)
+	}
+	for _, no := range []string{"alex/recipes/" + sha + "/gone.png", "alex/recipes/" + sha + "/%2e%2e%2f%2e%2e%2fatlas%2fb.png", "alex/recipes/" + sha + "/page.svg", "alex/recipes/main/b.png", "alex/strangers/" + sha + "/b.png"} {
+		if res := w.fetch("pictures/" + no); res.status != 404 {
+			t.Errorf("%s: %+v", no, res)
+		}
+	}
+	w.must(200, "DELETE", "/auth/session", nil, "false")
+	if res := w.fetch("pictures/alex/recipes/" + sha + "/a%20list%20%28long%29/b.png"); res.status != 401 {
+		t.Errorf("signed out: %+v", res)
+	}
+}
+
+type fetched struct {
+	status            int
+	kind, cache, body string
+}
+
+func (w *world) fetch(path string) fetched {
+	w.t.Helper()
+	res, err := w.c.Get(w.web.URL + "/api/v1/" + path)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	data, _ := io.ReadAll(res.Body)
+	return fetched{res.StatusCode, res.Header.Get("Content-Type"), res.Header.Get("Cache-Control"), string(data)}
 }

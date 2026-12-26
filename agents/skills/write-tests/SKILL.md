@@ -38,7 +38,7 @@ For **parsers, encoders and anything with a rule that holds for every input** (r
 - **One behaviour, and a name that says it**: `a_retry_after_a_lost_answer_does_not_book_twice`, not `test_booking_3`. When it fails, the name alone says what broke. The name also selects it, so it is unique in its file and does not change from run to run.
 - **Through the front door.** Call what a user or another module calls. A test of private helpers breaks when the code is tidied and passes when the feature is broken.
 - **Assert the outcome, exactly.** The whole value, not that it is there; the message, not that there was an error. No `toBeTruthy`, no `assert x`, no snapshot of something nobody read.
-- **Real things before fakes.** The real database (below), the real file system in a temporary folder, the built program. Fake only what is outside: other people's services, the clock, chance. A fake behaves like the real thing was *seen* to behave, errors included, and says which version that was.
+- **Real things before fakes.** The real database (below), the real file system in a temporary folder, the built program. Fake only what is outside: other people's services, the clock, chance. A fake behaves like the real thing was *seen* to behave, errors included, says which version that was, and can be told to fail: slow, refused, half an answer.
 - **By itself.** It makes what it needs, passes alone, in any order and beside the others: its own temporary folder, port `0`, its own user or schema. It never relies on what another test left.
 - **No waiting for time.** Never sleep. Wait for the thing itself (a line of output, an element, a row), with a limit. Give code a clock it can be handed, and move it by hand.
 - **No measuring time** in an ordinary test: a busy machine makes it fail. Speed is a budget's job (`budgets`, below).
@@ -72,7 +72,7 @@ What a test needs besides code is **declared in `tests/ci.toml`, never set up in
 
 A few, for the paths a user cannot do without: sign in, the main thing the program is for, paying, restoring a backup. Go through the interface as a person does, by role and visible text (`getByRole("button", { name: "Save" })`), never by CSS class. After an action, check what the user sees *and* that it is still there after a reload. Everything else is cheaper and clearer one level down.
 
-Looking at it yourself comes first and is not a test: run the program as its user will, then write down as a test what you had to check by hand.
+Looking at it yourself comes first and is not a test ([You check everything](../../RULES.md#you-check-everything)): run the program as its user will, photograph its screens, then write down as a test what you had to check by hand. What makes both possible is the same: invented data that is the same each time, stand-ins for outside services that fail on request, a sign-in tests can pass, and a demo that reaches every state ([the six things](../repo-standards/SKILL.md#an-agent-can-check-all-of-it)). Missing one of them is no reason to leave the test out; build it.
 
 ## A flaky test
 

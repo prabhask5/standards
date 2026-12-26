@@ -15,7 +15,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
-from standards_ci import agents, github, review, tidy, wait  # noqa: E402
+from standards_ci import agents, github, pictures, review, tidy, wait  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("standards_cli", ROOT / "ci/standards.py")
 cli = importlib.util.module_from_spec(spec)
@@ -41,7 +41,9 @@ class Folder(unittest.TestCase):
         self.root = Path(self.d.name).resolve()
 
 
-class Review(Folder):
+class Checkout(Folder):
+    """A repository with one commit, and what changes after it."""
+
     def setUp(self):
         super().setUp()
         git(self.root, "init", "-q", "-b", "main")
@@ -56,6 +58,8 @@ class Review(Folder):
         git(self.root, "commit", "-qm", "c", "--allow-empty")
         return git(self.root, "rev-parse", "HEAD")
 
+
+class Review(Checkout):
     def write(self, commit, *findings, **more):
         (self.root / ".qa").mkdir(exist_ok=True)
         (self.root / review.FILE).write_text(json.dumps({"commit": commit, "agent": "claude", "summary": "Fine.", "findings": list(findings), **more}))
@@ -92,7 +96,7 @@ class Review(Folder):
         with mock.patch.object(review.github, "get", return_value=[{"number": 7, "state": "open"}]), \
                 mock.patch.object(review.github, "upsert_comment", side_effect=lambda *a: sent.append(a)), \
                 mock.patch.object(review.github, "call", side_effect=lambda *a: sent.append(a)):
-            self.assertIsNone(review.post(self.root, "o/r", self.base, head))
+            self.assertEqual(review.post(self.root, "o/r", self.base, head), [])
         self.assertEqual(sent[0][:3], ("o/r", 7, review.MARK))
         self.assertIn("✅ fixed · must · `b.py:3` loses the last row", sent[0][3])
         self.assertEqual((sent[1][1], sent[1][2]["context"], sent[1][2]["state"]), (f"repos/o/r/statuses/{head}", "standards/review", "success"))
@@ -100,8 +104,7 @@ class Review(Folder):
     def test_wait_does_not_post_another_commits_review(self):
         self.commit(40)
         with mock.patch.object(review, "post", side_effect=AssertionError("posted")):
-            self.assertIsNone(wait.reviewed(self.root, "o/r", self.base, print))
-
+            self.assertEqual(wait.reviewed(self.root, "o/r", self.base, print), [])
 
     def test_the_command_says_what_to_give_the_reviewer_and_whether_one_is_due(self):
         git(self.root, "update-ref", "refs/remotes/origin/main", self.base)
@@ -111,7 +114,102 @@ class Review(Folder):
         self.assertEqual((code, said), (wait.REVIEW, "Still due: no fresh agent has reviewed this change.\n"))
         self.assertIn(f'"commit": "{head}"', command("--root", self.root, "review")[1])
         self.write(head)
-        self.assertEqual(command("--root", self.root, "review", "--check"), (0, "No review is due.\n"))
+        self.assertEqual(command("--root", self.root, "review", "--check"), (0, "Nothing is due.\n"))
+
+
+class Pictures(Checkout):
+    """What an agent photographed, on the pull request, with a real repository and a real remote."""
+
+    PNG = b"\x89PNG\r\n\x1a\n"
+
+    def setUp(self):
+        super().setUp()
+        self.remote = self.root / "remote.git"
+        git(self.root, "init", "-q", "--bare", str(self.remote))
+        git(self.root, "remote", "add", "origin", str(self.remote))
+        (self.root / ".gitignore").write_text(".qa/\nremote.git\n")
+        self.base = self.commit()
+        git(self.root, "switch", "-qc", "change")
+
+    def screen(self, name="web/app.tsx"):
+        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / name).write_text("export const a = 1;\n")
+        return self.commit()
+
+    def take(self, *names, more=b""):
+        for n in names:
+            at = self.root / pictures.FOLDER / n
+            at.parent.mkdir(parents=True, exist_ok=True)
+            at.write_bytes(self.PNG + n.encode() + more)
+
+    def post(self, head, number=7):
+        """The comment that `standards wait` leaves, or None."""
+        sent = []
+        with mock.patch.object(github, "upsert_comment", side_effect=lambda *a: sent.append(a)):
+            pictures.post(self.root, "o/r", number, head)
+        return sent[0][3] if sent else None
+
+    def test_a_change_of_a_screen_is_held_until_there_are_pictures(self):
+        self.assertIsNone(pictures.due(self.root, self.base, self.screen("tests/page.tsx")))
+        head = self.screen()
+        self.assertIn("it changes screens (web/app.tsx) and has no pictures", pictures.due(self.root, self.base, head))
+        self.assertEqual(command("--root", self.root, "review", "--check")[0], 0, "the base is not known here")
+        git(self.root, "update-ref", "refs/remotes/origin/main", self.base)
+        self.assertEqual(command("--root", self.root, "review", "--check")[0], wait.REVIEW)
+        self.take("home/phone-day-webkit.png")
+        self.assertIsNone(pictures.due(self.root, self.base, head))
+
+    def test_a_reason_stands_in_for_pictures(self):
+        head = self.screen()
+        self.take("none.txt")
+        (self.root / pictures.FOLDER / "none.txt").write_text("Only a type changed.\n")
+        self.assertIsNone(pictures.due(self.root, self.base, head))
+        self.assertIn("No pictures: Only a type changed.", self.post(head))
+
+    def test_they_lie_on_a_branch_that_shares_nothing_with_the_code(self):
+        head = self.screen()
+        self.take("home/phone-day-chromium.png", "home/computer-night-webkit.png", "a list (long)/before.jpg")
+        said = self.post(head)
+        at = git(self.remote, "rev-parse", "refs/heads/standards/pictures-7")
+        self.assertEqual(git(self.remote, "rev-list", "--count", at), "1")
+        self.assertEqual(git(self.remote, "ls-tree", "-r", "--name-only", at).splitlines(), ["a list (long)/before.jpg", "home/computer-night-webkit.png", "home/phone-day-chromium.png"])
+        self.assertIn("<tr><th></th><th>phone, day</th><th>computer, night</th></tr>", said)
+        self.assertIn(f'<img src="https://github.com/o/r/blob/{at}/home/phone-day-chromium.png?raw=true" width="120" alt="home phone-day-chromium">', said)
+        self.assertIn(f"/{at}/a%20list%20%28long%29/before.jpg?raw=true", said)
+        self.assertIn("Not taken: phone day webkit, phone night chromium,", said)
+        self.assertEqual(git(self.root, "status", "--porcelain"), "", "the checkout is as it was")
+        self.assertEqual(self.post(head), said, "the same pictures again change nothing")
+        self.take("home/phone-day-chromium.png", more=b"new")
+        self.assertNotIn(at, self.post(head))
+
+    def test_another_changes_pictures_are_not_this_ones(self):
+        head = self.screen()
+        self.take("home/phone-day-chromium.png", "home/phone-night-chromium.png")
+        self.post(head)
+        git(self.root, "switch", "-qc", "another")
+        head = self.screen("web/b.tsx")
+        self.assertIn("no pictures", pictures.due(self.root, self.base, head))
+        self.assertIsNone(self.post(head, 8))
+        self.take("home/phone-day-chromium.png", more=b"new")
+        self.assertNotIn("phone-night", self.post(head, 8))
+
+    def test_what_cannot_be_put_there_is_said_and_the_rest_goes_on(self):
+        head = self.screen()
+        self.take("home/phone-day-chromium.png")
+        git(self.root, "remote", "set-url", "origin", str(self.root / "gone.git"))
+        said = []
+        with mock.patch.object(github, "get", return_value=[{"number": 7, "state": "open"}]), mock.patch.object(github, "upsert_comment"), mock.patch.object(github, "call"):
+            review.post(self.root, "o/r", self.base, head, said.append)
+        self.assertIn("The pictures are not on the pull request: git push", said[0])
+        self.take("home/phone-day-chromium.png", more=b"0" * pictures.LARGEST)
+        with self.assertRaisesRegex(pictures.Trouble, "larger than 5 MB"):
+            pictures.post(self.root, "o/r", 7, head)
+
+    def test_what_agents_leave_never_gets_into_a_commit(self):
+        (self.root / ".gitignore").write_text("remote.git\n")
+        self.take("home/phone-day-chromium.png")
+        review.keep_out(self.root)
+        self.assertNotIn(".qa", git(self.root, "status", "--porcelain"))
 
 
 class Follow(Folder):
@@ -119,7 +217,7 @@ class Follow(Folder):
 
     RUN = {"id": 9, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "html_url": "https://example.com/9"}
 
-    def follow(self, due=None, run=None, checks=(), notes=(), artifacts=None):
+    def follow(self, due=(), run=None, checks=(), notes=(), artifacts=None):
         def get(path, **_):
             if path.endswith("/artifacts"):
                 return {"artifacts": artifacts or []}
@@ -135,7 +233,7 @@ class Follow(Folder):
 
     def test_green_and_green_without_a_review(self):
         self.assertEqual(self.follow()[0], wait.GREEN)
-        code, said = self.follow(due="no fresh agent has reviewed this change")
+        code, said = self.follow(due=["no fresh agent has reviewed this change"])
         self.assertEqual(code, wait.REVIEW)
         self.assertIn("`standards review` says what to give a fresh agent", said)
 

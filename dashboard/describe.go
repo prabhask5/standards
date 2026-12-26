@@ -113,6 +113,11 @@ func openAPI(all []route) obj {
 	}
 	paths["/api/v1/events"] = obj{"get": obj{"operationId": "events", "summary": eventsSay(),
 		"responses": obj{"200": obj{"description": "It goes on until one side ends it.", "content": obj{"text/event-stream": obj{"schema": obj{"type": "string"}}}}}}}
+	paths["/api/v1/pictures/{owner}/{name}/{commit}/{path}"] = obj{"get": obj{"operationId": "picture",
+		"summary":    "A picture of a repository as it is at a commit (40 characters). `path` may have slashes in it. What a description or a comment shows of a private repository has its address here.",
+		"parameters": []obj{param{name: "owner"}.describe("path"), param{name: "name"}.describe("path"), param{name: "commit"}.describe("path"), param{name: "path"}.describe("path")},
+		"responses": obj{"200": obj{"description": "The picture.", "content": obj{"image/*": obj{"schema": obj{"type": "string", "format": "binary"}}}},
+			"default": obj{"description": "It could not be shown.", "content": obj{"application/json": obj{"schema": obj{"$ref": "#/components/schemas/Wrong"}}}}}}}
 	return obj{
 		"openapi": "3.1.0",
 		"info": obj{"title": "The standards dashboard", "version": "1",

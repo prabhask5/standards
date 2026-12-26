@@ -7,6 +7,9 @@ import tomllib
 import unittest
 from pathlib import Path
 
+TMP = tempfile.TemporaryDirectory(prefix="standards-tests-")
+tempfile.tempdir = TMP.name  # what these tests make goes when they end
+
 ROOT = Path(__file__).resolve().parent.parent
 
 

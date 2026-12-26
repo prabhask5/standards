@@ -18,6 +18,9 @@ from standards_ci import plan  # noqa: E402
 from standards_ci import record  # noqa: E402
 import standards  # noqa: E402  (ci/standards.py)
 
+TMP = tempfile.TemporaryDirectory(prefix="standards-tests-")
+tempfile.tempdir = TMP.name  # what these tests make goes when they end
+
 
 def repo(files: dict[str, str]) -> Path:
     d = Path(tempfile.mkdtemp())

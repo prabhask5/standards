@@ -82,16 +82,16 @@ def noted(repo: str, sha: str, seen: set[int], new: bool = False) -> list[dict]:
     return out
 
 
-def reviewed(root: Path, repo: str, sha: str, out) -> str | None:
-    """Post the review that is in the checkout, and say why one is still due. A review of another
+def reviewed(root: Path, repo: str, sha: str, out) -> list[str]:
+    """Post the review and the pictures that are in the checkout, and say what is still due. A review of another
     checkout's commit is not looked at, and a sign-in that may not write says so and goes on."""
     if not sha.startswith(head(root)[:7]):
-        return None
+        return []
     try:
-        return review.post(root, repo, changes.base(root), head(root))
+        return review.post(root, repo, changes.base(root), head(root), out)
     except github.Error as e:
         out(f"The review was not posted: {e}")
-        return None
+        return []
 
 
 def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> int:
@@ -148,7 +148,8 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
         return RED
     if run["conclusion"] == "success":
         if due:
-            out(f"Everything passed, and one thing is left: {due}. `standards review` says what to give a fresh agent; then `standards wait` again posts what it wrote.")
+            out("Everything passed, and this is left:\n" + "\n".join(f"- {x}" for x in due)
+                + "\n`standards review` says what to give a fresh agent. `standards wait` again posts the review and the pictures.")
             return REVIEW
         out("Green: everything passed.")
         return GREEN

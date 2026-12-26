@@ -15,6 +15,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
 from standards_ci import config, release  # noqa: E402
 
+TMP = tempfile.TemporaryDirectory(prefix="standards-tests-")
+tempfile.tempdir = TMP.name  # what these tests make goes when they end
+
 
 class Repo(unittest.TestCase):
     def setUp(self):

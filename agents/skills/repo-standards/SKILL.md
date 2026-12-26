@@ -38,9 +38,25 @@ Print this table before fixing anything, with one row per item: ✓ / ✗ / ⚠ 
 | `docs/development.md` | Prerequisites with versions, setup, `dev/` infrastructure, running it, tests, the hook, CI, releasing (template in [`templates/development.md`](templates/development.md)) |
 | `dev/` | What local development needs that isn't the project: `compose.yml` for databases and services, seed scripts, `dev/README.md`. Omit if nothing is needed |
 | `.githooks/pre-push` | Exactly [`templates/pre-push`](../../../templates/pre-push) of the standard, executable. The reconciler keeps it and the workflow file in sync from then on |
+| An agent can check all of it | The six things [below](#an-agent-can-check-all-of-it) |
 | Artifacts | Nothing internal (below) |
 
 **Internal artifacts** to remove, or fold into `CLAUDE.md` or `ARCHITECTURE.md` when they hold real knowledge: scratch and planning notes (`NOTES.md`, `TODO.md`, `PLAN.md`, `*.draft.md`, design notes that duplicate those two files); `.claude/settings.local.json`; editor directories; logs, dumps, build outputs, `.DS_Store`; committed `.env` files (keep `.env.example`); commented-out code; `console.log`/`dbg!`/print debugging; to-do and fix-me markers (open issues instead); personal paths (`/home/<user>`, `/Users/<user>`); former names of the owner; anything that names a private machine, address or account. Also check history for secrets: `gitleaks git --redact` if available, otherwise `git log -p | grep -nEi '(api[_-]?key|secret|token|passw)'`. A secret in history **stops the work**: tell the repository's owner, because it must be rotated and making the repository public would expose it.
+
+### An agent can check all of it
+
+[Agents check everything themselves](../../../agents/RULES.md#you-check-everything), and a person judges the design from their pictures. The software has to be built for that. A repository without screens needs only the last three, where they apply.
+
+| | What it is | Enough when |
+|---|---|---|
+| 1. **An API for everything its screens do** | Whatever can be pressed can be called, with the same rules and the same words for what is wrong, described as OpenAPI (generated from the code, or held to it by a test) | A whole use of the program works with `curl` alone |
+| 2. **A demo mode** | Every screen and every state of it (empty, loading, wrong, offline, very long, much data) on invented data, each reached by an address or one press, in the program itself and without a sign-in or a server | A picture of every state takes one script, and a new state is a new step of the demo in the same pull request |
+| 3. **A local stack with invented data** | `dev/` starts what the program needs, and one command fills it: the same names, numbers and dates each time, few or many rows on request | Two runs give the same pictures |
+| 4. **Stand-ins for outside services** | A small program or module for each service that is not yours, which answers as the real one was seen to and **fails on request**: slow, refused, half an answer, too many requests | Every failure the user can meet can be shown without the real service |
+| 5. **A sign-in an agent can pass** | In tests and the local stack only: an account that is made with the data, or a stand-in for the mail or the passkey. A production build has no such way in, and a test says so | The end-to-end tests begin signed in, with nothing of a real account |
+| 6. **No step that only a person can do** | Set-up, release and update need no clicking through a site, no code from a phone, no file edited by hand. What the outside world insists on is done once and written down | Someone with the repository and no account gets it running |
+
+The standard's audit names the first four where the names of the files tell that they are missing (the table `audit.checkable` in [`standard.toml`](../../../standard.toml)); the last two you find out by trying. A name is not proof either: open what is there and use it.
 
 ## 3. Fix: one branch, one pull request
 
@@ -61,6 +77,7 @@ Print this table before fixing anything, with one row per item: ✓ / ✗ / ⚠ 
    - Anything `tests/ci.toml` cannot say: write it in the pull request and open an issue at the standards repository. Don't keep a script for it silently.
    - **The old ruleset** may require checks that no longer exist. The reconciler replaces it while the pull request is open; `gh workflow run reconcile.yml -R <owner>/standards -f repo=<name>` does it now.
 4. **Tests.** If the tests don't exercise what a user relies on, add real tests, in `tests/`, against the real code. Never write placeholder tests or tests that only assert true. How: the [`write-tests`](../write-tests/SKILL.md) skill.
+   What an agent needs to check everything (the six things above) comes with them, the largest gap first. One that is a project of its own, a demo mode for a large program for example, gets an issue instead of a hurried start.
 5. **Dockerfile or install.sh**, and `.dockerignore`. An image is tested as soon as there is a Dockerfile; say what it must answer in `tests/image.toml`.
 6. **dev/** and **docs/development.md.** Every command in them must actually work: run them.
 7. **.githooks/pre-push** (copy the template exactly, `chmod +x`). If a formatter covers `.github/` or `.githooks/`, add the two managed files to its ignore list: they must stay byte-identical to the templates.
