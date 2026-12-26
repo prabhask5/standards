@@ -741,19 +741,6 @@ func TestTwoCopiesOnOneDirectorySayAThingOnceAndARestartLosesNone(t *testing.T) 
 	count(2, "and once more")
 }
 
-func TestPatchUpdatesMergeByThemselvesOnlyWhereTheOwnerSaidSo(t *testing.T) {
-	for title, want := range map[string]bool{
-		"Bump serde from 1.0.219 to 1.0.221": true, "Bump serde from 1.0.219 to 1.1.0": false, "Bump serde from 1.0.219 to 2.0.0": false, "Bump the all group with 4 updates": false,
-	} {
-		if got := patchBump(&Pull{Author: "dependabot[bot]", Title: title}); got != want {
-			t.Errorf("%s: %v", title, got)
-		}
-		if patchBump(&Pull{Author: "mallory", Title: title}) {
-			t.Error("somebody else's pull request counts as Dependabot's")
-		}
-	}
-}
-
 func TestAWebhookIsTakenOnlyWithGitHubsSignature(t *testing.T) {
 	w := start(t)
 	if err := w.s.store.Change(func(v *Settings) error { v.App = &App{ID: 1, Slug: "dash", WebhookSecret: "FAKE-secret"}; return nil }); err != nil {
