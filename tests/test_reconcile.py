@@ -412,9 +412,9 @@ class Start(unittest.TestCase):
 class OwnPullRequest(unittest.TestCase):
     """The reconciler's own pull request merges by itself, and only that."""
 
-    def merges(self, changed=(".github/workflows/ci.yml",), app=15368, conclusion="success", **pull):
+    def merges(self, changed=(".github/workflows/ci.yml",), name="ci / required", conclusion="success", **pull):
         gh = FakeGitHub({"/repos/prabhask5/x/pulls/4": {"head": {"sha": "h"}, "mergeable": True, **pull}, "/repos/prabhask5/x/pulls/4/files": [{"filename": f} for f in changed],
-                         "/repos/prabhask5/x/commits/h/check-runs": {"check_runs": [{"conclusion": conclusion, "app": {"id": app}}]}})
+                         "/repos/prabhask5/x/actions/runs": {"workflow_runs": [{"id": 9}]}, "/repos/prabhask5/x/actions/runs/9/jobs": {"jobs": [{"name": name, "conclusion": conclusion}]}})
         did = reconcile.merge_ours(gh, repo(), STD, 4, set(STD["files"].values()))
         self.assertEqual(did, [m for m, p, _ in gh.sent if p.endswith("/pulls/4/merge")] == ["PUT"])
         return did
@@ -423,7 +423,7 @@ class OwnPullRequest(unittest.TestCase):
         self.assertTrue(self.merges())
         self.assertFalse(self.merges(conclusion="failure"))
         self.assertFalse(self.merges(conclusion=None))
-        self.assertFalse(self.merges(app=1), "another App's check of the same name")
+        self.assertFalse(self.merges(name="ci / one suite"))
         self.assertFalse(self.merges(changed=(".github/workflows/ci.yml", "src/main.rs")))
         self.assertFalse(self.merges(mergeable=False))
 

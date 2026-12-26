@@ -386,16 +386,25 @@ def step_start(gh: GitHub, repo: dict, std: dict) -> None:
             time.sleep(2 * n)
 
 
+def passed(gh: GitHub, name: str, sha: str, check: str) -> bool:
+    """Whether a job of GitHub Actions with this name passed on a commit. (Asked of Actions: the token may not read
+    the checks of a private repository.)"""
+    for run in (gh.get(f"/repos/{name}/actions/runs?head_sha={sha}&event=pull_request", ok404=True) or {}).get("workflow_runs", []):
+        jobs = (gh.get(f"/repos/{name}/actions/runs/{run['id']}/jobs?per_page=100", ok404=True) or {}).get("jobs", [])
+        if any(j["name"] == check and j["conclusion"] == "success" for j in jobs):
+            return True
+    return False
+
+
 def merge_ours(gh: GitHub, repo: dict, std: dict, number: int, managed: set[str]) -> bool:
     """The reconciler's own pull request merges by itself once the gate passed, while it holds nothing but the
     files the standard keeps."""
-    name, rs = repo["full_name"], std["ruleset"]
+    name = repo["full_name"]
     pr = gh.get(f"/repos/{name}/pulls/{number}", ok404=True) or {}
     sha = (pr.get("head") or {}).get("sha")
     if not sha or pr.get("mergeable") is False or not {f["filename"] for f in gh.get(f"/repos/{name}/pulls/{number}/files?per_page=100", ok404=True) or [{"filename": ""}]} <= managed:
         return False
-    runs = (gh.get(f"/repos/{name}/commits/{sha}/check-runs?check_name={urllib.parse.quote(rs['required_check'])}", ok404=True) or {}).get("check_runs", [])
-    if not any(r.get("conclusion") == "success" and (r.get("app") or {}).get("id") == rs["github_actions_app_id"] for r in runs):
+    if not passed(gh, name, sha, std["ruleset"]["required_check"]):
         return False
     try:
         gh.write("PUT", f"/repos/{name}/pulls/{number}/merge", {"merge_method": "squash", "sha": sha}, f"files: merge #{number}, whose checks passed")

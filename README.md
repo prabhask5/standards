@@ -172,10 +172,11 @@ What the reconciler does to each repository you own (not forks, not archived), e
 | security | Dependabot alerts, secret scanning with push protection, private vulnerability reports (public repositories) |
 | ruleset | the default branch takes only pull requests whose `ci / required` passed, squashed; no force pushes. Nobody bypasses it, but the dashboard where you turned ["Merge anyway"](docs/dashboard.md#set-it-up) on. Applied only once the repository calls standards, so nothing is locked out on the way |
 | secrets | copies the secrets that `standard.toml` names |
-| files | opens a pull request when the workflow or the pre-push hook is missing or out of date |
-| audit | one issue that lists what the repository lacks (README, LICENSE, ARCHITECTURE.md, …), closed when it is complete |
+| start | a repository without any workflow gets the workflow, the pre-push hook and a LICENSE on its default branch at once, an empty one too |
+| files | a pull request when the workflow or the pre-push hook is out of date, which merges by itself once its checks passed |
+| audit | one issue that lists what the repository lacks (a description, README, ARCHITECTURE.md, …), closed when it is complete |
 
-It changes only what differs. GitHub's Free plan has no rulesets for private repositories; the reconciler says so and goes on.
+It changes only what differs. GitHub's Free plan has no rulesets for private repositories; the reconciler says so and goes on. *Actions → New repository* tries all of it with two throwaway repositories, which it deletes again.
 
 ### Set up new repositories at once
 

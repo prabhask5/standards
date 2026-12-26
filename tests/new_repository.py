@@ -55,11 +55,14 @@ def put(name: str, path: str, text: str, branch: str = "main") -> None:
 
 
 def passed(name: str, sha: str, check: str) -> bool:
-    for c in github.get(f"repos/{name}/commits/{sha}/check-runs", check_name=check)["check_runs"]:
-        if c["status"] == "completed":
-            if c["conclusion"] != "success":
-                raise Wrong(f"{check} ended as {c['conclusion']}: {c['html_url']}")
-            return True
+    for run in github.get(f"repos/{name}/actions/runs", head_sha=sha)["workflow_runs"]:
+        if run["conclusion"] == "startup_failure":
+            raise Wrong(f"GitHub could not start the run: {run['html_url']}")
+        for j in github.get(f"repos/{name}/actions/runs/{run['id']}/jobs", per_page=100)["jobs"]:
+            if j["name"] == check and j["status"] == "completed":
+                if j["conclusion"] != "success":
+                    raise Wrong(f"{check} ended as {j['conclusion']}: {j['html_url']}")
+                return True
     return False
 
 
