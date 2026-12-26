@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -111,7 +112,12 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), appsKey: &Issuer{}, guard: &Guard{now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}, nil
+	// (What was on its way to a machine when the program ended is nobody's any more.)
+	lines := filepath.Join(dir, "lines")
+	if err := errors.Join(os.RemoveAll(lines), os.MkdirAll(lines, 0o700)); err != nil {
+		return nil, err
+	}
+	return &Server{lines: Lines{dir: lines, all: map[string]*line{}}, store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), appsKey: &Issuer{}, guard: &Guard{now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}, nil
 }
 
 // connectGiven connects a dashboard that has no App to the one its settings name, so that an empty data

@@ -11,6 +11,7 @@ These rules come with the repository standard ([the standards repository](../REA
 | `standards review` | what to give a fresh agent that reviews your change |
 | `standards run <suite> <test>` | one test as CI runs it, with the services it needs |
 | `standards run <suite> --on ci` | one suite on GitHub's machines, from the checkout as it is: for a suite this computer cannot run (virtual machines, a browser), without a commit or a pull request |
+| `standards machine run -- <command>` | any command on a machine of GitHub's that stays, with the checkout as it is: whole builds, an app with its services, an Android emulator; with `--mac`, Xcode and an iPhone. It says so when there is none to be had |
 | `standards why <run>` | the failures of any run; `standards suites` lists what is tested |
 | `standards release <kind>` | makes a release, when the person you work for asks for one |
 
@@ -33,7 +34,7 @@ The person you work for judges two things: the design, and how it feels, both fr
 - **Use what you built as its user will**: click it, call it, run it, install it. With no data and with much of it, with wrong input, without the network, and twice at once. What you had to find out by hand becomes a test.
 - **Photograph every screen the change touches**, with invented data only: a pull request may be public. A phone and a computer, by day and by night, in Chromium and in WebKit: `.qa/pictures/<screen>/phone-day-webkit.png`, eight for a screen. States count as screens: empty, loading, wrong, very long. **Open each picture and look**: what is cut off, overlaps, cannot be read or is the wrong colour, you fix and photograph again. `standards wait` puts them on the pull request. When nobody can see the change, write why in `.qa/pictures/none.txt`.
 - **Never ask anybody to try, check or test something**, and never leave a list of things to try. What truly needs a person (a push arriving on a real phone) is named in one line of your report, with what you did instead.
-- **When something you run fails, go on.** Try it again two or three times; then go another way: another tool, another machine (`standards run <suite> --on ci`), another approach. Around a refusal there is no other way: what a rule or a permission forbids stays forbidden, and you say so. Ask only for a decision that is not yours: what it should do or look like, money, something that cannot be undone.
+- **When something you run fails, go on.** Try it again two or three times; then go another way: another tool, another machine (`standards machine run -- <command>`), another approach. Around a refusal there is no other way: what a rule or a permission forbids stays forbidden, and you say so. Ask only for a decision that is not yours: what it should do or look like, money, something that cannot be undone.
 - **If the repository makes this hard** (a screen that needs somebody's real account, an outside service that cannot be made to fail), that is a gap to close, in the same pull request where it is small: [what a repository needs for it](skills/repo-standards/SKILL.md#an-agent-can-check-all-of-it).
 
 ## Tests run in CI

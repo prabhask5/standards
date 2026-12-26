@@ -38,6 +38,7 @@ type Server struct {
 	web      http.Handler
 	started  time.Time
 	pairs    Pairs
+	lines    Lines
 	api      []route       // everything routes() serves as JSON
 	looks    time.Duration // between two looks at a run that goes on (follow); as often as at everything else unless a test says
 
@@ -65,6 +66,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("POST /hooks/run", s.hookRun)
 	m.HandleFunc("POST /hooks/progress", s.hookProgress)
 	m.HandleFunc("POST /hooks/iphone", s.hookPhone)
+	s.lineRoutes(m)
 
 	// Whoever is not signed in, and what only a browser does. A sign-in in front of the dashboard covers these.
 	serve(s, m, open, "GET /auth/session", about{}, s.session)
@@ -131,7 +133,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}/iphone", about{id: "pullPhone", says: "What it makes of the repository's iPhone app: whether it can be tried, and which screens look different."}, s.pullPhone)
 	serve(s, m, mine, "GET /api/v1/standards", about{id: "standards", says: "Which commit of standards every repository runs, and the runs it held up."}, s.standards)
 	serve(s, m, mine, "POST /api/v1/standards/channel", about{id: "moveChannel", says: "Has every repository run another commit of standards.", takes: ChannelDo{}}, s.channelDo)
-	serve(s, m, mine, "GET /api/v1/machines", about{id: "machines", says: "What a gateway has to know before it starts a machine for a session: whether a runner is to spare, and what is left of the free minutes a private repository's would use."}, s.machines)
+	serve(s, m, mine, "GET /api/v1/machines", about{id: "machines", says: "What whoever starts a machine (docs/machines.md) has to know before: whether a runner is to spare, and what is left of the free minutes a private repository's would use."}, s.machines)
 	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows. The ntfy token is only ever said to be there."}, s.settings)
 	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on.", takes: Prefs{}}, s.changeSettings)
 	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })

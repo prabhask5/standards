@@ -91,6 +91,7 @@ Back up `/data`. Everything in it but `settings.json` can be read from GitHub ag
 | `/demo` | [The demo](#the-demo). It has nothing of yours, so it may be open to the internet. |
 | `/hooks/iphone` | What the page your [iPhone apps](iphone.md) are installed from has. It shows a token it signed itself, with the key it publishes. |
 | `/hooks/run`, `/hooks/progress` | What the tests of a running CI run did so far. Each run shows a token GitHub signed for it. |
+| `/hooks/machines` | The [machines](machines.md) that `standards machine` hires. A machine shows a token GitHub signed for its run, and who hired it the secret it was started with. |
 
 On a phone, add the page to the Home Screen: it opens like an app, and the bar at the bottom has everything.
 
@@ -161,7 +162,7 @@ A program no browser can come back to (a script, a server) has two ways. It open
 | `iphone` | The iPhone apps, their versions, icons and signatures, and what a pull request makes of one (`pulls/owner/name/7/iphone`); home |
 | `notice` | The notices |
 | `settings`, `devices`, `log`, `standards` | The settings; the apps that were let in; `audit`; which commit of standards is in use |
-| `machines` | Whether there is room for a machine for a session, and what is left of the free minutes ([docs/machines.md](machines.md)) |
+| `machines` | Whether there is room for one of GitHub's machines that stay, and what is left of the free minutes ([docs/machines.md](machines.md)) |
 | `github` | How GitHub is read: home's `synced` and `deaf`, and `settings/hooks`. At most once a minute |
 | `first` | How far the first reading of GitHub is (home) |
 | `all` | Everything: too much changed at once, or you did not keep up |

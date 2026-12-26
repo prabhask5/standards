@@ -33,7 +33,7 @@ ALLOWED = [
     "standards run python-unit tests.test_a.A.test_b",
     "standards wait",
     "standards suites",
-    "cargo test -p devbox-core --test setup the_plan -- --exact", "cargo test --no-run", "cargo build", "cargo clippy",
+    "standards machine run -- cargo test", "standards machine run --mac -- xcodebuild test", "cargo test -p devbox-core --test setup the_plan -- --exact", "cargo test --no-run", "cargo build", "cargo clippy",
     "cargo nextest run -E 'test(=setup::one)'", "go test ./internal/gateway -run '^TestWake$'", "go vet ./...",
     'pnpm vitest run tests/x.test.ts -t "exact name"', 'pnpm playwright test tests/x.spec.ts -g "exact name"',
     'npm test -- tests/x.test.ts -t "one"', "npx playwright install chromium", "pnpm lint", "pnpm dev",

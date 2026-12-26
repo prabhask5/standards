@@ -22,13 +22,13 @@ on:
         description: "With a suite: only these of its tests, one a line"
         type: string
       system:
-        description: "Not a check but a machine for a session of devbox: linux or macos"
+        description: "Not a check but a machine that stays and takes commands: linux or macos"
         type: string
       address:
-        description: "With a system: the machine's address at devbox's gateway; without one it tries itself"
+        description: "With a system: where the machine finds its host (docs/machines.md); without one it tries itself"
         type: string
       session:
-        description: "With a system: which session it is for"
+        description: "With a system: a word of the host's, which anybody may read"
         type: string
 
 concurrency:
@@ -59,9 +59,9 @@ jobs:
       session: ${{ inputs.session || 'try' }}
       standards-ref: ${{ github.sha }}
 
-  # A machine for a session, from the first word to the last, against a stand-in for devbox's gateway that checks
-  # GitHub's own signature (docs/machines.md). The Mac is tried at night: on a busy day
-  # GitHub has none to give, and main would wait for it and be red.
+  # A machine, from the first word to the last, with the smallest host there can be, which checks GitHub's own
+  # signature (docs/machines.md). The Mac is tried at night: on a busy day GitHub has none to give, and main
+  # would wait for it and be red.
   machine-try:
     if: ${{ !inputs.system && !inputs.suite }}
     strategy:
@@ -199,7 +199,7 @@ jobs:
           [ "$ahead" = ahead ] || { echo "v2 is at $now, which is not behind this commit ($ahead): left there"; exit 0; }
           gh api -X PATCH "$ref/tags/v2" -f sha="$GITHUB_SHA" -F force=true --jq .ref
           # The files every repository has come from the tag: when they changed, bring them now.
-          if gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq '.files[].filename' | grep -q '^templates/'; then
+          if gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("templates/"))] | length > 0' | grep true >/dev/null; then
             gh workflow run reconcile.yml -R "$GITHUB_REPOSITORY" --ref main
           fi
 

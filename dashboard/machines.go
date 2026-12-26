@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// Machines for sessions (docs/machines.md). devbox's gateway asks here before it starts one: whether a runner is
-// to spare, and what is left of the month's free minutes. They are no CI, so nothing else here shows them.
+// Machines (docs/machines.md): GitHub's runners that stay and take an agent's commands. Whoever starts one asks here
+// first whether a runner is to spare, and what is left of the month's free minutes. They are no CI, so nothing else
+// here shows them. What passes between an agent and its machine is in line.go.
 
 const (
 	freeMinutes = 2000 // what GitHub's Free plan gives private repositories each month
@@ -141,7 +142,7 @@ func (w *Watcher) waits(now time.Time) map[string]int {
 	return out
 }
 
-// Room is what a gateway has to know before it starts a machine.
+// Room is what whoever starts a machine has to know before.
 type Room struct {
 	Minutes Minutes `json:"minutes"`
 	Linux   Places  `json:"linux"`
@@ -168,12 +169,16 @@ type Places struct {
 }
 
 func (s *Server) machines(_ http.ResponseWriter, r *http.Request) (Room, error) {
+	return s.room(r.Context())
+}
+
+func (s *Server) room(ctx context.Context) (Room, error) {
 	now := time.Now().UTC()
-	spent, err := s.watch.spent(r.Context(), now)
+	spent, err := s.watch.spent(ctx, now)
 	if err != nil {
 		return Room{}, err
 	}
-	if err := s.watch.catchUp(r.Context(), now); err != nil {
+	if err := s.watch.catchUp(ctx, now); err != nil {
 		return Room{}, err
 	}
 	waits := s.watch.waits(now)

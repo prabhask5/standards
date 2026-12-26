@@ -100,12 +100,18 @@ type claims struct {
 	Repository string `json:"repository"`
 	Run        string `json:"run_id"`
 	Workflow   string `json:"job_workflow_ref"`
+	Event      string `json:"event_name"`
 }
 
 var errNotSigned = errors.New("not signed by GitHub for this dashboard")
 
 // signedBy reads a token (a JWT, RS256) and checks it.
 func (p *Issuer) signedBy(ctx context.Context, token string, now time.Time) (*claims, error) {
+	return p.signedFor(ctx, token, audience, now)
+}
+
+// signedFor is the same, of a word that was made for another reader than `audience`.
+func (p *Issuer) signedFor(ctx context.Context, token, reader string, now time.Time) (*claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return nil, errNotSigned
@@ -130,7 +136,7 @@ func (p *Issuer) signedBy(ctx context.Context, token string, now time.Time) (*cl
 		return nil, err
 	}
 	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], sig) != nil || c.Issuer != p.issuer || c.Audience != audience || now.Unix() > c.Expires {
+	if rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], sig) != nil || c.Issuer != p.issuer || c.Audience != reader || now.Unix() > c.Expires {
 		return nil, errNotSigned
 	}
 	return &c, nil
