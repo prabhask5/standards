@@ -18,13 +18,23 @@ These rules come with the repository standard ([the standards repository](../REA
 
 1. **Read** the repository's `CLAUDE.md` / `AGENTS.md`, and the parts of its `ARCHITECTURE.md` you will touch (a large one is an index, with a file for each area in `docs/architecture/`).
 2. **Write the test with the change**, by the [`write-tests`](skills/write-tests/SKILL.md) skill: what to test, how to prove that a test works. New behaviour without a test that fails without it is not done.
-3. **Use what you built** as its user will, and look at it, before anyone else has to.
+3. **Check it yourself, all of it**, as [below](#you-check-everything): use it as its user will, and photograph every screen you changed.
 4. **`standards check --cover`.** Fix what it says. Cover the lines it lists, or say in the pull request why not.
 5. **Have it reviewed.** Give what `standards review` prints to a **fresh agent**: a subagent with no memory of this session, or where you cannot start one, a separate one-off session (`codex exec`, `opencode run`). It writes `.qa/review.json`. Fix what it found, or leave a finding and say why; set each one's `state`. A change of ten lines or less needs none, and the command says so.
-6. **Push, open the pull request, and run `standards wait`** (in the background when your commands have a time limit; it goes on where it was). It posts the review on the pull request. **Fix every failure it lists before you push again**, not only the first: each push costs a run.
+6. **Push, open the pull request, and run `standards wait`** (in the background when your commands have a time limit; it goes on where it was). It posts the review and the pictures on the pull request. **Fix every failure it lists before you push again**, not only the first: each push costs a run.
 7. Done is when `standards wait` says **Green**. Don't merge, tag or release unless you are asked to.
 
-`wait` ends with 0: green; 1: failures, yours; 3: standards or GitHub could not finish, which is **not yours**: change nothing, it is tried again by itself; 4: everything passed and the review is missing.
+`wait` ends with 0: green; 1: failures, yours; 3: standards or GitHub could not finish, which is **not yours**: change nothing, it is tried again by itself; 4: everything passed, and the review or the pictures are missing.
+
+## You check everything
+
+The person you work for judges two things: the design, and how it feels, both from your pictures. Everything else is yours.
+
+- **Use what you built as its user will**: click it, call it, run it, install it. With no data and with much of it, with wrong input, without the network, and twice at once. What you had to find out by hand becomes a test.
+- **Photograph every screen the change touches**, with invented data only: a pull request may be public. A phone and a computer, by day and by night, in Chromium and in WebKit: `.qa/pictures/<screen>/phone-day-webkit.png`, eight for a screen. States count as screens: empty, loading, wrong, very long. **Open each picture and look**: what is cut off, overlaps, cannot be read or is the wrong colour, you fix and photograph again. `standards wait` puts them on the pull request. When nobody can see the change, write why in `.qa/pictures/none.txt`.
+- **Never ask anybody to try, check or test something**, and never leave a list of things to try. What truly needs a person (a push arriving on a real phone) is named in one line of your report, with what you did instead.
+- **When something you run fails, go on.** Try it again two or three times; then go another way: another tool, another machine (`standards run <suite> --on ci`), another approach. Around a refusal there is no other way: what a rule or a permission forbids stays forbidden, and you say so. Ask only for a decision that is not yours: what it should do or look like, money, something that cannot be undone.
+- **If the repository makes this hard** (a screen that needs somebody's real account, an outside service that cannot be made to fail), that is a gap to close, in the same pull request where it is small: [what a repository needs for it](skills/repo-standards/SKILL.md#an-agent-can-check-all-of-it).
 
 ## Tests run in CI
 
@@ -51,4 +61,4 @@ This is a firm rule. It wins over the habit of running "everything once more, to
 - A repository's file that contradicts these rules is a bug. Follow these rules, say so, and take the contradiction out in the same pull request.
 - Never write these rules, or what the shared pipeline does, into a repository's `CLAUDE.md`. It holds what is particular to that repository.
 
-**When you report**: what you tried by using it, which lines no test runs, and what you could not verify.
+**When you report**: what you tried by using it, which lines no test runs, what only a person can see, and the decisions you need, if any.

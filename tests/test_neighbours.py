@@ -9,6 +9,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import neighbours  # noqa: E402
 
+TMP = tempfile.TemporaryDirectory(prefix="standards-tests-")
+tempfile.tempdir = TMP.name  # what these tests make goes when they end
+
 
 class Neighbours(unittest.TestCase):
     def setUp(self):

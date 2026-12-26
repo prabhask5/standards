@@ -872,7 +872,8 @@ details[open] > summary.suite::before {
   gap: 0.25rem 0.5rem;
   align-items: center;
 }
-.said img {
+/* (Who said it. A picture in what was said keeps its own shape.) */
+.said > header img {
   width: 1.5rem;
   height: 1.5rem;
   border-radius: 50%;
@@ -912,6 +913,7 @@ details[open] > summary.suite::before {
   border-collapse: collapse;
   display: block;
   overflow-x: auto;
+  overflow-wrap: normal;
 }
 .prose td,
 .prose th {
@@ -930,6 +932,14 @@ details[open] > summary.suite::before {
   max-width: 100%;
   height: auto;
   border-radius: 6px;
+}
+/* Pictures side by side keep the size they were given, and the table scrolls. */
+.prose td img {
+  max-width: none;
+}
+.prose:has(td img) {
+  max-width: none;
+  min-width: 0;
 }
 .prose hr {
   border: 0;

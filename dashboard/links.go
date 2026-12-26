@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
 	"html"
+	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -16,10 +19,13 @@ import (
 var (
 	// A link's tag and the text right behind it. GitHub writes every attribute in double quotes, and escapes
 	// what looks like a tag in somebody's text.
-	anchor    = regexp.MustCompile(`(<a\s[^>"]*(?:"[^"]*"[^>"]*)*>)([^<]*)`)
-	attribute = regexp.MustCompile(`\s([\w-]+)="([^"]*)"`)
-	mention   = regexp.MustCompile(`(?:^|[^\w/&#-])#(\d+)\b`) // not owner/name#7, which is another repository's
-	squashed  = regexp.MustCompile(`\(#(\d+)\)$`)             // how GitHub ends the title of a commit it made of a pull request
+	anchor     = regexp.MustCompile(`(<a\s[^>"]*(?:"[^"]*"[^>"]*)*>)([^<]*)`)
+	image      = regexp.MustCompile(`<img\s[^>"]*(?:"[^"]*"[^>"]*)*>`)
+	picture    = regexp.MustCompile(`^/([\w.-]+/[\w.-]+)/(?:blob|raw)/([0-9a-f]{40})/(.+)$`)
+	attribute  = regexp.MustCompile(`\s([\w-]+)="([^"]*)"`)
+	fullCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	mention    = regexp.MustCompile(`(?:^|[^\w/&#-])#(\d+)\b`) // not owner/name#7, which is another repository's
+	squashed   = regexp.MustCompile(`\(#(\d+)\)$`)             // how GitHub ends the title of a commit it made of a pull request
 )
 
 // ours is GitHub's HTML with the links the dashboard has a page for leading there. `github` is any address of
@@ -29,6 +35,7 @@ func (s *Server) ours(github, text string) string {
 	if err != nil {
 		return text
 	}
+	text = image.ReplaceAllStringFunc(text, func(tag string) string { return s.reachable(from, tag) })
 	return anchor.ReplaceAllStringFunc(text, func(link string) string {
 		m := anchor.FindStringSubmatch(link)
 		tag, says := m[1], m[2]
@@ -52,6 +59,58 @@ func (s *Server) ours(github, text string) string {
 		}
 		return link
 	})
+}
+
+// reachable is a picture's tag with an address its reader can load. One that lies in a private repository is
+// shown only to a browser that GitHub knows, and to it only on GitHub's own pages: the dashboard fetches it.
+func (s *Server) reachable(from *url.URL, tag string) string {
+	for _, at := range attribute.FindAllStringSubmatchIndex(tag, -1) {
+		if tag[at[2]:at[3]] != "src" {
+			continue
+		}
+		to, err := url.Parse(html.UnescapeString(tag[at[4]:at[5]]))
+		if err != nil || host(to) != host(from) {
+			return tag
+		}
+		m := picture.FindStringSubmatch(to.EscapedPath())
+		if m == nil {
+			return tag
+		}
+		if repo, err := s.known(m[1]); err != nil || !repo.Private {
+			return tag
+		}
+		return tag[:at[4]] + s.address + "/api/v1/pictures/" + m[1] + "/" + m[2] + "/" + m[3] + tag[at[5]:]
+	}
+	return tag
+}
+
+// What a picture may be: nothing that can hold a script.
+var pictureTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+
+// picture answers with one of a repository's, as it is at a commit.
+func (s *Server) picture(w http.ResponseWriter, r *http.Request) {
+	if !s.signedIn(r) {
+		fail(w, say{401, "sign in first"})
+		return
+	}
+	repo, err := s.known(repoOf(r))
+	kind, commit := pictureTypes[strings.ToLower(path.Ext(r.PathValue("path")))], r.PathValue("commit")
+	if err != nil || kind == "" || !fullCommit.MatchString(commit) {
+		fail(w, errNotThere)
+		return
+	}
+	file := (&url.URL{Path: r.PathValue("path")}).EscapedPath()
+	data, err := s.gh.Raw(r.Context(), "repos/"+repo.Name+"/contents/"+file+"?ref="+commit, 10<<20)
+	if err != nil {
+		if no := (*Refusal)(nil); errors.As(err, &no) && no.Status == 404 {
+			err = errNotThere
+		}
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Cache-Control", "private, max-age=604800, immutable") // a commit's file is never another one
+	_, _ = w.Write(data)
 }
 
 func host(u *url.URL) string { return strings.TrimPrefix(strings.ToLower(u.Host), "www.") }

@@ -44,6 +44,20 @@ test("the demo is a mode: while it is on every page opens in it, and Exit ends i
   outside = [];
 });
 
+test("pictures in a comment have the size they were given, and the page does not scroll sideways", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Show…" }).click();
+  await page.locator(".demo-list li button", { hasText: "The pictures an agent took" }).first().click();
+  const shot = (name: string) => page.getByRole("img", { name });
+  await expect(shot("import phone-day-webkit")).toHaveCSS("width", "120px");
+  await expect(shot("import computer-night-webkit")).toHaveCSS("width", "250px");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  // The last one can be reached: the table is no wider than the page, and scrolls.
+  const last = shot("import computer-night-webkit");
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 0.9 });
+});
+
 test("every step can be shown, fits the screen and makes no error", async ({ page }) => {
   test.setTimeout(400_000);
   await open(page);

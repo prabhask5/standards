@@ -161,6 +161,10 @@ func (g *GitHub) routes() {
 			gone(w)
 			return
 		}
+		if strings.Contains(r.Header.Get("Accept"), "raw") {
+			_, _ = w.Write([]byte(text))
+			return
+		}
 		answer(w, 200, M{"content": base64.StdEncoding.EncodeToString([]byte(text))})
 	})
 	m.HandleFunc("GET "+base+"actions/workflows/ci.yml/runs", func(w http.ResponseWriter, r *http.Request) {
@@ -455,3 +459,6 @@ func (g *GitHub) Variable(repo, name string) string {
 	defer g.mu.Unlock()
 	return g.variables[repo+"/"+name]
 }
+
+// File puts a file into a repository, at every commit of it.
+func (g *GitHub) File(repo, path, text string) { g.files[repo+"/"+path] = text }

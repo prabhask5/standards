@@ -378,6 +378,14 @@ class Leftovers(unittest.TestCase):
         reconcile.step_leftovers(gh, repo(), now=1797897600)  # 2026-12-22T00:00Z
         self.assertEqual([p for _, p, _ in gh.sent], ["/repos/prabhask5/x/git/refs/heads/standards/run-old"])
 
+    def test_the_pictures_of_a_pull_request_go_two_weeks_after_it_ended(self):
+        ref = "refs/heads/standards/pictures-"
+        gh = FakeGitHub({"/repos/prabhask5/x/git/matching-refs/heads/standards/pictures-": [{"ref": f"{ref}{n}"} for n in (1, 2, 3, 4, "mine")],
+                         "/repos/prabhask5/x/pulls/1": {"closed_at": "2026-12-07T00:00:00Z"}, "/repos/prabhask5/x/pulls/2": {"closed_at": "2026-12-09T00:00:00Z"},
+                         "/repos/prabhask5/x/pulls/3": {"closed_at": None}})  # 4 was never a pull request
+        reconcile.step_leftovers(gh, repo(), now=1797897600)  # 2026-12-22T00:00Z
+        self.assertEqual([p.rpartition("-")[2] for _, p, _ in gh.sent], ["1", "4"])
+
 
 class Audit(unittest.TestCase):
     def tree(self, *paths):
@@ -405,9 +413,27 @@ class Audit(unittest.TestCase):
         reconcile.step_audit(gh, repo(), STD)
         self.assertEqual(gh.sent[0][:2], ("PATCH", "/repos/prabhask5/x/issues/5"))
 
+    def lacks(self, name, *paths):
+        """What the issue of a repository that has everything else says an agent cannot check by itself."""
+        lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Claude Code\n").decode()
+        full = ["README.md", "LICENSE", "CLAUDE.md", "ARCHITECTURE.md", "docs/development.md", ".githooks/pre-push", "Dockerfile"]
+        gh = FakeGitHub({f"/repos/prabhask5/{name}/git/trees/main": self.tree(*full, *paths),
+                         f"/repos/prabhask5/{name}/contents/LICENSE": {"content": lic, "sha": "l"}, f"/repos/prabhask5/{name}/issues": []})
+        reconcile.step_audit(gh, repo(full_name=f"prabhask5/{name}", name=name), STD)
+        said = [line.removeprefix("- [ ] ").split()[0:2] for _, _, body in gh.sent for line in body["body"].splitlines() if line.startswith("- [ ]")]
+        self.assertEqual([n["name"].split()[0:2] for n in gh.said if not n["ok"]], said)
+        return [" ".join(x) for x in said]
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_names_what_keeps_an_agent_from_checking_a_repository_with_screens(self):
+        self.assertEqual(self.lacks("x", "web/app.tsx"), ["An API", "A demo", "Stand-ins for"])
+        self.assertEqual(self.lacks("x", "web/app.tsx", "db/migrations/0001_core.sql"), ["An API", "A demo", "Invented data", "Stand-ins for"])
+        self.assertEqual(self.lacks("x", "web/app.tsx", "api/openapi.json", "web/demo/world.ts", "tests/fakes/mail.ts"), [])
+
+    def test_asks_nothing_about_screens_of_a_repository_without_any(self):
+        self.assertEqual(self.lacks("x", "src/main.rs", "tests/fixtures/page.tsx", "dev/compose.yml", "db/a.sql"), [])
+
+    def test_leaves_out_what_a_repository_has_no_use_for(self):
+        self.assertEqual(self.lacks("compiler-ui", "src/routes/page.svelte"), ["A demo"])
 
 
 class Listing(unittest.TestCase):
@@ -422,3 +448,7 @@ class Listing(unittest.TestCase):
         finally:
             reconcile.GitHub = original
         self.assertEqual(fake.sent, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -19,6 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ci"))
 from standards_ci import adapters, builtin, changes, config, coverage, discover, github, history, job, plan as planner, providers, record, report, runner, shell  # noqa: E402
 from standards_ci.adapters import bench, checks, cmake, image, javascript  # noqa: E402
 
+TMP = tempfile.TemporaryDirectory(prefix="standards-tests-")
+tempfile.tempdir = TMP.name  # what these tests make goes when they end
+
 
 def repo(files: dict[str, str], commit: bool = True) -> Path:
     d = Path(tempfile.mkdtemp(prefix="standards-test-"))
@@ -201,6 +204,12 @@ class Go(unittest.TestCase):
     def test_a_panic_is_a_failure_with_its_words(self):
         r = go(repo({**self.FILES, "c/c_test.go": 'package c\n\nimport "testing"\n\nfunc TestC(t *testing.T) { panic("oh no") }\n'}), "go-unit")
         self.assertTrue(any("oh no" in (t.get("output") or "") for t in r["tests"] if t["verdict"] == "failed"))
+
+    def test_time_that_ran_out_is_not_code_that_does_not_build(self):
+        slow = 'package c\n\nimport (\n\t"testing"\n\t"time"\n)\n\nfunc TestFirst(t *testing.T) {}\n\nfunc TestSlow(t *testing.T) { time.Sleep(time.Hour) }\n'
+        r = go(repo({**self.FILES, "c/c_test.go": slow}), "go-unit", limit=40)
+        self.assertEqual([(t["name"], t["verdict"], t["message"]) for t in r["tests"] if t["verdict"] != "passed"],
+                         [("the module's tests", "timed-out", "ran out of time in TestSlow")])
 
     def test_the_packages_that_depend_on_a_changed_one(self):
         self.assertEqual(list(go(repo(self.FILES), "go-unit", related=["a/a.go"])["by"]), ["example.com/x/b::TestTwo"])

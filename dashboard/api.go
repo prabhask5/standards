@@ -97,11 +97,12 @@ func (s *Server) routes() http.Handler {
 		}
 		s.hub.serve(w, r, func() bool { return s.signedIn(r) })
 	})
+	m.HandleFunc("GET /api/v1/pictures/{owner}/{name}/{commit}/{path...}", s.picture)
 
 	serve(s, m, mine, "GET /api/v1/home", about{id: "home", says: "What waits for the owner, what runs, and how every repository stands."}, s.home)
 	serve(s, m, mine, "GET /api/v1/pulls", about{id: "pulls", says: "Every open pull request, the one that changed last first."}, func(http.ResponseWriter, *http.Request) ([]Pull, error) { return s.pullList(), nil })
 	serve(s, m, mine, "GET /api/v1/pulls/past", about{id: "pastPulls", says: "The merged and closed ones, the one that ended last first. `added`, `merge`, `ci` and what else only an open one has is empty.", asks: []param{ofRepo, most("100")}}, s.pastList)
-	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}", about{id: "pullRequest", says: "One, with its description and conversation as GitHub's HTML, and its last run. A link in them to something the dashboard has a page for leads to that page."}, s.pull)
+	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}", about{id: "pullRequest", says: "One, with its description and conversation as GitHub's HTML, and its last run. A link in them to something the dashboard has a page for leads to that page, and a picture that lies in a private repository has an address under `/api/v1/pictures/`, which takes the same token."}, s.pull)
 	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}/files", about{id: "pullFiles", says: "What it changes, file by file."}, s.pullFiles)
 	serve(s, m, mine, "POST /api/v1/pulls/{owner}/{name}/{number}/{action}", about{id: "actOnPull", says: "Does something to it, and answers how it is from then on.", takes: PullDo{}, may: true,
 		path: []param{{name: "action", says: "merge-anyway: nothing of the change failed, but standards or GitHub could not finish.", one: names(pullActions)}}}, s.pullDo)

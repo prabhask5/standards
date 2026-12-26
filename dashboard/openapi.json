@@ -2639,6 +2639,69 @@
         "summary": "A token for the code the owner's browser came back with, or that was copied from Settings."
       }
     },
+    "/api/v1/pictures/{owner}/{name}/{commit}/{path}": {
+      "get": {
+        "operationId": "picture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "commit",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The picture."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It could not be shown."
+          }
+        },
+        "summary": "A picture of a repository as it is at a commit (40 characters). `path` may have slashes in it. What a description or a comment shows of a private repository has its address here."
+      }
+    },
     "/api/v1/pulls": {
       "get": {
         "operationId": "pulls",
@@ -2769,7 +2832,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "One, with its description and conversation as GitHub's HTML, and its last run. A link in them to something the dashboard has a page for leads to that page."
+        "summary": "One, with its description and conversation as GitHub's HTML, and its last run. A link in them to something the dashboard has a page for leads to that page, and a picture that lies in a private repository has an address under `/api/v1/pictures/`, which takes the same token."
       }
     },
     "/api/v1/pulls/{owner}/{name}/{number}/files": {

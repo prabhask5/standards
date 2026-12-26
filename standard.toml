@@ -68,6 +68,22 @@ required = [
 license_holder = "Claude Code"
 license_kind = "MIT License"
 
+[audit.checkable]
+# What lets an agent check everything by itself (the six things of the repo-standards skill), as far as the
+# names of a repository's files tell. Paths below `apart` do not make a repository one with screens.
+screens = ["*.tsx", "*.jsx", "*.svelte", "*.vue", "*.swift"]
+data = ["*.sql", "dev/*compose*"]
+apart = ["tests/*", "*/tests/*", "docs/*", "reference/*"]
+# Each: what it is, `when` it is asked for (of a repository with `screens`, or one that also keeps `data`), and
+# the files that show it. The other two, a sign-in that tests can pass and no step only a person can do, no
+# file name tells: the skill asks for them.
+wants = [
+  { name = "An API for everything its screens do, described (OpenAPI)", when = "screens", any = ["*openapi*", "*asyncapi*"] },
+  { name = "A demo of every screen and state, on invented data", when = "screens", any = ["demo/*", "*/demo/*", "*/demo.*"] },
+  { name = "Invented data for the local stack, the same each time", when = "data", any = ["*seed*"] },
+  { name = "Stand-ins for outside services, which can fail on request", when = "screens", any = ["*fake*", "*mock*", "*stub*", "*stand-in*"] },
+]
+
 # Exceptions, by repository name.
 [repos.dotfiles]
 # Private on the free plan: GitHub allows no rulesets, protection or auto-merge there.
@@ -80,6 +96,9 @@ leave = ["allow_auto_merge"]
 # repositories use it through GitHub, and what it deploys is the webhook Worker (wrangler.jsonc).
 skip = ["files"]
 audit_exempt = ["Dockerfile | install.sh | deploy | */Dockerfile | wrangler.jsonc | wrangler.toml"]
+[repos.compiler-ui]
+# One static page that asks no server and no outside service for anything.
+audit_exempt = ["An API for everything its screens do, described (OpenAPI)", "Stand-ins for outside services, which can fail on request"]
 [repos.".github"]
 # If prabhask5/.github exists, GitHub shows these default community files in every repository
 # that has none of its own.

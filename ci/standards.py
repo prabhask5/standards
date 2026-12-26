@@ -76,6 +76,7 @@ def _finish(records: list[dict]) -> int:
 
 def cmd_check(args) -> int:
     root = root_of(args.root)
+    review.keep_out(root)
     base = changes.base(root)
     changed = None if args.all else changes.files(root, base)
     if changed == []:
@@ -168,12 +169,13 @@ def cmd_review(args) -> int:
     base, head = changes.base(root), changes.git(root, "rev-parse", "HEAD").strip()
     why = review.due(root, base, head)
     if args.check:
-        print(f"Still due: {why}." if why else "No review is due.")
-        return wait.REVIEW if why else 0
+        left = review.left(root, base, head)
+        print("\n".join(f"Still due: {x}." for x in left) or "Nothing is due.")
+        return wait.REVIEW if left else 0
     if not base or not why and not review.load(root):
         print("Too small a change for a review: nothing to do.")
         return 0
-    (root / ".qa").mkdir(exist_ok=True)
+    review.keep_out(root, make=True)
     print(review.brief(root, base, head))
     return 0
 
@@ -438,7 +440,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--on", choices=("ci",), help="on GitHub's machines, from what is in the checkout now")
     r.add_argument("--system", help="with --on ci: which of the suite's systems")
     v = add("review", cmd_review, "what to give a fresh agent that reviews the change")
-    v.add_argument("--check", action="store_true", help="only say whether a review is still due")
+    v.add_argument("--check", action="store_true", help="only say what is still due: the review, the pictures")
     add("suites", cmd_suites, "the repository's suites")
     add("hello", cmd_hello)
     t = add("tidy", cmd_tidy, "remove build output nobody uses, below a folder")

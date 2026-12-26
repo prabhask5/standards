@@ -313,6 +313,11 @@ function pulls(w: World): Record<string, number> {
     },
     files(),
   );
+  add(
+    "pictures",
+    { title: "Its screens were photographed", merge: "ready", ci: "passed", review: "reviewed" },
+    { talk: [...ready.talk, { ...said.find((s) => s.kind === "comment")!, avatar: face, at: ago(HOUR / 3), body: pictures() }] },
+  );
   add("merged", { title: "Was merged", state: "merged", merge: "", ci: "passed", review: "reviewed", ended: ago(3 * HOUR) });
   add(
     "closed",
@@ -320,6 +325,23 @@ function pulls(w: World): Record<string, number> {
     { without: true },
   );
   return numbers;
+}
+
+/** What `standards wait` writes of the pictures an agent took, as GitHub has it in HTML. */
+function pictures(): string {
+  const shot = (device: string, light: string, browser: string) => {
+    const [w, h] = device === "phone" ? [390, 844] : [1280, 800];
+    const [paper, ink, soft] = light === "day" ? ["#f4f7f5", "#16302b", "#cfdcd6"] : ["#0d1917", "#dcebe5", "#243a35"];
+    const rows = Array.from(
+      { length: 6 },
+      (_, i) => `<rect x="24" y="${130 + i * 92}" width="${w - 48}" height="72" rx="12" fill="${soft}"/>`,
+    );
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="${paper}"/><text x="24" y="84" font-size="40" fill="${ink}" font-family="sans-serif">Import</text>${rows.join("")}</svg>`;
+    return `<a href="https://github.com"><img src="data:image/svg+xml,${encodeURIComponent(svg)}" width="${device === "phone" ? 120 : 250}" alt="import ${device}-${light}-${browser}"></a>`;
+  };
+  const views = ["phone", "computer"].flatMap((d) => ["day", "night"].map((l) => [d, l] as const));
+  const rows = ["chromium", "webkit"].map((b) => `<tr><td>${b}</td>${views.map(([d, l]) => `<td>${shot(d, l, b)}</td>`).join("")}</tr>`);
+  return `<h3>What it looks like</h3><p><em>Taken at <code>4f1c9a2</code>. Each opens in its own size.</em></p><h4>import</h4><table><thead><tr><th></th>${views.map(([d, l]) => `<th>${d}, ${l}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
 
 function files(): File[] {
@@ -546,6 +568,7 @@ export function scenes(w: World): Group[] {
         { name: "No pull request of that kind", to: "/pulls", how: { people: true }, then: () => choose("Whose", "bots") },
         { name: "A pull request that changes nothing", to: pr("bare"), then: () => void press(/changed files?$/) },
         { name: "A pull request without words", to: pr("bare") },
+        { name: "The pictures an agent took of its screens", to: pr("pictures") },
         { name: "A pull request whose CI has not begun", to: pr("conflicts"), then: () => void press("CI") },
         { name: "A closed one whose run is not known", to: pr("closed"), then: () => void press("CI") },
         { name: "A log that is empty", to: at("many"), how: { log: "" }, then: openLog },

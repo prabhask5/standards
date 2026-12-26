@@ -64,7 +64,7 @@ Everything that decides something is Python in `ci/` (3.11 or newer, the standar
 | `adapters/` | One for each test runner |
 | `builtin.py` | The checks nobody asks for |
 | `record.py`, `report.py`, `history.py` | What a run leaves: its record, its report, what each test did lately |
-| `wait.py`, `review.py`, `agents.py`, `tidy.py`, `coverage.py`, `changes.py` | The command on a computer |
+| `wait.py`, `review.py`, `pictures.py`, `agents.py`, `tidy.py`, `coverage.py`, `changes.py` | The command on a computer |
 | `release.py` | Releases |
 
 ## A run
@@ -211,6 +211,14 @@ A run's report comes when a job ends. Until then a job tells the dashboard, and 
 
 A change of more than ten lines wants a second reader. `standards review` prints what a fresh agent, one that did not write the change, needs to review it, and where to write what it finds. `standards wait` posts that on the pull request with the commit it read, sets the status `standards/review`, and ends with 4 while it is missing. *It is held by the command and not by the ruleset: a person or Dependabot can open a pull request without an agent.* No model runs in CI, and no key for one is stored there.
 
+### The pictures
+
+Whoever judges a design does it from pictures, so a change that touches a screen (`SCREEN` in `pictures.py`: components, styles, pages, not tests) wants them, as it wants a review: `standards wait` ends with 4 while there are none, and a line in `.qa/pictures/none.txt` says why there need be none. An agent leaves them in `.qa/pictures/<screen>/<phone|computer>-<day|night>-<chromium|webkit>.png`; one comment shows them, a table for each screen, and says which of the eight were not taken.
+
+GitHub's API takes no picture for a comment, so they are pushed to a branch of their own, `standards/pictures-<number>`: one commit without a parent, which shares nothing with the code, has no workflow and so starts none, and which the comment names by its hash, so that a picture never changes under a comment. The reconciler removes the branch two weeks after the pull request ended. *A folder in the repository would put every picture into its history for good; an artifact cannot be shown in a comment.* What was posted from one branch and not taken again does not count for the next (`.posted.json`).
+
+In a private repository GitHub shows such a picture only on its own pages, to a browser it knows. The dashboard therefore fetches it (`/api/v1/pictures/…`, only for whoever is signed in, only kinds that cannot hold a script) and gives its own address in what it shows (`links.go`).
+
 ## On a computer
 
 `standards check` is the same plan and the same adapters, in the checkout, without installing toolchains. It takes the suites of tier 1 that the change can affect and prints failures as CI does.
@@ -263,7 +271,8 @@ Runs queue per repository (`concurrency: reconcile-<repo>`, and `reconcile-all` 
 | `ruleset` | `GET /rulesets`, then the full ruleset | create or replace `standard: default branch` (below); delete rulesets the standard names as `replaces`; delete classic branch protection |
 | `secrets` | the variable `STANDARD_SECRETS` | seal each value with the repository's public key (libsodium sealed box, PyNaCl) and `PUT` it; then record a 16-hex SHA-256 of the values in the variable. Secrets can't be read back, so the digest is how "unchanged" is known without rewriting them every hour |
 | `files` | each managed file on the default branch, content and mode | one commit on branch `standard/files` through git's data API (a tree with each file's content and mode, a commit, the ref), then a pull request: "Use the shared pipeline" when the stub is among the files, else "Keep the standard's files up to date"; once the default branch matches (through that PR or another), close the PR and delete the branch |
-| `audit` | the default branch's tree, `LICENSE` | open, update or close one "Repository standards" issue with a checklist of missing items (`a | b` means either; LICENSE must name the right kind and holder) |
+| `leftovers` | the branches `standards/run-…` and `standards/pictures-…` | delete those of a run after a day, and a pull request's pictures two weeks after it ended |
+| `audit` | the default branch's tree, `LICENSE` | open, update or close one "Repository standards" issue with a checklist of missing items (`a | b` means either; LICENSE must name the right kind and holder), and of what keeps an agent from checking everything by itself (`[audit.checkable]`: asked only of a repository with screens, as far as the names of its files tell) |
 
 **The ruleset:**
 - targets `~DEFAULT_BRANCH`, `enforcement: active`, **nobody bypasses it** (the owner included), but the dashboard's App while "Merge anyway" is on, and that in `pull_request` mode only
@@ -339,7 +348,7 @@ What a coding agent has to know to work in a repository of the standard comes fr
 
 A computer without a loader gets the command from [`install.sh`](install.sh): a clone of the commit that `v2` names, and a link to the same `agents/bin/standards`. It is read from `main`, so it only depends on the tag and on where the command lies; and it replaces nothing it did not make, because on a devbox that link is the kit's.
 
-- **The rules** are the loop: read, write the test, use what was built, `standards check --cover`, a review by a fresh agent, push, `standards wait`.
+- **The rules** are the loop: read, write the test, use what was built and photograph it, `standards check --cover`, a review by a fresh agent, push, `standards wait`. The agent does all the checking; a person judges the design from the pictures and is asked only for decisions.
 - **`write-tests`** says which tests a change needs, how to prove that a test works, and how to declare what it needs.
 - **`repo-standards`** audits a repository and brings it to the standard. Its links are relative, so an agent reads the standard of the kit it loaded, and it names no account: owner and license holder come from `standard.toml`.
 - **The hook** `agents/hooks/tests-stay-in-ci.py` runs before a shell command of Claude Code and Codex (`PreToolUse`) and of OpenCode (a plugin on `tool.execute.before`, since it has no hooks). It splits the command as a shell would (quotes, here-documents, redirections, `&&`, `bash -c`, wrappers such as `timeout`) and refuses one that runs a whole suite: `cargo test` without `--exact`, `go test` without `-run`, `pytest` without `::` or `-k`, a script a suite of the repository's `tests/ci.toml` runs. `OWNER_ASKED=1` in front lets a command through. Exit 2 refuses, with the form that runs one test. *Anything it cannot parse it lets through: it is a guard against a habit, not a sandbox.*

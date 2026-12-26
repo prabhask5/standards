@@ -414,13 +414,30 @@ def files_note(gh: GitHub, stale: list, prs: list, number: int | None) -> None:
 
 
 def step_leftovers(gh: GitHub, repo: dict, now: float | None = None) -> None:
-    """Branches `standards run --on ci` made for a run and could not take away again, after a day."""
-    name = repo["full_name"]
+    """Branches of standards' own that nobody needs any more: those `standards run --on ci` made for a run and
+    could not take away again, after a day; the pictures of a pull request, two weeks after it ended."""
+    name, now = repo["full_name"], now or time.time()
+    for ref in gh.get(f"/repos/{name}/git/matching-refs/heads/standards/pictures-", ok404=True) or []:
+        number = ref["ref"].rpartition("-")[2]
+        pull = gh.get(f"/repos/{name}/pulls/{number}", ok404=True) if number.isdigit() else {}
+        if pull is None or pull.get("closed_at") and now - datetime.fromisoformat(pull["closed_at"].replace("Z", "+00:00")).timestamp() > 14 * 24 * 3600:
+            gh.write("DELETE", f"/repos/{name}/git/{ref['ref']}", what=f"branch {ref['ref'].removeprefix('refs/heads/')}: its pull request ended")
     for ref in gh.get(f"/repos/{name}/git/matching-refs/heads/standards/run-", ok404=True) or []:
         commit = gh.get(f"/repos/{name}/git/commits/{ref['object']['sha']}")
         made = datetime.fromisoformat(commit["committer"]["date"].replace("Z", "+00:00")).timestamp()
-        if (now or time.time()) - made > 24 * 3600:
+        if now - made > 24 * 3600:
             gh.write("DELETE", f"/repos/{name}/git/{ref['ref']}", what=f"branch {ref['ref'].removeprefix('refs/heads/')}: its run is over")
+
+
+def checkable(paths: list[str], about: dict) -> dict[str, bool]:
+    """What of `[audit.checkable]` is asked of a repository with these files, and whether it is there."""
+    def some(patterns: list[str], among: list[str]) -> bool:
+        return any(fnmatch.fnmatchcase(p, x) for p in among for x in patterns)
+
+    own = [p for p in paths if not some(about["apart"], [p])]
+    is_ = {"screens": some(about["screens"], own)}
+    is_["data"] = is_["screens"] and some(about["data"], own)
+    return {w["name"]: some(w["any"], paths) for w in about["wants"] if is_[w["when"]]}
 
 
 def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
@@ -442,17 +459,29 @@ def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
         if text and (aud["license_kind"] not in text or aud["license_holder"] not in text):
             missing.append(f"LICENSE as {aud['license_kind']}, copyright {aud['license_holder']}")
             gh.note("The licence", False, f"it is not the {aud['license_kind']} of {aud['license_holder']}")
+    unchecked = []
+    for want, there in checkable(paths, aud["checkable"]).items():
+        if want not in exempt:
+            gh.note(want, there, "" if there else "no file says that it is there")
+            unchecked += [] if there else [want]
     issues = gh.get(f"/repos/{name}/issues?state=open&creator={repo['owner']['login']}&per_page=100")
     issue = next((i for i in issues if i["title"] == ISSUE_TITLE and "pull_request" not in i), None)
-    if not missing:
+    if not missing and not unchecked:
         if issue:
             gh.write("PATCH", f"/repos/{name}/issues/{issue['number']}", {"state": "closed", "state_reason": "completed"},
                      "audit: close the standards issue (all there)")
         return
-    body = ("This repository is missing what the repository standard asks of every repository "
-            f"([standard.toml](https://github.com/{STANDARDS_REPO}/blob/main/standard.toml)):\n\n"
-            + "".join(f"- [ ] {m}\n" for m in missing)
-            + "\nThe `repo-standards` skill adds them. This issue closes itself once nothing is missing.")
+    asked = f"https://github.com/{STANDARDS_REPO}/blob/main"
+    body = ""
+    if missing:
+        body += ("This repository is missing what the repository standard asks of every repository "
+                 f"([standard.toml]({asked}/standard.toml)):\n\n" + "".join(f"- [ ] {m}\n" for m in missing) + "\n")
+    if unchecked:
+        body += ("An agent cannot check everything here by itself. As far as the names of its files tell, this is missing "
+                 f"([what each one is]({asked}/agents/skills/repo-standards/SKILL.md#an-agent-can-check-all-of-it)):\n\n"
+                 + "".join(f"- [ ] {m}\n" for m in unchecked) + "\n")
+    missing += unchecked
+    body += ("The `repo-standards` skill adds them. This issue closes itself once nothing is missing.")
     if issue is None:
         gh.write("POST", f"/repos/{name}/issues", {"title": ISSUE_TITLE, "body": body},
                  f"audit: open issue ({len(missing)} missing: {', '.join(missing)})")

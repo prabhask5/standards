@@ -351,6 +351,35 @@ func (g *GitHub) Text(ctx context.Context, path string, most int64) (string, err
 	return string(data), err
 }
 
+// Raw reads a file of a repository as it is, where Text would be told about it.
+func (g *GitHub) Raw(ctx context.Context, path string, most int64) ([]byte, error) {
+	auth, err := g.credential(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.url(path), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github.raw+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "standards-dashboard")
+	req.Header.Set("Authorization", "Bearer "+auth)
+	res, err := g.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		return nil, refusal(res)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, most+1))
+	if err == nil && int64(len(data)) > most {
+		err = errNotThere // half a picture is none
+	}
+	return data, err
+}
+
 // Artifact is the files of a run's artifact.
 func (g *GitHub) Artifact(ctx context.Context, repo string, id int64) (map[string][]byte, error) {
 	text, err := g.Text(ctx, "repos/"+repo+"/actions/artifacts/"+itoa(id)+"/zip", 64<<20)

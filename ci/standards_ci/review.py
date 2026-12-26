@@ -3,7 +3,7 @@
     standards review        what to give the fresh agent: what to read, what to look for, what to write
     standards wait          posts what it wrote, after the push, as one comment and the status `standards/review`
 
-The review is the file .qa/review.json, which git ignores. No model runs in CI and no key is stored.
+The review is the file .qa/review.json, in a folder git ignores. No model runs in CI and no key is stored.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import json
 import re
 from pathlib import Path
 
-from . import changes, coverage, github
+from . import changes, coverage, github, pictures
 
 MARK = "<!-- standards:review -->"
 STATUS = "standards/review"
@@ -31,6 +31,7 @@ Look for, in this order:
 3. Tests: for each new behaviour, is there a test that fails without it? Take one away in your head (invert a condition, drop a line) and say whether a test would notice. `standards check --cover` lists the lines no test runs. A test that repeats the code, or asserts only that something was called, does not count.
 4. Security and lost work: what comes from outside, what is deleted, what reaches a log.
 5. The repository's own rules, and documentation the change made untrue.
+6. The pictures in .qa/pictures, where a screen changed: open each. What is cut off, overlaps, cannot be read, or shows an error?
 Not style, not names, not what a linter says, and nothing you did not check in the code: open the file and make sure before you write it down.
 
 Then write {file}:
@@ -38,6 +39,15 @@ Then write {file}:
  "findings": [{{"file": "src/x.go", "line": 12, "severity": "must|should|note", "text": "<what goes wrong, with the input that shows it>", "state": "open", "why": ""}}]}}
 `must` is a bug, a lost safeguard or a missing test of the change's main behaviour. An empty list is a fine answer.
 """
+
+
+def keep_out(root: Path, make: bool = False) -> None:
+    """What agents leave in .qa never becomes part of a commit, also where the repository does not ignore it."""
+    own = root / ".qa/.gitignore"
+    if make:
+        own.parent.mkdir(exist_ok=True)
+    if own.parent.is_dir() and not own.exists():
+        own.write_text("*\n")
 
 
 def load(root: Path) -> dict | None:
@@ -88,6 +98,11 @@ def due(root: Path, base: str | None, head: str) -> str | None:
     return None
 
 
+def left(root: Path, base: str | None, head: str) -> list[str]:
+    """What the change still lacks: its review, the pictures of its screens."""
+    return [w for w in (due(root, base, head), pictures.due(root, base, head)) if w]
+
+
 def brief(root: Path, base: str, head: str) -> str:
     """What the fresh agent is given."""
     d = load(root)
@@ -121,11 +136,15 @@ def comment(d: dict | None, tried: list, head: str, small: bool = False) -> str:
     return "\n".join(out)
 
 
-def post(root: Path, repo: str, base: str | None, head: str) -> str | None:
-    """Put the review on the commit's pull request, and say why one is still due."""
+def post(root: Path, repo: str, base: str | None, head: str, out=print) -> list[str]:
+    """Put the review and the pictures on the commit's pull request, and say what is still due."""
     pulls = [p for p in github.get(f"repos/{repo}/commits/{head}/pulls") if p["state"] == "open"]
     if not pulls:
-        return None
+        return []
+    try:
+        pictures.post(root, repo, pulls[0]["number"], head)
+    except pictures.Trouble as e:
+        out(f"The pictures are not on the pull request: {e}")
     try:
         tried = json.loads((root / LOG).read_text())
     except (OSError, ValueError):
@@ -133,12 +152,13 @@ def post(root: Path, repo: str, base: str | None, head: str) -> str | None:
     why, d = due(root, base, head), load(root)
     small = not d and not why
     github.upsert_comment(repo, pulls[0]["number"], MARK, comment(d, tried if isinstance(tried, list) else [], head, small))
+    lacks = left(root, base, head)
     status = {
-        "context": STATUS, "state": "pending" if why else "success",
-        "description": (why or ("a small change: no review needed" if small else f"reviewed by {d.get('agent') or 'a fresh agent'}"))[:139]}
+        "context": STATUS, "state": "pending" if lacks else "success",
+        "description": (" and ".join(lacks) or ("a small change: no review needed" if small else f"reviewed by {d.get('agent') or 'a fresh agent'}"))[:139]}
     try:
         github.call("POST", f"repos/{repo}/statuses/{head}", status)
     except github.Error as e:
         if e.status != 403:  # a sign-in that may comment and not set a status: the comment says it
             raise
-    return why
+    return lacks
