@@ -86,6 +86,41 @@ func systemOf(labels []string) string {
 	return "linux"
 }
 
+// catchUp reads the jobs of the runs that go on and of which no webhook has told yet: what began before this
+// program did.
+func (w *Watcher) catchUp(ctx context.Context, now time.Time) error {
+	ask := []func() error{}
+	w.state.mu.RLock()
+	for repo, runs := range w.state.Runs {
+		for _, r := range runs {
+			key := runKey(repo, r.ID)
+			if !r.Ended.IsZero() || now.Sub(r.Created) > jobsHeldFor || w.jobsSeen[key] != nil {
+				continue
+			}
+			ask = append(ask, func() error {
+				jobs, err := Pages[ghJob](ctx, w.gh, "repos/"+repo+"/actions/runs/"+itoa(r.ID)+"/jobs", "jobs", 500)
+				if missing(err) {
+					return nil
+				}
+				for _, j := range jobs {
+					j.Run = r.ID
+					w.sawJob(repo, j)
+				}
+				return err
+			})
+		}
+	}
+	w.state.mu.RUnlock()
+	for len(ask) > 0 {
+		n := min(len(ask), atOnce)
+		if err := together(ask[:n]...); err != nil {
+			return err
+		}
+		ask = ask[n:]
+	}
+	return nil
+}
+
 // waits is how many jobs of CI have no runner yet, by system.
 func (w *Watcher) waits(now time.Time) map[string]int {
 	out := map[string]int{}
@@ -136,6 +171,9 @@ func (s *Server) machines(_ http.ResponseWriter, r *http.Request) (Room, error) 
 	now := time.Now().UTC()
 	spent, err := s.watch.spent(r.Context(), now)
 	if err != nil {
+		return Room{}, err
+	}
+	if err := s.watch.catchUp(r.Context(), now); err != nil {
 		return Room{}, err
 	}
 	waits := s.watch.waits(now)
