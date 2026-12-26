@@ -105,4 +105,8 @@ The standard's audit names the first four where the names of the files tell that
 
 ## A new repository
 
-`gh repo create <owner>/<name> --public` (or `--private`; on the free plan private repositories get no rulesets). The reconciler then applies the settings, opens the pull request with the workflow file and the pre-push hook, and the standards issue: within seconds through the [standards webhook](../../../webhook/), or within the hour without it. If nothing has happened after a minute, `gh workflow run reconcile.yml -R <owner>/standards -f repo=<name>` does it now. Then run this skill for the files. Merge that pull request first or include both files in yours; either way, the first green `ci / required` makes the ruleset satisfiable.
+`gh repo create <owner>/<name> --private --description "<one sentence>"` (or `--public`; on GitHub's Free plan a private repository gets no rulesets). Nothing else has to be done or merged: within a minute or two ([the webhook](../../../webhook/); without it at the next six-hourly run, or with `gh workflow run reconcile.yml -R <owner>/standards -f repo=<name>`) its default branch has the workflow file, the pre-push hook and a LICENSE, and the settings and the ruleset are there. An empty repository gets its first commit this way, and one with code keeps all of it.
+
+- **Push code you already have first, or start from what is there**: `git pull --rebase` before the first push, and from then on by pull request, because the default branch takes nothing else.
+- What only the repository can say (its description, README, CLAUDE.md, ARCHITECTURE.md) is in its issue "Repository standards". Write it with this skill.
+- A repository that already has other CI gets a pull request instead, which merges by itself once `ci / required` passed; take the old CI apart with this skill.
