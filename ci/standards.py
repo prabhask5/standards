@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, history, iphone, job, live, looks, machine, release, remote, report, review, runner, tidy, wait  # noqa: E402
+from standards_ci import agents, backends, changes, config, coverage, discover, github, history, iphone, job, live, looks, machine, release, remote, report, review, runner, signing, tidy, wait  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -203,6 +203,42 @@ def cmd_iphone(args) -> int:
     elif args.what == "pictures":
         found = sorted(Path(args.results).rglob("pictures/pictures.json"), key=lambda p: report.SECOND in str(p))
         print(looks.post(os.environ["GITHUB_REPOSITORY"], found[-1].parent, args.pull, args.commit) if found else "No pictures were taken.")
+    elif args.what == "give":
+        jobs = report.gather(Path(args.results))
+        about = sorted(Path(args.results).rglob("app/about.json"), key=lambda p: report.SECOND in str(p))
+        if not about or not iphone.standard()["iphone"].get("get"):
+            print("There is no app to hand over.")
+            return 0
+        bad = sum(job.state(r) == "failed" for r in jobs)
+        env = os.environ
+        try:
+            print(signing.give(about[-1].parent, args.commit, args.pull, env.get("TITLE", ""), env.get("BODY", ""), "All passed" if not bad else f"{bad} {'suite' if bad == 1 else 'suites'} failed"))
+        except signing.Broken as e:
+            print(f"::error file=tests/ci.toml::{e}")
+            return 1
+        except signing.Away as e:  # it waits with the run: the next one hands over its own
+            print(f"::warning title=The app was not handed over::{e}")
+    elif args.what == "version":
+        try:
+            version = signing.tag(os.environ["GITHUB_REPOSITORY"], args.commit)
+        except github.Error as e:
+            print(f"::warning title=No version of the app::{e}")
+            return 0
+        print(f"{iphone.TAG}{version}" if version else "This commit has its version already.")
+    elif args.what == "look":
+        try:
+            why, get = "", iphone.standard()["iphone"].get("get")
+            if get:
+                signing.want(signing.Get(get), args.wanted)
+                why = signing.waits(signing.Get(get))
+        except signing.Away as e:
+            print(f"::warning title=The page does not answer::{e}")
+            why = ""
+        print(f"To sign: {why}." if why else "Nothing is due.")
+        with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
+            f.write(f"due={'true' if why else 'false'}\n")
+    elif args.what == "sign":
+        return signing.main()
     return 0
 
 
@@ -504,6 +540,13 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--results", required=True)
     k.add_argument("--pull", type=int)
     k.add_argument("--commit", default="")
+    g = phone.add_parser("give", help=argparse.SUPPRESS)
+    g.add_argument("--results", required=True)
+    g.add_argument("--pull", type=int)
+    g.add_argument("--commit", required=True)
+    phone.add_parser("version", help=argparse.SUPPRESS).add_argument("--commit", required=True)
+    phone.add_parser("look", help=argparse.SUPPRESS).add_argument("--wanted", default="")
+    phone.add_parser("sign", help=argparse.SUPPRESS)
     t = add("tidy", cmd_tidy, "remove build output nobody uses, below a folder")
     t.add_argument("dir", nargs="?", default=".")
     t.add_argument("--dry-run", action="store_true")

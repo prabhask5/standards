@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""A stand-in for the Mac's keychains: the ones it made are files."""
+import sys
+from pathlib import Path
+
+words = sys.argv[1:]
+if words[0] == "create-keychain":
+    Path(words[-1]).write_text("")
+elif words[0] == "delete-keychain":
+    Path(words[-1]).unlink()
+elif words[0] == "import" and not Path(words[1]).stat().st_size:
+    sys.exit("nothing to import")
+elif words[0] == "list-keychains" and "-s" not in words:
+    print('    "/Users/alex/Library/Keychains/login.keychain-db"')

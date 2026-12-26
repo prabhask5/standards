@@ -17,6 +17,7 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parents[2]
 IOS = "27.0"
 TAG = "iphone-v"
+ABOUT = "standards.json"  # in the built app: what signing has to know of it
 KEYS = {"name", "id", "icon", "asks", "background", "passkeys", "rights", "opens", "packages"}
 ID = re.compile(r"^[a-z][a-z0-9-]{1,29}$")
 STEP = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
@@ -174,8 +175,8 @@ def info(app: App, part: str = "") -> dict:
     out["UIBackgroundModes"] = modes
     if "downloads" in app.background:
         out["BGTaskSchedulerPermittedIdentifiers"] = ["$(PRODUCT_BUNDLE_IDENTIFIER).refresh"]
-    if app.opens:
-        out["CFBundleURLTypes"] = [{"CFBundleURLName": "$(PRODUCT_BUNDLE_IDENTIFIER)", "CFBundleURLSchemes": list(app.opens)}]
+    # Its own name opens it, for the page it is installed from; `opens` are the repository's.
+    out["CFBundleURLTypes"] = [{"CFBundleURLName": "standards", "CFBundleURLSchemes": ["$(PRODUCT_BUNDLE_IDENTIFIER)"]}, *([{"CFBundleURLName": "own", "CFBundleURLSchemes": list(app.opens)}] if app.opens else [])]
     return out
 
 
@@ -268,7 +269,7 @@ def project(app: App, at: Path) -> dict:
         target(part, "app-extension", folder(part), {**of(part), "SKIP_INSTALL": "YES", "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"}, [], True)
     icon = Path(app.icon)
     beside = [] if (app.root / icon).is_relative_to(app.ios / "App") else [(app.root / icon).parent]
-    target("App", "application", folder("App") + beside, {**of(""), "ASSETCATALOG_COMPILER_APPICON_NAME": icon.stem, "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks"}, app.parts, True, app.parts)
+    target("App", "application", ([at / "App"] if (at / "App").is_dir() else folder("App")) + beside, {**of(""), "ASSETCATALOG_COMPILER_APPICON_NAME": icon.stem, "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks"}, app.parts, True, app.parts)
     tests = {"SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES", "GENERATE_INFOPLIST_FILE": "YES", "PRODUCT_NAME": "$(TARGET_NAME)", "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor"}
     if any((app.ios / "Tests/App").rglob("*.swift")):
         target("AppTests", "bundle.unit-test", [app.ios / "Tests/App"], {**tests, "PRODUCT_BUNDLE_IDENTIFIER": app.bundle() + ".tests", "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/App.app/App", "BUNDLE_LOADER": "$(TEST_HOST)"}, ["App"], True)
@@ -299,9 +300,24 @@ def scheme(app: App, tests: list[str]) -> str:
             f'<LaunchAction buildConfiguration="Debug" launchStyle="0" useCustomWorkingDirectory="NO">{run}</LaunchAction><ProfileAction buildConfiguration="Release">{run}</ProfileAction><ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="NO"/></Scheme>\n')
 
 
-def write(app: App, at: Path) -> Path:
+BAND = """<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><path fill="#1c1b19" d="M0 772h1024v252H0z"/><path fill="none" stroke="#fff" stroke-width="30" stroke-linejoin="round" stroke-linecap="round" d="M414 944V822h48a37 37 0 0 1 0 74h-48M546 944V822h48a37 37 0 0 1 0 74h-48m40 0 44 48"/></svg>"""
+
+
+def banded(icon: Path) -> None:
+    """A preview's icon: the app's, with a black band that says PR in front."""
+    (icon / "Assets").mkdir(exist_ok=True)
+    (icon / "Assets/standards-band.svg").write_text(BAND)
+    said = json.loads((icon / "icon.json").read_text())
+    band = {"layers": [{"glass": False, "image-name": "standards-band.svg", "name": "standards-band"}], "shadow": {"kind": "none", "opacity": 0}, "specular": False, "translucency": {"enabled": False, "value": 0}}
+    (icon / "icon.json").write_text(json.dumps({**said, "groups": [band, *said.get("groups", [])]}, indent=2))
+
+
+def write(app: App, at: Path, preview: bool = False) -> Path:
     """The project of an app in a folder of its own, beside nothing of the repository's."""
     shutil.rmtree(at, ignore_errors=True)
+    if preview and (app.root / app.icon).is_relative_to(app.ios / "App"):
+        shutil.copytree(app.ios / "App", at / "App")
+        banded(at / "App" / (app.root / app.icon).relative_to(app.ios / "App"))
     kit = at / "Kit"
     kit.mkdir(parents=True)
     tests = app.core and any((app.ios / "Tests/Core").rglob("*.swift"))
@@ -324,6 +340,10 @@ def write(app: App, at: Path) -> Path:
     return here
 
 
+def about(app: App) -> dict:
+    return {"name": app.name, "id": app.id, "background": app.background, "passkeys": app.passkeys, "rights": app.rights, "opens": app.opens}
+
+
 def digest(app: App) -> str:
     """What the app is built from, in one word."""
     h = hashlib.sha256(json.dumps([app.name, app.id, app.icon, app.asks, app.background, app.passkeys, app.rights, app.opens, app.packages]).encode())
@@ -334,7 +354,7 @@ def digest(app: App) -> str:
 
 def ours(app: App, at: Path, text: str) -> str:
     """Paths of the copies in a compiler's words, as the repository has them."""
-    for a, b in ((at / "Kit/Sources/Core", "ios/Core"), (at / "Kit/Tests/CoreTests", "ios/Tests/Core"), (at / "Kit/Sources/Standards", "standards"), (app.root, ".")):
+    for a, b in ((at / "Kit/Sources/Core", "ios/Core"), (at / "Kit/Tests/CoreTests", "ios/Tests/Core"), (at / "Kit/Sources/Standards", "standards"), (at / "App", "ios/App"), (app.root, ".")):
         for p in {str(a), str(a.resolve()), "/private" + str(a)}:
             text = text.replace(p + "/", "" if b == "." else b + "/")
     return text

@@ -1,0 +1,339 @@
+"""Signing iPhone apps against stand-ins for Apple, the page and GitHub (ARCHITECTURE.md § iPhone apps). The Mac's own
+codesign signs in tests/iphone/hello.py; here a stand-in for it keeps what it was told."""
+
+import json
+import os
+import plistlib
+import shutil
+import sys
+import tempfile
+import unittest
+import zipfile
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "ci"), str(ROOT / "tests/fakes/iphone")]
+import appstore as fake  # noqa: E402
+from standards_ci import appstore, iphone, signing  # noqa: E402
+
+PHONE = "00008150-0011223344556677"
+A, B, C = "a" * 40, "b" * 40, "c" * 40
+
+
+def built(folder: Path, **about) -> bytes:
+    """An app as the pipeline hands it over: a widget inside, a framework, and a link."""
+    app = folder / "App.app"
+    shutil.rmtree(app, ignore_errors=True)
+    for at, part in ((app, ""), (app / "PlugIns/Widgets.appex", "Widgets")):
+        at.mkdir(parents=True)
+        declared = iphone.App("Notes", "notes", passkeys="notes", rights=["nfc"], opens=["notes"])
+        (at / "Info.plist").write_bytes(plistlib.dumps({**iphone.info(declared, part), "CFBundleIdentifier": "x", "CFBundleExecutable": part or "App"}))
+        (at / (part or "App")).write_text("machine code")
+    (app / "Frameworks/Core.framework").mkdir(parents=True)
+    (app / "Frameworks/Core.framework/Core").write_text("more")
+    (app / iphone.ABOUT).write_text(json.dumps({**iphone.about(declared), **about}))
+    file = folder / "app.zip"
+    file.unlink(missing_ok=True)
+    with zipfile.ZipFile(file, "w") as z:
+        for f in sorted(app.rglob("*")):
+            if f.is_file():
+                z.write(f, f.relative_to(folder))
+        link = zipfile.ZipInfo("App.app/Frameworks/Latest")
+        link.external_attr = 0o120777 << 16
+        z.writestr(link, "Core.framework")
+    return file.read_bytes()
+
+
+class Page:
+    """get, as far as signing sees it."""
+    origin = "https://get.example.com"
+
+    def __init__(self, app: bytes):
+        self.files = {"new": app}
+        self.told: list[dict] = []
+        self.signed: list[tuple[dict, bytes]] = []
+        self.build = 0
+        self.work = {"phones": [{"id": "p1", "udid": PHONE, "name": "iPhone 18 Pro", "state": "new"}], "wanted": [], "apps": [self.app()]}
+
+    def app(self, id_="notes", number=1):
+        return {"id": id_, "number": number, "repo": f"alex/{id_}", "name": id_.title(), "ended": False, "builds": 0, "versions": [], "previews": [], "built": [self.main(A)]}
+
+    def main(self, commit, pull=0, file="new"):
+        return {"pull": pull, "commit": commit, "title": "Lines" if pull else None, "notes": [], "file": file, "sha": sha256(self.files[file]).hexdigest()}
+
+    def call(self, method, path, body=None, about=None, to=None):
+        if path == "work":
+            return json.loads(json.dumps(self.work))
+        if path == "number":
+            self.build += 1
+            return {"build": self.build}
+        if path == "told":
+            self.told.append(json.loads(body))
+        if path.startswith("file/"):
+            to.write_bytes(self.files[path[5:]])
+        if path == "signed":
+            self.signed.append((about, body))
+            name = f"signed{len(self.signed)}"
+            self.files[name] = body
+            app = next(a for a in self.work["apps"] if a["id"] == about["app"])
+            if not about.get("pull"):
+                app["versions"] = [v for v in app["versions"] if v["version"] != about["version"]] + [{"file": name, "sha": sha256(body).hexdigest(), "gone": 0, "at": 0, **{k: about[k] for k in ("version", "build", "commit", "ends", "notes", "phones")}}]
+                app["built"] = [b for b in app["built"] if b["commit"] != about["commit"]]
+        return {}
+
+    def tell(self, **said):
+        self.call("POST", "told", json.dumps(said).encode())
+
+    def troubles(self):
+        return [t["making"]["trouble"]["title"] for t in self.told if t.get("making", {}).get("trouble")]
+
+
+class Hub:
+    """GitHub, as far as signing asks it."""
+
+    def __init__(self):
+        self.tags = {"notes": {}}
+        self.pulls = {}
+        self.commits = []
+
+    def get(self, path, **_):
+        repo = path.split("/")[2]
+        if "/git/matching-refs/" in path:
+            return [{"ref": f"refs/tags/iphone-v{v}", "object": {"type": "commit", "sha": c}} for v, c in self.tags.get(repo, {}).items()] + [{"ref": "refs/tags/iphone-vlast", "object": {"type": "commit", "sha": A}}]
+        if "/compare/" in path:
+            return {"commits": [{"sha": c} for c in self.commits]}
+        if path.endswith("/pulls"):
+            return [p for p in self.pulls.values() if p.get("commit") == path.split("/")[4]]
+        return self.pulls[int(path.rpartition("/")[2])]
+
+    def every(self, path, *_):
+        return [{"filename": f} for f in self.pulls[int(path.split("/")[4])]["files"]]
+
+    def call(self, method, path, body=None):
+        self.tags[path.split("/")[2]][body["ref"].removeprefix("refs/tags/iphone-v")] = body["sha"]
+        return {}
+
+
+class Signing(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.api = fake.openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256").decode()
+        cls.key = fake.openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048").decode()
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.now = datetime.now(timezone.utc)
+        self.apple = fake.AppStore(self.api, lambda: self.now)
+        self.addCleanup(shutil.rmtree, self.apple.dir, True)
+        self.server = fake.serve(self.apple)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.page, self.hub = Page(built(self.dir)), Hub()
+        self.hub.tags["notes"] = {"1.0.0": A}
+        for p in (mock.patch.object(signing.github, "get", self.hub.get), mock.patch.object(signing.github, "every", self.hub.every), mock.patch.object(signing.github, "call", self.hub.call),
+                  mock.patch.dict(os.environ, {"PATH": f"{ROOT / 'tests/fakes/iphone/bin'}{os.pathsep}{os.environ['PATH']}", "STANDARDS_PAUSE": "0"})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def sign(self, key=None, days=0):
+        self.log = []
+        self.now = datetime.now(timezone.utc) + timedelta(days=days)
+        folder = Path(tempfile.mkdtemp(dir=self.dir))
+        s = signing.Signer(self.page, appstore.Apple("issuer", "KEY1", key or self.api, f"http://127.0.0.1:{self.server.server_address[1]}"), self.key, folder, today=date.today() + timedelta(days=days), say=self.log.append)
+        with mock.patch.object(appstore, "datetime", mock.Mock(wraps=datetime, now=lambda _z=None: self.now)):
+            try:
+                s.run()
+                s.done()
+            finally:
+                s.keys.forget()
+        self.assertEqual([f for f in folder.rglob("*") if f.suffix in (".p12", ".keychain-db") or f.name == "key.pem"], [])
+        for p in self.page.work["phones"]:
+            p["state"] = next((x["state"] for t in reversed(self.page.told) for x in t.get("phones", []) if x["id"] == p["id"]), p["state"])
+        return s.events
+
+    def inside(self, ipa: bytes, part="") -> tuple[dict, dict]:
+        """What the signed app says it is, and what it is signed with."""
+        to = Path(tempfile.mkdtemp(dir=self.dir))
+        file = to / "x.ipa"
+        file.write_bytes(ipa)
+        at = signing.unpack(file, to / "x")
+        self.assertTrue((at / "Frameworks/Latest").is_symlink())
+        at = at / f"PlugIns/{part}.appex" if part else at
+        return plistlib.loads((at / "Info.plist").read_bytes()), plistlib.loads(json.loads((at / "_CodeSignature/said.json").read_text())["rights"].encode())
+
+    # ---- An app -------------------------------------------------------------------------------------
+
+    def test_a_first_version_from_nothing(self):
+        events = self.sign()
+        self.assertEqual([(e["is"], e.get("version")) for e in events], [("version", "1.0.0"), ("phone", None)])
+        about, ipa = self.page.signed[0]
+        self.assertEqual((about["app"], about["version"], about["build"], about["bundle"], about["phones"]), ("notes", "1.0.0", 1, f"{iphone.prefix()}.notes", ["p1"]))
+        self.assertEqual(about["ends"], (date.today() + timedelta(days=365)).isoformat())
+        info, rights = self.inside(ipa)
+        self.assertEqual((info["CFBundleIdentifier"], info["CFBundleShortVersionString"], info["CFBundleVersion"], info["StandardsPreview"], info["StandardsKey"], info["StandardsUpdates"]),
+                         (f"{iphone.prefix()}.notes", "1.0.0", "1", 0, about["key"], "https://get.example.com/u/notes"))
+        self.assertEqual([g["CFBundleURLSchemes"] for g in info["CFBundleURLTypes"]], [[f"{iphone.prefix()}.notes"], ["notes"]])
+        self.assertEqual((rights["aps-environment"], rights["application-identifier"]), ("production", f"{fake.TEAM}.{iphone.prefix()}.notes"))
+        widget, its = self.inside(ipa, "Widgets")
+        self.assertEqual(widget["CFBundleIdentifier"], f"{iphone.prefix()}.notes.widgets")
+        self.assertEqual(its["keychain-access-groups"], rights["keychain-access-groups"])
+        self.assertNotIn("aps-environment", its)
+        steps = [t["making"]["step"] for t in self.page.told if t.get("making")]
+        self.assertEqual(steps, sorted(steps))
+        self.assertEqual([p["state"] for t in self.page.told for p in t.get("phones", [])], ["signing", "ready"])
+
+    def test_nothing_is_done_twice(self):
+        self.sign()
+        self.apple.asked.clear()
+        self.assertEqual(self.sign(), [])
+        self.assertEqual(self.apple.asked, ["GET devices"])
+        # And what is there at Apple is used again for the next version.
+        self.page.work["apps"][0]["built"] = [self.page.main(B)]
+        self.hub.tags["notes"]["1.1.0"] = B
+        self.sign()
+        self.assertEqual([a for a in self.apple.asked if not a.startswith("GET")], [])
+
+    def test_the_notes_are_the_pull_requests_that_changed_the_app(self):
+        self.sign()
+        self.page.work["apps"][0]["built"] = [self.page.main(B)]
+        self.page.work["apps"][0]["previews"] = [{"pull": 4, "state": "open", "version": None}]
+        self.hub.tags["notes"]["1.1.0"] = B
+        self.hub.commits = [C, B]
+        self.hub.pulls = {3: {"number": 3, "title": "A server thing", "merged_at": "x", "commit": C, "files": ["main.go"], "state": "closed"}, 4: {"number": 4, "title": "Fix the keyboard", "merged_at": "x", "commit": B, "files": ["ios/App/Home.swift"], "state": "closed"}}
+        self.sign()
+        self.assertEqual(self.page.signed[-1][0]["notes"], [{"text": "Fix the keyboard", "pull": 4, "fix": True}])
+        self.assertIn({"pull": {"app": "notes", "pull": 4, "state": "merged", "version": "1.1.0"}}, self.page.told)
+
+    def test_a_preview_is_a_previews_whatever_it_says_it_is(self):
+        self.page.work["wanted"] = [{"app": "notes", "pull": 41}]
+        self.page.work["apps"][0]["built"].append(self.page.main(C, 41))
+        self.sign()
+        about, ipa = self.page.signed[0]
+        info, rights = self.inside(ipa)
+        self.assertEqual((about["pull"], info["CFBundleIdentifier"], info["CFBundleDisplayName"], info["StandardsPreview"]), (41, f"{iphone.prefix()}.notes.preview", "Notes #41", 41))
+        self.assertEqual([g["CFBundleURLSchemes"] for g in info["CFBundleURLTypes"]], [[f"{iphone.prefix()}.notes.preview"], []])
+        self.assertEqual(rights["keychain-access-groups"], [f"{fake.TEAM}.{iphone.prefix()}.notes.preview.shared"])
+        self.assertIn({"unwanted": {"app": "notes", "what": {"pull": 41}}}, self.page.told)
+        self.assertEqual(self.page.signed[1][0]["version"], "1.0.0")
+
+    def test_going_back_is_a_higher_number_with_the_older_code(self):
+        self.sign()
+        self.page.files["second"] = built(self.dir, name="Notes") + b""
+        self.page.work["apps"][0]["built"] = [self.page.main(B, file="second")]
+        self.hub.tags["notes"]["1.1.0"] = B
+        self.sign()
+        self.page.work["wanted"] = [{"app": "notes", "back": "1.0.0"}]
+        events = self.sign()
+        self.assertEqual([(e["is"], e["version"], e["commit"], e["notes"]) for e in events], [("back", "1.1.1", A, ["1.0.0 again"])])
+        self.assertEqual(self.hub.tags["notes"]["1.1.1"], A)
+        self.assertGreater(self.page.signed[-1][0]["build"], self.page.signed[-2][0]["build"])
+
+    # ---- A year -------------------------------------------------------------------------------------
+
+    def test_a_year_goes_by(self):
+        """Looked at every day for two years: signed again 45 days before its end each time, with a certificate that
+        was renewed by itself, and never a day on which it does not open."""
+        self.sign()
+        done = []
+        with mock.patch.object(self.apple, "let_in", lambda _h: True):
+            for day in range(1, 730):
+                today = date.today() + timedelta(days=day)
+                newest = self.page.work["apps"][0]["versions"][0]
+                left = (date.fromisoformat(newest["ends"]) - today).days
+                self.assertGreater(left, 40, day)
+                if signing.due(self.page.work["apps"][0], self.hub.tags["notes"], ["p1"], today):
+                    done += [(day, e["is"], e["version"]) for e in self.sign(days=day)]
+        self.assertEqual(done, [(320, "renew", "1.0.0"), (640, "renew", "1.0.0")])
+        self.assertEqual(len(self.apple.things["certificates"]), 3)
+
+    def test_an_iphone_that_is_added_gets_every_app(self):
+        self.page.work["apps"].append({**self.page.app("other", 2)})
+        self.page.files["other"] = built(self.dir, id="other")
+        self.page.work["apps"][1]["built"] = [self.page.main(A, file="other")]
+        self.hub.tags["other"] = {"1.0.0": A}
+        self.sign()
+        self.page.work["phones"].append({"id": "p2", "udid": "00008150-9999888877776666", "name": "iPhone 19", "state": "new"})
+        self.apple.told["checking"] = True
+        self.assertEqual(self.sign(), [])
+        self.assertEqual(self.page.work["phones"][1]["state"], "checking")
+        next(d for d in self.apple.things["devices"].values() if d["attributes"]["name"] == "iPhone 19")["attributes"]["status"] = "ENABLED"
+        events = self.sign()
+        self.assertEqual([(e["is"], e.get("app")) for e in events], [("phones", "notes"), ("phones", "other"), ("phone", None)])
+        self.assertEqual(self.page.work["phones"][1]["state"], "ready")
+        self.assertEqual(self.page.signed[-1][0]["phones"], ["p1", "p2"])
+
+    # ---- When something goes wrong ------------------------------------------------------------------
+
+    def test_one_app_that_fails_never_holds_up_another(self):
+        self.page.files["wrong"] = built(self.dir, id="evil")
+        self.page.work["apps"].insert(0, {**self.page.app("other", 2), "built": [self.page.main(A, file="wrong")]})
+        self.hub.tags["other"] = {"1.0.0": A}
+        events = self.sign()
+        self.assertEqual([(e["is"], e["number"]) for e in events], [("trouble", 2), ("version", 1)])
+        self.assertEqual(self.page.troubles(), ["It can’t be signed as it was built"])
+
+    def test_apple_wants_something(self):
+        self.sign()
+        self.page.work["apps"][0]["built"] = [self.page.main(B)]
+        self.hub.tags["notes"]["1.1.0"] = B
+        self.apple.told["terms"] = True
+        events = self.sign()
+        self.assertEqual((events[0]["title"], events[0]["link"]["name"] if isinstance(events[0]["link"], dict) else events[0]["link"]), ("Apple wants new terms accepted", "https://developer.apple.com/account"))
+        self.apple.told.clear()
+        self.assertEqual([e["version"] for e in self.sign()], ["1.1.0"])
+
+    def test_a_right_apple_does_not_give_is_named(self):
+        self.apple.told["no"] = ["NFC_TAG_READING"]
+        self.sign()
+        self.assertEqual(self.page.troubles(), ["Apple has to allow nfc tag reading"])
+
+    def test_a_key_that_was_revoked(self):
+        self.assertEqual([e["title"] for e in self.sign(key=self.key if False else fake.openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256").decode())], ["Apple refuses the key"])
+        self.assertEqual(self.page.signed, [])
+
+    def test_a_moment_without_apple_is_waited_out(self):
+        self.apple.told["down"] = 2
+        self.assertEqual([e["is"] for e in self.sign()], ["version", "phone"])
+
+    def test_what_arrives_broken_or_reaches_out_is_not_signed(self):
+        self.page.work["apps"][0]["built"][0]["sha"] = "0" * 64
+        self.sign()
+        self.assertEqual(self.page.troubles(), ["Signing did not finish"])
+        for name, content, mode in (("../evil", "x", 0o100644), ("App.app/out", "../../../../etc/passwd", 0o120777)):
+            file = self.dir / "evil.zip"
+            with zipfile.ZipFile(file, "w") as z:
+                i = zipfile.ZipInfo(name)
+                i.external_attr = mode << 16
+                z.writestr(i, content)
+            with self.assertRaises(signing.Broken):
+                signing.unpack(file, Path(tempfile.mkdtemp(dir=self.dir)))
+
+    def test_no_app_is_named_in_the_log(self):
+        self.page.files["wrong"] = b"not a zip"
+        self.page.work["apps"].append({**self.page.app("secret", 2), "built": [self.page.main(A, file="wrong")]})
+        self.hub.tags["secret"] = {"1.0.0": A}
+        self.sign()
+        self.assertTrue(self.log)
+        for line in self.log:
+            self.assertNotRegex(line, r"(?i)notes|secret|alex")
+
+
+class Numbers(unittest.TestCase):
+    def test_the_next_version(self):
+        self.assertEqual(signing.next_version({}), "1.0.0")
+        self.assertEqual(signing.next_version({"1.9.0": A, "1.10.1": B}), "1.11.0")
+        self.assertEqual(signing.next_version({"1.9.0": A, "1.10.1": B}, "patch"), "1.10.2")
+
+    def test_a_right_with_a_star_covers_the_names_under_it(self):
+        self.assertTrue(signing.allowed(["T.io.example.notes.shared"], ["T.*"]))
+        self.assertFalse(signing.allowed(["X.io.example"], ["T.*"]))
+        self.assertTrue(signing.allowed(["webcredentials:x"], "*"))
+        self.assertFalse(signing.allowed("development", "production"))
+
+
+if __name__ == "__main__":
+    unittest.main()

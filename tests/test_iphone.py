@@ -155,7 +155,7 @@ class Made(unittest.TestCase):
         info = iphone.info(app)
         self.assertEqual(info["NSLocationWhenInUseUsageDescription"], "Each note keeps its place.")
         self.assertEqual(info["UIBackgroundModes"], ["remote-notification", "audio", "fetch", "processing"])
-        self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["notes"])
+        self.assertEqual([t["CFBundleURLSchemes"] for t in info["CFBundleURLTypes"]], [["$(PRODUCT_BUNDLE_IDENTIFIER)"], ["notes"]])
         self.assertEqual(iphone.info(app, "Widgets")["NSExtension"], {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"})
         self.assertNotIn("UIBackgroundModes", iphone.info(app, "Widgets"))
 

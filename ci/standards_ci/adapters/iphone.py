@@ -35,7 +35,7 @@ def app(ctx: Context) -> tuple[iphone.App, Path]:
     key = str(ctx.root)
     if key not in _made:
         found, at = config.load(ctx.root).iphone, work(ctx) / "made"
-        iphone.write(found, at)
+        iphone.write(found, at, preview=os.environ.get("GITHUB_EVENT_NAME") == "pull_request")
         _made[key] = (found, at)
     return _made[key]
 
@@ -189,8 +189,22 @@ def build(ctx: Context, only: list[str] | None = None) -> Outcome:
     out, seconds = built(ctx, "release")
     parts = [p.stem for p in (out / "PlugIns").glob("*.appex")]
     missing = sorted(set(found.parts) - set(parts))
+    hand_over(ctx, found, out)
     return Outcome([Test("release", "builds as it is released", seconds),
                     _check("its widgets, share and notifications are in it", "".join(f"{m} was not built into the app\n" for m in missing))])
+
+
+def hand_over(ctx: Context, found: iphone.App, out: Path) -> None:
+    """The app as it was built, for whoever signs it: kept with the run, with its icon for the page."""
+    to = ctx.out / "app"
+    shutil.rmtree(to, ignore_errors=True)
+    to.mkdir()
+    (out / iphone.ABOUT).write_text(json.dumps(iphone.about(found)))
+    _must(ctx, ["ditto", "-c", "-k", "--keepParent", "--norsrc", str(out), str(to / "app.zip")], 300)
+    icon, tools = ctx.root / found.icon, sorted(Path(ctx.env.get("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer")).parent.rglob("Icon Composer.app/Contents/Executables/ictool"))
+    if tools:
+        ctx.shell([str(tools[0]), str(icon), "--export-image", "--output-file", str(to / "icon.png"), "--platform", "iOS", "--rendition", "Default", "--width", "180", "--height", "180", "--scale", "1"], limit=120)
+    (to / "about.json").write_text(json.dumps({"app": found.id, "name": found.name}))
 
 
 def _tested(ctx: Context, target: str, only: list[str] | None, name: str) -> tuple[Path, shell.Done]:

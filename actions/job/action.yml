@@ -134,6 +134,7 @@ runs:
           ${{ runner.temp }}/results/*.json
           ${{ runner.temp }}/results/*/services.log
           ${{ runner.temp }}/results/*/traces/**
+          ${{ runner.temp }}/results/*/app/**
         overwrite: true
         retention-days: 30
         if-no-files-found: ignore
