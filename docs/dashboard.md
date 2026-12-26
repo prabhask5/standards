@@ -125,7 +125,7 @@ It prints an address that you open once to let it in, compares every answer with
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
 | Repositories | Each repository: main, nightly, latest release, suites, and what the standard asks of it that is not so yet | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
-| Settings | GitHub, pushes, the apps you let in, whether patch updates merge by themselves, whether "Merge anyway" is on, and the log of everything done here | |
+| Settings | GitHub, pushes, the apps you let in, whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
 
 ## For other programs
 

@@ -1335,6 +1335,7 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (Prefs, 
 	if err != nil {
 		return Prefs{}, err
 	}
+	s.watch.patches() // those that waited for the owner to say so
 	return s.settings(w, r)
 }
 
