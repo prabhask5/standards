@@ -814,10 +814,21 @@ func (w *Watcher) record(ctx context.Context, r Run) Run {
 	switch rec.Outcome {
 	case "failed":
 		r.State = "failed"
-	case "pending": // (one that passed is as GitHub has it: a release can stop after its checks)
+	case "pending":
 		r.State = "standards"
+	case "passed": // as GitHub has it, for a release can stop after its checks; but not for a job that only was lost
+		if r.State == "failed" && w.onlyLost(ctx, r) {
+			r.State = "passed"
+		}
 	}
 	return r
+}
+
+// onlyLost says whether nothing in a run failed that GitHub calls failed: a job it lost, or never found a machine
+// for, was tried again on another and passed there, which GitHub does not count.
+func (w *Watcher) onlyLost(ctx context.Context, r Run) bool {
+	jobs, err := w.jobs(ctx, r.Repo, r.ID)
+	return err == nil && len(jobs) > 0 && !slices.ContainsFunc(jobs, func(j Job) bool { return j.State == "failed" })
 }
 
 // began is when what a run shows began: one that was started again is timed from then on, not from its first

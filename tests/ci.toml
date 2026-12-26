@@ -24,4 +24,4 @@ nightly = "only"
 [suite.hello]
 run = "tests/iphone/hello.py"
 devices = ["mac"]
-nightly = true
+nightly = "only"  # GitHub has few Macs, and main is not to wait for one

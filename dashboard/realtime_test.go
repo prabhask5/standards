@@ -289,6 +289,32 @@ func TestALookFindsWhatNoWebhookSaid(t *testing.T) {
 	}
 }
 
+// GitHub calls a run failed in which it found no machine for a job, also when that job was tried again and passed.
+func TestMainIsNotRedForAJobThatWasLostAndPassedOnAnotherMachine(t *testing.T) {
+	w := signedIn(t)
+	id := w.repo("alex/harbor").MainRun
+	r := w.theRun(id)
+	if r.State != "passed" {
+		t.Fatalf("it begins as %s", r.State)
+	}
+	now := time.Now().UTC()
+	r.State = "failed" // as GitHub says it
+	w.fake.Set(func() {
+		w.fake.Job(id, M{"name": "ci / mac", "status": "completed", "conclusion": "cancelled", "created_at": now, "started_at": now, "completed_at": now.Add(15 * time.Minute), "runner_name": ""})
+		w.fake.Job(id, M{"name": "ci / again (mac)", "status": "completed", "conclusion": "success", "created_at": now, "started_at": now, "completed_at": now.Add(time.Minute), "runner_name": "GitHub Actions 5"})
+	})
+	if got := w.s.watch.record(t.Context(), r); got.State != "passed" {
+		t.Errorf("it is %s", got.State)
+	}
+	w.fake.Set(func() {
+		w.fake.Job(id, M{"name": "ci / publish", "status": "completed", "conclusion": "failure", "created_at": now, "started_at": now, "completed_at": now.Add(time.Minute), "runner_name": "GitHub Actions 6"})
+	})
+	w.s.gh.reconnect()
+	if got := w.s.watch.record(t.Context(), r); got.State != "failed" {
+		t.Errorf("its release stopped, and it is %s", got.State)
+	}
+}
+
 // A run that was cancelled lists jobs that never had a machine as begun when they were made, and what it had not
 // come to at all with an end before that.
 func TestAJobThatNeverHadAMachineDidNotRun(t *testing.T) {

@@ -60,13 +60,14 @@ jobs:
       standards-ref: ${{ github.sha }}
 
   # A machine for a session, from the first word to the last, against a stand-in for devbox's gateway that checks
-  # GitHub's own signature (docs/machines.md). The Mac is tried at night and on main.
+  # GitHub's own signature (docs/machines.md). The Mac is tried at night: on a busy day
+  # GitHub has none to give, and main would wait for it and be red.
   machine-try:
     if: ${{ !inputs.system && !inputs.suite }}
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(github.event_name == 'pull_request' && '["linux"]' || '["linux", "macos"]') }}
+        system: ${{ fromJSON((github.event_name == 'schedule' || inputs.mode == 'nightly') && '["linux", "macos"]' || '["linux"]') }}
     uses: ./.github/workflows/machine.yml
     permissions:
       contents: read
