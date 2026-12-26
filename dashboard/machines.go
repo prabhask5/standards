@@ -1,0 +1,242 @@
+package main
+
+import (
+	"context"
+	"maps"
+	"math"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Machines for sessions (docs/machines.md). devbox's gateway asks here before it starts one: whether a runner is
+// to spare, and what is left of the month's free minutes. They are no CI, so nothing else here shows them.
+
+const (
+	freeMinutes = 2000 // what GitHub's Free plan gives private repositories each month
+	countEvery  = 5 * time.Minute
+	waitsAfter  = 20 * time.Second // a job that waits no longer than this only waits for its machine to start
+	jobsHeldFor = 7 * time.Hour    // GitHub ends a job after six: one that is said to go on for longer has ended unheard
+)
+
+// What a machine of each system counts of the free minutes, and how many of them may be there at once: GitHub
+// gives an account twenty jobs and five Macs, and a pull request comes first.
+var (
+	counts         = map[string]int{"linux": 1, "windows": 2, "macos": 10}
+	machinesAtOnce = map[string]int{"linux": 5, "macos": 2}
+)
+
+// Machine is one that is there, or about to be.
+type Machine struct {
+	Repo    string    `json:"repo"`
+	Run     int64     `json:"run"`
+	System  string    `json:"system"`
+	Created time.Time `json:"created"`
+}
+
+// Spent is what private repositories used of a month, by run: those that have ended are not read again.
+type Spent struct {
+	Month string         `json:"month"`
+	Runs  map[string]int `json:"runs"`
+	At    time.Time      `json:"-"`
+	Sum   int            `json:"-"`
+}
+
+// machineOf says whether a run is a machine, by the name templates/ci.yml gives it, and of which system.
+func machineOf(g ghRun) (system string, is bool) {
+	rest, is := strings.CutPrefix(g.Title, "Machine (")
+	return strings.TrimSuffix(rest, ")"), is && g.Event == "workflow_dispatch"
+}
+
+// apart says whether a run is none of the repository's CI: a new version of standards that is tried there, or a
+// machine, which is kept as one.
+func (w *Watcher) apart(repo string, g ghRun) bool {
+	if strings.HasPrefix(g.Branch, canaries) {
+		return true
+	}
+	system, is := machineOf(g)
+	if !is {
+		return false
+	}
+	key := runKey(repo, g.ID)
+	w.state.mu.Lock()
+	defer w.state.mu.Unlock()
+	if _, had := w.state.Machines[key]; had != (g.Status != "completed") {
+		w.dirty.Store(true)
+		defer w.hub.tell("machines")
+	}
+	maps.DeleteFunc(w.state.Machines, func(_ string, m Machine) bool { return time.Since(m.Created) > 24*time.Hour }) // GitHub never said that it ended
+	if g.Status == "completed" {
+		delete(w.state.Machines, key)
+	} else {
+		w.state.Machines[key] = Machine{repo, g.ID, system, g.Created}
+	}
+	return true
+}
+
+func systemOf(labels []string) string {
+	all := strings.ToLower(strings.Join(labels, " "))
+	switch {
+	case strings.Contains(all, "macos") || strings.Contains(all, "xcode"):
+		return "macos"
+	case strings.Contains(all, "windows"):
+		return "windows"
+	}
+	return "linux"
+}
+
+// waits is how many jobs of CI have no runner yet, by system.
+func (w *Watcher) waits(now time.Time) map[string]int {
+	out := map[string]int{}
+	w.state.mu.RLock()
+	defer w.state.mu.RUnlock()
+	for repo, runs := range w.state.Runs {
+		for _, r := range runs {
+			if !r.Ended.IsZero() || now.Sub(r.Created) > jobsHeldFor {
+				continue
+			}
+			for _, j := range w.jobsSeen[runKey(repo, r.ID)] {
+				if j.Status == "queued" && now.Sub(j.Created) > waitsAfter {
+					out[systemOf(j.Labels)]++
+				}
+			}
+		}
+	}
+	return out
+}
+
+// Room is what a gateway has to know before it starts a machine.
+type Room struct {
+	Minutes Minutes `json:"minutes"`
+	Linux   Places  `json:"linux"`
+	MacOS   Places  `json:"macos"`
+}
+
+// Minutes are GitHub's free ones, which only private repositories use.
+type Minutes struct {
+	Used     int       `json:"used"` // counted here from their jobs, as GitHub counts: each to a whole minute, a Mac's ten times
+	Included int       `json:"included"`
+	Left     int       `json:"left"`
+	Again    time.Time `json:"again"`   // when the count starts again
+	MacIs    int       `json:"mac_is"`  // how many one minute of a Mac is
+	Counted  time.Time `json:"counted"` // when that was
+}
+
+// Places are the machines of one system.
+type Places struct {
+	Going []Machine `json:"going"`
+	Most  int       `json:"most"`
+	Waits int       `json:"waits"` // jobs of CI that have no runner yet: a machine without work should end now
+	Room  bool      `json:"room"`
+	Why   string    `json:"why,omitempty"` // why there is none
+}
+
+func (s *Server) machines(_ http.ResponseWriter, r *http.Request) (Room, error) {
+	now := time.Now().UTC()
+	spent, err := s.watch.spent(r.Context(), now)
+	if err != nil {
+		return Room{}, err
+	}
+	waits := s.watch.waits(now)
+	places := func(system string) Places {
+		p := Places{Going: []Machine{}, Most: machinesAtOnce[system], Waits: waits[system]}
+		s.watch.state.mu.RLock()
+		for _, m := range s.watch.state.Machines {
+			if m.System == system && now.Sub(m.Created) < jobsHeldFor {
+				p.Going = append(p.Going, m)
+			}
+		}
+		s.watch.state.mu.RUnlock()
+		slices.SortFunc(p.Going, func(a, b Machine) int {
+			if c := a.Created.Compare(b.Created); c != 0 {
+				return c
+			}
+			return int(a.Run - b.Run)
+		})
+		switch {
+		case p.Waits > 0:
+			p.Why = "CI waits for a runner"
+		case len(p.Going) >= p.Most:
+			p.Why = "as many as there may be at once are there"
+		default:
+			p.Room = true
+		}
+		return p
+	}
+	return Room{spent, places("linux"), places("macos")}, nil
+}
+
+// spent counts the minutes of the private repositories in this month. GitHub says them only to a person's own
+// sign-in and not to an App, so they are counted from the jobs.
+func (w *Watcher) spent(ctx context.Context, now time.Time) (Minutes, error) {
+	w.counting.Lock()
+	defer w.counting.Unlock()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	w.state.mu.Lock()
+	if w.state.Spent == nil || w.state.Spent.Month != month.Format("2006-01") {
+		w.state.Spent = &Spent{Month: month.Format("2006-01"), Runs: map[string]int{}}
+	}
+	had, private := w.state.Spent, []string{}
+	for name, r := range w.state.Repos {
+		if r.Private {
+			private = append(private, name)
+		}
+	}
+	w.state.mu.Unlock()
+	slices.Sort(private)
+	if now.Sub(had.At) > countEvery {
+		sum := 0
+		for _, repo := range private {
+			n, err := w.spentBy(ctx, repo, month, now, had)
+			if err != nil {
+				return Minutes{}, err
+			}
+			sum += n
+		}
+		had.Sum, had.At = sum, now
+	}
+	return Minutes{Used: had.Sum, Included: freeMinutes, Left: max(0, freeMinutes-had.Sum), Again: month.AddDate(0, 1, 0), MacIs: counts["macos"], Counted: had.At}, nil
+}
+
+func (w *Watcher) spentBy(ctx context.Context, repo string, month, now time.Time, had *Spent) (sum int, err error) {
+	// (A run that began in the last hours of the month before has its later jobs in this one.)
+	runs, err := Pages[ghRun](ctx, w.gh, "repos/"+repo+"/actions/runs?created=%3E%3D"+month.Add(-jobsHeldFor).Format("2006-01-02T15:04:05Z"), "workflow_runs", 1000)
+	if missing(err) {
+		return 0, nil // Actions are off there
+	}
+	for _, r := range runs {
+		key := runKey(repo, r.ID) + "/" + itoa(int64(r.Attempt))
+		w.state.mu.RLock()
+		n, known := had.Runs[key]
+		w.state.mu.RUnlock()
+		if !known {
+			jobs, err := Pages[ghJob](ctx, w.gh, "repos/"+repo+"/actions/runs/"+itoa(r.ID)+"/jobs?filter=all", "jobs", 1000)
+			if err != nil {
+				return 0, err
+			}
+			for _, j := range jobs {
+				n += minutesOf(j, month, now)
+			}
+			if r.Status == "completed" {
+				w.state.mu.Lock()
+				had.Runs[key] = n
+				w.state.mu.Unlock()
+				w.dirty.Store(true)
+			}
+		}
+		sum += n
+	}
+	return sum, err
+}
+
+func minutesOf(j ghJob, month, now time.Time) int {
+	if j.Runner == "" || j.Started == nil || j.Started.Before(month) || j.Group != "" && j.Group != "GitHub Actions" {
+		return 0 // it never got a runner of GitHub's, or not in this month
+	}
+	end := now
+	if j.Ended != nil {
+		end = *j.Ended
+	}
+	return max(1, int(math.Ceil(end.Sub(*j.Started).Minutes()))) * counts[systemOf(j.Labels)]
+}

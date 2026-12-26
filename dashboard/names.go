@@ -26,6 +26,7 @@ var nameList = []struct{ name, says string }{
 	{"devices", "the apps that were let in"},
 	{"log", "what was done here (`audit`)"},
 	{"standards", "which commit of standards every repository runs"},
+	{"machines", "whether there is room for a machine: one came or went, or a job of CI got a runner or waits for one"},
 	{"github", "how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`)"},
 	{"first", "how far the first reading of GitHub is (home)"},
 	{"all", "everything: too much changed at once, or this client did not keep up"},

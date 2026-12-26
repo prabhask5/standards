@@ -190,6 +190,9 @@ func (g *GitHub) routes() {
 		}
 		answer(w, 204, nil)
 	})
+	m.HandleFunc("GET "+base+"actions/runs", func(w http.ResponseWriter, r *http.Request) { // every workflow's
+		answer(w, 200, M{"workflow_runs": page(r, g.runs[repo(r)])})
+	})
 	m.HandleFunc("GET "+base+"actions/runs/{run}/jobs", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, M{"jobs": page(r, g.jobs[number(r, "run")])})
 	})
@@ -462,3 +465,9 @@ func (g *GitHub) Variable(repo, name string) string {
 
 // File puts a file into a repository, at every commit of it.
 func (g *GitHub) File(repo, path, text string) { g.files[repo+"/"+path] = text }
+
+// Began puts a run into a repository, as the newest, with its jobs.
+func (g *GitHub) Began(repo string, run M, jobs ...M) {
+	g.runs[repo] = append([]M{run}, g.runs[repo]...)
+	g.jobs[run["id"].(int64)] = jobs
+}

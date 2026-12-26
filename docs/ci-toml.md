@@ -228,6 +228,7 @@ Asked for with `standards release <patch|minor|major|pre>`, the dashboard, or *R
 |---|---|
 | `when` | `"asked"` (default), or `"merge"`: each merge that changes what ships is the next minor |
 | `binaries` | Programs, static, for amd64 and arm64: a folder of `cmd/` (Go) or a Cargo binary |
+| `mac` | Those of the `binaries` that are to be there for a Mac too (ARM), as `<name>-darwin-arm64`. Go programs only: those can be built without a Mac |
 | `packages` | `"deb"`, `"rpm"`, from the metadata in `Cargo.toml` |
 | `crates` | Crates for crates.io, each only when it changed |
 | `installer` | The install script to ship |

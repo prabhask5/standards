@@ -64,6 +64,7 @@ Everything that decides something is Python in `ci/` (3.11 or newer, the standar
 | `adapters/` | One for each test runner |
 | `builtin.py` | The checks nobody asks for |
 | `record.py`, `report.py`, `history.py` | What a run leaves: its record, its report, what each test did lately |
+| `machine.py`, `apple.py` | A machine for a session, and what a Mac needs ([§ Machines for sessions](#machines-for-sessions)) |
 | `wait.py`, `review.py`, `pictures.py`, `agents.py`, `tidy.py`, `coverage.py`, `changes.py` | The command on a computer |
 | `release.py` | Releases |
 
@@ -218,6 +219,22 @@ Whoever judges a design does it from pictures, so a change that touches a screen
 GitHub's API takes no picture for a comment, so they are pushed to a branch of their own, `standards/pictures-<number>`: one commit without a parent, which shares nothing with the code, has no workflow and so starts none, and which the comment names by its hash, so that a picture never changes under a comment. The reconciler removes the branch two weeks after the pull request ended. *A folder in the repository would put every picture into its history for good; an artifact cannot be shown in a comment.* What was posted from one branch and not taken again does not count for the next (`.posted.json`).
 
 In a private repository GitHub shows such a picture only on its own pages, to a browser it knows. The dashboard therefore fetches it (`/api/v1/pictures/…`, only for whoever is signed in, only kinds that cannot hold a script) and gives its own address in what it shows (`links.go`).
+
+### Machines for sessions
+
+An agent on devbox needs more machine than devbox has: for a suite, an app with its services, an emulator of Android, an iPhone. devbox's gateway starts `ci.yml` in the session's repository with `system`, `address` and `session`; that calls [`machine.yml`](.github/workflows/machine.yml), one job that gets the repository's tools ready and then runs devbox's `qa`, which calls the gateway for work. **[docs/machines.md](docs/machines.md) is the interface**, for both sides.
+
+- **Which run it is, GitHub says.** The job shows the gateway an OIDC token, made for that gateway, and gets a key of its own for it. *Nothing secret can be in the inputs, which anybody can read where a repository is public, and a key kept in each repository would be one more to lose.* The token names the workflow file, so no other workflow of the repository, a pull request's least of all, can be taken for a machine.
+- **It has no secret and no right but to read its repository.** What vouches for it at GitHub is taken out of the environment before anything of the repository or of devbox starts. Whoever can start it can already push.
+- **`qa` comes from devbox's latest release**, and runs only once `gh attestation verify` says that this pipeline built it from devbox's code.
+- **What is said on it stays between the two.** `qa`'s output goes to a file, and its last words to the gateway: a run's log may be public.
+- **It uses the providers of CI** (`machine.py prepare`): every toolchain, package and browser any suite of the repository needs, and the build cache of the heaviest. What fails is told and the machine comes anyway, because the session may be there to mend it.
+- **It ends** when `qa` does, after ten minutes without a command (the time of a file that `qa` touches, so that a `qa` that hangs ends too), after 5 hours 50, or when the run is cancelled; `machine close` tells the gateway in every case.
+- **It is no CI.** Its run is called `Machine (linux)`, and by that name `wait`, the canary and the dashboard leave it out. In the caller it is a job of its own beside `ci`, so that no check named `ci / required` comes of it, not even a skipped one, which GitHub would take for a pass.
+- **A pull request comes first.** GitHub cannot put one job before another, so the gateway asks `GET /api/v1/machines` before it starts one: there is no room while a job of CI waits for a runner, or with 5 machines of Linux or 2 Macs there.
+- **The free minutes are counted from the jobs** (`dashboard/machines.go`). *GitHub tells what is used only to a person's own token, and the dashboard signs in as an App.*
+
+In this repository `machine-try` runs a machine whose gateway is a stand-in on the machine itself (`tests/fakes/machine/`): the workflow, the token and its signature are GitHub's own. An address `http://127.0.0.1:…` does the same in any repository.
 
 ## On a computer
 

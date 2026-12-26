@@ -67,8 +67,8 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ fromJSON(inputs.job).cache_paths }}
-        key: standards-${{ runner.os }}-${{ runner.arch }}-${{ fromJSON(inputs.job).id }}-${{ fromJSON(inputs.job).cache }}
-        restore-keys: standards-${{ runner.os }}-${{ runner.arch }}-${{ fromJSON(inputs.job).id }}-
+        key: standards-${{ runner.os }}-${{ runner.arch }}-${{ fromJSON(inputs.job).cache_of || fromJSON(inputs.job).id }}-${{ fromJSON(inputs.job).cache }}
+        restore-keys: standards-${{ runner.os }}-${{ runner.arch }}-${{ fromJSON(inputs.job).cache_of || fromJSON(inputs.job).id }}-
     # What the package managers of a job's virtual machines downloaded last time: served again when their
     # mirrors cannot (ci/gateway.py).
     - id: packages
@@ -90,7 +90,15 @@ runs:
       uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
       with:
         tool: ${{ fromJSON(inputs.job).tools }}
+    # A machine for a session has everything from here on to itself, and leaves nothing: no record, no cache.
+    # (`exec env -u`: what vouches for the run at GitHub is not in the environment of anything it starts.)
+    - if: fromJSON(inputs.job).machine
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: exec env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL python3 "$RUNNER_TEMP/standards/ci/standards.py" machine run
     - id: run
+      if: ${{ !fromJSON(inputs.job).machine }}
       shell: bash
       env:
         IDS: ${{ fromJSON(inputs.job).jobs }}
@@ -110,7 +118,7 @@ runs:
         # Standards' own failure is not a red job: the job is tried again on a new runner.
         [ "$code" = 3 ] && { echo "::warning::This job could not finish for standards' own reason; it is tried again."; exit 0; }
         exit "$code"
-    - if: always()
+    - if: always() && !fromJSON(inputs.job).machine
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

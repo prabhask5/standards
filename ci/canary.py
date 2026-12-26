@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass, field
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from standards_ci import github  # noqa: E402
+from standards_ci import github, machine  # noqa: E402
 
 BRANCH = "standards/run-canary-"
 PIPELINE = re.compile(r"^(ci/|actions/|\.github/workflows/standards\.yml$)")
@@ -133,6 +133,7 @@ def before(name: str, base: str, head: str) -> dict[str, str] | None:
     default branch as it is by now. None where that was not green in any of its last runs: a repository
     that is only being set up can show nothing of this version."""
     runs = github.get(f"repos/{name}/actions/workflows/ci.yml/runs", branch=base, status="completed", per_page=RUNS)["workflow_runs"]
+    runs = [r for r in runs if not machine.is_one(r)]
     if not any(r["conclusion"] == "success" for r in runs):
         return None
     ended = [r for r in runs if r["conclusion"] in ("success", "failure")]

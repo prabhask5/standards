@@ -1,0 +1,123 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func aMachine(id int64, system, status string, created time.Time) M {
+	return M{"id": id, "run_attempt": 1, "display_title": "Machine (" + system + ")", "head_branch": "main", "head_sha": "abc", "event": "workflow_dispatch", "status": status, "path": ciFile,
+		"created_at": created, "run_started_at": created, "updated_at": created, "html_url": "https://github.com/alex/atlas/actions/runs/" + itoa(id), "pull_requests": []M{}}
+}
+
+func TestAMachineIsNoCI(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	line := w.letIn().listen()
+	before := w.s.watch.runsOf("alex/atlas")
+	now := time.Now().UTC()
+	w.webhook("workflow_run", M{"action": "requested", "workflow_run": aMachine(99001, "linux", "queued", now)})
+	w.webhook("workflow_job", M{"action": "queued", "workflow_job": M{"id": 5, "run_id": 99001, "run_attempt": 1, "name": "machine / linux", "head_branch": "main", "status": "queued", "created_at": now, "labels": []string{"ubuntu-24.04"}}})
+	var room Room
+	w.ask("GET", "machines", nil, &room)
+	if len(room.Linux.Going) != 1 || room.Linux.Going[0].Run != 99001 || !room.Linux.Room || len(room.MacOS.Going) != 0 {
+		t.Errorf("there is room for %+v", room)
+	}
+	// GitHub's own list has it too.
+	w.fake.Set(func() { w.fake.Began("alex/atlas", aMachine(99002, "macos", "in_progress", now)) })
+	w.s.gh.reconnect()
+	if err := w.s.watch.runs(t.Context(), "alex/atlas"); err != nil {
+		t.Fatal(err)
+	}
+	if after := w.s.watch.runsOf("alex/atlas"); len(after) != len(before) || after[0].ID != before[0].ID {
+		t.Errorf("a machine is among the runs: %+v", after[0])
+	}
+	if room = (Room{}); true {
+		w.ask("GET", "machines", nil, &room)
+	}
+	if len(room.MacOS.Going) != 1 {
+		t.Errorf("the Mac is not known: %+v", room.MacOS)
+	}
+	w.webhook("workflow_run", M{"action": "completed", "workflow_run": aMachine(99001, "linux", "completed", now)})
+	time.Sleep(200 * time.Millisecond)
+	line.within(time.Second, time.Time{}, "machines")
+	for _, name := range line.since(time.Time{}) {
+		if strings.Contains(name, "9900") {
+			t.Errorf("a page was told of %s", name)
+		}
+	}
+	room = Room{}
+	w.ask("GET", "machines", nil, &room)
+	if len(room.Linux.Going) != 0 {
+		t.Errorf("it is over, and still there: %+v", room.Linux)
+	}
+}
+
+func TestAPullRequestComesFirst(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	now := time.Now().UTC()
+	run := aMachine(99010, "", "in_progress", now)
+	run["display_title"], run["event"] = "Something", "pull_request"
+	w.webhook("workflow_run", M{"action": "in_progress", "workflow_run": run})
+	job := M{"id": 6, "run_id": 99010, "run_attempt": 1, "name": "ci / iphone-build", "head_branch": "x", "status": "queued", "created_at": now.Add(-time.Minute), "labels": []string{"xcode-27"}}
+	w.webhook("workflow_job", M{"action": "queued", "workflow_job": job})
+	var room Room
+	w.ask("GET", "machines", nil, &room)
+	if room.MacOS.Room || room.MacOS.Waits != 1 || room.MacOS.Why != "CI waits for a runner" || !room.Linux.Room {
+		t.Errorf("while a job waits for a Mac: %+v", room)
+	}
+	job["status"] = "in_progress"
+	w.webhook("workflow_job", M{"action": "in_progress", "workflow_job": job})
+	room = Room{}
+	w.ask("GET", "machines", nil, &room)
+	if !room.MacOS.Room {
+		t.Errorf("nothing waits any more: %+v", room.MacOS)
+	}
+	for id := range int64(2) {
+		w.webhook("workflow_run", M{"action": "requested", "workflow_run": aMachine(99020+id, "macos", "queued", now)})
+	}
+	room = Room{}
+	w.ask("GET", "machines", nil, &room)
+	if room.MacOS.Room || len(room.MacOS.Going) != 2 {
+		t.Errorf("two Macs are there: %+v", room.MacOS)
+	}
+}
+
+func TestTheFreeMinutesOfPrivateRepositories(t *testing.T) {
+	w := signedIn(t)
+	now := time.Now().UTC()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *time.Time { x := month.Add(d); return &x }
+	job := func(from, to time.Duration, more M) M {
+		j := M{"id": 1, "status": "completed", "started_at": at(from), "completed_at": at(to), "runner_name": "GitHub Actions 7", "runner_group_name": "GitHub Actions", "labels": []string{"ubuntu-24.04"}}
+		for k, v := range more {
+			j[k] = v
+		}
+		return j
+	}
+	w.fake.Set(func() {
+		w.fake.Began("alex/recipes", aMachine(99030, "linux", "completed", month),
+			job(0, 61*time.Second, nil),                                // two minutes
+			job(0, 90*time.Second, M{"labels": []string{"xcode-27"}}),  // two of a Mac's: twenty
+			job(-time.Hour, -time.Minute, nil),                         // the month before
+			job(0, time.Hour, M{"runner_name": ""}),                    // never had a runner
+			job(0, time.Hour, M{"runner_group_name": "my own server"})) // costs nothing
+		w.fake.Began("alex/atlas", aMachine(99031, "linux", "completed", month), job(0, time.Hour, nil)) // public
+	})
+	var room Room
+	w.ask("GET", "machines", nil, &room)
+	m := room.Minutes
+	if m.Used != 22 || m.Included != 2000 || m.Left != 1978 || !m.Again.Equal(month.AddDate(0, 1, 0)) || m.MacIs != 10 {
+		t.Errorf("counted %+v", m)
+	}
+	if w.s.watch.state.Spent.Runs["alex/recipes/99030/1"] != 22 {
+		t.Errorf("what has ended is not kept: %+v", w.s.watch.state.Spent)
+	}
+	// A new month begins at nothing.
+	m, err := w.s.watch.spent(t.Context(), month.AddDate(0, 1, 0).Add(time.Hour))
+	if err != nil || m.Used != 0 || !m.Again.Equal(month.AddDate(0, 2, 0)) {
+		t.Errorf("a month later: %+v %v", m, err)
+	}
+}

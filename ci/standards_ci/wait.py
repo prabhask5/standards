@@ -10,7 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import changes, github, report, review
+from . import changes, github, machine, report, review
 
 GREEN, RED, USAGE, STANDARDS, REVIEW = 0, 1, 2, 3, 4
 EVERY = 15          # seconds between two looks
@@ -36,7 +36,7 @@ def say(f: dict, n: int | None = None) -> str:
 
 def runs(repo: str, sha: str) -> list[dict]:
     return [r for r in github.get(f"repos/{repo}/actions/runs", head_sha=sha, per_page=50)["workflow_runs"]
-            if r["path"].split("@")[0].endswith("/ci.yml") and r["event"] in ("pull_request", "push", "workflow_dispatch", "schedule")]
+            if r["path"].split("@")[0].endswith("/ci.yml") and not machine.is_one(r) and r["event"] in ("pull_request", "push", "workflow_dispatch", "schedule")]
 
 
 def records(repo: str, run_id: int, seen: set[int]) -> list[dict]:
