@@ -92,11 +92,12 @@ prefix = "io.prabhas"
 get = "https://get.prabhas.io"
 domain = "prabhas.io"
 
-# What an app may take, measured in every run on GitHub's Mac.
+# What an app may take, measured in every run on GitHub's Mac, which has no graphics chip and draws each frame by
+# itself: an app with nothing in it opens in 1400 ms there and is late by 70 ms in each second a finger scrolls.
 [iphone.budgets]
 size_mb = 100
 open_ms = 3000
-hitch_ms_per_s = 20
+hitch_ms_per_s = 200
 
 # Exceptions, by repository name.
 [repos.dotfiles]
