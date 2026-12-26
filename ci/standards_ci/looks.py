@@ -145,9 +145,11 @@ def post(repo: str, folder: Path, pull: int | None, head: str) -> str:
         said = {**said, "steps": [{**s, **{x: "new" for x in ("day", "night") if s.get(x)}} for s in said["steps"]]}
         taken = {n: "new" for n in taken}
     other = {n: folder / n for n, state in taken.items() if state != "same"}
-    if other or said["gone"]:
-        other |= {f"before/{n}": folder / "before" / n for n, state in taken.items() if state == "changed"}
-        commit = keep(repo, f"{MAINS}-{pull}", other, f"The pictures of pull request {pull}") if other else ""
+    differs_ = bool(other or said["gone"])
+    other |= {f"before/{n}": folder / "before" / n for n, state in taken.items() if state == "changed"}
+    (folder / "pictures.json").write_text(json.dumps({**said, "head": head}))
+    commit = keep(repo, f"{MAINS}-{pull}", {**other, "pictures.json": folder / "pictures.json"}, f"The pictures of pull request {pull}")  # the dashboard reads it
+    if differs_:
         github.upsert_comment(repo, pull, MARK, comment(repo, commit, said, head))
         return f"{len(other)} pictures on pull request {pull}."
     if any(c["body"].startswith(MARK) for c in github.every(f"repos/{repo}/issues/{pull}/comments")):

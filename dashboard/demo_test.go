@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"standards/dashboard/fakegithub"
 )
 
 // The demo (/demo) runs in the browser alone, on what this program answers over the invented GitHub: recorded
@@ -48,13 +50,14 @@ func record(t *testing.T) Story {
 	var runs struct{ Runs []Run }
 	var tests struct{ Tests []TestLine }
 	for path, into := range map[string]any{"home": nil, "repos": &repos, "pulls": &pulls, "pulls/past?most=100": nil, "runs?most=400": &runs,
-		"tests?most=5000": &tests, "standards": nil, "settings": nil, "settings/hooks": nil, "audit": nil} {
+		"tests?most=5000": &tests, "standards": nil, "iphone": nil, "settings": nil, "settings/hooks": nil, "audit": nil} {
 		get(path, into)
 	}
 	for _, p := range pulls {
 		at := fmt.Sprintf("pulls/%s/%d", p.Repo, p.Number)
 		get(at, nil)
 		get(at+"/files", nil)
+		get(at+"/iphone", nil)
 	}
 	// Two of every kind of run of every repository; the page of another shows the suites of the like one.
 	kinds := map[string]int{}
@@ -97,7 +100,7 @@ func everyPush(t *testing.T) []json.RawMessage {
 		t.Fatal(err)
 	}
 	if err := store.Change(func(v *Settings) error {
-		v.Notify.URL, v.Notify.Rules = topic.URL+"/topic", map[string]string{"needs": "instant", "ci": "instant", "system": "instant"}
+		v.Notify.URL, v.Notify.Rules = topic.URL+"/topic", map[string]string{"needs": "instant", "ci": "instant", "system": "instant", "iphone": "instant"}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -152,6 +155,30 @@ func everyPush(t *testing.T) []json.RawMessage {
 	next(func() {
 		n.released("alex/atlas", Release{Tag: "v1.5.0", URL: "https://github.com/alex/atlas/releases/tag/v1.5.0"})
 	})
+	board := func(change func(*phoneBoard)) *phoneBoard {
+		b, raw := &phoneBoard{}, must(json.Marshal(fakegithub.Board(time.Now())))
+		if err := json.Unmarshal(raw, b); err != nil {
+			t.Fatal(err)
+		}
+		if change != nil {
+			change(b)
+		}
+		return b
+	}
+	apps := func(had, now func(*phoneBoard)) {
+		next(func() { n.phones(board(had), board(now), fakegithub.AppsPage+"/apps", nil, time.Now()) })
+	}
+	apps(nil, func(b *phoneBoard) { v := b.Apps[1].Newest; v.Version, v.At = "1.6.0", time.Now().UnixMilli() })
+	apps(func(b *phoneBoard) { b.Phones[0].State = "signing" }, nil)
+	apps(nil, func(b *phoneBoard) {
+		b.Apps[0].Here[0].Ends, b.Apps[0].Newest.Build = time.Now().UTC().AddDate(0, 0, 24).Format(time.DateOnly), 10
+	})
+	apps(nil, func(b *phoneBoard) {
+		terms := &phoneTrouble{}
+		_ = json.Unmarshal([]byte(`{"title": "Apple wants new terms accepted", "text": "Accept them, and it goes on by itself.", "link": {"url": "https://developer.apple.com/account"}}`), terms)
+		b.Apps[1].Making = &boardMaking{Version: "1.6.0", Trouble: terms}
+	})
+	apps(nil, func(b *phoneBoard) { b.Apple.Membership = time.Now().UTC().AddDate(0, 0, 30).Format(time.DateOnly) })
 	all := store.notices()
 	next(func() { n.send(must(store.Settings()).Notify, inOne([]Notice{all[7], all[4], all[3]})) })
 	return got
@@ -245,6 +272,11 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		{"❌", "atlas: the night failed", "✗ unit: restore on ubuntu\nand 2 more", 3},
 		{"❌", "atlas: a release failed", "Release (minor)", 4},
 		{"✅", "atlas v1.5.0 is out", "it is published", 3},
+		{"✅", "Lantern 1.6.0 is ready", "Tap a day in the calendar to write into it, and 2 more.", 3},
+		{"✅", "Your iPhone is added", "Both apps are signed for it.", 3},
+		{"⚠️", "Harbor opens until " + time.Now().UTC().AddDate(0, 0, 24).Format("2 January"), "A new signature is ready", 3},
+		{"❌", "Lantern 1.6.0 couldn’t be signed", "Apple wants new terms accepted. Accept them, and it goes on by itself. 1.5.0 goes on working.", 4},
+		{"⚠️", "Apple’s membership ends on " + time.Now().UTC().AddDate(0, 0, 30).Format("2 January"), "the apps stop opening", 3},
 		{"❌", "3 things from CI", "❌ atlas #212 failed\n⚠️ atlas #211 is held up\n✅ atlas v1.5.0 is out", 3},
 	}
 	got := everyPush(t)
@@ -258,6 +290,12 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		}
 		if m.Title != x.sign+" "+x.title || !strings.Contains(m.Message, x.says) || m.Priority != x.loud {
 			t.Errorf("push %d is %s", i, got[i])
+		}
+		if i >= 8 && i < 13 { // it is done elsewhere: there first, and here second
+			if len(m.Actions) != 2 || m.Actions[0].URL != m.Click || strings.HasPrefix(m.Click, "https://ci.example.com/") || !strings.HasPrefix(m.Actions[1].URL, "https://ci.example.com/") {
+				t.Errorf("push %d leads to %+v", i, m.Actions)
+			}
+			continue
 		}
 		if len(m.Actions) == 0 || m.Actions[0].URL != m.Click || !strings.HasPrefix(m.Click, "https://ci.example.com/") {
 			t.Errorf("push %d leads to %+v", i, m.Actions)

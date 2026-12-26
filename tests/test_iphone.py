@@ -302,7 +302,7 @@ class Looks(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": str(server)}), mock.patch.object(looks.github, "upsert_comment", lambda *a: said.append(a)):
             looks.post("alex/atlas", now, 41, "c" * 40)
             files = lambda branch: subprocess.run(["git", "-C", str(server / "alex/atlas"), "ls-tree", "-r", "--name-only", branch], capture_output=True, text=True).stdout.split()
-            self.assertEqual(files("standards/pictures-iphone-41"), ["before/empty-night.png", "empty-night.png", "newer-day.png", "newer-night.png"])
+            self.assertEqual(files("standards/pictures-iphone-41"), ["before/empty-night.png", "empty-night.png", "newer-day.png", "newer-night.png", "pictures.json"])
             text = said[0][3]
             self.assertIn("4 steps of its demo at `ccccccc`: 1 changed, 1 new", text)
             self.assertIn("night, before", text)

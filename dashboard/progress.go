@@ -56,12 +56,29 @@ type Seen struct {
 }
 
 type Progress struct {
-	mu     sync.Mutex
-	runs   map[string]map[string]*Tests // owner/name/id → job
-	order  []string
+	Issuer
+	mu    sync.Mutex
+	runs  map[string]map[string]*Tests // owner/name/id → job
+	order []string
+}
+
+// Issuer signs words for this dashboard, with keys it publishes: GitHub, and the page iPhone apps are
+// installed from.
+type Issuer struct {
+	keyed  sync.Mutex
 	issuer string
 	keys   map[string]*rsa.PublicKey
 	read   time.Time
+}
+
+// by is the issuer at an address. Where that is another one than before, its keys are other ones too.
+func (p *Issuer) by(address string) *Issuer {
+	p.keyed.Lock()
+	defer p.keyed.Unlock()
+	if p.issuer != address {
+		p.issuer, p.keys, p.read = address, map[string]*rsa.PublicKey{}, time.Time{}
+	}
+	return p
 }
 
 // newProgress: GitHub signs as itself at api.github.com, and as the server it is elsewhere.
@@ -70,10 +87,12 @@ func newProgress(api string) *Progress {
 	if !strings.Contains(api, "://api.github.com") {
 		issuer = strings.TrimSuffix(api, "/api/v3") + "/_services/token"
 	}
-	return &Progress{runs: map[string]map[string]*Tests{}, issuer: issuer, keys: map[string]*rsa.PublicKey{}}
+	p := &Progress{runs: map[string]map[string]*Tests{}}
+	p.by(issuer)
+	return p
 }
 
-// claims of the word GitHub signs for a job.
+// claims of a signed word: whose it is, and which job GitHub signs it for.
 type claims struct {
 	Issuer     string `json:"iss"`
 	Audience   string `json:"aud"`
@@ -85,8 +104,8 @@ type claims struct {
 
 var errNotSigned = errors.New("not signed by GitHub for this dashboard")
 
-// signedBy reads a token of GitHub's Actions (a JWT, RS256) and checks it.
-func (p *Progress) signedBy(ctx context.Context, token string, now time.Time) (*claims, error) {
+// signedBy reads a token (a JWT, RS256) and checks it.
+func (p *Issuer) signedBy(ctx context.Context, token string, now time.Time) (*claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return nil, errNotSigned
@@ -117,10 +136,10 @@ func (p *Progress) signedBy(ctx context.Context, token string, now time.Time) (*
 	return &c, nil
 }
 
-// key is one of GitHub's, read again when a new one is named, a minute apart at the most.
-func (p *Progress) key(ctx context.Context, id string, now time.Time) (*rsa.PublicKey, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+// key is one of the issuer's, read again when a new one is named, a minute apart at the most.
+func (p *Issuer) key(ctx context.Context, id string, now time.Time) (*rsa.PublicKey, error) {
+	p.keyed.Lock()
+	defer p.keyed.Unlock()
 	if k := p.keys[id]; k != nil {
 		return k, nil
 	}

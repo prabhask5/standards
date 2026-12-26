@@ -49,10 +49,16 @@ type State struct {
 
 	Machines map[string]Machine `json:"machines"`        // those of sessions that are there, by run
 	Spent    *Spent             `json:"spent,omitempty"` // of this month's free minutes
+
+	// iPhone apps (iphone.go). Each is made anew for every change, and never changed where it is.
+	AppsPage   string           `json:"apps_page,omitempty"` // where they are installed from
+	Board      *phoneBoard      `json:"board,omitempty"`     // what that page has
+	Icons      map[string]int64 `json:"icons"`               // which one of each app is here
+	AppChanges map[string]int   `json:"app_changes"`         // by repository: what no version has yet
 }
 
 func newState() *State {
-	return &State{Repos: map[string]*Repo{}, Pulls: map[string]*Pull{}, Runs: map[string][]Run{}, Past: map[string]*Pull{}, Whole: map[string]bool{}, Machines: map[string]Machine{}}
+	return &State{Repos: map[string]*Repo{}, Pulls: map[string]*Pull{}, Runs: map[string][]Run{}, Past: map[string]*Pull{}, Whole: map[string]bool{}, Machines: map[string]Machine{}, Icons: map[string]int64{}, AppChanges: map[string]int{}}
 }
 
 func pullKey(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
@@ -264,6 +270,7 @@ func (w *Watcher) everything(ctx context.Context) bool {
 	}
 	wait.Wait()
 	good := !bad.Load()
+	w.appsPage(ctx, w.whose()) // (whose standards it is may have been read after that repository)
 	deaf := w.hooks(ctx).Trouble
 	w.state.mu.Lock()
 	w.first, w.deaf = nil, deaf
@@ -469,8 +476,14 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 		return nil
 	}
 
+	app := func() error {
+		w.appsPage(ctx, name)
+		w.appChanges(ctx, name, branch)
+		return nil
+	}
+
 	asked := time.Now()
-	if err := together(files, checklist, released, issues); err != nil {
+	if err := together(files, checklist, released, issues, app); err != nil {
 		return err
 	}
 	w.state.mu.Lock()

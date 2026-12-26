@@ -9,6 +9,15 @@ standards suites            # what it is tested with
 
 It asks for a name and a colour for the icon; `--name`, `--id`, `--colour` and `--with widgets,share,notifications` answer beforehand.
 
+**Once, for all apps**, whoever owns standards runs `standards iphone setup`. It asks for Apple's key (a membership in the Apple Developer Program, 99 dollars a year), the day that renews, and for a sign-in in front of the page the apps are installed from. Without it everything works but signing: apps are built, tested and photographed.
+
+## From a merge to your iPhone
+
+- **A merge that changes the app is its next version**, `1.N.0`, once `main` is green, and a push says that it is ready. You install it from the page; what is in the app stays.
+- **A pull request can be tried** from its page on the dashboard or from the page of the app: "Notes #41" goes beside Notes, with a band on its icon, and with nothing of yours in it.
+- **An earlier version comes out again** as the next `1.N.P`, from either page.
+- **A signature lasts a year.** 45 days before its end the same version is signed again; from 30 days before, pushes say that it can be installed.
+
 ## The folder
 
 ```

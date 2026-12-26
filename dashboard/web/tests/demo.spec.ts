@@ -160,11 +160,37 @@ test("colours and motion are as they are chosen, whatever the device says", asyn
   expect(await ground()).not.toBe(light);
 });
 
+test("a pull request is tried on an iPhone, from the press to the button", async ({ page }) => {
+  await open(page, "/demo/pulls/alex/harbor/41");
+  await page.getByRole("tab", { name: "iPhone" }).click();
+  await expect(page.getByRole("img", { name: "A delivery that waits, now" })).toBeVisible();
+  await page.getByRole("button", { name: "Try it" }).click();
+  await expect(page.getByText("Waiting for a Mac")).toBeVisible();
+  await expect(page.getByText(/^Step \d+ of 26$/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Install preview" })).toBeVisible({ timeout: 15_000 });
+});
+
+test("an earlier version of an app comes out again, and the newest is withdrawn", async ({ page }) => {
+  await open(page, "/demo/repos/alex/lantern");
+  const app = page.locator(".row", { hasText: "iPhone app" });
+  await app.getByRole("button", { name: "Go back" }).click();
+  const asks = page.getByRole("dialog");
+  await asks.getByLabel("To which version").selectOption("1.3.0");
+  await expect(asks).toContainText("comes out as 1.5.1");
+  await asks.getByRole("button", { name: "Go back" }).click();
+  await expect(page.getByText("1.5.1 is being signed")).toBeVisible();
+  await expect(app).toContainText("iPhone app 1.5.1", { timeout: 15_000 });
+  await app.getByRole("button", { name: "Go back" }).click();
+  await asks.getByLabel("To which version").selectOption("none");
+  await asks.getByRole("button", { name: "Withdraw" }).click();
+  await expect(app).toContainText("iPhone app 1.5.0", { timeout: 10_000 });
+});
+
 test("the pushes are shown as they look, and links do not leave the demo", async ({ page }) => {
   await open(page);
   await show(page, "How each push looks");
   const pushes = page.locator("dialog.pushes li");
-  await expect(pushes).toHaveCount(9);
+  await expect(pushes).toHaveCount(14);
   await expect(pushes.first()).toContainText("✅ harbor #41 is ready");
   await expect(pushes.nth(1)).toContainText("❌ atlas: main is red");
   await page.getByRole("button", { name: "Close" }).click();

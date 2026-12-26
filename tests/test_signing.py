@@ -1,6 +1,8 @@
 """Signing iPhone apps against stand-ins for Apple, the page and GitHub (ARCHITECTURE.md § iPhone apps). The Mac's own
 codesign signs in tests/iphone/hello.py; here a stand-in for it keeps what it was told."""
 
+import contextlib
+import io
 import json
 import os
 import plistlib
@@ -281,10 +283,42 @@ class Signing(unittest.TestCase):
         self.page.work["apps"][0]["built"] = [self.page.main(B)]
         self.hub.tags["notes"]["1.1.0"] = B
         self.apple.told["terms"] = True
-        events = self.sign()
-        self.assertEqual((events[0]["title"], events[0]["link"]["name"] if isinstance(events[0]["link"], dict) else events[0]["link"]), ("Apple wants new terms accepted", "https://developer.apple.com/account"))
+        self.assertEqual([e["title"] for e in self.sign()], ["Apple wants new terms accepted"])
+        said = next(t["apple"]["trouble"] for t in self.page.told if t.get("apple"))
+        self.assertEqual((said["title"], said["link"]), ("Apple wants new terms accepted", {"name": "developer.apple.com", "url": "https://developer.apple.com/account"}))
+        self.page.work["apple"] = {"trouble": said}
         self.apple.told.clear()
         self.assertEqual([e["version"] for e in self.sign()], ["1.1.0"])
+        self.assertIn({"apple": {"trouble": None}}, self.page.told)
+
+    def test_the_membership_is_a_year_long(self):
+        at = date(2026, 12, 26)
+        self.assertEqual([signing.renews(d, at) for d in ("2027-01-19", "2025-12-27", "2025-12-26", "2024-02-29", "", "soon")], ["2027-01-19", "2026-12-27", "2026-12-26", "2027-02-28", "", ""])
+
+    def test_what_is_pressed_on_the_dashboard(self):
+        said = []
+        get = mock.Mock(call=lambda _m, _p, body: said.append(json.loads(body)))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            for words in ("try 3 41", "back 3 1.4.0", "gone 3 1.5.0", "", "back 3 41", "try 3 1.4.0", "try 3 41; rm"):
+                signing.want(get, words)
+        self.assertEqual(said, [{"number": 3, "pull": 41}, {"number": 3, "back": "1.4.0"}, {"number": 3, "gone": "1.5.0"}])
+        self.assertEqual(out.getvalue().count("Nothing like that"), 3)
+
+    def test_what_fails_for_a_moment_is_tried_three_times(self):
+        runs, waits = [], []
+
+        def run(signer):
+            runs.append(1)
+            signer.events = [{"is": "trouble", "again": len(runs) < 3}] if len(runs) < 4 else []
+            signer.failed = 1
+            return 1
+
+        env = {k: "FAKE" for k in ("APPLE_ISSUER", "APPLE_KEY_ID", "APPLE_KEY", "APPLE_SIGNING_KEY")}
+        with mock.patch.dict(os.environ, {**env, "APPLE_MEMBERSHIP": "2020-01-19"}), mock.patch.object(signing.Signer, "run", run), mock.patch.object(signing, "Get", return_value=self.page), \
+                mock.patch.object(signing.time, "sleep", waits.append), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(signing.main(), 0)
+        self.assertEqual((len(runs), waits), (3, [0, 60, 300]))
+        self.assertRegex(self.page.told[-1]["apple"]["membership"], r"^20\d\d-01-19$")
 
     def test_a_right_apple_does_not_give_is_named(self):
         self.apple.told["no"] = ["NFC_TAG_READING"]

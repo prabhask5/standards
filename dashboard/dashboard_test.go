@@ -52,7 +52,10 @@ func start(t *testing.T) *world {
 	web := httptest.NewServer(s.routes())
 	t.Cleanup(web.Close)
 	jar, _ := cookiejar.New(nil)
-	return &world{t, fake, s, web, &http.Client{Jar: jar}}
+	w := &world{t, fake, s, web, &http.Client{Jar: jar}}
+	s.appsKey.by(fakegithub.AppsPage).keys["k1"] = fakegithub.Key()
+	w.board(nil)
+	return w
 }
 
 // repo is one repository as the API has it.

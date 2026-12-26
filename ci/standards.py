@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, history, iphone, job, live, looks, machine, release, remote, report, review, runner, signing, tidy, wait  # noqa: E402
+from standards_ci import agents, backends, changes, config, coverage, discover, github, history, iphone, job, live, looks, machine, phones, release, remote, report, review, runner, signing, tidy, wait  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -182,6 +182,8 @@ def cmd_review(args) -> int:
 
 def cmd_iphone(args) -> int:
     """An iPhone app of the repository (docs/iphone.md)."""
+    if args.what == "setup":
+        return phones.setup(args.again)
     root = root_of(args.root)
     if args.what == "new":
         ask = lambda question, given, other: given or (input(f"{question} [{other}] ").strip() or other if sys.stdin.isatty() else other)
@@ -220,7 +222,7 @@ def cmd_iphone(args) -> int:
             print(f"::warning title=The app was not handed over::{e}")
     elif args.what == "version":
         try:
-            version = signing.tag(os.environ["GITHUB_REPOSITORY"], args.commit)
+            version = signing.tag(os.environ["GITHUB_REPOSITORY"], args.commit, args.kind)
         except github.Error as e:
             print(f"::warning title=No version of the app::{e}")
             return 0
@@ -534,6 +536,7 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--id", default="", help="the end of its name at Apple and of its page, which can never change (the repository's name)")
     n.add_argument("--colour", default="", help="its icon's, like #2663eb")
     n.add_argument("--with", dest="with_", default="", metavar="PARTS", help="also widgets, share, notifications")
+    phone.add_parser("setup", help="once for all apps: Apple's key, and the sign-in of the page they are installed from").add_argument("--again", action="store_true", help="ask for everything anew")
     b = phone.add_parser("before", help=argparse.SUPPRESS)
     b.add_argument("--to", required=True)
     k = phone.add_parser("pictures", help=argparse.SUPPRESS)
@@ -544,7 +547,9 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--results", required=True)
     g.add_argument("--pull", type=int)
     g.add_argument("--commit", required=True)
-    phone.add_parser("version", help=argparse.SUPPRESS).add_argument("--commit", required=True)
+    version = phone.add_parser("version", help=argparse.SUPPRESS)
+    version.add_argument("--commit", required=True)
+    version.add_argument("--kind", choices=["minor", "patch"], default="minor")
     phone.add_parser("look", help=argparse.SUPPRESS).add_argument("--wanted", default="")
     phone.add_parser("sign", help=argparse.SUPPRESS)
     t = add("tidy", cmd_tidy, "remove build output nobody uses, below a folder")

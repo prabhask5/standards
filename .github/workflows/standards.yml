@@ -16,7 +16,7 @@ on:
         type: string
         default: auto
       release:
-        description: What to release in mode release (patch, minor, major or pre)
+        description: What to release in mode release (patch, minor, major or pre), or which number an iPhone app's next version changes
         type: string
         default: ""
       suite:
@@ -341,7 +341,7 @@ jobs:
   app-version:
     name: app version
     needs: [plan, required, app]
-    if: ${{ !cancelled() && needs.required.result == 'success' && needs.app.result == 'success' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    if: ${{ !cancelled() && needs.required.result == 'success' && needs.app.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.mode == 'main') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -354,7 +354,8 @@ jobs:
           persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/standards.py iphone version --commit "$GITHUB_SHA"
+          KIND: ${{ inputs.release == 'patch' && 'patch' || 'minor' }}
+        run: python3 ci/standards.py iphone version --commit "$GITHUB_SHA" --kind "$KIND"
 
   # ---- A release (ARCHITECTURE.md § A run): its files are built beside the tests, and published only when
   # everything passed. Nothing is built twice: what is published is what was built here.

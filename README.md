@@ -160,7 +160,8 @@ To hold all *your* repositories to your own standard:
 3. **Edit [`standard.toml`](standard.toml)**: the settings, the ruleset, the files every repository must have, and exceptions.
 4. **Create a fine-grained personal access token** over *All repositories*, with read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues, and read on Actions. Store it as the secret `STANDARDS_TOKEN` of your copy.
 5. **Look before it acts**: *Actions → Reconcile → Run workflow*, with *dry run*, prints every change it would make. Then let its schedule apply them.
-6. Optional: `node webhook/setup.mjs` ([below](#set-up-new-repositories-at-once)).
+6. Optional, for [iPhone apps](docs/iphone.md): `standards iphone setup`, and the page they are installed from ([get](https://github.com/prabhask5/get), `[iphone]` in `standard.toml`).
+7. Optional: `node webhook/setup.mjs` ([below](#set-up-new-repositories-at-once)).
 
 After the first night, make the package `standards-supply` public (your GitHub profile, Packages, the package, Package settings, Change visibility): it holds copies of the public images your tests use and prepared virtual machines, and every repository's runs may then start from them. Until you do, they fetch everything from where it comes from.
 

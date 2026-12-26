@@ -817,6 +817,132 @@ export function scenes(w: World): Group[] {
       ],
     },
     {
+      name: "iPhone apps",
+      scenes: [
+        {
+          name: "Everything an app can need you for",
+          says: "Apple wants something, a version is new, and one opens for 24 days more.",
+          to: "/",
+          first: (x) => {
+            hasOlder(x, "alex/lantern");
+            runsOut(x, "alex/harbor", 24);
+            x.phones.trouble = TERMS;
+          },
+        },
+        { name: "Two are being signed", to: "/", first: (x) => signsNow(x) },
+        { name: "A repository with an app", to: "/repos/alex/lantern", first: (x) => (x.app("alex/lantern").changes = 1) },
+        { name: "Everything merged is in its version", to: "/repos/alex/lantern" },
+        { name: "The iPhone has an older version", to: "/repos/alex/lantern", first: (x) => hasOlder(x, "alex/lantern") },
+        { name: "Its next version is being signed", to: "/repos/alex/lantern", first: (x) => signsNow(x) },
+        {
+          name: "It could not be signed",
+          to: "/repos/alex/lantern",
+          first: (x) =>
+            (x.app("alex/lantern").trouble = {
+              title: "Apple has to allow NFC",
+              text: "[iphone] rights asks for it. Ask Apple for it once, or take it out.",
+              link: "https://developer.apple.com/contact/request/nfc",
+              again: false,
+            }),
+        },
+        {
+          name: "Signing is tried again by itself",
+          to: "/repos/alex/lantern",
+          first: (x) =>
+            (x.app("alex/lantern").trouble = { title: "Signing did not finish", text: "Apple did not answer in time.", again: true }),
+        },
+        {
+          name: "Two iPhones",
+          to: "/repos/alex/lantern",
+          first: (x) => {
+            x.phones.phones.push({ id: "phone-2", name: "iPhone Air", state: "ready", added: ago(3 * HOUR) });
+            const a = x.app("alex/lantern");
+            a.installed.push({ ...a.installed[0]!, phone: "phone-2", name: "iPhone Air", version: "1.4.0", newer: true });
+          },
+        },
+        {
+          name: "An app nobody has installed, and no version before it",
+          to: "/repos/alex/lantern",
+          first: (x) => Object.assign(x.app("alex/lantern"), { installed: [], earlier: [] }),
+        },
+        {
+          name: "An app without a version",
+          to: "/repos/alex/lantern",
+          first: (x) => {
+            const a = x.app("alex/lantern");
+            delete a.newest;
+            Object.assign(a, { installed: [], earlier: [] });
+          },
+        },
+        { name: "Go back asks first", to: "/repos/alex/lantern", then: () => void press("Go back") },
+        {
+          name: "Withdraw is among it",
+          to: "/repos/alex/lantern",
+          then: async () => {
+            await press("Go back");
+            await choose("To which version", "none");
+          },
+        },
+        {
+          name: "An earlier version comes out again",
+          says: "Some seconds: it waits for a Mac, is signed, and is the newest.",
+          to: "/repos/alex/lantern",
+          then: async () => {
+            await press("Go back");
+            await wait(500);
+            await press("Go back", "dialog button");
+          },
+        },
+        {
+          name: "Release asks first",
+          to: "/repos/alex/lantern",
+          first: (x) => (x.app("alex/lantern").changes = 2),
+          then: () => void press("Release"),
+        },
+        { name: "A pull request that can be tried", to: "/pulls/alex/harbor/41", then: () => void press("iPhone") },
+        {
+          name: "It is made ready, and can be installed",
+          says: "From the press to the button, as it goes: here in eight seconds, else in about a minute.",
+          to: "/pulls/alex/harbor/41",
+          then: async () => {
+            await press("iPhone");
+            await press("Try it");
+          },
+        },
+        {
+          name: "It can be installed",
+          to: "/pulls/alex/harbor/41",
+          first: (x) => Object.assign(x.previews.get("alex/harbor/41")!, { state: "ready", size: 18_000_000 }),
+          then: () => void press("iPhone"),
+        },
+        {
+          name: "It is on the iPhone",
+          to: "/pulls/alex/harbor/41",
+          first: (x) => Object.assign(x.previews.get("alex/harbor/41")!, { state: "installed", size: 18_000_000 }),
+          then: () => void press("iPhone"),
+        },
+        {
+          name: "It could not be signed",
+          to: "/pulls/alex/harbor/41",
+          first: (x) => Object.assign(x.previews.get("alex/harbor/41")!, { trouble: TERMS }),
+          then: () => void press("iPhone"),
+        },
+        {
+          name: "Nothing looks different",
+          to: "/pulls/alex/harbor/41",
+          first: (x) => Object.assign(x.previews.get("alex/harbor/41")!.pictures!, { changed: 0, steps: [], gone: [] }),
+          then: () => void press("iPhone"),
+        },
+        {
+          name: "Pictures, and it is not built yet",
+          to: "/pulls/alex/harbor/41",
+          first: (x) => (x.previews.get("alex/harbor/41")!.state = "none"),
+          then: () => void press("iPhone"),
+        },
+        { name: "Nobody has an app", to: "/repos/alex/lantern", how: { noApps: true } },
+      ],
+    },
+    {
       name: "On your phone",
       scenes: [{ name: "How each push looks", shows: "pushes" }],
     },
@@ -899,6 +1025,23 @@ function needs(run: Record<string, number>): NonNullable<How["needs"]> {
     },
   ];
 }
+
+const TERMS = {
+  title: "Apple wants new terms accepted",
+  text: "Nothing can be signed until then.",
+  link: "https://developer.apple.com/account",
+  again: false,
+};
+const hasOlder = (w: World, repo: string) => {
+  const a = w.app(repo);
+  Object.assign(a.installed[0]!, { version: a.earlier[0]!.version, newer: true, since: ago(12 * 24 * HOUR) });
+};
+const runsOut = (w: World, repo: string, days: number) =>
+  Object.assign(w.app(repo).installed[0]!, { ends: new Date(Date.now() + days * 24 * HOUR).toISOString().slice(0, 10), newer: true });
+const signsNow = (w: World) => {
+  w.app("alex/lantern").making = { version: "1.6.0", state: "signing", step: 9, of: 26, at: ago(40_000) };
+  Object.assign(w.previews.get("alex/harbor/41")!, { state: "waiting", making: { state: "waiting", step: 0, of: 26, at: ago(9000) } });
+};
 
 let reading = 0;
 /** GitHub is read for the first time: one repository after the other, then the page is there. */
