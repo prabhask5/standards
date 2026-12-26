@@ -175,6 +175,7 @@ class Made(unittest.TestCase):
             at = iphone.write(app, Path(d) / "made")
             first = (at / "project.pbxproj").read_bytes()
             self.assertEqual((iphone.write(app, Path(d) / "made") / "project.pbxproj").read_bytes(), first)
+            self.assertEqual({w for w in ("<integer>", "<true/>", "<false/>") if w.encode() in first}, set())  # Xcode: "Could not open"
             objects = plistlib.loads(first)["objects"]
             lost = [(k, v) for k, o in objects.items() for v in self.names(o) if v not in objects]
             self.assertEqual(lost, [])

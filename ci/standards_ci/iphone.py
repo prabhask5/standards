@@ -312,6 +312,11 @@ def banded(icon: Path) -> None:
     (icon / "icon.json").write_text(json.dumps({**said, "groups": [band, *said.get("groups", [])]}, indent=2))
 
 
+def _words(x):
+    """Xcode takes a project only with every number in it written as text, as its own format has them."""
+    return {k: _words(v) for k, v in x.items()} if isinstance(x, dict) else [_words(v) for v in x] if isinstance(x, list) else str(x)
+
+
 def write(app: App, at: Path, preview: bool = False) -> Path:
     """The project of an app in a folder of its own, beside nothing of the repository's."""
     shutil.rmtree(at, ignore_errors=True)
@@ -331,7 +336,7 @@ def write(app: App, at: Path, preview: bool = False) -> Path:
     made = project(app, at)
     names = [o["name"] for o in made["objects"].values() if o["isa"] == "PBXNativeTarget" and "bundle" in o["productType"]]
     (here / "xcshareddata/xcschemes").mkdir(parents=True)
-    (here / "project.pbxproj").write_bytes(plistlib.dumps(made))
+    (here / "project.pbxproj").write_bytes(plistlib.dumps(_words(made)))
     (here / "xcshareddata/xcschemes/App.xcscheme").write_text(scheme(app, names))
     for part in ("", *app.parts):
         (at / f"{part or 'App'}.plist").write_bytes(plistlib.dumps(info(app, part)))
