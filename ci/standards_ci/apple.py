@@ -63,10 +63,18 @@ def finger(ctx: Context) -> None:
     must(ctx, "axe --version", limit=60)
 
 
+def answers(ctx: Context) -> None:
+    """An iPhone that has just been turned on for the first time shows its Home Screen minutes before it can be
+    asked or touched."""
+    must(ctx, ["axe", "describe-ui", "--udid", ctx.env["SIMULATOR_UDID"]], limit=90)
+
+
 def prepare(ctx: Context, bench: Bench) -> None:
     bench.step("Xcode", lambda: xcode(ctx), tries=1)
-    bench.step("an iPhone", lambda: simulator(ctx))
+    phone = bench.step("an iPhone", lambda: simulator(ctx))
     bench.step("AXe", lambda: finger(ctx))
+    if phone:
+        bench.step("the iPhone answers", lambda: answers(ctx), tries=8)
 
 
 def path() -> str:

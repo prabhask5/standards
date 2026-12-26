@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -191,7 +192,12 @@ func (g *GitHub) routes() {
 		answer(w, 204, nil)
 	})
 	m.HandleFunc("GET "+base+"actions/runs", func(w http.ResponseWriter, r *http.Request) { // every workflow's
-		answer(w, 200, M{"workflow_runs": page(r, g.runs[repo(r)])})
+		some := page(r, g.runs[repo(r)])
+		for i, x := range some {
+			some[i] = maps.Clone(x)
+			some[i]["path"] = ".github/workflows/ci.yml"
+		}
+		answer(w, 200, M{"workflow_runs": some})
 	})
 	m.HandleFunc("GET "+base+"actions/runs/{run}/jobs", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, M{"jobs": page(r, g.jobs[number(r, "run")])})

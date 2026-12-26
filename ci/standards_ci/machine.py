@@ -252,8 +252,8 @@ def tools(root: Path, env: dict[str, str]) -> dict[str, str]:
     out = {}
     for name, command in VERSIONS.items():
         done = shell.run(f"command -v {command.split()[0]} >/dev/null && {command}", root, env=env, limit=60)
-        if done.ok and (m := re.search(r"\d+\.\d+[\w.-]*", done.output)):
-            out[name] = m[0]
+        if done.ok and (m := re.search(r"Swift version (\d[\w.-]*)", done.output) or re.search(r"(\d+\.\d+[\w.-]*)", done.output)):
+            out[name] = m[1]
     return out
 
 
