@@ -23,13 +23,35 @@ TOOK: list[str] = []
 
 def timed(run):
     """What each of the longer commands took, for the end of the log: Apple's differ from one Mac to the next."""
+    def look(stop):
+        import threading, time
+        if stop.wait(75):
+            return
+        for who in ("App.app/App", "RuntimeRoot/usr/libexec/securityd"):
+            pid = subprocess.run(["pgrep", "-f", who], capture_output=True, text=True).stdout.split()
+            for x in pid[-1:]:
+                got = subprocess.run(["sample", x, "1", "-mayDie"], capture_output=True, text=True).stdout
+                graph = got[got.find("Call graph"):got.find("Total number")]
+                lines = [re.sub(r"\s+", " ", y).strip(" +!:|")[:90] for y in graph.splitlines()]
+                TOOK.append(f"SAMPLE {who}: " + " | ".join(lines)[:3800])
+
     def of(command, *a, **kw):
+        import threading
+        stop = threading.Event()
+        if "-only-testing:AppTests" in str(command):
+            threading.Thread(target=look, args=(stop,), daemon=True).start()
+        try:
+            return of_(command, *a, **kw)
+        finally:
+            stop.set()
+
+    def of_(command, *a, **kw):
         done = run(command, *a, **kw)
         if done.seconds >= 20:
             said = command if isinstance(command, str) else " ".join(map(str, command))
             words = re.sub(r"/\S*/|-(skip|clonedS|IDE)\S+( /\S+)?|[A-Z_]+=\S+|-destination platform=\S+ \S+", "", said)
             tried = re.findall(r"^.*(?:Restarting after|failed to|Failed to|timed out|Timed out).*$", done.output, re.M)
-            if "test-without-building" in said and not done.ok:
+            if "test-without-building" in said and not done.ok and False:
                 tried.append(" | ".join(x.strip() for x in done.output.splitlines()[-60:] if re.search(r"rror|◇|✘|✔|Crash|hang|nexpected|started\\.|passed|failed", x))[-1500:])
             TOOK.append(f"{done.seconds:.0f} s: {' '.join(words.split())[:150]}" + "".join(f"\n    {x.strip()[:1500]}" for x in dict.fromkeys(tried[:3])))
         return done
@@ -88,6 +110,12 @@ def main(only: list[str]) -> int:
         r = job.run(root, {"id": name, "tier": plan.tier(suite)}, suite, out)
         print(f"{job.state(r)}: {name}, {r['runner_seconds']:.0f} s", *(f"\n    {t['verdict']}: {t['name']}, {t['seconds']:.1f} s" for t in r["tests"]), *(f"\n    {s['name']}: {s['error']}" for s in r["steps"] if not s["ok"]), sep="", flush=True)
         records.append(r)
+    for r in records:
+        for x in r["steps"]:
+            if not x["ok"]:
+                TOOK.append(f"BROKEN {r['suite']}: " + " | ".join(str(x.get("error")).splitlines())[-2500:])
+    for f in out.rglob("metrics.json"):
+        TOOK.append("METRICS " + " ".join(f.read_text().split())[:2500])
     for n, f in enumerate(report.failures({"jobs": records}), 1):
         print(wait.say(f, n))
     app = next(iter(out.rglob("app/app.zip")), None)
@@ -109,4 +137,4 @@ def main(only: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(main(sys.argv[1:] or ["iphone-build", "iphone-unit", "iphone-budgets"]))
