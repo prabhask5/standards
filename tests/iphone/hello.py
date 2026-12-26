@@ -6,15 +6,32 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HERE / "ci"))
-from standards_ci import config, discover, job, plan, report, wait  # noqa: E402
+from standards_ci import config, discover, job, plan, report, shell, wait  # noqa: E402
+
+TOOK: list[str] = []
+
+
+def timed(run):
+    """What each of the longer commands took, for the end of the log: Apple's differ from one Mac to the next."""
+    def of(command, *a, **kw):
+        done = run(command, *a, **kw)
+        if done.seconds >= 20:
+            said = command if isinstance(command, str) else " ".join(map(str, command))
+            words = re.sub(r"/\S*/|-(skip|clonedS|IDE)\S+( /\S+)?|[A-Z_]+=\S+|-destination platform=\S+ \S+", "", said)
+            tried = re.findall(r"^.*(?:Restarting after|failed to|Failed to|timed out|Timed out).*$", done.output, re.M)
+            TOOK.append(f"{done.seconds:.0f} s: {' '.join(words.split())[:150]}" + "".join(f"\n    {x.strip()[:260]}" for x in dict.fromkeys(tried[:3])))
+        return done
+    return of
 
 
 def make(root: Path) -> None:
@@ -36,9 +53,6 @@ def signs(app: Path, out: Path) -> bool:
     api = fake.openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256").decode()
     key = fake.openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048").decode()
     store = fake.AppStore(api)
-    if os.environ.get("GITHUB_ACTIONS"):  # this Mac is thrown away: it may trust the stand-in
-        for words in (["authorizationdb", "write", "com.apple.trust-settings.admin", "allow"], ["add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", str(store.dir / "ca.pem")]):
-            subprocess.run(["sudo", "security", *words], check=True)
     server, page, hub = fake.serve(store), stand.Page(app.read_bytes()), stand.Hub()
     page.work["apps"] = [{**page.app("hello"), "name": "Hello"}]
     page.work["apps"][0]["built"].append(page.main(stand.C, 41))
@@ -55,6 +69,7 @@ def signs(app: Path, out: Path) -> bool:
         print({k: e.get(k) for k in ("is", "version", "pull", "ends", "size", "title", "text")}, flush=True)
     for about, ipa in page.signed:
         (out / f"hello-{about.get('pull') or about['version']}.ipa").write_bytes(ipa)
+    print("asked for the issuer:", "GET issuer" in store.asked)
     return [e["is"] for e in signer.events] == ["try", "version"]
 
 
@@ -62,6 +77,7 @@ def main(only: list[str]) -> int:
     root = Path(tempfile.mkdtemp(prefix="hello-", dir=os.environ.get("RUNNER_TEMP"))).resolve() / "hello"
     root.mkdir()
     make(root)
+    shell.run = timed(shell.run)
     out = Path(os.environ.get("STANDARDS_KEEP") or root.parent / "out")
     records = []
     for name, suite in discover.suites(root, config.load(root)).items():
@@ -73,7 +89,18 @@ def main(only: list[str]) -> int:
     for n, f in enumerate(report.failures({"jobs": records}), 1):
         print(wait.say(f, n))
     app = next(iter(out.rglob("app/app.zip")), None)
-    signed = signs(app, out) if app and sys.platform == "darwin" else True
+    signed = True
+    if app and sys.platform == "darwin":
+        try:
+            signed = signs(app, out)
+        except Exception:
+            signed = False
+            traceback.print_exc(limit=-3)
+    print("What took longest:", *TOOK, sep="\n")
+    for r in records:
+        for t in r["tests"]:
+            if t["verdict"] == "flaky":
+                print(f"flaky: {t['name']}: {' '.join((t.get('output') or t.get('message') or '').split())[:400]}")
     shutil.rmtree(root.parent, ignore_errors=True)
     print(json.dumps({r["suite"]: job.state(r) for r in records}))
     return 0 if signed and records and all(job.state(r) == "passed" for r in records) else 1

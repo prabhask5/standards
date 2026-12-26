@@ -174,6 +174,7 @@ class Signing(unittest.TestCase):
         self.assertEqual([(e["is"], e.get("version")) for e in events], [("version", "1.0.0"), ("phone", None)])
         about, ipa = self.page.signed[0]
         self.assertEqual((about["app"], about["version"], about["build"], about["bundle"], about["phones"]), ("notes", "1.0.0", 1, f"{iphone.prefix()}.notes", ["p1"]))
+        self.assertIn("GET issuer", self.apple.asked)  # codesign needs it beside the certificate
         self.assertEqual(about["ends"], (date.today() + timedelta(days=365)).isoformat())
         info, rights = self.inside(ipa)
         self.assertEqual((info["CFBundleIdentifier"], info["CFBundleShortVersionString"], info["CFBundleVersion"], info["StandardsPreview"], info["StandardsKey"], info["StandardsUpdates"]),

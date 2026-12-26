@@ -209,13 +209,30 @@ def hand_over(ctx: Context, found: iphone.App, out: Path) -> None:
     (to / "about.json").write_text(json.dumps({"app": found.id, "name": found.name}))
 
 
+def _awake(ctx: Context) -> None:
+    """A simulated iPhone that was turned on for the first time is at work for minutes, and the first app it opens
+    takes one: Apple's own, so that no test waits for it."""
+    mark = work(ctx) / "awake"
+    if mark.exists():
+        return
+    for _ in range(6):
+        done = ctx.shell(["xcrun", "simctl", "launch", "--terminate-running-process", ctx.env["SIMULATOR_UDID"], "com.apple.Preferences"], limit=120)
+        if done.ok and done.seconds < 8:
+            break
+    ctx.shell(["xcrun", "simctl", "terminate", ctx.env["SIMULATOR_UDID"], "com.apple.Preferences"], limit=60)
+    mark.write_text("")
+
+
 def _tested(ctx: Context, target: str, only: list[str] | None, name: str) -> tuple[Path, shell.Done]:
     """Run a bundle of tests on the iPhone; Apple's result of it."""
     built(ctx, "debug")
+    _awake(ctx)
     result = ctx.out / f"{name}.xcresult"
     shutil.rmtree(result, ignore_errors=True)
     some = [f"-only-testing:{target}/{t.removesuffix('()')}" for t in only] if only else [f"-only-testing:{target}"]
-    done = ctx.shell([*xcodebuild(ctx, "debug"), "test-without-building", *some, "-resultBundlePath", str(result), "-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", "120"],
+    done = ctx.shell([*xcodebuild(ctx, "debug"), "test-without-building", *some, "-resultBundlePath", str(result), "-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", "120",
+                      "-parallel-testing-enabled", "NO",  # one iPhone, not copies of it
+                      "-collect-test-diagnostics", "never"],  # ten minutes of the iPhone's own logs for each run with a failure
                      limit=ctx.limit, env={"TEST_RUNNER_STEP": iphone.steps(ctx.root)[0][0]["id"]})
     return result, done
 
@@ -271,6 +288,7 @@ def look(ctx: Context, only: list[str] | None = None) -> Outcome:
     """A picture of every step of the demo, by day and by night, as the iPhone shows it."""
     found, _ = app(ctx)
     out, _ = built(ctx, "debug")
+    _awake(ctx)
     phone, sim = ctx.env["SIMULATOR_UDID"], ["xcrun", "simctl"]
     _must(ctx, [*sim, "install", phone, str(out)], 300)
     ctx.shell([*sim, "status_bar", phone, "override", "--time", "9:41", "--dataNetwork", "wifi", "--wifiBars", "3", "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "charged", "--batteryLevel", "100"], limit=60)

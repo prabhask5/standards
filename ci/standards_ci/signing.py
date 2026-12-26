@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import plistlib
@@ -161,6 +162,19 @@ def notes_of(repo: str, since: str | None, to: str) -> list[dict]:
 # ---- One app --------------------------------------------------------------------------------------------
 
 
+def issuers(said: str) -> list[bytes]:
+    """The certificates a certificate says it was issued by. codesign needs them beside it, and a new Mac may not have
+    Apple's newest. What cannot be had is left to codesign: most Macs have it."""
+    out = []
+    for address in re.findall(r"CA Issuers - URI:(http\S+)", said):
+        try:
+            with urllib.request.urlopen(address, timeout=30) as a:
+                out.append(a.read(100_000))
+        except (OSError, http.client.HTTPException):
+            pass
+    return out
+
+
 class Keys:
     """A keychain that lives as long as this does, with the certificate and its key."""
 
@@ -191,6 +205,9 @@ class Keys:
         run("import", str(p12), "-k", str(self.chain), "-P", self.word, "-T", "/usr/bin/codesign")
         run("set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", self.word, str(self.chain))
         p12.unlink()
+        for who in issuers(appstore.openssl("x509", "-inform", "DER", "-noout", "-text", given=certificate).decode()):
+            (self.folder / "issuer.cer").write_bytes(who)
+            subprocess.run(["security", "add-certificates", "-k", str(self.chain), str(self.folder / "issuer.cer")], capture_output=True)  # it may be there
         self.name = name
         return name
 

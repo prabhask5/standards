@@ -138,6 +138,14 @@ class AppStore:
 def serve(store: AppStore, port: int = 0) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def work(self):
+            if self.path == "/wwdr.cer":  # who issued the certificates, as they say themselves
+                der = openssl("x509", "-in", store.dir / "ca.pem", "-outform", "DER")
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(der)))
+                self.end_headers()
+                self.wfile.write(der)
+                store.asked.append("GET issuer")
+                return
             n = int(self.headers.get("Content-Length") or 0)
             code, body = store.answer(self.command, self.path, self.headers.get("Authorization", ""), json.loads(self.rfile.read(n)) if n else None)
             text = json.dumps(body).encode() if code != 204 else b""
@@ -153,5 +161,7 @@ def serve(store: AppStore, port: int = 0) -> ThreadingHTTPServer:
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    with open(store.dir / "leaf", "a") as f:
+        f.write(f"authorityInfoAccess=caIssuers;URI:http://127.0.0.1:{server.server_address[1]}/wwdr.cer\n")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
