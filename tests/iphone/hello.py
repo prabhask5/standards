@@ -29,7 +29,9 @@ def timed(run):
             said = command if isinstance(command, str) else " ".join(map(str, command))
             words = re.sub(r"/\S*/|-(skip|clonedS|IDE)\S+( /\S+)?|[A-Z_]+=\S+|-destination platform=\S+ \S+", "", said)
             tried = re.findall(r"^.*(?:Restarting after|failed to|Failed to|timed out|Timed out).*$", done.output, re.M)
-            TOOK.append(f"{done.seconds:.0f} s: {' '.join(words.split())[:150]}" + "".join(f"\n    {x.strip()[:260]}" for x in dict.fromkeys(tried[:3])))
+            if "test-without-building" in said and not done.ok:
+                tried.append(" | ".join(x.strip() for x in done.output.splitlines()[-60:] if re.search(r"rror|◇|✘|✔|Crash|hang|nexpected|started\\.|passed|failed", x))[-1500:])
+            TOOK.append(f"{done.seconds:.0f} s: {' '.join(words.split())[:150]}" + "".join(f"\n    {x.strip()[:1500]}" for x in dict.fromkeys(tried[:3])))
         return done
     return of
 

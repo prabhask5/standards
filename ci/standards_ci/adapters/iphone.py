@@ -229,7 +229,8 @@ def _tested(ctx: Context, target: str, only: list[str] | None, name: str) -> tup
     _awake(ctx)
     result = ctx.out / f"{name}.xcresult"
     shutil.rmtree(result, ignore_errors=True)
-    some = [f"-only-testing:{target}/{t.removesuffix('()')}" for t in only] if only else [f"-only-testing:{target}"]
+    # (Swift Testing's names end with their brackets and XCTest's do not; what is not there is passed over)
+    some = [f"-only-testing:{target}/{t.removesuffix('()')}{end}" for t in only for end in ("", "()")] if only else [f"-only-testing:{target}"]
     done = ctx.shell([*xcodebuild(ctx, "debug"), "test-without-building", *some, "-resultBundlePath", str(result), "-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", "120",
                       "-parallel-testing-enabled", "NO",  # one iPhone, not copies of it
                       "-collect-test-diagnostics", "never"],  # ten minutes of the iPhone's own logs for each run with a failure

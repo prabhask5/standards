@@ -194,7 +194,8 @@ class Keys:
             return name
         pem, p12 = self.folder / "certificate.pem", self.folder / "both.p12"
         pem.write_bytes(appstore.openssl("x509", "-inform", "DER", given=certificate))
-        appstore.openssl("pkcs12", "-export", "-inkey", str(self.key), "-in", str(pem), "-out", str(p12), "-passout", f"pass:{self.word}", *(["-legacy"] if b"OpenSSL 3" in subprocess.run(["openssl", "version"], capture_output=True).stdout else []))
+        appstore.openssl("pkcs12", "-export", "-inkey", str(self.key), "-in", str(pem), "-out", str(p12), "-passout", f"pass:{self.word}",
+                         "-keypbe", "PBE-SHA1-3DES", "-certpbe", "PBE-SHA1-3DES", "-macalg", "sha1")  # what macOS reads, whichever OpenSSL writes it
         run = lambda *a: tool(["security", *a])
         if not self.chain.exists():
             run("create-keychain", "-p", self.word, str(self.chain))
