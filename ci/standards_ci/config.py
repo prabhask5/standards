@@ -12,13 +12,13 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import scenario
+from . import iphone, scenario
 
 VERSION = 2
 
 SUITE_KEYS = {"tests", "services", "machines", "devices", "needs", "nightly", "budgets", "run", "never-quarantine", "runner", "script", "projects", "dir", "preset", "container"}
 BUILD_KEYS = {"script", "fetch", "files"}
-TOP_KEYS = {"version", "suite", "build", "release", "hygiene", "generated", "container"}
+TOP_KEYS = {"version", "suite", "build", "release", "hygiene", "generated", "container", "iphone"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
 FORBID_KEYS = {"match", "why", "in", "not-in", "unless"}
 RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include", "mac"}
@@ -102,6 +102,7 @@ class Config:
     generated_in: str = "."
     container: str | None = None  # the image the repository builds and tests in, or the file that names it
     release: dict = field(default_factory=dict)
+    iphone: iphone.App | None = None  # the iPhone app the repository has in ios/
 
 
 def forbidden(command: str) -> str | None:
@@ -324,6 +325,9 @@ def parse(text: str, root: Path | None = None) -> Config:
         cfg.release = _release(table, problems, root) if table else {}
     else:
         problems.append("release: must be a table")
+
+    if "iphone" in data:
+        cfg.iphone = iphone.read(data["iphone"], root, problems)
 
     if problems:
         raise ConfigError(problems)

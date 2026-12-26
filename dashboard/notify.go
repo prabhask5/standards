@@ -14,13 +14,13 @@ import (
 	"time"
 )
 
-// Notify is where pushes go and which. The three kinds: `needs`, something waits for the owner (a pull
+// Notify is where pushes go and which. The kinds: `needs`, something waits for the owner (a pull
 // request ready to merge, a red main, a failed release); `ci`, a run of a pull request failed;
-// `system`, standards itself had trouble.
+// `system`, standards itself had trouble; `iphone`, an app can be installed, runs out or cannot be signed.
 type Notify struct {
 	URL    string            `json:"url"`   // the ntfy topic's address
 	Token  string            `json:"token"` // never sent to the page
-	Rules  map[string]string `json:"rules"` // needs, ci, system → instant, batched, off
+	Rules  map[string]string `json:"rules"` // needs, ci, system, iphone → instant, batched, off
 	Quiet  bool              `json:"quiet"`
 	From   string            `json:"from"` // 22:30
 	To     string            `json:"to"`
@@ -29,7 +29,7 @@ type Notify struct {
 }
 
 func defaultNotify() Notify {
-	return Notify{Rules: map[string]string{"needs": "instant", "ci": "batched", "system": "batched"}, From: "22:00", To: "08:00", Zone: "UTC", Minute: 15}
+	return Notify{Rules: map[string]string{"needs": "instant", "ci": "batched", "system": "batched", "iphone": "instant"}, From: "22:00", To: "08:00", Zone: "UTC", Minute: 15}
 }
 
 func (n Notify) check() error {
@@ -37,7 +37,7 @@ func (n Notify) check() error {
 		return errors.New("the address of the ntfy topic starts with https://")
 	}
 	for kind, rule := range n.Rules {
-		if kind != "needs" && kind != "ci" && kind != "system" || rule != "instant" && rule != "batched" && rule != "off" {
+		if kind != "needs" && kind != "ci" && kind != "system" && kind != "iphone" || rule != "instant" && rule != "batched" && rule != "off" {
 			return fmt.Errorf("%s: %s is not a rule", kind, rule)
 		}
 	}
@@ -53,6 +53,14 @@ func (n Notify) check() error {
 		return errors.New("a batch collects for 1 minute to a day")
 	}
 	return nil
+}
+
+// rule of a kind of push. Settings from before there was the kind say nothing about it.
+func (n Notify) rule(kind string) string {
+	if r := n.Rules[kind]; r != "" || kind != "iphone" {
+		return r
+	}
+	return "instant"
 }
 
 // quietAt says whether the quiet hours hold at a moment. They may pass midnight.
@@ -180,7 +188,7 @@ func (n *Notifier) say(key string, x Notice) {
 	if err != nil || v.Notify.URL == "" {
 		return
 	}
-	switch v.Notify.Rules[x.Kind] {
+	switch v.Notify.rule(x.Kind) {
 	case "instant":
 		if !v.Notify.quietAt(time.Now()) {
 			go n.send(v.Notify, x)
@@ -243,7 +251,7 @@ var signs = map[string]string{"good": "✅", "caution": "⚠️", "bad": "❌"}
 // loud is ntfy's priority, 1 to 5: what is wrong and the owner's rings longest, good news does not buzz.
 func (x Notice) loud() int {
 	switch {
-	case x.Mood == "bad" && x.Kind == "needs":
+	case x.Mood == "bad" && (x.Kind == "needs" || x.Kind == "iphone"):
 		return 4
 	case x.What == "green":
 		return 2
@@ -281,11 +289,17 @@ func (n *Notifier) publish(to Notify, p Notice) error {
 		return errors.New("the address of the ntfy topic has no topic")
 	}
 	topic := strings.TrimRight(to.URL, "/")[i+1:]
+	press := n.address + p.Link // what a press on the push itself opens: where there is something to do
 	buttons := []map[string]any{{"action": "view", "label": "Open", "url": n.address + p.Link, "clear": true}}
+	if p.Go != nil {
+		press = p.Go.URL
+		buttons[0]["label"] = "See it"
+		buttons = append([]map[string]any{{"action": "view", "label": p.Go.Name, "url": p.Go.URL, "clear": true}}, buttons...)
+	}
 	if p.URL != "" {
 		buttons = append(buttons, map[string]any{"action": "view", "label": "On GitHub", "url": p.URL, "clear": true})
 	}
-	message := map[string]any{"topic": topic, "title": strings.TrimSpace(signs[p.Mood] + " " + p.Title), "message": p.Text, "click": n.address + p.Link, "priority": p.loud(), "actions": buttons}
+	message := map[string]any{"topic": topic, "title": strings.TrimSpace(signs[p.Mood] + " " + p.Title), "message": p.Text, "click": press, "priority": p.loud(), "actions": buttons}
 	body, err := json.Marshal(message)
 	if err != nil {
 		return err

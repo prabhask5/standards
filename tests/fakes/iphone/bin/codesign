@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""A stand-in for Apple's codesign where there is no Mac: it keeps what it was told in the bundle, and a bundle that
+was changed afterwards does not pass."""
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+words, at = sys.argv[1:], Path(sys.argv[-1])
+kept = at / "_CodeSignature/said.json"
+
+
+def sums():
+    return {str(f.relative_to(at)): hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(at.rglob("*")) if f.is_file() and f != kept}
+
+
+if at.is_file():  # a library
+    sys.exit(0)
+if "--sign" in words:
+    kept.parent.mkdir(exist_ok=True)
+    kept.write_text(json.dumps({"files": sums(), "rights": Path(words[words.index("--entitlements") + 1]).read_text() if "--entitlements" in words else "", "by": words[words.index("--sign") + 1]}))
+elif not kept.is_file():
+    sys.exit("code object is not signed at all")
+elif "--verify" in words:
+    if json.loads(kept.read_text())["files"] != sums():
+        sys.exit("a sealed resource is missing or invalid")
+elif "--entitlements" in words:
+    print(json.loads(kept.read_text())["rights"])

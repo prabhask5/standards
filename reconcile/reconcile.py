@@ -501,15 +501,15 @@ def step_leftovers(gh: GitHub, repo: dict, now: float | None = None) -> None:
             gh.write("DELETE", f"/repos/{name}/git/{ref['ref']}", what=f"branch {ref['ref'].removeprefix('refs/heads/')}: its run is over")
 
 
-def checkable(paths: list[str], about: dict) -> dict[str, bool]:
-    """What of `[audit.checkable]` is asked of a repository with these files, and whether it is there."""
+def checkable(name: str, paths: list[str], about: dict) -> dict[str, bool]:
+    """What of `[audit.checkable]` is asked of this repository, which has these files, and whether it is there."""
     def some(patterns: list[str], among: list[str]) -> bool:
         return any(fnmatch.fnmatchcase(p, x) for p in among for x in patterns)
 
     own = [p for p in paths if not some(about["apart"], [p])]
     is_ = {"screens": some(about["screens"], own)}
     is_["data"] = is_["screens"] and some(about["data"], own)
-    return {w["name"]: some(w["any"], paths) for w in about["wants"] if is_[w["when"]]}
+    return {w["name"]: some(w["any"], paths) for w in about["wants"] if is_[w["when"]] and name in w.get("only", [name])}
 
 
 def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
@@ -535,7 +535,7 @@ def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
     if not repo.get("description"):
         missing.append("A description: one sentence on the repository's page at GitHub (About)")
     unchecked = []
-    for want, there in checkable(paths, aud["checkable"]).items():
+    for want, there in checkable(repo["name"], paths, aud["checkable"]).items():
         if want not in exempt:
             gh.note(want, there, "" if there else "no file says that it is there")
             unchecked += [] if there else [want]
@@ -581,6 +581,17 @@ def keep_checklist(gh: GitHub, repo: dict) -> None:
 
 # ---------------------------------------------------------------------------------------------
 
+def still_there(gh: GitHub, name: str) -> dict | None:
+    """The whole repository; None for one that was deleted since the run was asked for, which leaves nothing to do."""
+    try:
+        return gh.get(f"/repos/{name}")
+    except GitHubError as e:
+        if e.status != 404:
+            raise
+        print("::notice title=A repository is gone::It was deleted, or renamed, since this run was asked for.")
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--apply", action="store_true")
@@ -595,14 +606,14 @@ def main(argv: list[str] | None = None) -> int:
 
     owner = std["owner"]
     if args.repo:
-        repos = [gh.get(f"/repos/{owner}/{r}") for r in args.repo]
+        repos = [r for r in (still_there(gh, f"{owner}/{name}") for name in args.repo) if r]
     else:
         repos = gh.pages("/user/repos?affiliation=owner&sort=full_name")
     repos = [r for r in repos if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived")]
     # The list endpoint returns abbreviated repositories: no merge settings, no
     # security_and_analysis. Compare against the full object, or every run "changes" everything.
     if not args.repo:
-        repos = [gh.get(f"/repos/{r['full_name']}") for r in repos]
+        repos = [r for r in (still_there(gh, r["full_name"]) for r in repos) if r]
 
     failures = 0
     if "ruleset" in steps:

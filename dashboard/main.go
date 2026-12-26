@@ -57,6 +57,7 @@ func run() error {
 	}
 	go s.watch.run(ctx)
 	go s.follow(ctx)
+	go s.phonesAgain(ctx)
 	go s.connectGiven(ctx, os.Getenv("GITHUB_APP_ID"), os.Getenv("GITHUB_APP_KEY"))
 	go func() {
 		for t := range time.Tick(30 * time.Second) {
@@ -110,7 +111,7 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), guard: &Guard{now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}, nil
+	return &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), appsKey: &Issuer{}, guard: &Guard{now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}, nil
 }
 
 // connectGiven connects a dashboard that has no App to the one its settings name, so that an empty data

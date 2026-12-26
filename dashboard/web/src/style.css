@@ -324,11 +324,13 @@ main > .plate + .plate {
   gap: 0.25rem 1.25rem;
   align-items: center;
 }
-.row .title {
+.row .title,
+.with-icon .title {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.row .under {
+.row .under,
+.with-icon .under {
   color: var(--soft);
   font-size: 0.875rem;
   display: flex;
@@ -337,6 +339,52 @@ main > .plate + .plate {
 }
 .row .wide {
   grid-column: 1 / -1;
+}
+/* An iPhone app, by its icon. */
+.with-icon {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.875rem;
+  align-items: center;
+}
+.app-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 22.5%;
+  background: var(--sunk);
+}
+/* Pictures of a phone's screen, before beside now. */
+.looks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem 2rem;
+}
+.looks figure {
+  margin: 0;
+  display: grid;
+  gap: 0.625rem;
+  align-content: start;
+}
+.looks figure > div {
+  display: flex;
+  gap: 0.625rem;
+}
+.looks a {
+  display: block;
+  border-radius: 1.125rem;
+}
+.looks img {
+  display: block;
+  width: 9.25rem;
+  aspect-ratio: 390 / 844;
+  object-fit: cover;
+  border: 1px solid var(--rule);
+  border-radius: inherit;
+  background: var(--sunk);
+}
+.looks figcaption {
+  color: var(--soft);
+  font-size: 0.875rem;
 }
 /* A thing of a list. Wide: what it is, then how it stands and what can be done, each in its column. */
 .entries {
@@ -1800,7 +1848,11 @@ dialog .acts.acts .button.button {
   .row .acts .filter {
     width: 100%;
   }
+  label.row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
   .row .acts .danger,
+  .row .acts > .button:first-child,
   .row .acts > :only-child {
     order: 1;
     grid-column: 1 / -1;

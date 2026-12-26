@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, history, job, live, machine, release, remote, report, review, runner, tidy, wait  # noqa: E402
+from standards_ci import agents, backends, changes, config, coverage, discover, github, history, iphone, job, live, looks, machine, phones, release, remote, report, review, runner, signing, tidy, wait  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -180,6 +180,70 @@ def cmd_review(args) -> int:
     return 0
 
 
+def cmd_iphone(args) -> int:
+    """An iPhone app of the repository (docs/iphone.md)."""
+    if args.what == "setup":
+        return phones.setup(args.again)
+    root = root_of(args.root)
+    if args.what == "new":
+        ask = lambda question, given, other: given or (input(f"{question} [{other}] ").strip() or other if sys.stdin.isatty() else other)
+        name = ask("What stands under its icon?", args.name, root.name.replace("-", " ").title()[:30])
+        colour = ask("The colour of its icon?", args.colour, "#2663eb")
+        if not re.fullmatch(r"#?[0-9a-fA-F]{6}", colour):
+            print(f"{colour} is not a colour like #2663eb.", file=sys.stderr)
+            return 2
+        toml = (root / "tests/ci.toml").read_text() if (root / "tests/ci.toml").is_file() else ""
+        if "iphone" in tomllib.loads(toml) or (root / "ios").exists():
+            print("This repository has an iPhone app already.", file=sys.stderr)
+            return 2
+        for f in iphone.new(root, name, args.id, colour, [w.strip().title() for w in args.with_.split(",") if w.strip()]):
+            print(f"+ {f}")
+        config.load(root)  # (says what is wrong with the name)
+        print(f"\n{name} opens, keeps notes, has a demo and knows when it is old. Its pull request builds and tests it; `standards suites` says with what.")
+    elif args.what == "before":  # in CI, before anything of the repository runs
+        print("Main's pictures are here." if looks.before(os.environ["GITHUB_REPOSITORY"], Path(args.to)) else "Main has no pictures yet.")
+    elif args.what == "pictures":
+        found = sorted(Path(args.results).rglob("pictures/pictures.json"), key=lambda p: report.SECOND in str(p))
+        print(looks.post(os.environ["GITHUB_REPOSITORY"], found[-1].parent, args.pull, args.commit) if found else "No pictures were taken.")
+    elif args.what == "give":
+        jobs = report.gather(Path(args.results))
+        about = sorted(Path(args.results).rglob("app/about.json"), key=lambda p: report.SECOND in str(p))
+        if not about or not iphone.standard()["iphone"].get("get"):
+            print("There is no app to hand over.")
+            return 0
+        bad = sum(job.state(r) == "failed" for r in jobs)
+        env = os.environ
+        try:
+            print(signing.give(about[-1].parent, args.commit, args.pull, env.get("TITLE", ""), env.get("BODY", ""), "All passed" if not bad else f"{bad} {'suite' if bad == 1 else 'suites'} failed"))
+        except signing.Broken as e:
+            print(f"::error file=tests/ci.toml::{e}")
+            return 1
+        except signing.Away as e:  # it waits with the run: the next one hands over its own
+            print(f"::warning title=The app was not handed over::{e}")
+    elif args.what == "version":
+        try:
+            version = signing.tag(os.environ["GITHUB_REPOSITORY"], args.commit, args.kind)
+        except github.Error as e:
+            print(f"::warning title=No version of the app::{e}")
+            return 0
+        print(f"{iphone.TAG}{version}" if version else "This commit has its version already.")
+    elif args.what == "look":
+        try:
+            why, get = "", iphone.standard()["iphone"].get("get")
+            if get:
+                signing.want(signing.Get(get), args.wanted)
+                why = signing.waits(signing.Get(get))
+        except signing.Away as e:
+            print(f"::warning title=The page does not answer::{e}")
+            why = ""
+        print(f"To sign: {why}." if why else "Nothing is due.")
+        with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
+            f.write(f"due={'true' if why else 'false'}\n")
+    elif args.what == "sign":
+        return signing.main()
+    return 0
+
+
 def cmd_hello(args) -> int:
     """For the start of an agent's session: what this repository tests, and how its branch stands. Says
     nothing outside a repository of the standard, and never fails a session."""
@@ -295,7 +359,7 @@ def _releasing(cfg: dict) -> list[str]:
 def cmd_plan(args) -> int:
     root = Path(args.root)
     base = changes.base(root) if args.mode == "pr" else None
-    changed = changes.files(root, base) if base else None
+    changed = changes.files(root, base) if base else iphone.changed(root) if args.mode == "main" else None
     past = history.load(Path(args.history) if args.history else None)
     p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past),
                      one=args.suite or None, only=[t for t in (args.tests or "").splitlines() if t.strip()] or None)
@@ -365,7 +429,7 @@ def cmd_again(args) -> int:
     states = {r["id"]: job.state(r) for r in report.gather(Path(args.results))}
     again = [j for j in plan["jobs"] if states.get(j["id"], "broken") == "broken"]
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
-        f.write(f"jobs={json.dumps(runner.matrix(root, again))}\nany={'true' if again else 'false'}\n")
+        f.write(f"jobs={json.dumps(runner.matrix(root, again, second=True))}\nany={'true' if again else 'false'}\n")
     print("Tried again on a new runner: " + ", ".join(j["id"] for j in again) if again else "Every job finished.")
     return 0
 
@@ -465,6 +529,29 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--check", action="store_true", help="only say what is still due: the review, the pictures")
     add("suites", cmd_suites, "the repository's suites")
     add("hello", cmd_hello)
+    o = add("iphone", cmd_iphone, "an iPhone app of this repository, installed without the App Store")
+    phone = o.add_subparsers(dest="what", required=True, metavar="WHAT")
+    n = phone.add_parser("new", help="a small app that already works, in ios/, and [iphone] in tests/ci.toml", description="A small app that already works, in ios/, and [iphone] in tests/ci.toml. Asks what it is not told.")
+    n.add_argument("--name", default="", help="what stands under its icon")
+    n.add_argument("--id", default="", help="the end of its name at Apple and of its page, which can never change (the repository's name)")
+    n.add_argument("--colour", default="", help="its icon's, like #2663eb")
+    n.add_argument("--with", dest="with_", default="", metavar="PARTS", help="also widgets, share, notifications")
+    phone.add_parser("setup", help="once for all apps: Apple's key, and the sign-in of the page they are installed from").add_argument("--again", action="store_true", help="ask for everything anew")
+    b = phone.add_parser("before", help=argparse.SUPPRESS)
+    b.add_argument("--to", required=True)
+    k = phone.add_parser("pictures", help=argparse.SUPPRESS)
+    k.add_argument("--results", required=True)
+    k.add_argument("--pull", type=int)
+    k.add_argument("--commit", default="")
+    g = phone.add_parser("give", help=argparse.SUPPRESS)
+    g.add_argument("--results", required=True)
+    g.add_argument("--pull", type=int)
+    g.add_argument("--commit", required=True)
+    version = phone.add_parser("version", help=argparse.SUPPRESS)
+    version.add_argument("--commit", required=True)
+    version.add_argument("--kind", choices=["minor", "patch"], default="minor")
+    phone.add_parser("look", help=argparse.SUPPRESS).add_argument("--wanted", default="")
+    phone.add_parser("sign", help=argparse.SUPPRESS)
     t = add("tidy", cmd_tidy, "remove build output nobody uses, below a folder")
     t.add_argument("dir", nargs="?", default=".")
     t.add_argument("--dry-run", action="store_true")

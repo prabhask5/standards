@@ -106,6 +106,9 @@ async function delivery(request, env) {
   } catch {
     return text("bad payload\n", 400);
   }
+  // A version of an iPhone app was tagged: its own run signs it (.github/workflows/iphone.yml).
+  if (event === "push" && !payload.deleted && /^refs\/tags\/iphone-v\d/.test(payload.ref ?? "") && payload.installation?.id)
+    return text(`${await signing(env, payload.installation.id)}\n`, 202);
   const repo = target(event, payload);
   if (repo === null) return text(`ignored ${event}.${payload.action ?? ""}\n`);
   const owner = payload.installation?.account?.login ?? payload.repository?.owner?.login;
@@ -167,15 +170,21 @@ export function callsStandards(workflow) {
   return /^\s*uses:\s*\S*\/\.github\/workflows\/standards\.yml(@|\s|$)/m.test(workflow ?? "");
 }
 
+// Where the App is installed for the owner; a number when GitHub refuses to say.
+async function installed(env) {
+  const jwt = await appJwt(env.APP_ID, env.APP_PRIVATE_KEY);
+  const res = await fetch(`${API}/app/installations?per_page=100`, { headers: headers(`Bearer ${jwt}`) });
+  if (res.status !== 200) return res.status;
+  const installs = await res.json();
+  const owner = (env.OWNER || "").toLowerCase();
+  return installs.find((i) => i.account?.login?.toLowerCase() === owner) ?? installs[0];
+}
+
 // A scheduled run. Returns a line for the Worker's log.
 export async function schedule(cron, env) {
   if (!configured(env)) return "schedule: not set up";
-  const jwt = await appJwt(env.APP_ID, env.APP_PRIVATE_KEY);
-  const res = await fetch(`${API}/app/installations?per_page=100`, { headers: headers(`Bearer ${jwt}`) });
-  if (res.status !== 200) return `schedule: installations ${res.status}`;
-  const installs = await res.json();
-  const owner = (env.OWNER || "").toLowerCase();
-  const inst = installs.find((i) => i.account?.login?.toLowerCase() === owner) ?? installs[0];
+  const inst = await installed(env);
+  if (typeof inst === "number") return `schedule: installations ${inst}`;
   if (!inst) return "schedule: the App is not installed";
   const account = inst.account.login;
   const standards = env.STANDARDS_REPO || "standards";
@@ -196,6 +205,15 @@ export async function schedule(cron, env) {
     return `nightly: ${started.length ? started.join(", ") : "no repository calls standards"}`;
   }
   return `schedule: unknown cron ${cron}`;
+}
+
+/** Starts the run that signs what is due. It is never told what: anybody may read a public repository's runs. */
+export async function signing(env, installation) {
+  if (!configured(env)) return "signing: not set up";
+  const found = installation ? { id: installation } : await installed(env);
+  if (!found?.id) return "signing: the App is not installed";
+  const token = await installationToken(env, found.id);
+  return `signing: ${await dispatch(token, env.OWNER, env.STANDARDS_REPO || "standards", "iphone.yml", env.REF || "main", {})}`;
 }
 
 async function nightlyRepositories(token, owner) {

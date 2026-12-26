@@ -16,18 +16,25 @@ import (
 // of their own; the rules and the quiet hours in Settings are for ntfy (notify.go).
 type Notice struct {
 	ID     int64     `json:"id"` // grows with each
-	Kind   string    `json:"kind" one:"needs,ci,system"`
-	What   string    `json:"what" one:"ready,main,green,release,released,nightly,failed,held"`
+	Kind   string    `json:"kind" one:"needs,ci,system,iphone"`
+	What   string    `json:"what" one:"ready,main,green,release,released,nightly,failed,held,app,phone,ends,trouble,membership"`
 	Mood   string    `json:"mood" one:"good,caution,bad"` // how to look: a check, a warning, a cross
 	Title  string    `json:"title"`
 	Text   string    `json:"text"`
 	Link   string    `json:"link"`          // the page it is about
 	URL    string    `json:"url,omitempty"` // the same on GitHub
+	Go     *Go       `json:"go,omitempty"`  // where it is done, when that is somewhere else
 	Repo   string    `json:"repo"`
 	Pull   int       `json:"pull,omitempty"`
 	Commit string    `json:"commit,omitempty"` // of the pull request: what a merge from here is about
 	Run    int64     `json:"run,omitempty"`
 	At     time.Time `json:"at"`
+}
+
+// Go is a button that leads out of the dashboard.
+type Go struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
 }
 
 const noticesKept = 500

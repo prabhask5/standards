@@ -252,6 +252,22 @@ class MergeAnyway(unittest.TestCase):
             self.assertEqual((sent, code), (None, 1), said)
 
 
+class Gone(unittest.TestCase):
+    def main_of(self, answer):
+        gh, out = FakeGitHub({"/repos/prabhask5/x": answer}), io.StringIO()
+        with mock.patch.object(reconcile, "GitHub", lambda *_: gh), contextlib.redirect_stdout(out):
+            return reconcile.main(["--apply", "--repo", "x", "--only", "settings"]), gh.sent, out.getvalue()
+
+    def test_a_repository_deleted_since_the_run_was_asked_for_is_nothing_to_do(self):
+        code, sent, said = self.main_of(reconcile.GitHubError(404, "Not Found"))
+        self.assertEqual((code, sent), (0, []))
+        self.assertIn("deleted", said)
+
+    def test_any_other_answer_is_a_failure(self):
+        with self.assertRaises(reconcile.GitHubError):
+            self.main_of(reconcile.GitHubError(500, "Trouble"))
+
+
 class Files(unittest.TestCase):
     STUB = base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode()
     HOOK = base64.b64encode((ROOT / "templates/pre-push").read_bytes()).decode()
@@ -504,15 +520,18 @@ class Audit(unittest.TestCase):
         return [" ".join(x) for x in said]
 
     def test_names_what_keeps_an_agent_from_checking_a_repository_with_screens(self):
-        self.assertEqual(self.lacks("x", "web/app.tsx"), ["An API", "A demo", "Stand-ins for"])
-        self.assertEqual(self.lacks("x", "web/app.tsx", "db/migrations/0001_core.sql"), ["An API", "A demo", "Invented data", "Stand-ins for"])
-        self.assertEqual(self.lacks("x", "web/app.tsx", "api/openapi.json", "web/demo/world.ts", "tests/fakes/mail.ts"), [])
+        self.assertEqual(self.lacks("stellar", "web/app.tsx"), ["An API", "A demo", "Stand-ins for"])
+        self.assertEqual(self.lacks("stellar", "web/app.tsx", "db/migrations/0001_core.sql"), ["An API", "A demo", "Invented data", "Stand-ins for"])
+        self.assertEqual(self.lacks("stellar", "web/app.tsx", "api/openapi.json", "web/demo/world.ts", "tests/fakes/mail.ts"), [])
 
     def test_asks_nothing_about_screens_of_a_repository_without_any(self):
         self.assertEqual(self.lacks("x", "src/main.rs", "tests/fixtures/page.tsx", "dev/compose.yml", "db/a.sql"), [])
 
+    def test_a_demo_is_asked_only_of_the_repositories_that_are_to_have_one(self):
+        self.assertEqual(self.lacks("x", "web/app.tsx"), ["An API", "Stand-ins for"])
+
     def test_leaves_out_what_a_repository_has_no_use_for(self):
-        self.assertEqual(self.lacks("compiler-ui", "src/routes/page.svelte"), ["A demo"])
+        self.assertEqual(self.lacks("compiler-ui", "src/routes/page.svelte"), [])
 
 
 class Listing(unittest.TestCase):

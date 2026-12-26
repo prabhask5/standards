@@ -171,13 +171,84 @@ export interface Repo {
   open_pulls: number;
 }
 export interface Need {
-  kind: "merge" | "red" | "release" | "nightly" | "standards";
+  kind: "merge" | "red" | "release" | "nightly" | "standards" | "apple" | "app" | "renew";
   repo: string;
   title: string;
   text: string;
   link: string;
   pull?: Pull;
   at: string;
+  /** Where it is done, when that is not here. */
+  url?: string;
+  /** That are left, before an app no longer opens. */
+  days?: number;
+}
+/** A signature of an iPhone app that is being made. */
+export interface Making {
+  version?: string;
+  state: "waiting" | "signing";
+  step: number;
+  of: number;
+  at: string;
+}
+export interface Trouble {
+  title: string;
+  text: string;
+  link?: string;
+  again: boolean;
+  since?: string;
+}
+export interface AppVersion {
+  version: string;
+  released: string;
+  ends?: string;
+  size?: number;
+  notes?: string[];
+}
+export interface PhoneApp {
+  id: string;
+  name: string;
+  repo: string;
+  icon?: string;
+  page: string;
+  newest?: AppVersion;
+  /** That can come back, the newest first. */
+  earlier: AppVersion[];
+  /** On the default branch, and in no version yet. */
+  changes: number;
+  making?: Making;
+  trouble?: Trouble;
+  installed: { phone: string; name: string; version: string; since: string; ends?: string; newer: boolean }[];
+  pushes: boolean;
+}
+export interface Phones {
+  /** Where they are installed from; empty until there is such a page. */
+  page: string;
+  phones: { id: string; name: string; state: "new" | "checking" | "signing" | "ready"; added: string }[];
+  apps: PhoneApp[];
+  trouble?: Trouble;
+  membership?: string;
+}
+export interface Shot {
+  before?: string;
+  now: string;
+}
+/** What a pull request makes of the app of its repository. */
+export interface PullPhone {
+  app?: PhoneApp;
+  state: "none" | "try" | "waiting" | "signing" | "ready" | "installed";
+  page?: string;
+  size?: number;
+  making?: Making;
+  trouble?: Trouble;
+  pictures?: { commit: string; taken: number; changed: number; steps: { name: string; day?: Shot; night?: Shot }[]; gone: string[] };
+}
+export interface Signing {
+  app: string;
+  name: string;
+  repo: string;
+  link: string;
+  making: Making;
 }
 export interface Week {
   start: string;

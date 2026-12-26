@@ -122,12 +122,22 @@ def found(root: Path) -> list[Suite]:
     return out
 
 
+def _iphone(app) -> list[Suite]:
+    """Those of an iPhone app, by the folders it has. What has no screen is tried on Linux; the rest shares a Mac."""
+    has = lambda folder: any((app.ios / folder).rglob("*.swift"))
+    names = ["iphone-lint", *(["iphone-core"] if app.core else []), "iphone-build", *(["iphone-unit"] if has("Tests/App") else []),
+             *(["iphone-ui"] if has("Tests/Screens") else []), "iphone-look", "iphone-budgets"]
+    return [Suite(name=n, runner=n, declared=False, devices=[] if n in ("iphone-lint", "iphone-core") else ["mac"]) for n in names]
+
+
 FIELDS = ("tests", "services", "machines", "devices", "needs", "never_quarantine", "projects")
 
 
 def suites(root: Path, cfg: Config) -> dict[str, Suite]:
     """The repository's suites: what was found, with what tests/ci.toml says on top."""
     result = {s.name: s for s in found(root)}
+    if cfg.iphone:
+        result.update((s.name, s) for s in _iphone(cfg.iphone))
     if cfg.generated:
         result["generated"] = Suite(name="generated", runner="generated", generated=cfg.generated, dir=cfg.generated_in)
     for name, declared in cfg.suites.items():

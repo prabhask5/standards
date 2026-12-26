@@ -16,6 +16,7 @@ jobs:
 - **Fast by itself.** It learns how long each test takes, runs only what a change can affect, splits slow suites over several machines and puts quick ones together on one. Nobody tunes it.
 - **Flaky tests are handled honestly.** A failed test runs once more, alone. If it passes, it is reported as flaky and doesn't block; after two flakes in two weeks it is quarantined until it has been clean for twenty runs.
 - **Releases with one button or one command**: binaries, `.deb` and `.rpm`, crates, checksums and attestations. The version is worked out, never typed.
+- **iPhone apps without the App Store.** A folder `ios/` and three lines, and an app is built, tested, photographed, signed and on your iPhone, from your own page. [How](docs/iphone.md).
 - **Made for coding agents.** The rules, skills and hooks that teach an agent the loop come [with it](#for-coding-agents).
 
 There is also a **reconciler**, which keeps the settings of every repository you own the same (squash merges, a protected `main`, security features, these workflow files), and an optional **[dashboard](docs/dashboard.md)** for everything after a push.
@@ -159,7 +160,8 @@ To hold all *your* repositories to your own standard:
 3. **Edit [`standard.toml`](standard.toml)**: the settings, the ruleset, the files every repository must have, and exceptions.
 4. **Create a fine-grained personal access token** over *All repositories*, with read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues, and read on Actions. Store it as the secret `STANDARDS_TOKEN` of your copy.
 5. **Look before it acts**: *Actions → Reconcile → Run workflow*, with *dry run*, prints every change it would make. Then let its schedule apply them.
-6. Optional: `node webhook/setup.mjs` ([below](#set-up-new-repositories-at-once)).
+6. Optional, for [iPhone apps](docs/iphone.md): `standards iphone setup`, and the page they are installed from ([get](https://github.com/prabhask5/get), `[iphone]` in `standard.toml`).
+7. Optional: `node webhook/setup.mjs` ([below](#set-up-new-repositories-at-once)).
 
 After the first night, make the package `standards-supply` public (your GitHub profile, Packages, the package, Package settings, Change visibility): it holds copies of the public images your tests use and prepared virtual machines, and every repository's runs may then start from them. Until you do, they fetch everything from where it comes from.
 

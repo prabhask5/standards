@@ -125,6 +125,9 @@ def provide(ctx: Context, bench: Bench, install: bool = True) -> None:
         bench.step("Python packages", lambda: python(ctx))
     if runner == "playwright":
         browsers(ctx, bench, install)
+    if (runner or "").startswith("iphone-"):
+        from .adapters import iphone
+        iphone.prepare(ctx, bench)
     for name, b in ctx.suite.builds.items():
         build(ctx, bench, name, b, install)
     if isinstance(ctx.suite.machines, str):

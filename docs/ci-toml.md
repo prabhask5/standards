@@ -32,6 +32,7 @@ packages = ["deb", "rpm"]
 | `pyproject.toml`, or `tests/test_*.py` | `python-lint` (ruff), `python-unit` (pytest or unittest) |
 | `CMakeLists.txt` | `cmake-lint` (clang-format, clang-tidy, cmake-format, where they are configured), `cmake-unit` (CTest) |
 | `Dockerfile` | `image`: [builds, starts and answers](#images) |
+| `[iphone]` and `ios/` | `iphone-lint`, `iphone-core`, `iphone-build`, `iphone-unit`, `iphone-ui`, `iphone-look`, `iphone-budgets`: [an iPhone app](iphone.md) |
 | anything | `hygiene`, `secrets` (gitleaks), `sync` (every test file is run by a suite) |
 
 Toolchain versions come from the repository's own files: `rust-toolchain.toml`, `go.mod`, `.node-version`, `.nvmrc` or `package.json`, `packageManager`.
@@ -57,6 +58,8 @@ A suite with the name of a found one adds to it: `[suite.rust-unit] services = [
 | `preset` | The CMake preset the suite is built with (`"asan"`) |
 | `container` | `false` for a suite that runs beside the repository's [container](#container) instead of in it |
 | `never-quarantine` | Tests that keep blocking however often they flake |
+
+What a suite leaves in the folder `$STANDARDS_KEEP` is kept with the run for 30 days.
 
 **What is not a key**: setup, `before`, timeouts, retries, shards, matrices, caches, paths, runner labels. standards decides those ([ARCHITECTURE.md](../ARCHITECTURE.md#the-plan)). A `run` that installs, downloads, needs root or starts containers is refused, and so is a script in `scripts/`: what a test needs is declared.
 
@@ -234,3 +237,7 @@ Asked for with `standards release <patch|minor|major|pre>`, the dashboard, or *R
 | `installer` | The install script to ship |
 | `files` | Names of the files, where installers already look for them: `{ "tool-linux-{arch}" = "tool" }`. Default: `<name>-<version>-<target>.tar.gz` |
 | `include` | What goes into the archives beside the program. Default: `README.md`, `LICENSE` |
+
+## `[iphone]`
+
+The iPhone app in `ios/`: its `name`, and what it needs of Apple (`id`, `icon`, `asks`, `background`, `passkeys`, `rights`, `opens`, `packages`). `standards iphone new` writes a first one; [docs/iphone.md](iphone.md) has every key.

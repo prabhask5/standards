@@ -189,18 +189,25 @@ def reads(c: Check, api: dict) -> dict:
             c.that(False, f"{path} is described")
         return got
 
-    all_ = {p: read(p) for p in ("home", "repos", "pulls", "pulls/past?most=100", "runs?most=400", "tests?most=500", "standards", "settings", "settings/hooks", "audit", "notices", "words")}
+    all_ = {p: read(p) for p in ("home", "repos", "pulls", "pulls/past?most=100", "runs?most=400", "tests?most=500", "standards", "iphone", "settings", "settings/hooks", "audit", "notices", "words")}
     if any(x is None for x in all_.values()):
         return all_
     for p in all_["pulls"]:
         at = f"pulls/{p['repo']}/{p['number']}"
         page = read(at)
         files = read(at + "/files")
+        phone = read(at + "/iphone")
+        for step in ((phone or {}).get("pictures") or {}).get("steps", [])[:2]:
+            shot = (step.get("day") or step.get("night"))["now"]
+            c.that(c.ask("GET", shot)[0] == 200, f"{at} has its picture of {step['name']}")
         if page and files is not None:
             c.that(page["pull"]["commit"] == p["commit"] or page["pull"]["updated"] >= p["updated"], f"{at} is the one of the list")
             c.that(len(files) == page["pull"]["files"] or page["pull"]["files"] > 300, f"{at} has all its files", f"{len(files)} of {page['pull']['files']}")
     for p in all_["pulls/past?most=100"]["pulls"][:5]:
         read(f"pulls/{p['repo']}/{p['number']}")
+    for a in all_["iphone"]["apps"]:
+        c.that(any(r["name"] == a["repo"] for r in all_["repos"]), f"the app {a['name']} is one of a repository that is watched")
+        c.that(not a.get("icon") or c.ask("GET", a["icon"])[0] == 200, f"the app {a['name']} has its icon")
     kinds: dict[tuple, int] = {}
     for r in all_["runs?most=400"]["runs"]:
         kind = (r["repo"], r["mode"], r["state"])

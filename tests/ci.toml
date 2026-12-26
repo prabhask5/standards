@@ -19,3 +19,9 @@ files = ["build/agents/node_modules/.bin/codex"]
 run = "python3 tests/agents/start.py build/agents"
 needs = ["build:agents"]
 nightly = "only"
+
+# An empty repository becomes an iPhone app and goes through all of its suites (tests/iphone/hello.py).
+[suite.hello]
+run = "tests/iphone/hello.py"
+devices = ["mac"]
+nightly = true

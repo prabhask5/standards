@@ -38,6 +38,7 @@ s = open(p).read()
 s = re.sub(r'^owner = ".*"$', f'owner = "{owner}"', s, count=1, flags=re.M)
 s = re.sub(r'^license_holder = ".*"$', f'license_holder = "{name}"', s, count=1, flags=re.M)
 s = re.sub(r'^may_write = .*$', "may_write = []", s, count=1, flags=re.M)
+s = s.replace('prefix = "io.prabhas"', f'prefix = "io.github.{owner.lower()}"').replace('get = "https://get.prabhas.io"', 'get = ""').replace('domain = "prabhas.io"', 'domain = ""')
 s = s.replace("every repository of prabhask5", f"every repository of {owner}")
 # Per-repository exceptions name the original owner's repositories: yours
 # start empty. This repository's own entry is kept, under your copy's name, and so is the entry

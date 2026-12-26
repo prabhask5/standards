@@ -1,6 +1,35 @@
 {
   "components": {
     "schemas": {
+      "AppVersion": {
+        "properties": {
+          "ends": {
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "released": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "released"
+        ],
+        "type": "object"
+      },
       "Asked": {
         "properties": {
           "apps": {
@@ -448,6 +477,21 @@
         ],
         "type": "object"
       },
+      "Go": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "type": "object"
+      },
       "Hand": {
         "properties": {
           "at": {
@@ -513,6 +557,12 @@
             },
             "type": "array"
           },
+          "signing": {
+            "items": {
+              "$ref": "#/components/schemas/Signing"
+            },
+            "type": "array"
+          },
           "synced": {
             "format": "date-time",
             "type": "string"
@@ -527,6 +577,7 @@
         "required": [
           "needs",
           "going",
+          "signing",
           "repos",
           "week",
           "synced",
@@ -553,6 +604,37 @@
         "required": [
           "app",
           "every"
+        ],
+        "type": "object"
+      },
+      "Installed": {
+        "properties": {
+          "ends": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "newer": {
+            "type": "boolean"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "phone",
+          "name",
+          "version",
+          "since",
+          "newer"
         ],
         "type": "object"
       },
@@ -747,6 +829,44 @@
         ],
         "type": "object"
       },
+      "Making": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "of": {
+            "type": "integer"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waiting",
+                  "signing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "step": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "step",
+          "of",
+          "at"
+        ],
+        "type": "object"
+      },
       "Mark": {
         "properties": {
           "at": {
@@ -836,6 +956,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "days": {
+            "type": "integer"
+          },
           "kind": {
             "anyOf": [
               {
@@ -844,7 +967,10 @@
                   "red",
                   "release",
                   "nightly",
-                  "standards"
+                  "standards",
+                  "apple",
+                  "app",
+                  "renew"
                 ],
                 "type": "string"
               },
@@ -867,6 +993,9 @@
           },
           "title": {
             "type": "string"
+          },
+          "url": {
+            "type": "string"
           }
         },
         "required": [
@@ -888,6 +1017,9 @@
           "commit": {
             "type": "string"
           },
+          "go": {
+            "$ref": "#/components/schemas/Go"
+          },
           "id": {
             "format": "int64",
             "type": "integer"
@@ -898,7 +1030,8 @@
                 "enum": [
                   "needs",
                   "ci",
-                  "system"
+                  "system",
+                  "iphone"
                 ],
                 "type": "string"
               },
@@ -955,7 +1088,12 @@
                   "released",
                   "nightly",
                   "failed",
-                  "held"
+                  "held",
+                  "app",
+                  "phone",
+                  "ends",
+                  "trouble",
+                  "membership"
                 ],
                 "type": "string"
               },
@@ -1165,6 +1303,210 @@
           "total",
           "pulls",
           "repos"
+        ],
+        "type": "object"
+      },
+      "Phone": {
+        "properties": {
+          "added": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new",
+                  "checking",
+                  "signing",
+                  "ready"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "added"
+        ],
+        "type": "object"
+      },
+      "PhoneApp": {
+        "properties": {
+          "changes": {
+            "type": "integer"
+          },
+          "earlier": {
+            "items": {
+              "$ref": "#/components/schemas/AppVersion"
+            },
+            "type": "array"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "installed": {
+            "items": {
+              "$ref": "#/components/schemas/Installed"
+            },
+            "type": "array"
+          },
+          "making": {
+            "$ref": "#/components/schemas/Making"
+          },
+          "name": {
+            "type": "string"
+          },
+          "newest": {
+            "$ref": "#/components/schemas/AppVersion"
+          },
+          "page": {
+            "type": "string"
+          },
+          "pushes": {
+            "type": "boolean"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "trouble": {
+            "$ref": "#/components/schemas/Trouble"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "repo",
+          "page",
+          "earlier",
+          "changes",
+          "installed",
+          "pushes"
+        ],
+        "type": "object"
+      },
+      "PhoneDo": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "minor",
+                  "patch"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "pull": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "Phones": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneApp"
+            },
+            "type": "array"
+          },
+          "membership": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string"
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/Phone"
+            },
+            "type": "array"
+          },
+          "trouble": {
+            "$ref": "#/components/schemas/Trouble"
+          }
+        },
+        "required": [
+          "page",
+          "phones",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "Picture": {
+        "properties": {
+          "day": {
+            "$ref": "#/components/schemas/Shot"
+          },
+          "name": {
+            "type": "string"
+          },
+          "night": {
+            "$ref": "#/components/schemas/Shot"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "Pictures": {
+        "properties": {
+          "changed": {
+            "type": "integer"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "gone": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/Picture"
+            },
+            "type": "array"
+          },
+          "taken": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "commit",
+          "taken",
+          "changed",
+          "steps",
+          "gone"
         ],
         "type": "object"
       },
@@ -1463,6 +1805,51 @@
           "pull",
           "body",
           "talk"
+        ],
+        "type": "object"
+      },
+      "PullPhone": {
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/PhoneApp"
+          },
+          "making": {
+            "$ref": "#/components/schemas/Making"
+          },
+          "page": {
+            "type": "string"
+          },
+          "pictures": {
+            "$ref": "#/components/schemas/Pictures"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "try",
+                  "waiting",
+                  "signing",
+                  "ready",
+                  "installed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "trouble": {
+            "$ref": "#/components/schemas/Trouble"
+          }
+        },
+        "required": [
+          "state"
         ],
         "type": "object"
       },
@@ -1897,6 +2284,54 @@
         ],
         "type": "object"
       },
+      "Shot": {
+        "properties": {
+          "before": {
+            "type": "string"
+          },
+          "now": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "now"
+        ],
+        "type": "object"
+      },
+      "Signing": {
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
+          },
+          "making": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Making"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "name",
+          "repo",
+          "link",
+          "making"
+        ],
+        "type": "object"
+      },
       "Standing": {
         "properties": {
           "channel": {
@@ -2269,6 +2704,32 @@
         ],
         "type": "object"
       },
+      "Trouble": {
+        "properties": {
+          "again": {
+            "type": "boolean"
+          },
+          "link": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text",
+          "again"
+        ],
+        "type": "object"
+      },
       "Week": {
         "properties": {
           "answer": {
@@ -2551,7 +3012,7 @@
             "description": "It goes on until one side ends it."
           }
         },
-        "summary": "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the apps that were let in.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: whether there is room for a machine: one came or went, or a job of CI got a runner or waits for one.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
+        "summary": "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `iphone`: the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the apps that were let in.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: whether there is room for a machine: one came or went, or a job of CI got a runner or waits for one.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
       }
     },
     "/api/v1/home": {
@@ -2609,6 +3070,98 @@
         },
         "security": [],
         "summary": "What this server is. An answer that is not this JSON means that a sign-in in front of it covers /api/v1."
+      }
+    },
+    "/api/v1/iphone": {
+      "get": {
+        "operationId": "phones",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Phones"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "The owner's iPhone apps: their versions, the iPhones, and what each has. `page` is where they are installed from."
+      }
+    },
+    "/api/v1/iphone/{id}/{action}": {
+      "post": {
+        "operationId": "actOnApp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "enum": [
+                "back",
+                "pushes",
+                "release",
+                "try",
+                "withdraw"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneDo"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneApp"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Does something with an app, and answers how it is from then on. try: signs what a pull request makes of it. back: an earlier version comes out again. withdraw: its page offers the one before. release: what is merged and in no version. pushes: whether they come."
       }
     },
     "/api/v1/machines": {
@@ -3025,6 +3578,61 @@
           }
         },
         "summary": "What it changes, file by file."
+      }
+    },
+    "/api/v1/pulls/{owner}/{name}/{number}/iphone": {
+      "get": {
+        "operationId": "pullPhone",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullPhone"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "What it makes of the repository's iPhone app: whether it can be tried, and which screens look different."
       }
     },
     "/api/v1/pulls/{owner}/{name}/{number}/{action}": {

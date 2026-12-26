@@ -1,11 +1,12 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { goes, type Prefs, type Pull, type PullPage, type Said, useData } from "../api";
+import { goes, type Prefs, type Pull, type PullPage, type PullPhone, type Said, useData } from "../api";
 import { Diff } from "../diff";
 import { Act, Asking, Dotted, Empty, Entry, More, Named, Prose, RunBody, short, Status, Time } from "../ui";
 import { go, Link } from "../router";
 import { Waiting } from "../loading";
 import words from "../words.json";
+import { AppTab } from "./iphone";
 import { byDay, RepoFilter } from "./runs";
 
 const PAST = "/pulls?show=past";
@@ -161,7 +162,7 @@ function Merge({ p, again }: { p: Pull; again: (now: Pull) => void }) {
   );
 }
 
-type Tab = "talk" | "ci" | "diff";
+type Tab = "talk" | "ci" | "diff" | "iphone";
 
 export function PullPageView({ repo, number }: { repo: string; number: string }) {
   const { data, error, again, put } = useData<PullPage>(
@@ -172,6 +173,7 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
   const run = useRef<number | undefined>(undefined);
   run.current = data?.run?.id;
   const [tab, setTab] = useState<Tab>("talk");
+  const phone = useData<PullPhone>(`pulls/${repo}/${number}/iphone`, (w) => w === "iphone" || w === `pull:${repo}#${number}`);
   if (!data) return <Waiting like="pull" error={error} again={again} />;
   const p = data.pull;
   const acted = (now: Pull) => {
@@ -185,6 +187,8 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
     ["ci", failed ? `CI, ${failed} failed` : "CI"],
     ["diff", `${p.files} changed ${p.files === 1 ? "file" : "files"}`],
   ];
+  // Only where the pull request makes something of an app: the server alone changes most of what has one.
+  if (phone.data && (phone.data.state !== "none" || phone.data.pictures)) tabs.push(["iphone", "iPhone"]);
   return (
     <>
       <header class="head">
@@ -219,6 +223,7 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
       {tab === "talk" && <Talk body={data.body} talk={data.talk} />}
       {tab === "ci" && (data.run ? <RunBody run={data.run} /> : <NoRun p={p} />)}
       {tab === "diff" && <Diff at={at} />}
+      {tab === "iphone" && phone.data && <AppTab it={phone.data} p={p} run={data.run} again={phone.again} />}
     </>
   );
 }

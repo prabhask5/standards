@@ -67,7 +67,7 @@ class Kit(unittest.TestCase):
 
     def test_the_tests_ci_toml_keys_they_mention_exist(self):
         keys = config.SUITE_KEYS | config.TOP_KEYS | config.RELEASE_KEYS | config.HYGIENE_KEYS | config.BUILD_KEYS
-        tables = {"suite", "build", "release", "release.files", "hygiene", "generated"}
+        tables = {"suite", "build", "release", "release.files", "hygiene", "generated", "iphone"}
         for text in TEXTS:
             body = text.read_text()
             for section in set(re.findall(r"`\[\[?([a-z.]+)(?:\.<?[a-z]+>?)?\]\]?`", body)):

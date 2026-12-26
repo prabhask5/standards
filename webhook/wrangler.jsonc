@@ -2,7 +2,7 @@
 {
   "$schema": "https://unpkg.com/wrangler/config-schema.json",
   "name": "standards-webhook",
-  "main": "worker.js",
+  "main": "main.js",
   "compatibility_date": "2025-11-01",
   "workers_dev": true,
   // The reconciler's sweep, every six hours, and the nightly CI runs (worker.js SWEEP, NIGHTLY), in UTC.

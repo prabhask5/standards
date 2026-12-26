@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, verify as rsaVerify } from "node:crypto";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import worker, { SWEEP, NIGHTLY, appJwt, callsStandards, lacking, schedule, status, target, verify } from "../webhook/worker.js";
+import worker, { SWEEP, NIGHTLY, appJwt, callsStandards, lacking, schedule, signing, status, target, verify } from "../webhook/worker.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PEM = privateKey.export({ type: "pkcs8", format: "pem" });
@@ -116,6 +116,23 @@ describe("deliveries", () => {
     assert.equal((await deliver("repository", created("x"), { env: { ...ENV, APP_ID: "" } })).status, 503);
   });
 
+  it("a tag of an iPhone app's version starts the signing, which is not told whose", async () => {
+    const push = (ref, extra = {}) => ({ ref, repository: { name: "secret", default_branch: "main" }, installation: { id: 42, account: { login: "someone" } }, ...extra });
+    const env = { ...ENV, OWNER: "someone" };
+    const res = await deliver("push", push("refs/tags/iphone-v1.5.0"), { env });
+    assert.equal(res.status, 202);
+    assert.deepEqual([calls[1].url, calls[1].body], ["https://api.github.com/repos/someone/standards/actions/workflows/iphone.yml/dispatches", { ref: "main", inputs: {} }]);
+    assert.ok(!(await res.text()).includes("secret"));
+    calls.length = 0;
+    for (const [ref, extra] of [["refs/tags/iphone-v1.5.0", { deleted: true }], ["refs/tags/v1.5.0"], ["refs/heads/iphone-v1"]]) await deliver("push", push(ref, extra), { env });
+    assert.deepEqual(calls, []);
+  });
+  it("the page of the apps starts it too, in the owner's installation", async () => {
+    routes["/app/installations"] = [200, [{ id: 7, account: { login: "other" } }, { id: 9, account: { login: "Someone" } }]];
+    assert.equal(await signing({ ...ENV, OWNER: "someone" }), "signing: started");
+    assert.match(calls[1].url, /installations\/9\/access_tokens$/);
+    assert.equal(await signing({}), "signing: not set up");
+  });
   it("reports a dispatch GitHub refused", async () => {
     globalThis.fetch = async (url) =>
       String(url).endsWith("/access_tokens")

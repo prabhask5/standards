@@ -16,10 +16,13 @@ SHOWN = 25            # failures written out in the comment; the rest are counte
 COMMENT = 60_000      # GitHub takes 65,536 characters
 
 
+SECOND = "standards-job-again-"  # the results of what shared a runner in the second round
+
+
 def gather(folder: Path) -> list[dict]:
     """The records of the run's jobs. A job run again on a new runner writes over its first record."""
     found: dict[str, dict] = {}
-    for p in sorted(folder.rglob("*.json"), key=lambda p: p.stat().st_mtime):
+    for p in sorted(folder.rglob("*.json"), key=lambda p: (SECOND in str(p), p.stat().st_mtime)):
         try:
             d = json.loads(p.read_text())
         except (OSError, ValueError):

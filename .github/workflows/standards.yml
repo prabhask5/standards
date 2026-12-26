@@ -16,7 +16,7 @@ on:
         type: string
         default: auto
       release:
-        description: What to release in mode release (patch, minor, major or pre)
+        description: What to release in mode release (patch, minor, major or pre), or which number an iPhone app's next version changes
         type: string
         default: ""
       suite:
@@ -224,7 +224,7 @@ jobs:
 
   required:
     name: ${{ inputs.suite && 'one suite' || 'required' }} # one suite never stands for all of them
-    needs: [plan, run, collect, again, cancelled]
+    needs: [plan, run, collect, again, app, cancelled]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -235,6 +235,10 @@ jobs:
     env:
       CANCELLED: ${{ needs.cancelled.result == 'success' }}
     steps:
+      - if: needs.app.result == 'failure' && env.CANCELLED != 'true'
+        run: |
+          echo "::error::The iPhone app's id is another repository's: the job 'app' says whose."
+          exit 1
       - if: env.CANCELLED == 'true' || needs.plan.result != 'success'
         run: |
           [ "$CANCELLED" = true ] && echo "Cancelled: a newer push replaced this run, or somebody stopped it." || echo "The plan failed: tests/ci.toml has a mistake, named in the plan job."
@@ -276,6 +280,82 @@ jobs:
         with:
           path: history.json
           key: standards-history-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # What an iPhone app looks like now, beside what it did: shown on a pull request, kept on main. Nothing of the
+  # repository runs here, and nothing here can turn a run red.
+  pictures:
+    name: pictures
+    needs: [plan, run, again]
+    if: ${{ !cancelled() && contains(needs.plan.outputs.jobs, 'iphone-look') && !inputs.suite && !inputs.repository && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: write # the branch the pictures lie on
+      pull-requests: write # their comment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: prabhask5/standards
+          ref: ${{ needs.plan.outputs.standards }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: standards-job-*iphone
+          path: ${{ runner.temp }}/results
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 ci/standards.py iphone pictures --results "$RUNNER_TEMP/results" --commit "$COMMIT" ${PULL:+--pull "$PULL"}
+
+  # The iPhone app this run built goes to the page it is installed from, not signed yet (ARCHITECTURE.md § iPhone
+  # apps). GitHub vouches for the run; nothing of the repository's runs here.
+  app:
+    name: app
+    needs: [plan, run, again]
+    if: ${{ !cancelled() && contains(needs.plan.outputs.jobs, 'iphone-build') && !inputs.suite && !inputs.repository && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # shows the page which run this is
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: prabhask5/standards
+          ref: ${{ needs.plan.outputs.standards }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: standards-job-*
+          path: ${{ runner.temp }}/results
+      - env:
+          PULL: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 ci/standards.py iphone give --results "$RUNNER_TEMP/results" --commit "$COMMIT" ${PULL:+--pull "$PULL"}
+
+  # A merge that changed the app is its next version, once everything passed. The tag starts the signing.
+  app-version:
+    name: app version
+    needs: [plan, required, app]
+    if: ${{ !cancelled() && needs.required.result == 'success' && needs.app.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.mode == 'main') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: prabhask5/standards
+          ref: ${{ needs.plan.outputs.standards }}
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ inputs.release == 'patch' && 'patch' || 'minor' }}
+        run: python3 ci/standards.py iphone version --commit "$GITHUB_SHA" --kind "$KIND"
 
   # ---- A release (ARCHITECTURE.md § A run): its files are built beside the tests, and published only when
   # everything passed. Nothing is built twice: what is published is what was built here.

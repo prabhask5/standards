@@ -2,6 +2,8 @@
 repositories made here, and what a job makes of what it sees. A tool that is not on this machine skips
 its adapter's tests; CI has them all."""
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -64,6 +66,37 @@ FLAKY_JS = """
 
 
 @needs("node")
+class Said(unittest.TestCase):
+    def test_what_macos_says_of_every_program_is_left_out(self):
+        said = "one\nPython(24967) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.\ntwo"
+        self.assertEqual(shell.tail(said, 2), "one\ntwo")
+
+
+class CannotRun(unittest.TestCase):
+    """Tests that could not run at all (no simulated iPhone, say) are standards' trouble, and never a suite that passed."""
+
+    def of(self, *answers):
+        said = iter(answers)
+
+        def adapter(ctx, only=None):
+            now = next(said)
+            if isinstance(now, Exception):
+                raise now
+            return now
+        with mock.patch.object(job.adapters, "get", lambda _: adapter), contextlib.redirect_stdout(io.StringIO()):
+            return job.run(repo({"a": ""}), {"id": "u"}, config.Suite(name="u", runner="iphone-unit"), Path(tempfile.mkdtemp()), install=False)
+
+    def test_it_is_broken_and_says_why(self):
+        with mock.patch.object(job.providers, "provide", lambda *_: None):
+            r = self.of(providers.Failed("the iPhone did not start"))
+        self.assertEqual((job.state(r), r["tests"], r["steps"][-1]["error"]), ("broken", [], "the iPhone did not start"))
+
+    def test_what_the_first_run_said_stands_when_the_second_cannot_run(self):
+        with mock.patch.object(job.providers, "provide", lambda *_: None):
+            r = self.of(adapters.Outcome([adapters.Test("a", "a", 1, "failed"), adapters.Test("b", "b", 1)]), providers.Failed("it is off"))
+        self.assertEqual((job.state(r), [t["verdict"] for t in r["tests"]]), ("failed", ["failed", "passed"]))
+
+
 class Node(unittest.TestCase):
     def setUp(self):
         self.root = repo({
@@ -1124,7 +1157,7 @@ class Runners(unittest.TestCase):
         self.assertEqual(self.packs(jobs, {"js-unit": 4, "slow": 200, "browser": 3, "part": 9}), [["js-unit", "hygiene"], ["slow"], ["browser"], ["part"]])
 
     def test_a_full_runner_is_followed_by_another_and_systems_do_not_mix(self):
-        jobs = [self.job(f"s{i}") for i in range(5)] + [self.job("mac", runs_on="macos-15")]
+        jobs = [self.job(f"s{i}") for i in range(5)] + [self.job("mac", runs_on="xcode-27")]
         self.assertEqual(self.packs(jobs, {**{f"s{i}": 60 for i in range(5)}, "mac": 5}), [["s0", "s1"], ["s2", "s3"], ["s4"], ["mac"]])
 
     def test_a_shared_runner_has_what_each_of_its_jobs_needs(self):

@@ -13,7 +13,7 @@ BACKENDS = ("github", "self-hosted")
 HOSTED_LABEL = "ubuntu-24.04"
 HOSTED_ARM_LABEL = "ubuntu-24.04-arm"
 HOSTED_BROWSER_LABEL = "ubuntu-26.04"
-HOSTED_MAC_LABEL = "macos-15"
+HOSTED_MAC_LABEL = "xcode-27"
 NEEDS = ("machines", "services", "devices", "any")  # what a `prefer` key may name
 
 
