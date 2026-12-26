@@ -35,6 +35,6 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 - **The owner's name appears only where `scripts/adopt.sh` rewrites it.** The reconciler reads its own repository from `GITHUB_REPOSITORY`. `tests/test_adopt.py` fails when a new reference is missed.
 - **Every state of the dashboard is a step of its demo** (`dashboard/web/src/demo/scenes.ts`), in the same pull request: the owner checks the design in `/demo` alone, and everything else is checked by the tests and `dashboard/qa.py`.
 - **The agent kit changes with the pipeline**, in the same pull request. `tests/test_agent_kit.py` fails when a file, heading or key it names is gone.
-- **The reconciler only converges.** Every step compares first and changes only what differs. It never pushes to a default branch, and it deletes only what `standard.toml` names as replaced.
+- **The reconciler only converges.** Every step compares first and changes only what differs. It pushes to a default branch once in a repository's life, to one that has no workflow yet (`start`); its own pull request it merges when the gate passed and it holds only managed files. It deletes only what `standard.toml` names as replaced and what standards itself left.
 - Update ARCHITECTURE.md in the same pull request as a change to how something works.
 - GitHub's limits: a reusable workflow cannot loop steps, a matrix holds 256 jobs, and matrix values reach a step as text (`fromJSON(inputs.job)`).

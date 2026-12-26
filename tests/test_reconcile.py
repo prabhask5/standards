@@ -42,7 +42,7 @@ class FakeGitHub(reconcile.GitHub):
 
 
 def repo(**kw) -> dict:
-    r = {"full_name": "prabhask5/x", "name": "x", "private": False, "default_branch": "main",
+    r = {"full_name": "prabhask5/x", "name": "x", "private": False, "default_branch": "main", "description": "What it is.",
          "owner": {"login": "prabhask5"}, **{k: v for k, v in STD["settings"].items()}}
     r.update(kw)
     return r
@@ -347,6 +347,85 @@ class Files(unittest.TestCase):
         reconcile.step_files(gh, repo(), STD)
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [
             ("PATCH", "/repos/prabhask5/x/pulls/9"), ("DELETE", "/repos/prabhask5/x/git/refs/heads/standard/files")])
+
+
+class Start(unittest.TestCase):
+    """A repository that was just made."""
+
+    AT = "/repos/prabhask5/x/git"
+
+    def files(self, gh, path):
+        """What was committed: path → (mode, content)."""
+        return {e["path"]: (e["mode"], e["content"]) for m, p, b in gh.sent if p == path for e in b["tree"]}
+
+    def test_one_with_code_gets_the_files_on_its_default_branch(self):
+        gh = FakeGitHub({f"{self.AT}/ref/heads/main": {"object": {"sha": "h1"}}, f"{self.AT}/commits/h1": {"tree": {"sha": "t1"}},
+                         f"{self.AT}/trees/main": {"tree": [{"path": "src/main.rs", "mode": "100644", "type": "blob"}]}})
+        reconcile.step_start(gh, repo(), STD)
+        got = self.files(gh, f"{self.AT}/trees")
+        self.assertEqual(got[".github/workflows/ci.yml"], ("100644", (ROOT / "templates/ci.yml").read_text()))
+        self.assertEqual(got[".githooks/pre-push"][0], "100755")
+        self.assertIn(f"Copyright (c) {reconcile.datetime.now().year} Claude Code", got["LICENSE"][1])
+        self.assertEqual(gh.sent[0][2]["base_tree"], "t1", "what is there stays")
+        self.assertEqual(gh.sent[-1][:2], ("PATCH", f"{self.AT}/refs/heads/main"))
+        self.assertNotIn("force", gh.sent[-1][2])
+
+    def test_an_empty_one_gets_its_first_commit(self):
+        gh = FakeGitHub({f"{self.AT}/commits/first": {"tree": {"sha": "t0"}}})
+        call = gh.call
+        gh.call = lambda m, p, b=None, ok404=False: (call(m, p, b, ok404), {"commit": {"sha": "first"}})[1] if m == "PUT" else call(m, p, b, ok404)
+        reconcile.step_start(gh, repo(), STD)
+        self.assertEqual(gh.sent[0][:2], ("PUT", "/repos/prabhask5/x/contents/LICENSE"))
+        self.assertEqual(sorted(self.files(gh, f"{self.AT}/trees")), [".githooks/pre-push", ".github/workflows/ci.yml"])
+        self.assertEqual(gh.sent[2][2]["parents"], ["first"])
+
+    def test_one_with_a_licence_keeps_it_and_one_with_workflows_is_left_to_the_pull_request(self):
+        data = {f"{self.AT}/ref/heads/main": {"object": {"sha": "h1"}}, f"{self.AT}/commits/h1": {"tree": {"sha": "t1"}},
+                f"{self.AT}/trees/main": {"tree": [{"path": "LICENSE.md", "mode": "100644", "type": "blob"}]}}
+        gh = FakeGitHub(data)
+        reconcile.step_start(gh, repo(), STD)
+        self.assertNotIn("LICENSE", self.files(gh, f"{self.AT}/trees"))
+        gh = FakeGitHub({**data, "/repos/prabhask5/x/contents/.github/workflows": [{"name": "old.yml"}]})
+        reconcile.step_start(gh, repo(), STD)
+        self.assertEqual(gh.sent, [])
+
+    def test_a_push_in_between_and_a_branch_that_is_protected(self):
+        class Moving(FakeGitHub):
+            left = 1
+
+            def call(self, method, path, body=None, ok404=False):
+                if method == "PATCH" and self.left:
+                    self.left -= 1
+                    raise reconcile.GitHubError(422, "Update is not a fast forward")
+                return super().call(method, path, body, ok404)
+        data = {f"{self.AT}/ref/heads/main": {"object": {"sha": "h1"}}, f"{self.AT}/commits/h1": {"tree": {"sha": "t1"}}, f"{self.AT}/trees/main": {"tree": []}}
+        gh = Moving(data)
+        with mock.patch.object(reconcile.time, "sleep"):
+            reconcile.step_start(gh, repo(), STD)
+            self.assertEqual([m for m, _, _ in gh.sent].count("PATCH"), 1)
+            gh = Moving(data)
+            gh.left = 9
+            reconcile.step_start(gh, repo(), STD)  # said, and left to the pull request
+        self.assertNotIn("PATCH", [m for m, _, _ in gh.sent])
+
+
+class OwnPullRequest(unittest.TestCase):
+    """The reconciler's own pull request merges by itself, and only that."""
+
+    def merges(self, changed=(".github/workflows/ci.yml",), name="ci / required", conclusion="success", **pull):
+        gh = FakeGitHub({"/repos/prabhask5/x/pulls/4": {"head": {"sha": "h"}, "mergeable": True, **pull}, "/repos/prabhask5/x/pulls/4/files": [{"filename": f} for f in changed],
+                         "/repos/prabhask5/x/actions/runs": {"workflow_runs": [{"id": 9}]}, "/repos/prabhask5/x/actions/runs/9/jobs": {"jobs": [{"name": name, "conclusion": conclusion}]}})
+        did = reconcile.merge_ours(gh, repo(), STD, 4, set(STD["files"].values()))
+        self.assertEqual(did, [m for m, p, _ in gh.sent if p.endswith("/pulls/4/merge")] == ["PUT"])
+        return did
+
+    def test_it_merges_once_the_gate_passed_and_holds_only_the_standards_files(self):
+        self.assertTrue(self.merges())
+        self.assertFalse(self.merges(conclusion="failure"))
+        self.assertFalse(self.merges(conclusion=None))
+        self.assertFalse(self.merges(name="ci / one suite"))
+        self.assertFalse(self.merges(changed=(".github/workflows/ci.yml", "src/main.rs")))
+        self.assertFalse(self.merges(mergeable=False))
 
 
 class Checklist(unittest.TestCase):
