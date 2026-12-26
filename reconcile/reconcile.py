@@ -581,6 +581,17 @@ def keep_checklist(gh: GitHub, repo: dict) -> None:
 
 # ---------------------------------------------------------------------------------------------
 
+def still_there(gh: GitHub, name: str) -> dict | None:
+    """The whole repository; None for one that was deleted since the run was asked for, which leaves nothing to do."""
+    try:
+        return gh.get(f"/repos/{name}")
+    except GitHubError as e:
+        if e.status != 404:
+            raise
+        print("::notice title=A repository is gone::It was deleted, or renamed, since this run was asked for.")
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--apply", action="store_true")
@@ -595,14 +606,14 @@ def main(argv: list[str] | None = None) -> int:
 
     owner = std["owner"]
     if args.repo:
-        repos = [gh.get(f"/repos/{owner}/{r}") for r in args.repo]
+        repos = [r for r in (still_there(gh, f"{owner}/{name}") for name in args.repo) if r]
     else:
         repos = gh.pages("/user/repos?affiliation=owner&sort=full_name")
     repos = [r for r in repos if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived")]
     # The list endpoint returns abbreviated repositories: no merge settings, no
     # security_and_analysis. Compare against the full object, or every run "changes" everything.
     if not args.repo:
-        repos = [gh.get(f"/repos/{r['full_name']}") for r in repos]
+        repos = [r for r in (still_there(gh, r["full_name"]) for r in repos) if r]
 
     failures = 0
     if "ruleset" in steps:

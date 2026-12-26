@@ -221,6 +221,9 @@ func New(now time.Time) *GitHub {
 	g.files[Owner+"/standards/standard.toml"] = "[iphone]\nprefix = \"com.example\"\nget = \"" + AppsPage + "\"\n\n[iphone.budgets]\nsize_mb = 100\n"
 	g.Branches[Owner+"/harbor/standards/pictures-iphone-41"] = strings.Repeat("4", 40)
 	g.files[Owner+"/harbor/pictures.json"] = Looks
+	for name, shot := range shots() {
+		g.files[Owner+"/harbor/"+name] = shot
+	}
 	titles := []string{"Tiles are read once", "Search says when nothing is found", "Roads that are closed are avoided", "The map keeps its place after a reload", "Imports name the broken file", "Smaller tiles"}
 	for d := 60; d > 0; d-- {
 		for _, r := range []string{"atlas", "lantern", "harbor"} {

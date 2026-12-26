@@ -1,6 +1,10 @@
 package fakegithub
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"strings"
 	"time"
 )
@@ -20,6 +24,19 @@ const Looks = `{"head": "9f1c2ab9f1c2ab9f1c2ab9f1c2ab9f1c2ab9f1c2", "compared": 
 {"id": "tried", "name": "Tried three times", "day": "new", "night": "new"},
 {"id": "empty", "name": "Nothing to deliver", "day": "same", "night": "same"},
 {"id": "list", "name": "All deliveries", "day": "same", "night": "changed"}]}`
+
+// shots are those pictures, plain ones: the ones that changed, and what they were before.
+func shots() map[string]string {
+	out := map[string]string{}
+	for i, name := range []string{"waiting-day", "waiting-night", "tried-day", "tried-night", "list-night", "before/waiting-day", "before/waiting-night", "before/list-night"} {
+		var b bytes.Buffer
+		if err := png.Encode(&b, image.NewPaletted(image.Rect(0, 0, 118, 256), color.Palette{color.RGBA{uint8(40 + i*25), 110, 140, 255}})); err != nil {
+			panic(err)
+		}
+		out[name+".png"] = b.String()
+	}
+	return out
+}
 
 // Board is what that page says it has: two apps, one iPhone with both, and a pull request that can be tried.
 func Board(now time.Time) M {
