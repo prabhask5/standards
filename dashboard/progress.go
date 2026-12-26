@@ -43,6 +43,8 @@ type Tests struct {
 	Failed  int       `json:"failed"`
 	Skipped int       `json:"skipped"`
 	Ended   bool      `json:"ended"`
+	Doing   string    `json:"doing"`  // the step it is at before its tests, or nothing
+	Steps   []Step    `json:"steps"`  // those that have ended, in their order, without what they printed
 	Last    []Seen    `json:"last"`   // the newest first
 	Broken  []Seen    `json:"broken"` // those that failed, in the order they did
 }
@@ -210,6 +212,8 @@ type letter struct {
 	Run        int64             `json:"run_id"`
 	Job        string            `json:"job"`
 	Suite      string            `json:"suite"`
+	Doing      string            `json:"doing"`
+	Steps      []json.RawMessage `json:"steps"` // [name, seconds, whether it went well, tries]
 	Tests      []json.RawMessage `json:"tests"` // [name, verdict, seconds]
 	Ended      bool              `json:"ended"`
 }
@@ -226,14 +230,14 @@ func (s *Server) hookProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run := fmt.Sprintf("%s/%d", l.Repository, l.Run)
-	if s.progress.take(run, l, time.Now()) {
-		s.hub.tell("live:" + run)
+	for _, changed := range s.progress.take(run, l, time.Now()) {
+		s.hub.tell("live:" + changed)
 	}
 	plain(w, 200, "ok")
 }
 
-// take keeps a letter, and says whether there was anything to keep.
-func (p *Progress) take(run string, l letter, now time.Time) bool {
+// take keeps a letter, and says of which runs that changed something: of its own, and of one that is forgotten for it.
+func (p *Progress) take(run string, l letter, now time.Time) (changed []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.runs[run] == nil {
@@ -241,15 +245,16 @@ func (p *Progress) take(run string, l letter, now time.Time) bool {
 		p.order = append(p.order, run)
 		for len(p.order) > keptRunsOf {
 			delete(p.runs, p.order[0])
+			changed = append(changed, p.order[0])
 			p.order = p.order[1:]
 		}
 	}
 	t := p.runs[run][l.Job]
 	if t == nil || t.Ended && !l.Ended { // a job that is tried again starts from nothing
 		if len(p.runs[run]) >= 300 {
-			return false
+			return changed
 		}
-		t = &Tests{Job: cut(l.Job, 200), Suite: cut(l.Suite, 200), Began: now.UTC(), Last: []Seen{}, Broken: []Seen{}}
+		t = &Tests{Job: cut(l.Job, 200), Suite: cut(l.Suite, 200), Began: now.UTC(), Steps: []Step{}, Last: []Seen{}, Broken: []Seen{}}
 		p.runs[run][l.Job] = t
 	}
 	for _, raw := range l.Tests {
@@ -274,8 +279,21 @@ func (p *Progress) take(run string, l letter, now time.Time) bool {
 		}
 		t.Last = append([]Seen{seen}, t.Last[:min(len(t.Last), keptLast-1)]...)
 	}
-	t.Ended = l.Ended
-	return true
+	for _, raw := range l.Steps {
+		var one []any
+		if json.Unmarshal(raw, &one) != nil || len(one) != 4 || len(t.Steps) >= 100 {
+			continue
+		}
+		name, _ := one[0].(string)
+		seconds, _ := one[1].(float64)
+		good, _ := one[2].(bool)
+		tries, _ := one[3].(float64)
+		t.Steps = append(t.Steps, Step{Name: cut(name, 200), Seconds: seconds, OK: good, Tries: int(tries)})
+	}
+	if t.Doing, t.Ended = cut(l.Doing, 200), l.Ended; t.Ended {
+		t.Doing = ""
+	}
+	return append(changed, run)
 }
 
 func cut(s string, most int) string {
@@ -292,7 +310,7 @@ func (p *Progress) of(run string) []Tests {
 	out := []Tests{}
 	for _, t := range p.runs[run] {
 		one := *t
-		one.Last, one.Broken = slices.Clone(t.Last), slices.Clone(t.Broken)
+		one.Last, one.Broken, one.Steps = slices.Clone(t.Last), slices.Clone(t.Broken), slices.Clone(t.Steps)
 		out = append(out, one)
 	}
 	slices.SortFunc(out, func(a, b Tests) int { return cmp.Compare(a.Job, b.Job) })

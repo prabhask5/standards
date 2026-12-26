@@ -37,7 +37,8 @@ type Server struct {
 	web      http.Handler
 	started  time.Time
 	pairs    Pairs
-	api      []route // everything routes() serves as JSON
+	api      []route       // everything routes() serves as JSON
+	looks    time.Duration // between two looks at a run that goes on (follow); as often as at everything else unless a test says
 
 	tested  sync.Mutex // indexes, parts
 	indexes map[string]*index
@@ -106,7 +107,7 @@ func (s *Server) routes() http.Handler {
 		path: []param{{name: "action", says: "merge-anyway: nothing of the change failed, but standards or GitHub could not finish.", one: names(pullActions)}}}, s.pullDo)
 	serve(s, m, mine, "GET /api/v1/runs", about{id: "runs", says: "CI runs, newest first.", asks: []param{ofRepo, {name: "state", says: "Only those that stand like this."}, most("200")}}, s.runList)
 	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}", about{id: "run", says: "One, with its jobs, their suites and tests, and what failed."}, s.run)
-	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}/live", about{id: "runLive", says: "What the tests of a run that goes on have said so far."}, s.runLive)
+	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}/live", about{id: "runLive", says: "What the jobs of a run that goes on have said so far: the step each is at (`doing`), the `steps` that have ended, and its tests as they end."}, s.runLive)
 	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}/jobs/{job}/log", about{id: "jobLog", says: "The end of a job's log."}, s.log)
 	serve(s, m, mine, "POST /api/v1/runs/{owner}/{name}/{id}/{action}", about{id: "actOnRun", says: "Runs it again or stops it, and answers how it is from then on.",
 		path: []param{{name: "action", one: names(runActions)}}}, s.runDo)

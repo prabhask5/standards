@@ -303,6 +303,7 @@ func (s *Server) device(r *http.Request) (*Device, error) {
 				}
 				return nil
 			})
+			s.hub.tell("devices")
 		}
 		return &d, nil
 	}

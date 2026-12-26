@@ -554,6 +554,7 @@ export class World {
         const line = (t: (typeof tests)[number]) => ({ name: t.name, verdict: t.verdict, seconds: t.seconds });
         const bad = done.filter((t) => t.verdict === "failed" || t.verdict === "timed-out");
         const name = x.like.name.split(" / ").at(-1)!;
+        const setup = x.like.suites?.[0]?.steps ?? [];
         return {
           job: name,
           suite: x.like.suites?.[0]?.suite ?? name,
@@ -561,6 +562,8 @@ export class World {
           failed: bad.length,
           skipped: 0,
           ended: false,
+          doing: done.length ? "" : (setup.at(-1)?.name ?? "packages"),
+          steps: done.length ? setup : setup.slice(0, -1),
           last: done.slice(-6).reverse().map(line),
           broken: bad.map(line),
         };

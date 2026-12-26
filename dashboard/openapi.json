@@ -2078,6 +2078,9 @@
             },
             "type": "array"
           },
+          "doing": {
+            "type": "string"
+          },
           "ended": {
             "type": "boolean"
           },
@@ -2099,6 +2102,12 @@
           "skipped": {
             "type": "integer"
           },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "type": "array"
+          },
           "suite": {
             "type": "string"
           }
@@ -2111,6 +2120,8 @@
           "failed",
           "skipped",
           "ended",
+          "doing",
+          "steps",
           "last",
           "broken"
         ],
@@ -2434,7 +2445,7 @@
             "description": "It goes on until one side ends it."
           }
         },
-        "summary": "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the tests of that running run have done so far (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the apps that were let in.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
+        "summary": "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the apps that were let in.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
       }
     },
     "/api/v1/home": {
@@ -3234,7 +3245,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "What the tests of a run that goes on have said so far."
+        "summary": "What the jobs of a run that goes on have said so far: the step each is at (`doing`), the `steps` that have ended, and its tests as they end."
       }
     },
     "/api/v1/runs/{owner}/{name}/{id}/{action}": {
