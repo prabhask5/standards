@@ -23,94 +23,17 @@ TOOK: list[str] = []
 
 def timed(run):
     """What each of the longer commands took, for the end of the log: Apple's differ from one Mac to the next."""
-    def look(stop):
-        import threading, time
-        if stop.wait(75):
-            return
-        TOOK.append("PS " + " | ".join(y[:200] for y in subprocess.run(["ps", "-axo", "pid,stat,%cpu,etime,command"], capture_output=True, text=True).stdout.splitlines() if "App.app/App" in y))
-        for who in ("App",):
-            pid = subprocess.run(["pgrep", "-x", who], capture_output=True, text=True).stdout.split()
-            for x in pid[-2:]:
-                got = subprocess.run(["sample", x, "1"], capture_output=True, text=True).stdout
-                graph = got[got.find("Call graph"):] or got
-                lines = [re.sub(r"\s+", " ", y).strip(" +!:|")[:90] for y in graph.splitlines()]
-                TOOK.append(f"SAMPLE {who}: " + " | ".join(lines)[:3800])
-
     def of(command, *a, **kw):
-        import threading
-        stop = threading.Event()
-        if "-only-testing:AppTests" in str(command):
-            threading.Thread(target=look, args=(stop,), daemon=True).start()
-        try:
-            return of_(command, *a, **kw)
-        finally:
-            stop.set()
-
-    def of_(command, *a, **kw):
         done = run(command, *a, **kw)
-        said = re.findall(r"^.*(?:easure|etric|testOpens).*$", done.output, re.M) if "-only-testing:Budgets" in str(command) else []
-        if said:
-            path = str(command[list(command).index("-resultBundlePath") + 1])
-            got = subprocess.run(["xcrun", "xcresulttool", "get", "object", "--legacy", "--format", "json", "--path", path], capture_output=True, text=True)
-            TOOK.append("OBJECT " + (got.stderr + " ".join(got.stdout.split()))[:1500])
-            for what in ("summary", "tests"):
-                got = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", what, "--path", path], capture_output=True, text=True)
-                TOOK.append(what + " " + (got.stderr + " ".join(got.stdout.split()))[:2500])
-        if said:
-            TOOK.append("SAID " + " | ".join(x.strip()[-330:] for x in dict.fromkeys(said))[:5000])
         if done.seconds >= 20:
             said = command if isinstance(command, str) else " ".join(map(str, command))
             words = re.sub(r"/\S*/|-(skip|clonedS|IDE)\S+( /\S+)?|[A-Z_]+=\S+|-destination platform=\S+ \S+", "", said)
             tried = re.findall(r"^.*(?:Restarting after|failed to|Failed to|timed out|Timed out).*$", done.output, re.M)
-            if "test-without-building" in said and not done.ok and False:
+            if "test-without-building" in said and not done.ok:
                 tried.append(" | ".join(x.strip() for x in done.output.splitlines()[-60:] if re.search(r"rror|◇|✘|✔|Crash|hang|nexpected|started\\.|passed|failed", x))[-1500:])
             TOOK.append(f"{done.seconds:.0f} s: {' '.join(words.split())[:150]}" + "".join(f"\n    {x.strip()[:1500]}" for x in dict.fromkeys(tried[:3])))
         return done
     return of
-
-
-KC = """import Foundation
-import Security
-import Testing
-
-@testable import App
-
-nonisolated final class Box: @unchecked Sendable { var said = "" }
-
-nonisolated func tried(_ name: String, _ call: @escaping @Sendable () -> OSStatus) {
-  let box = Box()
-  let done = DispatchSemaphore(value: 0)
-  Thread.detachNewThread {
-    box.said = String(call())
-    done.signal()
-  }
-  let began = Date()
-  let ended = done.wait(timeout: .now() + 15) == .success
-  print("KC \\(name): \\(ended ? box.said : "HANGS") after \\(Date().timeIntervalSince(began))")
-}
-
-nonisolated let base: [String: String] = ["class": "genp", "svce": "try.kc", "acct": "a"]
-
-nonisolated func q(_ more: [String: Any] = [:], account: Bool = true) -> CFDictionary {
-  var all: [String: Any] = ["class": "genp", "svce": "try.kc"]
-  if account { all["acct"] = "a" }
-  return all.merging(more) { $1 } as CFDictionary
-}
-
-@Suite(.serialized) nonisolated struct AKeychainTests {
-  @Test func one() {
-    tried("find") { SecItemCopyMatching(q(["m_Limit": "m_LimitOne", "r_Data": true]), nil) }
-    tried("update what is not there") { SecItemUpdate(q(), ["v_Data": Data("x".utf8)] as CFDictionary) }
-    tried("delete one that is not there") { SecItemDelete(q()) }
-    tried("add") { SecItemAdd(q(["v_Data": Data("x".utf8)]), nil) }
-    tried("update") { SecItemUpdate(q(), ["v_Data": Data("y".utf8)] as CFDictionary) }
-    tried("delete it") { SecItemDelete(q()) }
-    tried("add for after the first unlock, here") { SecItemAdd(q(["v_Data": Data("x".utf8), "pdmn": "cku"]), nil) }
-    tried("delete all of a service") { SecItemDelete(q(account: false)) }
-    tried("delete all of a service that has none") { SecItemDelete(q(account: false)) }
-  }
-}
-"""
 
 
 def make(root: Path) -> None:
@@ -166,11 +89,8 @@ def main(only: list[str]) -> int:
         print(f"{job.state(r)}: {name}, {r['runner_seconds']:.0f} s", *(f"\n    {t['verdict']}: {t['name']}, {t['seconds']:.1f} s" for t in r["tests"]), *(f"\n    {s['name']}: {s['error']}" for s in r["steps"] if not s["ok"]), sep="", flush=True)
         records.append(r)
     for r in records:
-        for x in r["steps"]:
-            if not x["ok"]:
-                TOOK.append(f"BROKEN {r['suite']}: " + " | ".join(str(x.get("error")).splitlines())[-2500:])
-    for f in out.rglob("metrics.json"):
-        TOOK.append("METRICS " + " ".join(f.read_text().split())[:2500])
+        TOOK += [f"{r['suite']}, {x['name']}: " + " | ".join(str(x.get("error")).splitlines())[-2500:] for x in r["steps"] if not x["ok"]]
+        TOOK += [f"{t['name']}" for t in r["tests"] if r["suite"] == "iphone-budgets"]
     for n, f in enumerate(report.failures({"jobs": records}), 1):
         print(wait.say(f, n))
     app = next(iter(out.rglob("app/app.zip")), None)
@@ -192,4 +112,4 @@ def main(only: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:] or ["iphone-build", "iphone-unit", "iphone-budgets"]))
+    raise SystemExit(main(sys.argv[1:]))

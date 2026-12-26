@@ -341,22 +341,23 @@ def _picture(ctx: Context, bundle: str, step: str, to: Path) -> tuple[str, float
 @_app_builds
 def budgets(ctx: Context, only: list[str] | None = None) -> Outcome:
     """How large it is, how long it takes to open, and whether it keeps up while it scrolls."""
-    most = iphone.standard()["iphone"]["budgets"]
+    found, most = app(ctx)[0], iphone.standard()["iphone"]["budgets"]
     release = work(ctx) / "release/Build/Products/Release-iphoneos/App.app"
     tests = []
     if not release.is_dir():
         release, _ = built(ctx, "release")
     size = sum(f.stat().st_size for f in release.rglob("*") if f.is_file()) / 1e6
     tests.append(_budget("size", "its size", size, most["size_mb"], "MB"))
-    result, done = _tested(ctx, "Budgets", None, "Budgets")
-    told = ctx.shell(["xcrun", "xcresulttool", "get", "test-results", "metrics", "--path", str(result)], limit=300, keep=20_000_000)
-    (ctx.out / "metrics.json").write_text(told.output)
+    built(ctx, "debug")
+    ctx.shell(f"rm -f {_measured(ctx, found)}", limit=60)  # (it is not there yet, on a new runner)
+    _, done = _tested(ctx, "Budgets", None, "Budgets")
+    told = ctx.shell(f"cat {_measured(ctx, found)}", limit=60)
     try:
-        said = measured(json.loads(told.output[told.output.index("["):]))
+        said = measured(json.loads(told.output))
     except ValueError:
-        raise Failed(f"nothing was measured on the simulated iPhone\n{shell.tail(done.output, 30, 3000)}") from None
+        said = {}
     if "open" not in said:
-        raise Failed(f"nothing was measured on the simulated iPhone\n{shell.tail(done.output, 30, 3000)}")
+        raise Failed(f"nothing was measured on the simulated iPhone\n{shell.tail(told.output, 5, 500)}\n{shell.tail(done.output, 30, 3000)}")
     tests.append(_budget("open", "the time to its first screen", said["open"] * 1000, most["open_ms"], "ms"))
     if "hitches" in said:
         tests.append(_budget("scroll", "what it holds up while it scrolls", said["hitches"], most["hitch_ms_per_s"], "ms in each second"))
@@ -371,20 +372,19 @@ def _budget(id_: str, name: str, is_: float, most: float, unit: str) -> Test:
     return t
 
 
-def measured(told: list) -> dict[str, float]:
-    """The middle of each thing Apple's tests measured: seconds to open, and milliseconds held up for each second."""
-    out = {}
-    for test in told:
-        for run in test.get("testRuns", []):
-            for m in run.get("metrics", []):
-                values = sorted(m.get("measurements", []))
-                if not values:
-                    continue
-                middle, name = values[len(values) // 2], m.get("displayName", "") + " " + m.get("identifier", "")
-                if re.search(r"launch", name, re.I):
-                    out["open"] = middle
-                elif re.search(r"hitch.*ratio|ratio.*hitch", name, re.I):
-                    out["hitches"] = middle
+def _measured(ctx: Context, found: iphone.App) -> str:
+    """Where the app writes that down, for a shell."""
+    return f'"$(xcrun simctl get_app_container {ctx.env["SIMULATOR_UDID"]} {found.bundle()} data)/Library/Caches/standards.measured.json"'
+
+
+def measured(told: dict) -> dict[str, float]:
+    """The middle of the times it was opened, in seconds, and the milliseconds its frames were late in each second it
+    scrolled: of what the app wrote down itself (iphone/Standards/Measure.swift)."""
+    out, times = {}, sorted(told["open"])
+    if times:
+        out["open"] = times[len(times) // 2]
+    if told["scrolled"] >= 0.5:  # what fits on the screen does not scroll
+        out["hitches"] = told["late"] / told["scrolled"] * 1000
     return out
 
 

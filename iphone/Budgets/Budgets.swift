@@ -1,28 +1,15 @@
 import XCTest
 
-/// Standards' own, the same for every app: how long the demo takes to open, and whether it keeps up with a finger.
+/// Standards' own, the same for every app: its demo is opened five times, and a finger scrolls. The app itself writes
+/// down how long that took (iphone/Standards/Measure.swift).
 final class Budgets: XCTestCase {
-  @MainActor private func demo() -> XCUIApplication {
+  @MainActor func testOpensAndScrolls() {
     let app = XCUIApplication()
-    app.launchArguments = ["-demo", ProcessInfo.processInfo.environment["STEP"] ?? ""]
-    return app
-  }
-
-  @MainActor func testOpens() {
-    let options = XCTMeasureOptions()
-    options.iterationCount = 5
-    measure(metrics: [XCTApplicationLaunchMetric()], options: options) { demo().launch() }
-  }
-
-  @MainActor func testScrolls() {
-    let app = demo()
-    app.launch()
-    let options = XCTMeasureOptions()
-    options.iterationCount = 3
-    options.invocationOptions = [.manuallyStop]
-    measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+    let step = ProcessInfo.processInfo.environment["STEP"] ?? ""
+    app.launchArguments = ["-demo", step, "-measure"]
+    for _ in 1...5 { app.launch() }
+    for _ in 1...3 {
       app.swipeUp(velocity: .fast)
-      stopMeasuring()
       app.swipeDown(velocity: .fast)
     }
   }

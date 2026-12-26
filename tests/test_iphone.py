@@ -208,8 +208,9 @@ class Read(unittest.TestCase):
         self.assertEqual((two.verdict, two.file, two.line, two.message), ("failed", "ios/Tests/Screens/ScreensTests.swift", 14, "XCTAssertTrue failed"))
 
     def test_what_was_measured(self):
-        told = [{"testIdentifier": "Budgets/testOpens()", "testRuns": [{"metrics": [{"displayName": "Duration (AppLaunch)", "identifier": "com.apple.dt.XCTMetric_ApplicationLaunch-AppLaunch.duration", "unitOfMeasurement": "s", "measurements": [0.9, 0.7, 2.0]}]}]}]
-        self.assertEqual(adapter.measured(told), {"open": 0.9})
+        self.assertEqual(adapter.measured({"open": [2.0, 0.9, 0.7], "scrolled": 4.0, "late": 0.05}), {"open": 0.9, "hitches": 12.5})
+        self.assertEqual(adapter.measured({"open": [0.9], "scrolled": 0.1, "late": 0.05}), {"open": 0.9}, "nothing scrolls there")
+        self.assertEqual(adapter.measured({"open": [], "scrolled": 0, "late": 0}), {})
 
     def test_a_build_that_fails_is_said_from_its_errors(self):
         text = "CompileSwift normal\nios/App/Home.swift:9:5: error: cannot find 'x' in scope\n    x\n    ^\nios/App/Home.swift:9:5: error: cannot find 'x' in scope\n** BUILD FAILED **\n"
