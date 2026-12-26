@@ -501,15 +501,15 @@ def step_leftovers(gh: GitHub, repo: dict, now: float | None = None) -> None:
             gh.write("DELETE", f"/repos/{name}/git/{ref['ref']}", what=f"branch {ref['ref'].removeprefix('refs/heads/')}: its run is over")
 
 
-def checkable(paths: list[str], about: dict) -> dict[str, bool]:
-    """What of `[audit.checkable]` is asked of a repository with these files, and whether it is there."""
+def checkable(name: str, paths: list[str], about: dict) -> dict[str, bool]:
+    """What of `[audit.checkable]` is asked of this repository, which has these files, and whether it is there."""
     def some(patterns: list[str], among: list[str]) -> bool:
         return any(fnmatch.fnmatchcase(p, x) for p in among for x in patterns)
 
     own = [p for p in paths if not some(about["apart"], [p])]
     is_ = {"screens": some(about["screens"], own)}
     is_["data"] = is_["screens"] and some(about["data"], own)
-    return {w["name"]: some(w["any"], paths) for w in about["wants"] if is_[w["when"]]}
+    return {w["name"]: some(w["any"], paths) for w in about["wants"] if is_[w["when"]] and name in w.get("only", [name])}
 
 
 def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
@@ -535,7 +535,7 @@ def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
     if not repo.get("description"):
         missing.append("A description: one sentence on the repository's page at GitHub (About)")
     unchecked = []
-    for want, there in checkable(paths, aud["checkable"]).items():
+    for want, there in checkable(repo["name"], paths, aud["checkable"]).items():
         if want not in exempt:
             gh.note(want, there, "" if there else "no file says that it is there")
             unchecked += [] if there else [want]

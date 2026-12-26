@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import time
 import tempfile
 from pathlib import Path
 
@@ -348,16 +349,22 @@ def budgets(ctx: Context, only: list[str] | None = None) -> Outcome:
         release, _ = built(ctx, "release")
     size = sum(f.stat().st_size for f in release.rglob("*") if f.is_file()) / 1e6
     tests.append(_budget("size", "its size", size, most["size_mb"], "MB"))
-    built(ctx, "debug")
-    ctx.shell(f"rm -f {_measured(ctx, found)}", limit=60)  # (it is not there yet, on a new runner)
+    out, _ = built(ctx, "debug")
+    _awake(ctx)
+    phone, sim = ctx.env["SIMULATOR_UDID"], ["xcrun", "simctl"]
+    _must(ctx, [*sim, "install", phone, str(out)], 300)
+    ctx.shell(f"rm -f {_measured(ctx, found)}", limit=60)
+    for n in range(1, 6):  # by itself: what moves a finger for a test makes it open twice as slowly
+        _must(ctx, [*sim, "launch", "--terminate-running-process", phone, found.bundle(), "-demo", iphone.steps(ctx.root)[0][0]["id"], "-measure"], 120)
+        for _ in range(60):
+            opened = _wrote_down(ctx, found)["open"]
+            if len(opened) >= n:
+                break
+            time.sleep(0.5)
     _, done = _tested(ctx, "Budgets", None, "Budgets")
-    told = ctx.shell(f"cat {_measured(ctx, found)}", limit=60)
-    try:
-        said = measured(json.loads(told.output))
-    except ValueError:
-        said = {}
+    said = measured({**_wrote_down(ctx, found), "open": opened})
     if "open" not in said:
-        raise Failed(f"nothing was measured on the simulated iPhone\n{shell.tail(told.output, 5, 500)}\n{shell.tail(done.output, 30, 3000)}")
+        raise Failed(f"nothing was measured on the simulated iPhone\n{shell.tail(done.output, 30, 3000)}")
     tests.append(_budget("open", "the time to its first screen", said["open"] * 1000, most["open_ms"], "ms"))
     if "hitches" in said:
         tests.append(_budget("scroll", "what it holds up while it scrolls", said["hitches"], most["hitch_ms_per_s"], "ms in each second"))
@@ -375,6 +382,13 @@ def _budget(id_: str, name: str, is_: float, most: float, unit: str) -> Test:
 def _measured(ctx: Context, found: iphone.App) -> str:
     """Where the app writes that down, for a shell."""
     return f'"$(xcrun simctl get_app_container {ctx.env["SIMULATOR_UDID"]} {found.bundle()} data)/Library/Caches/standards.measured.json"'
+
+
+def _wrote_down(ctx: Context, found: iphone.App) -> dict:
+    try:
+        return json.loads(ctx.shell(f"cat {_measured(ctx, found)}", limit=60).output)
+    except ValueError:  # nothing yet
+        return {"open": [], "scrolled": 0, "late": 0}
 
 
 def measured(told: dict) -> dict[str, float]:

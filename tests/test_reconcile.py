@@ -520,15 +520,18 @@ class Audit(unittest.TestCase):
         return [" ".join(x) for x in said]
 
     def test_names_what_keeps_an_agent_from_checking_a_repository_with_screens(self):
-        self.assertEqual(self.lacks("x", "web/app.tsx"), ["An API", "A demo", "Stand-ins for"])
-        self.assertEqual(self.lacks("x", "web/app.tsx", "db/migrations/0001_core.sql"), ["An API", "A demo", "Invented data", "Stand-ins for"])
-        self.assertEqual(self.lacks("x", "web/app.tsx", "api/openapi.json", "web/demo/world.ts", "tests/fakes/mail.ts"), [])
+        self.assertEqual(self.lacks("stellar", "web/app.tsx"), ["An API", "A demo", "Stand-ins for"])
+        self.assertEqual(self.lacks("stellar", "web/app.tsx", "db/migrations/0001_core.sql"), ["An API", "A demo", "Invented data", "Stand-ins for"])
+        self.assertEqual(self.lacks("stellar", "web/app.tsx", "api/openapi.json", "web/demo/world.ts", "tests/fakes/mail.ts"), [])
 
     def test_asks_nothing_about_screens_of_a_repository_without_any(self):
         self.assertEqual(self.lacks("x", "src/main.rs", "tests/fixtures/page.tsx", "dev/compose.yml", "db/a.sql"), [])
 
+    def test_a_demo_is_asked_only_of_the_repositories_that_are_to_have_one(self):
+        self.assertEqual(self.lacks("x", "web/app.tsx"), ["An API", "Stand-ins for"])
+
     def test_leaves_out_what_a_repository_has_no_use_for(self):
-        self.assertEqual(self.lacks("compiler-ui", "src/routes/page.svelte"), ["A demo"])
+        self.assertEqual(self.lacks("compiler-ui", "src/routes/page.svelte"), [])
 
 
 class Listing(unittest.TestCase):

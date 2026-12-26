@@ -25,6 +25,8 @@ def timed(run):
     """What each of the longer commands took, for the end of the log: Apple's differ from one Mac to the next."""
     def of(command, *a, **kw):
         done = run(command, *a, **kw)
+        if str(command).startswith("cat ") and "measured.json" in command:
+            TOOK.append(f"measured: {done.output.strip()}")
         if done.seconds >= 20:
             said = command if isinstance(command, str) else " ".join(map(str, command))
             words = re.sub(r"/\S*/|-(skip|clonedS|IDE)\S+( /\S+)?|[A-Z_]+=\S+|-destination platform=\S+ \S+", "", said)
@@ -89,8 +91,8 @@ def main(only: list[str]) -> int:
         print(f"{job.state(r)}: {name}, {r['runner_seconds']:.0f} s", *(f"\n    {t['verdict']}: {t['name']}, {t['seconds']:.1f} s" for t in r["tests"]), *(f"\n    {s['name']}: {s['error']}" for s in r["steps"] if not s["ok"]), sep="", flush=True)
         records.append(r)
     for r in records:
-        TOOK += [f"{r['suite']}, {x['name']}: " + " | ".join(str(x.get("error")).splitlines())[-2500:] for x in r["steps"] if not x["ok"]]
-        TOOK += [f"{t['name']}" for t in r["tests"] if r["suite"] == "iphone-budgets"]
+        TOOK.extend(f"{r['suite']}, {x['name']}: " + " | ".join(str(x.get("error")).splitlines())[-2500:] for x in r["steps"] if not x["ok"])
+        TOOK.extend(t["name"] for t in r["tests"] if r["suite"] == "iphone-budgets")
     for n, f in enumerate(report.failures({"jobs": records}), 1):
         print(wait.say(f, n))
     app = next(iter(out.rglob("app/app.zip")), None)

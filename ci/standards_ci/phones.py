@@ -23,7 +23,7 @@ from . import appstore, github, iphone, signing
 ENVIRONMENT = "iphone"
 KEYS = ("APPLE_ISSUER", "APPLE_KEY_ID", "APPLE_KEY", "APPLE_SIGNING_KEY")
 CLOUDFLARE = "https://api.cloudflare.com/client/v4"
-ONLY_ME, EVERYBODY = "Only me (standards, iPhone apps)", "Everybody (standards, the demo)"
+ONLY_ME = "Only me (standards, iPhone apps)"
 WAITS = 30  # times two seconds, for Cloudflare to have the sign-in everywhere
 
 
@@ -165,7 +165,7 @@ def signed_in(page: str) -> bool:
 
 
 def door(page: str, email: str) -> None:
-    """A sign-in by e-mail in front of the page, but not of its demo."""
+    """A sign-in by e-mail in front of the page."""
     host = urllib.parse.urlsplit(page).netloc
     worker = host.split(".")[0]
     print(f"""
@@ -201,7 +201,6 @@ The page's sign-in, by a code Cloudflare sends you by e-mail
         return c.call("PUT", f"{at}/access/policies/{had['id']}", body)["id"] if had else c.call("POST", f"{at}/access/policies", body)["id"]
 
     me = policy(ONLY_ME, {"decision": "allow", "include": [{"email": {"email": email}}], "session_duration": "720h"})
-    everybody = policy(EVERYBODY, {"decision": "bypass", "include": [{"everyone": {}}]})
     pin = next((p["id"] for p in c.call("GET", f"{at}/access/identity_providers") or [] if p["type"] == "onetimepin"), None) \
         or c.call("POST", f"{at}/access/identity_providers", {"name": "One-time PIN", "type": "onetimepin", "config": {}})["id"]
     apps = c.call("GET", f"{at}/access/apps?per_page=100") or []
@@ -214,7 +213,6 @@ The page's sign-in, by a code Cloudflare sends you by e-mail
         body = {"name": name, "domain": where, "destinations": [{"type": "public", "uri": where}], "type": "self_hosted", "session_duration": "720h", "app_launcher_visible": False, **body}
         return c.call("PUT", f"{at}/access/apps/{had['id']}", body) if had else c.call("POST", f"{at}/access/apps", body)
 
-    app(f"{host}/apps/demo", "iPhone apps, the demo", {"policies": [{"id": everybody, "precedence": 1}]})  # first, so that it is never behind the other
     aud = app(f"{host}/apps", "iPhone apps", {"policies": [{"id": me, "precedence": 1}], "allowed_idps": [pin], "auto_redirect_to_identity": True})["aud"]
     for name, value in (("ACCESS_TEAM", f"https://{team}"), ("ACCESS_AUD", aud)):
         c.call("PUT", f"{at}/workers/scripts/{worker}/secrets", {"name": name, "text": value, "type": "secret_text"})
@@ -224,7 +222,7 @@ The page's sign-in, by a code Cloudflare sends you by e-mail
         time.sleep(float(os.environ.get("STANDARDS_PAUSE", 2)))
     else:
         raise Stopped(f"Cloudflare has it, and {page}/apps does not ask for a sign-in yet. Look again in some minutes; if it still opens to everybody, run this again with --again.")
-    print(f"  ✓ {page}/apps asks for a code that is sent to {email}. Its demo stays open to everybody.")
+    print(f"  ✓ {page}/apps asks for a code that is sent to {email}.")
 
 
 # ---- All of it --------------------------------------------------------------------------------------------

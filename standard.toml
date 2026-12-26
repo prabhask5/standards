@@ -75,12 +75,12 @@ license_kind = "MIT License"
 screens = ["*.tsx", "*.jsx", "*.svelte", "*.vue", "*.swift"]
 data = ["*.sql", "dev/*compose*"]
 apart = ["tests/*", "*/tests/*", "docs/*", "reference/*"]
-# Each: what it is, `when` it is asked for (of a repository with `screens`, or one that also keeps `data`), and
-# the files that show it. The other two, a sign-in that tests can pass and no step only a person can do, no
+# Each: what it is, `when` it is asked for (of a repository with `screens`, or one that also keeps `data`), the
+# files that show it, and `only` the repositories it is asked of, where it is not all of them. The other two, a sign-in that tests can pass and no step only a person can do, no
 # file name tells: the skill asks for them.
 wants = [
   { name = "An API for everything its screens do, described (OpenAPI)", when = "screens", any = ["*openapi*", "*asyncapi*"] },
-  { name = "A demo of every screen and state, on invented data", when = "screens", any = ["demo/*", "*/demo/*", "*/demo.*"] },
+  { name = "A demo of every screen and state, on invented data", when = "screens", only = ["stellar", "cascade", "feed", "devbox", "moi", "standards"], any = ["demo/*", "*/demo/*", "*/demo.*"] },
   { name = "Invented data for the local stack, the same each time", when = "data", any = ["*seed*"] },
   { name = "Stand-ins for outside services, which can fail on request", when = "screens", any = ["*fake*", "*mock*", "*stub*", "*stand-in*"] },
 ]

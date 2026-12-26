@@ -315,7 +315,7 @@ What is pressed on the dashboard starts `iphone.yml` with a few words that name 
 
 ### Setting it up
 
-`standards iphone setup` (`ci/standards_ci/phones.py`) is run once, by the owner, for every app there will ever be. It asks for Apple's API key, the day the membership renews, a Cloudflare token that is used once, and an e-mail address; it tries each before it keeps it. What it makes: the environment `iphone` of this repository, which only the default branch may use, with Apple's keys and the signing key; and at Cloudflare the sign-in in front of the page (a code by e-mail), which leaves its demo open, with its name in the Worker's secrets, so the page checks the sign-in itself too. The second time it asks only for what is missing. The signing key is never made anew by it: a certificate belongs to one key.
+`standards iphone setup` (`ci/standards_ci/phones.py`) is run once, by the owner, for every app there will ever be. It asks for Apple's API key, the day the membership renews, a Cloudflare token that is used once, and an e-mail address; it tries each before it keeps it. What it makes: the environment `iphone` of this repository, which only the default branch may use, with Apple's keys and the signing key; and at Cloudflare the sign-in in front of the page (a code by e-mail), with its name in the Worker's secrets, so the page checks the sign-in itself too. The second time it asks only for what is missing. The signing key is never made anew by it: a certificate belongs to one key.
 
 ### Who believes whom
 

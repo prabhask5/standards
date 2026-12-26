@@ -162,9 +162,9 @@ class Setup(unittest.TestCase):
         self.assertTrue(all("--env" in a for a in self.asked if a[1] == "secret"))
         self.assertEqual([(m, p.rpartition("/")[2]) for m, p, _ in self.sent], [("PUT", "iphone"), ("POST", "deployment-branch-policies"), ("POST", "dispatches")])
         host = self.page.removeprefix("http://")
-        self.assertEqual([(a["domain"], [p["id"] for p in a["policies"]]) for a in World.apps], [(f"{host}/apps/demo", ["policies1"]), (f"{host}/apps", ["policies0"])])
-        self.assertEqual([(p["decision"], p["include"]) for p in World.policies], [("allow", [{"email": {"email": "alex@example.com"}}]), ("bypass", [{"everyone": {}}])])
-        self.assertEqual(World.secrets, {"ACCESS_TEAM": "https://alex.cloudflareaccess.com", "ACCESS_AUD": "aud1"})
+        self.assertEqual([(a["domain"], [p["id"] for p in a["policies"]]) for a in World.apps], [(f"{host}/apps", ["policies0"])])
+        self.assertEqual([(p["decision"], p["include"]) for p in World.policies], [("allow", [{"email": {"email": "alex@example.com"}}])])
+        self.assertEqual(World.secrets, {"ACCESS_TEAM": "https://alex.cloudflareaccess.com", "ACCESS_AUD": "aud0"})
         self.assertEqual([h for q, h in self.questions if "token" in q], [True])
         for secret in ("FAKE-token", self.key, self.kept["APPLE_SIGNING_KEY"]):
             self.assertNotIn(secret, self.out + self.err + json.dumps([a for a in self.asked]))
@@ -175,7 +175,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.run_(), 0, self.out + self.err)
         self.assertEqual((self.questions, len(World.said)), ([], said))
         self.assertEqual(self.run_(*self.good(), again=True), 0, self.out + self.err)
-        self.assertEqual((self.kept["APPLE_SIGNING_KEY"], len(World.apps), len(World.policies), len(World.pins)), (key, 2, 2, 1))
+        self.assertEqual((self.kept["APPLE_SIGNING_KEY"], len(World.apps), len(World.policies), len(World.pins)), (key, 1, 1, 1))
 
     def test_what_is_typed_wrong_is_asked_again_with_the_reason(self):
         other = self.dir / "AuthKey_ZZZZZ99999.p8"
