@@ -221,6 +221,12 @@ class TheFiles(Repo):
         before = (self.root / "Cargo.lock").read_text() if (self.root / "Cargo.lock").exists() else ""
         release.rehearse(self.root, {"crates": ["core-lib", "tool-cli"]})
         self.assertEqual((self.root / "Cargo.lock").read_text(), before, "the checkout stays as it is")
+        built = lambda: len(list((self.root / "target/crates").glob("debug/*/*core[-_]lib-*")))
+        once = built()
+        # The next change is built anew, though the last rehearsal's builds are still there, and they do not pile up.
+        self.commit(crates__core__lib_rs="pub fn a() {}\npub fn newer_still() {}\n", crates__tool__main_rs="fn main() { core_lib::newer_still() }\n")
+        release.rehearse(self.root, {"crates": ["core-lib", "tool-cli"]})
+        self.assertEqual(built(), once)
         self.commit(crates__tool__main_rs="fn main() { core_lib::nowhere() }\n")
         with self.assertRaises(release.Refused):
             release.rehearse(self.root, {"crates": ["core-lib", "tool-cli"]})
