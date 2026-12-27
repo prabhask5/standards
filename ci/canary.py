@@ -38,6 +38,7 @@ RUNS = 20  # of a repository's default branch that are looked at for a green one
 NOTHING = "the run left no record"
 MARK, TITLE = "<!-- standards:canary -->", "The newest version of standards is held back"
 AT_ONCE = 3  # repositories, whatever the machines: more only while none of their jobs waits for one
+GIVES_WAY = 60 * 60  # with nothing of its own running it lets others go first for so long, and then begins one all the same
 OUTDATED = 3  # the exit code of a trial that a newer version made pointless
 CI = """name: CI
 run-name: Standards tries a new version
@@ -116,6 +117,22 @@ def waits(name: str, run: dict) -> bool:
     if run["status"] != "in_progress":
         return run["status"] != "completed"
     return any(j["status"] != "completed" and j["status"] != "in_progress" for j in github.every(f"repos/{name}/actions/runs/{run['id']}/jobs", "jobs"))
+
+
+def others_wait(names: list[str]) -> bool:
+    """Whether a job that is no trial's waits for a Linux machine, in any of these repositories. (GitHub has few
+    Macs, and what waits for one of those is not helped by a machine that is left free.)"""
+    try:
+        for name in names:
+            for status in ("queued", "in_progress"):
+                for run in github.get(f"repos/{name}/actions/runs", status=status, per_page=50)["workflow_runs"]:
+                    if run["status"] != "completed" and not str(run.get("head_branch") or "").startswith(BRANCH) and any(
+                            j.get("status") == "queued" and any(x.startswith("ubuntu") for x in j.get("labels", []))
+                            for j in github.every(f"repos/{name}/actions/runs/{run['id']}/jobs", "jobs")):
+                        return True
+    except github.Error:
+        pass  # not known: the trial goes on as if there were none
+    return False
 
 
 def users(here: str) -> list[dict]:
@@ -235,11 +252,19 @@ def main(argv: list[str], sleep=time.sleep) -> int:
     # The one that takes longest begins first, so that nothing is left to wait for alone at the end.
     later, broken, began = sorted(repos, key=takes, reverse=True), [], time.monotonic()
     waiting: dict[str, Try] = {}
+    everywhere = [here, *(r["full_name"] for r in repos)]
+    idle = began  # since when nothing of the trial runs
     try:
         print(f"{len(repos)} repositories, {AT_ONCE} at a time and more while there are machines", flush=True)
         while (waiting or later) and time.monotonic() - began < LIMIT:
-            while later and (len(waiting) < AT_ONCE or not any(t.waits for t in waiting.values())):
-                r = later.pop(0)
+            # Nobody waits for a trial: whoever has a job without a machine goes first.
+            if waiting:
+                idle = time.monotonic()
+            now = 0 if not later else AT_ONCE - len(waiting) if len(waiting) < AT_ONCE else int(not any(t.waits for t in waiting.values()))
+            if now and others_wait(everywhere):
+                now = int(not waiting and time.monotonic() - idle > GIVES_WAY)
+            for r in later[:now]:
+                later.remove(r)
                 waiting[r["full_name"]] = Try(r, *start(r["full_name"], r["default_branch"], here, args.sha))
             sleep(60)
             # Past the half it is brought to its end: with many merges in a day, `v2` would never move.

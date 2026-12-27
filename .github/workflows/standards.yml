@@ -113,8 +113,9 @@ jobs:
           TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           [ -f history.json ] && mv history.json "$RUNNER_TEMP/plan/history.json" || echo '{"version": 1, "tests": {}}' > "$RUNNER_TEMP/plan/history.json"
-          # A pull request is checked as it would be merged: its changes are what differs from the base.
-          [ -z "$BASE" ] || export STANDARDS_BASE=$(git merge-base "$BASE" HEAD || echo "$BASE")
+          # A pull request is checked as it would be merged: its changes are what differs from main as it is now, which
+          # is the merge's first parent. (GitHub's own word for the base may be as old as the pull request.)
+          [ -z "$BASE" ] || export STANDARDS_BASE=$(git rev-parse -q --verify "HEAD^2" >/dev/null && git rev-parse "HEAD^1" || git merge-base "$BASE" HEAD || echo "$BASE")
           echo "${STANDARDS_BASE:-}" > "$RUNNER_TEMP/plan/base"
           python3 "$RUNNER_TEMP/standards/ci/standards.py" plan --mode "$MODE" --history "$RUNNER_TEMP/plan/history.json" \
             --standard "$RUNNER_TEMP/standards/standard.toml" --out "$RUNNER_TEMP/plan/plan.json" --release "$RELEASE" --ref "$REF" --suite "$SUITE" --tests "$TESTS" $([ "$TRUSTED" = true ] || echo --untrusted)
@@ -130,7 +131,9 @@ jobs:
     if: needs.plan.outputs.jobs != '[]'
     strategy:
       fail-fast: false
-      max-parallel: 19 # GitHub gives an account twenty at once: one run alone never has them all
+      # GitHub gives an account twenty at once: one run alone never has them all, and one nobody waits for (a new
+      # version's trial, a night) leaves most of them.
+      max-parallel: ${{ (inputs.mode == 'canary' || inputs.mode == 'nightly') && 8 || 19 }}
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     runs-on: ${{ matrix.job.runs_on }}
