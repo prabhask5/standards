@@ -1012,7 +1012,8 @@ export class World {
           at: a.newest.released,
         });
       if (!has?.newer || !a.newest) continue;
-      const days = Math.max(0, Math.round((Date.parse(has.ends ?? "2099-01-01") - Date.now()) / DAY));
+      // (from day to day, as the server counts: from this moment on it would be one less in the afternoon)
+      const days = Math.max(0, Date.parse(has.ends ?? "2099-01-01") / DAY - Math.floor(Date.now() / DAY));
       const all = { repo: a.repo, link: `/repos/${a.repo}`, url: a.page, at: a.newest.released };
       if (has.version !== a.newest.version)
         out.push({
