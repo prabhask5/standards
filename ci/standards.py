@@ -332,6 +332,24 @@ def _backends(path: str | None) -> dict | None:
     return _ci(path).get("backends")
 
 
+def _brought(root: Path, standard: str | None, mode: str, base: str | None, changed: list[str] | None) -> bool:
+    """Whether a change is only what standards brings every repository (`[files]`), as this version has it. That was
+    tried in all of them before the tag moved, with their own tests. On main also: the commit before must have
+    passed there, since GitHub drops a run that waits for a newer one, and what it was to test would go untested."""
+    if not standard or mode not in ("pr", "main") or mode == "main" and os.environ.get("GITHUB_EVENT_NAME") != "push":
+        return False  # (somebody who starts main by hand wants all of it)
+    before = base if mode == "pr" else changes.git(root, "rev-parse", "HEAD^").strip()
+    touched = changed if mode == "pr" else changes.git(root, "diff", "--name-only", "HEAD^", "HEAD").split() if before else []
+    ours = {to: Path(standard).parent / at for at, to in tomllib.loads(Path(standard).read_text()).get("files", {}).items()}
+    try:
+        if not before or not touched or not all(f in ours and (root / f).read_bytes() == ours[f].read_bytes() for f in touched):
+            return False
+        return mode == "pr" or any(r["conclusion"] == "success" and not machine.is_one(r) for r in github.get(
+            f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/ci.yml/runs", head_sha=before, event="push", per_page=20)["workflow_runs"])
+    except (OSError, KeyError, github.Error):
+        return False
+
+
 def _ci(path: str | None) -> dict:
     return tomllib.loads(Path(path).read_text()).get("ci", {}) if path else {}
 
@@ -398,9 +416,13 @@ def cmd_plan(args) -> int:
     base = changes.base(root) if args.mode == "pr" else None
     changed = changes.files(root, base) if base else iphone.changed(root) if args.mode == "main" else None
     past = history.load(Path(args.history) if args.history else None)
-    p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past),
-                     one=args.suite or None, only=[t for t in (args.tests or "").splitlines() if t.strip()] or None,
-                     before_merge=_ci(args.standard).get("before-merge") is True, works=history.works(past))
+    brought = not args.suite and _brought(root, args.standard, args.mode, base, changed)
+
+    def planned(nothing: bool) -> dict:
+        return planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past),
+                            one=args.suite or None, only=[t for t in (args.tests or "").splitlines() if t.strip()] or None,
+                            before_merge=_ci(args.standard).get("before-merge") is True, works=history.works(past), nothing=nothing)
+    p = planned(brought)
     p["tree"] = merged.tree(root)
     if args.out:
         p["quarantined"] = sorted(history.quarantined(past, p["never_quarantine"], history.hold(os.environ.get("STANDARDS_QUARANTINE"))))
@@ -415,6 +437,10 @@ def cmd_plan(args) -> int:
     except release.Refused as e:
         print(f"::error::{e}")
         return 1
+    if brought and p["release"]:  # what is released is tested as it is
+        p["jobs"], p["not_touched"], brought = (again := planned(False))["jobs"], again["not_touched"], False
+    if brought and args.out:
+        print("Only standards' own files changed, as every repository has them: they were tried here before the tag moved.")
     p["measured"] = sorted({j["suite"] for j in p["jobs"] if j["runner"] in job.MEASURED})
     if p.get("merged"):
         said = p["merged"].pop("jobs")

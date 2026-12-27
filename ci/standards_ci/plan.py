@@ -121,7 +121,7 @@ def limit(s: Suite, t: int, known: float) -> int:
 
 def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None = None,
          backends: dict | None = None, trusted: bool = True, changed: list[str] | None = None, seconds: dict[str, float] | None = None,
-         one: str | None = None, only: list[str] | None = None, before_merge: bool = False, works: dict[str, float] | None = None) -> dict:
+         one: str | None = None, only: list[str] | None = None, before_merge: bool = False, works: dict[str, float] | None = None, nothing: bool = False) -> dict:
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
     where = backends_.load(backends)
@@ -147,6 +147,9 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
     for name in sorted(suites):
         s = suites[name]
         if not runs_in(s, mode, before_merge):
+            continue
+        if nothing and not touched(s, [], folders, cfg.iphone):  # the change is standards' own
+            skipped.append(name)
             continue
         if changed is not None and (mode == "pr" or _on_a_mac(s) and mode == "main") and not touched(s, changed, folders, cfg.iphone):
             skipped.append(name)
