@@ -56,6 +56,10 @@ func (w *Watcher) take(kind string, body []byte) error {
 	repo := e.Repository.Full
 	switch {
 	case kind == "installation" || kind == "installation_repositories" || kind == "repository":
+		if kind == "installation" {
+			w.gh.reconnect() // it may be allowed something new, which the token it has does not know
+			w.hub.tell("github")
+		}
 		w.poke("*")
 	case known == nil: // the first round has not come to it, or it is none of ours (a fork, an archive)
 	case kind == "pull_request":
@@ -230,6 +234,13 @@ func (w *Watcher) sawJob(repo string, j ghJob) {
 		by := w.shownBy(r)
 		w.state.mu.RUnlock()
 		w.twice(by...)
+		if strings.HasSuffix(j.Name, gateJob) {
+			go func() {
+				ctx, done := context.WithTimeout(context.Background(), time.Minute)
+				defer done()
+				w.gate(ctx, repo, r, "")
+			}()
+		}
 		if j.Status == "in_progress" && r.State == "queued" {
 			r.State, r.Held = "running", false
 			w.putRun(r)

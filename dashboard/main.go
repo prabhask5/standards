@@ -57,6 +57,7 @@ func run() error {
 		return err
 	}
 	go s.watch.run(ctx)
+	go s.watch.tend(ctx)
 	go s.follow(ctx)
 	go s.phonesAgain(ctx)
 	go s.connectGiven(ctx, os.Getenv("GITHUB_APP_ID"), os.Getenv("GITHUB_APP_KEY"))
@@ -68,6 +69,7 @@ func run() error {
 	go func() {
 		for range time.Tick(anywayEvery) {
 			s.keepAnyway(ctx)
+			s.keepGate(ctx)
 		}
 	}()
 	server := &http.Server{Addr: ":" + env("PORT", "8080"), Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
@@ -108,6 +110,7 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 	hub, notify := newHub(), newNotifier(store, address)
 	notify.hub = hub
 	watch := newWatcher(gh, store, state, hub, notify, standard)
+	watch.address = address
 	files, err := fs.Sub(dist, "dist")
 	if err != nil {
 		return nil, err

@@ -149,7 +149,7 @@ def comment(run: dict, url: str = "", since: dict | None = None) -> str:
     reused = {j["reused"]: 0 for j in run["jobs"] if j.get("reused")}
     if reused:
         n = len({j["suite"] for j in run["jobs"] if j.get("reused")})
-        out.append(f"<sub>{_plural(n, 'suite')} passed on the pull request with this very content (run {', '.join(reused)}) and did not run again.</sub>\n")
+        out.append(f"<sub>{_plural(n, 'suite')} passed {'before' if run.get('mode') == 'release' else 'on the pull request'} with this very content (run {', '.join(reused)}) and did not run again.</sub>\n")
     out.append(f"<sub>{run['commit'][:7]}{f' · [run]({url})' if url else ''} · `standards wait` prints this as it happens</sub>")
     text = "\n".join(out)
     return text if len(text) <= COMMENT else text[: COMMENT - 200] + f"\n\n…cut: the whole report is `failures.json` on the [run]({url})."

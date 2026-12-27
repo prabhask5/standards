@@ -142,7 +142,7 @@ export function runs(w: World): Record<string, number> {
     title: "Two tests passed on the second try",
   });
   const heldUp = from(w.like(REPO, "pr", "standards"), 4 * HOUR);
-  add("standards", heldUp, { title: "Standards could not finish it" });
+  add("standards", heldUp, { title: "Standards could not finish it", again: true });
   add("lost", heldUp, {
     title: "Two jobs without a machine",
     jobs: heldUp.jobs.map((j) => {

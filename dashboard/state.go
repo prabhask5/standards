@@ -91,11 +91,16 @@ type Watcher struct {
 	// The jobs of the last runs as webhooks had them, and those runs in the order they came.
 	jobsSeen map[string]map[int64]ghJob
 	jobsOf   []string
+	// gate.go: what was said of a run's gate, under a lock of its own, and the replaced runs that were ended.
+	address string
+	gating  sync.Mutex
+	gated   map[string]string
+	pressed map[string]bool
 }
 
 func newWatcher(gh *GitHub, store *Store, state *State, hub *Hub, notify *Notifier, standard string) *Watcher {
 	return &Watcher{gh: gh, store: store, state: state, hub: hub, notify: notify, standard: standard, queue: newQueue(),
-		touched: map[string]time.Time{}, did: map[string]did{}, tries: map[string]tried{}, jobsSeen: map[string]map[int64]ghJob{}, merging: map[string]*merging{}, pause: 2 * time.Second}
+		gated: map[string]string{}, pressed: map[string]bool{}, touched: map[string]time.Time{}, did: map[string]did{}, tries: map[string]tried{}, jobsSeen: map[string]map[int64]ghJob{}, merging: map[string]*merging{}, pause: 2 * time.Second}
 }
 
 // whose is the standards repository that the watched ones call.
@@ -582,6 +587,7 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 			r = withRecord(r, was)
 		} else if !r.Ended.IsZero() && r.State != "cancelled" && time.Since(r.Ended) < keptDays*24*time.Hour {
 			r = w.record(ctx, r)
+			r.Again = w.goesAgain(r, time.Now())
 			recorded = recorded || r.Recorded
 		}
 		if known && (was.Attempt != r.Attempt || was.State != r.State || was.Recorded != r.Recorded || was.Stopping != r.Stopping) || !known && any {
@@ -626,7 +632,7 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 	}
 	w.dirty.Store(true)
 	for _, r := range news {
-		if r.Ended.IsZero() {
+		if r.Ended.IsZero() || r.Again { // (one that goes on by itself is nothing to tell)
 			continue
 		}
 		w.notify.run(r)
@@ -739,7 +745,7 @@ func stateOf(status, conclusion string) string {
 func withRecord(r, was Run) Run {
 	state := r.State
 	r.Recorded, r.Tests, r.Failed, r.Flaky, r.Minutes, r.Incidents, r.FirstFail, r.State = true, was.Tests, was.Failed, was.Flaky, was.Minutes, was.Incidents, was.FirstFail, was.State
-	r.Mode, r.Sums = was.Mode, was.Sums
+	r.Mode, r.Sums, r.Again = was.Mode, was.Sums, was.Again
 	if state == "running" || state == "queued" {
 		r.State = state
 	}
@@ -1220,13 +1226,15 @@ func (w *Watcher) ready(p *Pull) {
 func (w *Watcher) ci(repo string, p *Pull) string {
 	gate, any := "", false
 	for _, c := range p.Checks {
-		any = true
+		if any = true; c.Name == gateCheck {
+			continue
+		}
 		if strings.HasSuffix(c.Name, "/ required") {
 			gate = c.State
 		}
 	}
 	switch {
-	case gate == "passed":
+	case gate == "passed", gate != "failed" && p.says() == "success": // (the job may still wait for a machine)
 		return "passed"
 	case gate == "failed":
 		w.state.mu.RLock()

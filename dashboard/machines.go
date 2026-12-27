@@ -190,16 +190,7 @@ type Places struct {
 	Most  int       `json:"most"`
 	Waits int       `json:"waits"` // jobs of CI that have no runner yet: a machine without work should end now
 	Room  bool      `json:"room"`
-	Why   string    `json:"why,omitempty"`  // why there is none
-	Kept  bool      `json:"kept,omitempty"` // there is, though CI waits: the owner lets the agents have one always
-}
-
-// agentsFirst: GitHub gives an account's runners to whatever asks, and has no way to keep one free. So this is what
-// can be done where the owner wants the agents to have one always: the first of them is asked for although CI waits,
-// is given its runner as one of CI's jobs would be, and is not sent away for them. Nothing stands idle for it.
-func (s *Server) agentsFirst() bool {
-	v, err := s.store.Settings()
-	return err == nil && v.AgentsFirst
+	Why   string    `json:"why,omitempty"` // why there is none
 }
 
 func (s *Server) machines(_ http.ResponseWriter, r *http.Request) (Room, error) {
@@ -216,12 +207,6 @@ func (s *Server) room(ctx context.Context) (Room, error) {
 		return Room{}, err
 	}
 	waits := s.watch.waits(now)
-	s.watch.state.mu.RLock()
-	first := true // the agents have none, of either system
-	for _, m := range s.watch.state.Machines {
-		first = first && now.Sub(m.Created) >= jobsHeldFor
-	}
-	s.watch.state.mu.RUnlock()
 	places := func(system string) Places {
 		p := Places{Going: []Machine{}, Most: machinesAtOnce[system], Waits: waits[system]}
 		s.watch.state.mu.RLock()
@@ -238,8 +223,6 @@ func (s *Server) room(ctx context.Context) (Room, error) {
 			return int(a.Run - b.Run)
 		})
 		switch {
-		case p.Waits > 0 && first && s.agentsFirst():
-			p.Room, p.Kept = true, true
 		case p.Waits > 0:
 			p.Why = "CI waits for a runner"
 		case len(p.Going) >= p.Most:

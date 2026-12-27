@@ -153,7 +153,7 @@ func (g *GitHub) routes() {
 	m.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, r *http.Request) { answer(w, 200, M{"repositories": page(r, g.repos)}) })
 	m.HandleFunc("GET /app/installations", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, []M{{"id": 1}}) })
 	m.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, _ *http.Request) {
-		answer(w, 201, M{"token": "FAKE-installation", "expires_at": time.Now().Add(time.Hour)})
+		answer(w, 201, M{"token": "FAKE-installation", "expires_at": time.Now().Add(time.Hour), "permissions": g.Permissions})
 	})
 	m.HandleFunc("GET /app", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, 200, M{"slug": "dash", "events": g.Events, "owner": M{"login": Owner}, "permissions": g.Permissions})
@@ -258,7 +258,7 @@ func (g *GitHub) routes() {
 			what := r.PathValue("what")
 			time.AfterFunc(time.Second, func() {
 				g.Set(func() {
-					if what == "cancel" {
+					if what == "cancel" || what == "force-cancel" {
 						x["status"], x["conclusion"], x["updated_at"] = "completed", "cancelled", time.Now().UTC()
 						return
 					}
@@ -276,7 +276,10 @@ func (g *GitHub) routes() {
 		answer(w, 201, M{})
 	})
 	m.HandleFunc("GET "+base+"actions/runs/{run}", func(w http.ResponseWriter, r *http.Request) {
-		if x := g.Run(repo(r), number(r, "run")); x != nil {
+		if x := maps.Clone(g.Run(repo(r), number(r, "run"))); x != nil {
+			if x["referenced_workflows"] == nil {
+				x["referenced_workflows"] = []M{{"path": Owner + "/standards/.github/workflows/standards.yml@v2"}}
+			}
 			answer(w, 200, x)
 			return
 		}
@@ -383,6 +386,18 @@ func (g *GitHub) routes() {
 	m.HandleFunc("DELETE "+base+"git/refs/heads/{branch...}", func(w http.ResponseWriter, _ *http.Request) { answer(w, 204, nil) })
 	m.HandleFunc("GET "+base+"commits/{sha}/check-runs", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, M{"check_runs": page(r, g.checks[r.PathValue("sha")])})
+	})
+	m.HandleFunc("POST "+base+"check-runs", func(w http.ResponseWriter, r *http.Request) {
+		if g.Permissions["checks"] != "write" {
+			answer(w, 403, M{"message": "Resource not accessible by integration"})
+			return
+		}
+		var in M
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		in["id"], in["completed_at"], in["app"], in["html_url"] = g.id()+99000, time.Now().UTC(), M{"slug": "dash"}, in["details_url"]
+		sha := in["head_sha"].(string)
+		g.checks[sha] = append(g.checks[sha], in)
+		answer(w, 201, in)
 	})
 	m.HandleFunc("GET "+base+"commits/{sha}/status", func(w http.ResponseWriter, r *http.Request) {
 		out := []M{}
@@ -567,6 +582,23 @@ func (g *GitHub) Open(repo string, number int, title, author, branch, ci string)
 		check["status"], check["name"] = "in_progress", "ci / unit"
 	}
 	g.checks[commit] = append(g.checks[commit], check)
+}
+
+// Record is what a run left of itself. Call it inside Set.
+func (g *GitHub) Record(run int64, said M) { g.artifact(run, "standards-record", said) }
+
+// Checks are those of a commit with a name, the oldest first: how each ended.
+func (g *GitHub) Checks(commit, name string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := []string{}
+	for _, c := range g.checks[commit] {
+		if c["name"] == name {
+			said, _ := c["conclusion"].(string)
+			out = append(out, said)
+		}
+	}
+	return out
 }
 
 // Merged says whether a pull request was merged.

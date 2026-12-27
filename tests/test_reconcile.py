@@ -252,6 +252,60 @@ class MergeAnyway(unittest.TestCase):
             self.assertEqual((sent, code), (None, 1), said)
 
 
+class Gate(unittest.TestCase):
+    """Whose check the rule asks for: the dashboard's while it is there, else the job's own."""
+    AT = f"/repos/{reconcile.STANDARDS_REPO}/actions/variables/{reconcile.GATE}"
+
+    def ask(self, value='{"app": 42, "repos": ["prabhask5/x"]}', answers=(b"ok\n",), address="https://ci.example.com/"):
+        gh, asked = FakeGitHub({self.AT: {"value": value}} if value else {}), []
+
+        def answer(request, timeout):
+            asked.append(request.full_url)
+            said = answers[min(len(asked), len(answers)) - 1]
+            if isinstance(said, Exception):
+                raise said
+            r = mock.MagicMock(status=200)
+            r.__enter__.return_value.status, r.__enter__.return_value.read.return_value = 200, said
+            return r
+        with mock.patch.object(reconcile.urllib.request, "urlopen", answer):
+            return reconcile.dashboard_gate(gh, address, sleep=lambda s: None), asked
+
+    def test_only_a_dashboard_that_answers_counts(self):
+        self.assertEqual(self.ask(), ((42, {"prabhask5/x"}), ["https://ci.example.com/hooks/gate"]))
+        self.assertEqual(self.ask(answers=(OSError("down"), b"ok"))[0], (42, {"prabhask5/x"}), "it was being updated")
+        self.assertIsNone(self.ask(answers=(OSError("down"),))[0])
+        self.assertIsNone(self.ask(answers=(b"<!doctype html>",))[0], "a sign-in in front of it")
+        for more in ({"value": ""}, {"address": ""}, {"value": '{"app": 42, "repos": []}'}):
+            self.assertEqual(self.ask(**more), (None, []), more)
+        with self.assertRaises(reconcile.Trouble):
+            self.ask(value="[]")
+
+    def rule(self, gate, refuses=False):
+        class Refusing(FakeGitHub):
+            def call(self, method, path, body=None, ok404=False):
+                got = super().call(method, path, body, ok404)
+                if refuses and method == "POST" and '"integration_id": 42' in json.dumps(body):
+                    raise reconcile.GitHubError(422, "Integration is not installed")
+                return got
+        gh = Refusing({"/repos/prabhask5/x/contents/.github/workflows/ci.yml?ref=main": STUB, "/repos/prabhask5/x/rulesets": []})
+        gh.gate = gate
+        with contextlib.redirect_stdout(io.StringIO()):
+            reconcile.step_ruleset(gh, repo(), STD)
+        return [next(r for r in b["rules"] if r["type"] == "required_status_checks")["parameters"]["required_status_checks"] for m, p, b in gh.sent if p.endswith("/rulesets")]
+
+    def test_the_rule(self):
+        job, dash = [{"context": "ci / required", "integration_id": 15368}], [{"context": "standards / required", "integration_id": 42}]
+        self.assertEqual(self.rule(None), [job])
+        self.assertEqual(self.rule((42, {"prabhask5/x"})), [dash])
+        self.assertEqual(self.rule((42, {"prabhask5/another"})), [job])
+        self.assertEqual(self.rule((42, {"prabhask5/x"}), refuses=True), [dash, job], "the App is not installed there")
+
+    def test_the_two_programs_name_the_check_alike(self):
+        said = (ROOT / "dashboard/gate.go").read_text()
+        for word in (STD["ruleset"]["dashboard_check"], reconcile.GATE):
+            self.assertIn(f'"{word}"', said)
+
+
 class Gone(unittest.TestCase):
     def main_of(self, answer):
         gh, out = FakeGitHub({"/repos/prabhask5/x": answer}), io.StringIO()

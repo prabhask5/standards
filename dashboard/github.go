@@ -36,6 +36,7 @@ type GitHub struct {
 	mu     sync.Mutex
 	pass   string // the installation's token
 	until  time.Time
+	grants map[string]string // what that token may do
 	cached map[string]answer // by URL: what GitHub says has not changed costs nothing of the rate limit
 	budget int               // requests that are left of this hour's
 	full   time.Time         // when there are as many as ever again
@@ -150,14 +151,28 @@ func (g *GitHub) credential(ctx context.Context) (string, error) {
 		return "", errors.New("the GitHub App is not installed on any repository yet")
 	}
 	var pass struct {
-		Token   string    `json:"token"`
-		Expires time.Time `json:"expires_at"`
+		Token   string            `json:"token"`
+		Expires time.Time         `json:"expires_at"`
+		Grants  map[string]string `json:"permissions"`
 	}
 	if err := g.do(ctx, http.MethodPost, "app/installations/"+itoa(installs[0].ID)+"/access_tokens", jwt, nil, &pass); err != nil {
 		return "", err
 	}
-	g.pass, g.until = pass.Token, pass.Expires
+	g.pass, g.until, g.grants = pass.Token, pass.Expires, pass.Grants
 	return g.pass, nil
+}
+
+// may says whether the App may write something, which the owner grants at GitHub.
+func (g *GitHub) may(ctx context.Context, what string) bool {
+	if g.token != "" {
+		return false // a dashboard without an App has nobody to say it as
+	}
+	if _, err := g.credential(ctx); err != nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.grants[what] == "write"
 }
 
 // reconnect forgets the token of the App there was before.
@@ -465,7 +480,7 @@ func manifest(address string, name string) map[string]any {
 		"hook_attributes": map[string]any{"url": address + "/hooks/github", "active": true},
 		"default_permissions": map[string]string{
 			"metadata": "read", "contents": "write", "pull_requests": "write", "issues": "write",
-			"actions": "write", "checks": "read", "statuses": "read", "actions_variables": "write", "workflows": "write",
+			"actions": "write", "checks": "write", "statuses": "read", "actions_variables": "write", "workflows": "write",
 		},
 		"default_events": hookEvents,
 	}
@@ -497,6 +512,7 @@ type Hooks struct {
 	App     bool      `json:"app"`               // there is an App; a token alone has no webhooks
 	Heard   time.Time `json:"heard,omitzero"`    // when the last one came, to the minute
 	Trouble string    `json:"trouble,omitempty"` // why they do not come, or not all of them
+	Checks  bool      `json:"checks"`            // the App may write checks, so that a green pull request need not wait for its last job (gate.go)
 	Every   int       `json:"every"`             // seconds between two looks, which is how old anything can be without them
 }
 
@@ -510,7 +526,7 @@ func (w *Watcher) hooks(ctx context.Context) Hooks {
 	if app == nil || w.gh.token != "" {
 		return h
 	}
-	h.App = true
+	h.App, h.Checks = true, w.gh.may(ctx, "checks")
 	jwt, err := app.jwt(time.Now())
 	if err != nil {
 		return h

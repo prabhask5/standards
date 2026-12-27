@@ -131,9 +131,8 @@ jobs:
     if: needs.plan.outputs.jobs != '[]'
     strategy:
       fail-fast: false
-      # GitHub gives an account twenty at once: one run alone never has them all, and one nobody waits for (a new
-      # version's trial, a night) leaves most of them.
-      max-parallel: ${{ (inputs.mode == 'canary' || inputs.mode == 'nightly') && 8 || 19 }}
+      # GitHub gives an account twenty at once: a run nobody waits for (a new version's trial, a night) leaves most.
+      max-parallel: ${{ (inputs.mode == 'canary' || inputs.mode == 'nightly') && 8 || 256 }}
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     runs-on: ${{ matrix.job.runs_on }}
@@ -426,10 +425,11 @@ jobs:
           path: ${{ runner.temp }}/release
           retention-days: 30
 
+  # It does not wait for the gate, whose job would first need a machine of its own: it asks what the gate asks.
   publish:
     name: publish
-    needs: [plan, required, release-files]
-    if: ${{ !cancelled() && needs.plan.outputs.release != '' && needs.required.result == 'success' && (needs.release-files.result == 'success' || needs.release-files.result == 'skipped') }}
+    needs: [plan, run, collect, again, release-files]
+    if: ${{ !cancelled() && needs.plan.outputs.release != '' && (needs.run.result == 'success' && needs.collect.result == 'skipped' || needs.again.result == 'success') && (needs.release-files.result == 'success' || needs.release-files.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: ${{ needs.plan.outputs.release_crates }}
@@ -457,6 +457,18 @@ jobs:
           pattern: standards-release-*
           merge-multiple: true
           path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: standards-plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: standards-job-*
+          path: ${{ runner.temp }}/results
+      - name: Everything passed
+        run: |
+          GITHUB_STEP_SUMMARY= python3 .standards/ci/standards.py report --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results" \
+            --out "$RUNNER_TEMP/gate" --history "$RUNNER_TEMP/plan/history.json"
       - name: The installer and the sums
         run: |
           mv .standards "$RUNNER_TEMP/standards" && mkdir -p "$RUNNER_TEMP/release"

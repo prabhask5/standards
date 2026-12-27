@@ -234,7 +234,6 @@ export class World {
       app_id: 1234567,
       has_token: true,
       merge_anyway: true,
-      agents_first: false,
       address: location.origin,
     };
     // Every repository's rule lets the App through, as the reconciler writes it down.
@@ -454,7 +453,9 @@ export class World {
         case "iphone":
           return how.empty || how.noApps ? { page: "", phones: [], apps: [] } : this.phones;
         case "settings":
-          return owner === "hooks" ? (how.hooks ?? { app: true, heard: ago(40_000), every: 7 }) : { ...this.settings, ...how.settings };
+          return owner === "hooks"
+            ? (how.hooks ?? { app: true, heard: ago(40_000), checks: true, every: 7 })
+            : { ...this.settings, ...how.settings };
         case "audit":
           return how.empty ? [] : this.audit;
       }
@@ -838,7 +839,6 @@ export class World {
           this.settings = {
             ...this.settings,
             auto_patch: now.auto_patch,
-            agents_first: now.agents_first,
             has_token: this.settings.has_token || !!now.notify.token,
             notify: { ...now.notify, token: "" },
           };
@@ -1388,8 +1388,7 @@ export class World {
     const places = (system: Machine["system"], most: number): Places => {
       const going = this.machines.filter((m) => m.system === system);
       const waits = this.waits[system];
-      const kept = !!waits && this.settings.agents_first && !this.machines.length;
-      return { going, most, waits, room: kept || (!waits && going.length < most), kept };
+      return { going, most, waits, room: !waits && going.length < most };
     };
     return {
       minutes: {

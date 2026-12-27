@@ -66,6 +66,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("POST /hooks/run", s.hookRun)
 	m.HandleFunc("POST /hooks/progress", s.hookProgress)
 	m.HandleFunc("POST /hooks/iphone", s.hookPhone)
+	m.HandleFunc("GET /hooks/gate", s.gateUp)
 	s.lineRoutes(m)
 
 	// Whoever is not signed in, and what only a browser does. A sign-in in front of the dashboard covers these.
@@ -136,7 +137,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/machines", about{id: "machines", says: "What whoever starts a machine (docs/machines.md) has to know before: whether a runner is to spare, and what is left of the free minutes a private repository's would use. And which are there: who has each, and what it does."}, s.machines)
 	serve(s, m, mine, "POST /api/v1/machines/{owner}/{name}/{run}/stop", about{id: "stopMachine", says: "Ends one, and answers how it stands from then on. A run of CI is none: that is stopped with `actOnRun`."}, s.stopMachine)
 	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows. The ntfy token is only ever said to be there."}, s.settings)
-	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify`, `auto_patch` and `agents_first`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on.", takes: Prefs{}}, s.changeSettings)
+	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on.", takes: Prefs{}}, s.changeSettings)
 	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })
 	serve(s, m, mine, "POST /api/v1/settings/test-push", about{id: "testPush", says: "Sends a push through ntfy."}, s.testPush)
 	serve(s, m, mine, "GET /api/v1/audit", about{id: "audit", says: "What was done here, newest first."}, func(http.ResponseWriter, *http.Request) ([]Entry, error) { return s.store.Audit(200), nil })
@@ -1317,8 +1318,6 @@ type Prefs struct {
 	Notify    Notify `json:"notify"`
 	HasToken  bool   `json:"has_token"`
 	AutoPatch bool   `json:"auto_patch"`
-	// Whether one machine of the agents comes also while CI waits. Left out of a change, it stays as it is.
-	AgentsFirst *bool `json:"agents_first,omitempty"`
 	// Whether the owner has "Merge anyway" on. It is changed on the dashboard's own page only.
 	MergeAnyway bool   `json:"merge_anyway"`
 	App         string `json:"app"`
@@ -1331,7 +1330,7 @@ func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (Prefs, error)
 	if err != nil {
 		return Prefs{}, err
 	}
-	p := Prefs{Notify: v.Notify, HasToken: v.Notify.Token != "", AutoPatch: v.AutoPatch, AgentsFirst: &v.AgentsFirst, Address: s.address}
+	p := Prefs{Notify: v.Notify, HasToken: v.Notify.Token != "", AutoPatch: v.AutoPatch, Address: s.address}
 	p.Notify.Token = ""
 	if v.App != nil {
 		p.App, p.AppID = v.App.Slug, v.App.ID
@@ -1353,9 +1352,6 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (Prefs, 
 			in.Notify.Token = v.Notify.Token
 		}
 		v.Notify, v.AutoPatch = in.Notify, in.AutoPatch
-		if in.AgentsFirst != nil {
-			v.AgentsFirst = *in.AgentsFirst
-		}
 		return nil
 	})
 	s.done(r, "change settings", "the dashboard", err)

@@ -22,7 +22,7 @@ The first command of a checkout starts a machine and takes a minute or more; the
 
 - **What git ignores is not sent**, so no secret in an `.env` leaves this computer. Over there it stays between commands: the second build is quick. What a command changes in files of the repository is there until the next command brings the checkout again; `get` fetches it.
 - **It ends** ten minutes after its last command, after 5 hours 50 at the latest, and at once with `stop`.
-- **A pull request comes first.** While CI waits for a runner no machine is started, and one that has had no work for a minute goes; one that took longer to get ready is left for as long as that took, ten minutes at most. The command says so and ends with 3: run it here, or later. The owner can have it otherwise (dashboard, *Settings*, *Machines for agents*): then the first machine of the agents is asked for although CI waits, and is not sent away for it. It waits in line like a job of CI, because GitHub has no way to hold a runner free.
+- **A pull request comes first.** While CI waits for a runner no machine is started, and one that has had no work for a minute goes; one that took longer to get ready is left for as long as that took, ten minutes at most. The command says so and ends with 3: run it here, or later.
 - **Nothing costs money.** A public repository's machines are free. A private one's use the 2,000 free minutes a month, a Mac's ten times as fast; with none left, none is started.
 - **It works for its own repository alone**, as GitHub's terms ask, and it has no secret of it.
 - **Only the owner sees what runs there**, on the dashboard's page *Machines*: whose it is, by repository and branch, its command, and a button that ends it. The run's log, which anybody can read where the repository is public, says only that there was a machine. So a secret does not belong in a command.
@@ -87,8 +87,8 @@ First ask the dashboard whether there is room. `GET /api/v1/machines` says it to
  "macos": {"going": [], "most": 2, "waits": 1, "room": false, "why": "CI waits for a runner"}}
 ```
 
-- **`room`** false: do not start one now. With `kept` it is true although CI waits (`waits`): the owner lets the agents have one always. The event `machines` of the dashboard's stream says when to look again.
-- **`waits`** above 0 while a machine of yours has had no command for a minute: end it, because a pull request waits for its runner. Not where the owner lets the agents have one always and it is the only one.
+- **`room`** false: do not start one now. The event `machines` of the dashboard's stream says when to look again.
+- **`waits`** above 0 while a machine of yours has had no command for a minute: end it, because a pull request waits for its runner.
 - **`minutes`** matter to a private repository only; a public one's machines cost nothing. A minute of Linux counts one, a Mac's `mac_is`. With none left, start none: GitHub would refuse it or, where the account allows spending, charge for it. `again` is when the count starts anew. They are counted from the jobs of the private repositories, at most five minutes old.
 
 `GET /hooks/machines?system=linux&private=false` says only `{"room": true, "why": ""}`, to anybody.

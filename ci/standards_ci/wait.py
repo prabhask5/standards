@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import changes, github, machine, report, review
 
+GATE = "standards / required"  # the dashboard's check (dashboard/gate.go): green when all but the last job has passed
 GREEN, RED, USAGE, STANDARDS, REVIEW = 0, 1, 2, 3, 4
 EVERY = 15          # seconds between two looks
 APPEAR = 180        # how long a push may take to have a run
@@ -94,6 +95,16 @@ def reviewed(root: Path, repo: str, sha: str, out) -> list[str]:
         return []
 
 
+def passed_already(repo: str, sha: str) -> bool:
+    """Whether the dashboard has said that everything passed, which the rule takes for it: the run's last job, which
+    only adds up what the others did, may still wait for a machine."""
+    try:
+        said = github.get(f"repos/{repo}/commits/{sha}/check-runs", check_name=GATE)["check_runs"]
+    except github.Error:
+        return False
+    return bool(said) and max(said, key=lambda c: c["id"])["conclusion"] == "success"
+
+
 def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> int:
     """Print every failure of the commit's run as it comes; end when the run does. `now` looks once."""
     repo, sha = github.here(root), sha or head(root)
@@ -115,6 +126,7 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
     while True:
         run = github.get(f"repos/{repo}/actions/runs/{run['id']}")
         done = run["status"] == "completed"
+        early = not done and run["event"] == "pull_request" and passed_already(repo, sha)
         if fetches:
             try:
                 jobs = records(repo, run["id"], seen)
@@ -144,7 +156,7 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
             failed += 1
             out(say(f, failed))
         broke += [s for j in jobs for s in report.broken({"jobs": [j]})]
-        if done or now:
+        if done or now or early and not failed:
             break
         if time.monotonic() - started > PATIENCE:
             out("Still running after 90 minutes; `standards wait` again goes on from here.")
@@ -160,7 +172,7 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
     if failed:
         out(f"{failed} failed. Fix all of them, then push once.")
         return RED
-    if run["conclusion"] == "success":
+    if run["conclusion"] == "success" or early:
         if due:
             out("Everything passed, and this is left:\n" + "\n".join(f"- {x}" for x in due)
                 + "\n`standards review` says what to give a fresh agent. `standards wait` again posts the review and the pictures.")
