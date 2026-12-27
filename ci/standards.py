@@ -398,7 +398,7 @@ def cmd_plan(args) -> int:
     past = history.load(Path(args.history) if args.history else None)
     p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past),
                      one=args.suite or None, only=[t for t in (args.tests or "").splitlines() if t.strip()] or None,
-                     before_merge=_ci(args.standard).get("before-merge") is True, paces=history.paces(past))
+                     before_merge=_ci(args.standard).get("before-merge") is True, works=history.works(past))
     p["tree"] = merged.tree(root)
     if args.out:
         p["quarantined"] = sorted(history.quarantined(past, p["never_quarantine"], history.hold(os.environ.get("STANDARDS_QUARANTINE"))))

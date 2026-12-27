@@ -206,8 +206,8 @@ class Optimize(unittest.TestCase):
         self.assertEqual(optimize.shards(h(1250.0), 900, 8), 1)  # one test cannot be divided
         self.assertEqual(optimize.shards(h(1000.0, 200.0, 200.0), 900, 8), 2)
         self.assertEqual(optimize.shards(h(*[10.0] * 120), 300, 8), 5)
-        self.assertEqual(optimize.shards(h(*[10.0] * 120), 300, 8, pace=0.5), 3)  # two at a time
-        self.assertEqual(optimize.shards(h(*[10.0] * 120, gone=True), 300, 8), 1)
+        self.assertEqual(optimize.shards(h(*[10.0] * 120), 300, 8, work=620), 3)  # two at a time
+        self.assertEqual(optimize.shards(h(*[10.0] * 60), 300, 8, work=1300), 5)  # tests that share a name count once in the history
         self.assertEqual(optimize.shards({}, 300, 8), 1)
 
     def test_likely_failures_go_first(self):
