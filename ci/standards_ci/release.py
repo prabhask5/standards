@@ -366,7 +366,10 @@ def crates(root: Path, release: dict, version: str, index: str = INDEX) -> tuple
     return new, now
 
 
-REHEARSED = "9999.0.0"  # newer than anything on crates.io
+def rehearsed() -> str:
+    """Newer than anything on crates.io, and another one each time: cargo never looks again at a crate of a
+    version it has built, and the last rehearsal's builds and packs lie in the caches."""
+    return f"9999.0.{time.time_ns() // 1_000_000}"
 
 
 def rehearse(root: Path, release: dict) -> None:
@@ -383,7 +386,10 @@ def rehearse(root: Path, release: dict) -> None:
             if (root / name).is_file():
                 (copy / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(root / name, copy / name)
-        stamp(copy, REHEARSED)
+        stamp(copy, rehearsed())
+        for name in names:  # what the last one built of them is never used again, and the cache keeps all it finds
+            for old in (root / "target/crates").glob(f"debug/*/*{re.sub('[-_]', '[-_]', name)}-*"):
+                shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
         locked = ["--locked"] if (copy / "Cargo.lock").is_file() else []
         _run(copy, ["cargo", "publish", "--dry-run", "--allow-dirty", *locked, "--target-dir", str(root / "target/crates"), *[x for n in names for x in ("-p", n)]])
 
