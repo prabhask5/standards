@@ -103,7 +103,7 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 
 It is a mode. **Settings, Demo, Open the demo** turns it on (or `/demo` itself, for somebody who is not signed in). While it is on, every other page opens as its twin under `/demo`, in that browser, until you press **Exit** at the foot of the screen (or **Leave the demo** in the list of journeys), or for a day.
 
-It opens with eleven **journeys**, each one story from its beginning to its end: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a bad line, looking after it all, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
+It opens with twelve **journeys**, each one story from its beginning to its end: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a bad line, machines for agents, looking after it all, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
 
 - The guide at the foot says what there is to see, and what comes next is marked on the page. **Next** does it, with a finger you can see, or you do it yourself: that goes on just the same. Nothing moves on without you. While something runs, **Skip ahead** brings it to its end.
 - The arrow goes one step back, the round one shows a step again, and a tap on the journey's name opens the list, where you can go to any step. A journey is kept where you left it.
@@ -168,7 +168,7 @@ A program no browser can come back to (a script, a server) has two ways. It open
 | `iphone` | The iPhone apps, their versions, icons and signatures, and what a pull request makes of one (`pulls/owner/name/7/iphone`); home |
 | `notice` | The notices |
 | `settings`, `devices`, `log`, `standards` | The settings; the apps that were let in; `audit`; which commit of standards is in use |
-| `machines` | Whether there is room for one of GitHub's machines that stay, and what is left of the free minutes ([docs/machines.md](machines.md)) |
+| `machines` | GitHub's machines that agents have: whose each is and what it does, whether there is room for one more, and what is left of the free minutes ([docs/machines.md](machines.md)) |
 | `github` | How GitHub is read: home's `synced` and `deaf`, and `settings/hooks`. At most once a minute |
 | `first` | How far the first reading of GitHub is (home) |
 | `all` | Everything: too much changed at once, or you did not keep up |

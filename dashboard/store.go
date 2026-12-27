@@ -33,8 +33,10 @@ type Settings struct {
 	SetupKey string            `json:"setup_key,omitempty"` // shown in the log until the passcode is set
 	RunKey   string            `json:"run_key,omitempty"`   // signs the word a run sends its tests with
 	// AutoPatch merges Dependabot's patch bumps by themselves once everything passed.
-	AutoPatch bool     `json:"auto_patch"`
-	Silent    []string `json:"silent,omitempty"` // the iPhone apps no push comes about
+	AutoPatch bool `json:"auto_patch"`
+	// AgentsFirst lets one machine of the agents wait beside CI's jobs, and keeps it (machines.go).
+	AgentsFirst bool     `json:"agents_first,omitempty"`
+	Silent      []string `json:"silent,omitempty"` // the iPhone apps no push comes about
 	// MergeAnyway is nothing until the switch is used, or found on.
 	MergeAnyway *Anyway `json:"merge_anyway,omitempty"`
 }

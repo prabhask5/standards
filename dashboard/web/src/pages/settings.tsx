@@ -315,6 +315,23 @@ export function SettingsPage({ github }: { github: boolean }) {
             </label>
           </div>
         </section>
+        <section>
+          <h2>Machines for agents</h2>
+          <div class="plate pad stack">
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={prefs.agents_first}
+                onChange={(e) => setPrefs({ ...prefs, agents_first: e.currentTarget.checked })}
+              />
+              Let an agent have one machine even while CI is waiting
+            </label>
+            <p class="quiet">
+              GitHub runs 20 jobs at a time and cannot hold a place free. With this on, an agent's first machine waits in line beside CI's
+              jobs and is not taken away for them. Nothing stands idle for it.
+            </p>
+          </div>
+        </section>
         <div class="acts" style={{ marginTop: "1.5rem" }}>
           <button class={`button main ${busy ? "busy" : ""}`} disabled={busy} aria-busy={busy}>
             {busy ? "Saving…" : "Save settings"}

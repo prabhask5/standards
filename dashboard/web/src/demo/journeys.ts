@@ -304,7 +304,7 @@ export const journeys = (): Journey[] => [
       { says: "Runs of one branch go one after the other. It names the one it waits for.", do: [back, open("Is being planned")] },
       { says: "Standards works out what has to run.", do: [back, open("Is being cancelled")] },
       {
-        says: "It is being stopped: what had ended keeps its colour, the rest never begins.",
+        says: "It is being stopped: what had ended keeps its colour, one still runs, and the rest never begins.",
         do: [back, open("Was cancelled before anything ran")],
       },
       { says: "Stopped before anything ran.", do: [back, open("Was cancelled halfway")] },
@@ -903,6 +903,115 @@ export const journeys = (): Journey[] => [
         do: [mend, visit("/settings?error=GitHub%20did%20not%20make%20the%20App%3A%20the%20code%20was%20used%20already.")],
       },
       { says: "Somebody comes back from GitHub with an error. That was the tunnel." },
+    ],
+  },
+  {
+    id: "machines",
+    name: "Machines for agents",
+    says: "An agent needs a larger computer, or a Mac: who has one, what it does, and an end to it.",
+    first: (w) => w.hold(API),
+    to: "/machines",
+    steps: [
+      arrives("The machines, before they are read."),
+      {
+        says: "None is in use. Below is what an agent could have now.",
+        next: "CI is busy",
+        do: {
+          then: (w) => {
+            w.waits.linux = 3;
+            w.waits.macos = 1;
+            w.tell("machines");
+          },
+        },
+      },
+      {
+        says: "While jobs of CI wait for a machine, an agent gets none. Whoever wants it otherwise says so in Settings.",
+        do: [...more("Settings"), { tap: "Let an agent have one machine even while CI is waiting" }],
+      },
+      { says: "GitHub cannot hold one free, so the agent's waits in line with CI's.", do: [{ tap: "Save settings" }, ...more("Machines")] },
+      {
+        says: "One agent can ask for one now, however busy CI is. A second one waits until it is quiet.",
+        next: "One is asked for",
+        do: {
+          then: (w) => {
+            w.waits.linux = w.waits.macos = 0;
+            w.hires("alex/atlas", "linux", { branch: "faster-import" });
+          },
+        },
+      },
+      {
+        says: "An agent asked for one, and GitHub has not given it yet. It says whose it is: the repository, and the branch.",
+        next: "It comes",
+        do: { then: (w) => w.hired(w.machines[0], { state: "preparing", what: "browsers (chromium)" }) },
+      },
+      {
+        says: "It is there, and is made ready as CI's are.",
+        next: "It works",
+        do: { then: (w) => w.hired(w.machines[0], { state: "works", what: "cargo build --release" }) },
+      },
+      {
+        says: "The command it runs, and since when.",
+        next: "More of them",
+        do: {
+          then: (w) => {
+            w.hired(w.machines[0], { state: "idle", what: "cargo build --release", since: ago(4 * 60_000) });
+            w.hires("alex/harbor", "macos", {
+              branch: "lighthouse",
+              state: "works",
+              what: "standards iphone open empty --picture .qa/pictures/empty.png",
+              since: ago(50_000),
+            });
+            w.hires("alex/lantern", "macos", { state: "elsewhere", since: ago(11 * 60_000) });
+          },
+        },
+      },
+      {
+        says: "One has nothing to do and ends by itself after ten minutes. One is used by a program that says nothing of it here.",
+        do: see(heading("Available now")),
+      },
+      {
+        says: "Both Macs are taken, so nobody gets another.",
+        next: "CI needs one",
+        do: {
+          then: (w) => {
+            w.waits.linux = 1;
+            w.tell("machines");
+          },
+        },
+      },
+      {
+        says: "A pull request always goes first: while its job waits for a machine, no agent gets a second one.",
+        next: "A busy hour",
+        do: {
+          then: (w) => {
+            w.waits.linux = 4;
+            w.minutes = 0;
+            w.tell("machines");
+          },
+        },
+      },
+      {
+        says: "The same with more of them. And the month's free minutes are used up, which only private repositories need.",
+        next: "Later",
+        do: [
+          {
+            then: (w) => {
+              w.waits.linux = 0;
+              w.minutes = 1640;
+              w.tell("machines");
+            },
+          },
+          { tap: its("alex/harbor", "Stop") },
+        ],
+      },
+      { says: "It asks first, because what runs there ends.", do: { tap: "Not now" } },
+      { says: "It works on.", do: [{ tap: its("alex/harbor", "Stop") }, { tap: "Stop" }] },
+      {
+        says: "The agent hears it at once, GitHub takes a moment, and the list closes the gap.",
+        plays: true,
+        do: see(heading("Available now")),
+      },
+      { says: "A Mac is available again." },
     ],
   },
   {

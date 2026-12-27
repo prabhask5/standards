@@ -17,6 +17,9 @@ import {
   type PullPage,
   type PullPhone,
   type Repo,
+  type Machine,
+  type Places,
+  type Room,
   type Run,
   type State,
   type TestLine,
@@ -180,6 +183,10 @@ export class World {
   /** The iPhone apps, and what each pull request makes of one. */
   readonly phones: Phones;
   readonly previews = new Map<string, PullPhone>();
+  /** Those agents have, the jobs of CI that wait for one, and the minutes that are left. */
+  readonly machines: Machine[] = [];
+  readonly waits = { linux: 0, macos: 0 };
+  minutes = 1872;
   private readonly specimens = { runs: new Map<string, Detail>(), pulls: new Map<string, PullPage>() };
   private standards: Standards;
   private settings: Prefs;
@@ -227,6 +234,7 @@ export class World {
       app_id: 1234567,
       has_token: true,
       merge_anyway: true,
+      agents_first: false,
       address: location.origin,
     };
     // Every repository's rule lets the App through, as the reconciler writes it down.
@@ -439,6 +447,8 @@ export class World {
           return name ? this.test(repo, q("test")) : this.testList(q("repo"), q("find"), q("order"), most);
         case "metrics":
           return this.metrics(q("repo"), Number(q("days")) || 30);
+        case "machines":
+          return this.room();
         case "standards":
           return how.empty ? { channel: null, incidents: [], repos: {}, repository: "" } : { ...this.standards, ...how.standards };
         case "iphone":
@@ -799,6 +809,14 @@ export class World {
       }
       case "iphone":
         return this.onApp(owner, repo.split("/")[1]!, body, write);
+      case "machines": {
+        const m = this.machines.find((x) => x.repo === repo && x.run === Number(id));
+        if (!m) throw new No(404, "It is not there any more.");
+        this.hired(m, { state: "stopping", what: undefined });
+        write("stop a machine", `${repo} run ${id}`);
+        this.after(3500, () => this.ended(m));
+        return this.room();
+      }
       case "standards": {
         const c = this.standards.channel!;
         const to = c.past.findIndex((x) => x.sha === body["commit"]);
@@ -820,6 +838,7 @@ export class World {
           this.settings = {
             ...this.settings,
             auto_patch: now.auto_patch,
+            agents_first: now.agents_first,
             has_token: this.settings.has_token || !!now.notify.token,
             notify: { ...now.notify, token: "" },
           };
@@ -1264,7 +1283,8 @@ export class World {
   private tick(): void {
     for (const [key, p] of this.playing) {
       if (p.run.stopping || p.stays) continue;
-      if (this.holds && Date.now() > p.from + WAITS + PLANS + RUNS * 0.6) p.from += TICK;
+      // (to the moment, not by a tick: a slow browser has fewer of those, and the run would end all the same)
+      if (this.holds) p.from = Math.max(p.from, Date.now() - WAITS - PLANS - RUNS * 0.6);
       this.frame(p);
       const d = this.details.get(key)!;
       const looks = d.state + d.jobs.map((j) => j.state).join();
@@ -1362,6 +1382,52 @@ export class World {
     for (const h of a.installed) Object.assign(h, { version: a.newest!.version, since: ago(0), newer: false });
     this.tell("iphone");
   }
+  private room(): Room {
+    const now = new Date();
+    const places = (system: Machine["system"], most: number): Places => {
+      const going = this.machines.filter((m) => m.system === system);
+      const waits = this.waits[system];
+      const kept = !!waits && this.settings.agents_first && !this.machines.length;
+      return { going, most, waits, room: kept || (!waits && going.length < most), kept };
+    };
+    return {
+      minutes: {
+        used: 2000 - this.minutes,
+        included: 2000,
+        left: this.minutes,
+        again: new Date(now.getFullYear(), now.getMonth() + 1, 1, 12).toISOString(),
+      },
+      linux: places("linux", 5),
+      macos: places("macos", 2),
+    };
+  }
+  /** An agent asks for a machine. */
+  hires(repo: string, system: Machine["system"], more: Partial<Machine> = {}): Machine {
+    const run = this.next++;
+    const m: Machine = {
+      repo,
+      run,
+      system,
+      created: ago(0),
+      state: "waits",
+      since: ago(0),
+      url: `https://github.com/${repo}/actions/runs/${run}`,
+      ...more,
+    };
+    this.machines.push(m);
+    this.tell("machines");
+    return m;
+  }
+  /** What it does from now on. */
+  hired(m: Machine | undefined, how: Partial<Machine>): void {
+    if (m) Object.assign(m, { since: ago(0) }, how);
+    this.tell("machines");
+  }
+  ended(m: Machine): void {
+    if (this.machines.includes(m)) this.machines.splice(this.machines.indexOf(m), 1);
+    this.tell("machines");
+  }
+
   /** Nothing is open and nothing is red. */
   calm(): void {
     this.pulls.splice(0);

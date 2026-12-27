@@ -315,6 +315,34 @@ def look(ctx: Context, only: list[str] | None = None) -> Outcome:
     return Outcome(list(tests.values()))
 
 
+def opened(ctx: Context, step: str = "", still: bool = False, picture: Path | None = None) -> str:
+    """Builds the app as it is now and leaves it open on the simulated iPhone, for whoever wants to use it
+    (`standards iphone open`). Which iPhone that is."""
+    known = [s["id"] for s in iphone.steps(ctx.root)[0]]
+    if step and step not in known:
+        raise Theirs(f"{step} is no step of its demo: {', '.join(known)}")
+    apple.xcode(ctx)
+    phone = apple.simulator(ctx)
+    if app(ctx)[0].packages:
+        _must(ctx, [*xcodebuild(ctx, "debug"), "-resolvePackageDependencies"])
+    out, _ = built(ctx, "debug")
+    _awake(ctx)
+    sim = ["xcrun", "simctl"]
+    _must(ctx, [*sim, "install", phone["udid"], str(out)], 300)
+    _must(ctx, [*sim, "launch", "--terminate-running-process", phone["udid"], app(ctx)[0].bundle(), *(["-demo", step] if step else []), *(["-still"] if still else [])], 120)
+    # A Mac that has just come is busy, and the first question to its iPhone runs out of time: whoever taps next
+    # should not be the one to find out.
+    if ctx.shell("command -v axe", limit=20).ok:
+        for _ in range(8):
+            if ctx.shell(["axe", "describe-ui", "--udid", phone["udid"]], limit=90).ok:
+                break
+            time.sleep(3)
+    if picture:
+        picture.parent.mkdir(parents=True, exist_ok=True)
+        _must(ctx, ["bash", "-c", 'sleep 2; xcrun simctl io "$0" screenshot --type=png "$1" 2>&1', phone["udid"], str(picture)], 60)
+    return f"{phone['name']}, iOS {phone['ios']}, {phone['udid']}"
+
+
 def _picture(ctx: Context, bundle: str, step: str, to: Path) -> tuple[str, float]:
     """The app at one step, once nothing moves any more; what is wrong with it, and how long it took."""
     phone, sim = ctx.env["SIMULATOR_UDID"], ["xcrun", "simctl"]

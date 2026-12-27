@@ -11,7 +11,8 @@ These rules come with the repository standard ([the standards repository](../REA
 | `standards review` | what to give a fresh agent that reviews your change |
 | `standards run <suite> <test>` | one test as CI runs it, with the services it needs |
 | `standards run <suite> --on ci` | one suite on GitHub's machines, from the checkout as it is: for a suite this computer cannot run (virtual machines, a browser), without a commit or a pull request |
-| `standards machine run -- <command>` | any command on a machine of GitHub's that stays, with the checkout as it is: whole builds, an app with its services, an Android emulator; with `--mac`, Xcode and an iPhone. It says so when there is none to be had |
+| `standards machine run -- <command>` | any command on a machine of GitHub's that stays, with the checkout as it is: whole builds, an app with its services, an Android emulator; with `--mac`, Xcode and an iPhone. `up <suite>` leaves a suite's virtual machines there to use, and `open <port>` brings a page or an API of it here. It says so when there is none to be had ([when to use which](../docs/machines.md#when-to-use-one)) |
+| `standards iphone open` | the repository's iPhone app, open on a simulated iPhone, and a picture of it (the [`iphone-app`](skills/iphone-app/SKILL.md) skill has all of an iPhone app) |
 | `standards why <run>` | the failures of any run; `standards suites` lists what is tested |
 | `standards release <kind>` | makes a release, when the person you work for asks for one |
 

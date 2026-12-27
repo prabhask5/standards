@@ -806,6 +806,12 @@
       },
       "Machine": {
         "properties": {
+          "began": {
+            "type": "boolean"
+          },
+          "branch": {
+            "type": "string"
+          },
           "created": {
             "format": "date-time",
             "type": "string"
@@ -817,7 +823,38 @@
             "format": "int64",
             "type": "integer"
           },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waits",
+                  "preparing",
+                  "works",
+                  "idle",
+                  "elsewhere",
+                  "stopping"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "stopping": {
+            "type": "boolean"
+          },
           "system": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "what": {
             "type": "string"
           }
         },
@@ -825,7 +862,10 @@
           "repo",
           "run",
           "system",
-          "created"
+          "created",
+          "state",
+          "since",
+          "url"
         ],
         "type": "object"
       },
@@ -1518,6 +1558,9 @@
             },
             "type": "array"
           },
+          "kept": {
+            "type": "boolean"
+          },
           "most": {
             "type": "integer"
           },
@@ -1576,6 +1619,9 @@
         "properties": {
           "address": {
             "type": "string"
+          },
+          "agents_first": {
+            "type": "boolean"
           },
           "app": {
             "type": "string"
@@ -3012,7 +3058,7 @@
             "description": "It goes on until one side ends it."
           }
         },
-        "summary": "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `iphone`: the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the apps that were let in.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: whether there is room for a machine: one came or went, or a job of CI got a runner or waits for one.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
+        "summary": "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `iphone`: the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the apps that were let in.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: the machines that stay: one came or went or does something else, or a job of CI got a runner or waits for one.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
       }
     },
     "/api/v1/home": {
@@ -3189,7 +3235,61 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "What whoever starts a machine (docs/machines.md) has to know before: whether a runner is to spare, and what is left of the free minutes a private repository's would use."
+        "summary": "What whoever starts a machine (docs/machines.md) has to know before: whether a runner is to spare, and what is left of the free minutes a private repository's would use. And which are there: who has each, and what it does."
+      }
+    },
+    "/api/v1/machines/{owner}/{name}/{run}/stop": {
+      "post": {
+        "operationId": "stopMachine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Room"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Ends one, and answers how it stands from then on. A run of CI is none: that is stopped with `actOnRun`."
       }
     },
     "/api/v1/metrics": {
@@ -4182,7 +4282,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on."
+        "summary": "Changes `notify`, `auto_patch` and `agents_first`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on."
       }
     },
     "/api/v1/settings/hooks": {

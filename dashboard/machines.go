@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"math"
 	"net/http"
@@ -28,12 +29,25 @@ var (
 	machinesAtOnce = map[string]int{"linux": 5, "macos": 2}
 )
 
-// Machine is one that is there, or about to be.
-type Machine struct {
+// machineRun is one that is there, or about to be, as GitHub tells of it.
+type machineRun struct {
 	Repo    string    `json:"repo"`
 	Run     int64     `json:"run"`
 	System  string    `json:"system"`
 	Created time.Time `json:"created"`
+
+	Began    bool `json:"began,omitempty"`    // GitHub gave it a runner
+	Stopping bool `json:"stopping,omitempty"` // the owner ended it, and GitHub has not said yet that it has
+}
+
+// Machine is one as the owner sees it: who has it and what it does.
+type Machine struct {
+	machineRun
+	State  string    `json:"state" one:"waits,preparing,works,idle,elsewhere,stopping"` // elsewhere: a program of its own hosts it, and tells nothing here
+	Branch string    `json:"branch,omitempty"`                                          // of the checkout that has it
+	What   string    `json:"what,omitempty"`                                            // the step it is at, or its command: the last one where it is idle
+	Since  time.Time `json:"since"`                                                     // when that began
+	URL    string    `json:"url"`
 }
 
 // Spent is what private repositories used of a month, by run: those that have ended are not read again.
@@ -72,15 +86,17 @@ func (w *Watcher) another(repo string, g ghRun) bool {
 	key := runKey(repo, g.ID)
 	w.state.mu.Lock()
 	defer w.state.mu.Unlock()
-	if _, had := w.state.Machines[key]; had != (g.Status != "completed") {
+	had, there := w.state.Machines[key]
+	now := machineRun{repo, g.ID, system, g.Created, g.Status != "queued" || had.Began, had.Stopping}
+	if there != (g.Status != "completed") || there && had != now {
 		w.dirty.Store(true)
 		defer w.hub.tell("machines")
 	}
-	maps.DeleteFunc(w.state.Machines, func(_ string, m Machine) bool { return time.Since(m.Created) > 24*time.Hour }) // GitHub never said that it ended
+	maps.DeleteFunc(w.state.Machines, func(_ string, m machineRun) bool { return time.Since(m.Created) > 24*time.Hour }) // GitHub never said that it ended
 	if g.Status == "completed" {
 		delete(w.state.Machines, key)
 	} else {
-		w.state.Machines[key] = Machine{repo, g.ID, system, g.Created}
+		w.state.Machines[key] = now
 	}
 	return true
 }
@@ -174,7 +190,16 @@ type Places struct {
 	Most  int       `json:"most"`
 	Waits int       `json:"waits"` // jobs of CI that have no runner yet: a machine without work should end now
 	Room  bool      `json:"room"`
-	Why   string    `json:"why,omitempty"` // why there is none
+	Why   string    `json:"why,omitempty"`  // why there is none
+	Kept  bool      `json:"kept,omitempty"` // there is, though CI waits: the owner lets the agents have one always
+}
+
+// agentsFirst: GitHub gives an account's runners to whatever asks, and has no way to keep one free. So this is what
+// can be done where the owner wants the agents to have one always: the first of them is asked for although CI waits,
+// is given its runner as one of CI's jobs would be, and is not sent away for them. Nothing stands idle for it.
+func (s *Server) agentsFirst() bool {
+	v, err := s.store.Settings()
+	return err == nil && v.AgentsFirst
 }
 
 func (s *Server) machines(_ http.ResponseWriter, r *http.Request) (Room, error) {
@@ -191,12 +216,18 @@ func (s *Server) room(ctx context.Context) (Room, error) {
 		return Room{}, err
 	}
 	waits := s.watch.waits(now)
+	s.watch.state.mu.RLock()
+	first := true // the agents have none, of either system
+	for _, m := range s.watch.state.Machines {
+		first = first && now.Sub(m.Created) >= jobsHeldFor
+	}
+	s.watch.state.mu.RUnlock()
 	places := func(system string) Places {
 		p := Places{Going: []Machine{}, Most: machinesAtOnce[system], Waits: waits[system]}
 		s.watch.state.mu.RLock()
 		for _, m := range s.watch.state.Machines {
 			if m.System == system && now.Sub(m.Created) < jobsHeldFor {
-				p.Going = append(p.Going, m)
+				p.Going = append(p.Going, Machine{machineRun: m, State: "waits", Since: m.Created, URL: "https://github.com/" + m.Repo + "/actions/runs/" + itoa(m.Run)})
 			}
 		}
 		s.watch.state.mu.RUnlock()
@@ -207,6 +238,8 @@ func (s *Server) room(ctx context.Context) (Room, error) {
 			return int(a.Run - b.Run)
 		})
 		switch {
+		case p.Waits > 0 && first && s.agentsFirst():
+			p.Room, p.Kept = true, true
 		case p.Waits > 0:
 			p.Why = "CI waits for a runner"
 		case len(p.Going) >= p.Most:
@@ -216,7 +249,63 @@ func (s *Server) room(ctx context.Context) (Room, error) {
 		}
 		return p
 	}
-	return Room{spent, places("linux"), places("macos")}, nil
+	out := Room{spent, places("linux"), places("macos")}
+	s.lines.mu.Lock()
+	defer s.lines.mu.Unlock()
+	s.lines.tidy(now)
+	by := map[string]*line{}
+	for _, l := range s.lines.all {
+		by[l.repo+"/"+l.run] = l
+	}
+	for _, all := range [][]Machine{out.Linux.Going, out.MacOS.Going} {
+		for i := range all {
+			m := &all[i]
+			l := by[m.Repo+"/"+itoa(m.Run)]
+			if l != nil {
+				m.Branch = l.branch
+				m.State, m.What, m.Since = l.does()
+			} else if m.Began {
+				m.State = "elsewhere"
+			}
+			if m.Stopping || l != nil && !l.ended.IsZero() {
+				m.State, m.What = "stopping", ""
+			}
+		}
+	}
+	return out, nil
+}
+
+// stopMachine ends one that is no CI's: whoever uses it hears so at once, and GitHub ends its run.
+func (s *Server) stopMachine(_ http.ResponseWriter, r *http.Request) (Room, error) {
+	repo, id := repoOf(r), r.PathValue("run")
+	key := repo + "/" + id
+	s.watch.state.mu.RLock()
+	m, there := s.watch.state.Machines[key]
+	s.watch.state.mu.RUnlock()
+	if !there {
+		return Room{}, errNotThere // (or a run of CI: that is stopped on its own page)
+	}
+	err := s.gh.Send(r.Context(), http.MethodPost, "repos/"+repo+"/actions/runs/"+itoa(m.Run)+"/cancel", nil, nil)
+	s.done(r, "stop a machine", fmt.Sprintf("%s run %d", repo, m.Run), err)
+	if err != nil {
+		return Room{}, refused(err)
+	}
+	s.watch.state.mu.Lock()
+	if m, there = s.watch.state.Machines[key]; there {
+		m.Stopping = true
+		s.watch.state.Machines[key] = m
+	}
+	s.watch.state.mu.Unlock()
+	s.watch.dirty.Store(true)
+	s.lines.mu.Lock()
+	for _, l := range s.lines.all {
+		if l.repo == repo && l.run == id && l.ended.IsZero() {
+			l.over("stopped", "the owner ended it on the dashboard")
+		}
+	}
+	s.lines.mu.Unlock()
+	s.hub.tell("machines")
+	return s.room(r.Context())
 }
 
 // spent counts the minutes of the private repositories in this month. GitHub says them only to a person's own

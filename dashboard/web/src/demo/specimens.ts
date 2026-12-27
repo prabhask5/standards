@@ -64,7 +64,7 @@ export function runs(w: World): Record<string, number> {
     title: "Waits for the run before it",
   });
   add("planned", open, { ...clean, state: "running", jobs: [], title: "Is being planned" });
-  // (its first three jobs have just ended)
+  // (its first three jobs have just ended, and one has a machine and has said nothing yet)
   const three = Math.max(...bad.jobs.slice(0, 3).map((j) => Date.parse(j.ended!))) - Date.parse(bad.created) + 5000;
   add("stopping", begun(from(bad, three)), {
     ...clean,
@@ -72,7 +72,16 @@ export function runs(w: World): Record<string, number> {
     stopping: true,
     title: "Is being cancelled",
     jobs: from(bad, three).jobs.map(
-      (j, i) => (i < 3 ? j : { ...j, state: "queued" as State, suites: [], started: undefined, ended: undefined }) as Job,
+      (j, i) =>
+        (i < 3
+          ? j
+          : {
+              ...j,
+              state: (i === 3 ? "running" : "queued") as State,
+              suites: [],
+              started: i === 3 ? ago(4000) : undefined,
+              ended: undefined,
+            }) as Job,
     ),
   });
   add("never began", good, { ...clean, state: "cancelled", jobs: [], recorded: false, title: "Was cancelled before anything ran" });
