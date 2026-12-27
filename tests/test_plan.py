@@ -3,11 +3,14 @@
 import contextlib
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ci"))
 from standards_ci import backends  # noqa: E402
@@ -449,6 +452,43 @@ class Cli(unittest.TestCase):
         self.assertEqual({j["backend"] for j in json.loads(out)["jobs"]}, {"self-hosted"})
         code, out, _ = self.call("--root", str(repo({})), "plan", "--mode", "pr", "--standard", str(std / "standard.toml"), "--untrusted")
         self.assertEqual({j["backend"] for j in json.loads(out)["jobs"]}, {"github"})
+
+    def brought(self, *, mode="pr", ci="new", more=None, before="success", event="push", release=None):
+        """The suites of a change that brings standards' own workflow, as `ci` has it."""
+        std = repo({"standard.toml": '[files]\n"templates/ci.yml" = ".github/workflows/ci.yml"\n', "templates/ci.yml": "new"})
+        root = repo({".github/workflows/ci.yml": "old", "tests/test_a.py": "import unittest", "a.py": "1"})
+        git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=root, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-qm", "first")
+        first = git("rev-parse", "HEAD")
+        for path, text in {".github/workflows/ci.yml": ci, **(more or {})}.items():
+            (root / path).write_text(text)
+        git("commit", "-qam", "second")
+        asked = []
+
+        def get(path, **q):
+            asked.append(q.get("head_sha"))
+            return {"workflow_runs": [{"conclusion": before, "event": "push", "display_title": "CI"}]}
+        with mock.patch.dict(os.environ, {"STANDARDS_BASE": first if mode == "pr" else "", "GITHUB_EVENT_NAME": event, "GITHUB_REPOSITORY": "o/r"}), \
+                mock.patch.object(standards.github, "get", get), mock.patch.object(standards.release, "wanted", return_value=release):
+            code, out, err = self.call("--root", str(root), "plan", "--mode", mode, "--standard", str(std / "standard.toml"))
+        self.assertEqual(code, 0, err)
+        self.assertLessEqual(set(asked), {first})
+        suites = {j["suite"] for j in json.loads(out[out.index("{\n"):])["jobs"]}  # (a release is said in front of it)
+        self.assertIn("hygiene", suites)
+        return any("python" in s for s in suites)
+
+    def test_what_standards_brings_is_not_tried_again_in_every_repository(self):
+        self.assertFalse(self.brought())
+        self.assertFalse(self.brought(mode="main"))
+        self.assertTrue(self.brought(ci="another"), "a version of it that was not tried")
+        self.assertTrue(self.brought(more={"a.py": "2"}), "something of the repository's too")
+
+    def test_main_leaves_nothing_untested_behind_it(self):
+        self.assertTrue(self.brought(mode="main", before="cancelled"), "GitHub dropped the run of the merge before")
+        self.assertTrue(self.brought(mode="main", event="workflow_dispatch"), "started by hand, for all of it")
+        self.assertTrue(self.brought(mode="main", release={"tag": "v1.0.0", "last": "", "version": "1.0.0"}), "what is released is tested")
 
     def test_plan_annotates_bad_backend_settings(self):
         std = repo({"standard.toml": '[ci.backends]\ndefault = "aws"\n'})
