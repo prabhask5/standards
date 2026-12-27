@@ -23,6 +23,8 @@ export interface Run {
   stopping?: boolean;
   /** It waits for another run of the same branch, not for a machine. */
   held?: boolean;
+  /** Nothing in it failed, something is missing, and it is started again by itself. */
+  again?: boolean;
   tests?: number;
   failed?: number;
   flaky?: number;
@@ -270,7 +272,6 @@ export interface Places {
   waits: number;
   room: boolean;
   /** There is room though CI waits: the owner lets the agents have one always. */
-  kept?: boolean;
 }
 export interface Room {
   minutes: { used: number; included: number; left: number; again: string };
@@ -330,7 +331,6 @@ export interface Prefs {
   has_token: boolean;
   auto_patch: boolean;
   /** One machine of the agents comes also while CI waits. */
-  agents_first: boolean;
   merge_anyway: boolean;
   app: string;
   app_id: number;
@@ -348,6 +348,8 @@ export interface Hooks {
   app: boolean;
   heard?: string;
   trouble?: string;
+  /** The App may write checks, so that a green pull request need not wait for its last job. */
+  checks: boolean;
   every: number;
 }
 

@@ -220,8 +220,10 @@ class Follow(Folder):
 
     RUN = {"id": 9, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": "completed", "conclusion": "success", "html_url": "https://example.com/9"}
 
-    def follow(self, due=(), run=None, checks=(), notes=(), artifacts=None):
+    def follow(self, due=(), run=None, checks=(), notes=(), artifacts=None, gate=None):
         def get(path, **_):
+            if path.endswith("/check-runs"):
+                return {"check_runs": [{"id": n, "conclusion": c} for n, c in enumerate(gate or [])]}
             if path.endswith("/artifacts"):
                 return {"artifacts": artifacts or []}
             return {"workflow_runs": [{**self.RUN, **(run or {})}]} if path.endswith("/runs") else {**self.RUN, **(run or {})}
@@ -239,6 +241,16 @@ class Follow(Folder):
         code, said = self.follow(due=["no fresh agent has reviewed this change"])
         self.assertEqual(code, wait.REVIEW)
         self.assertIn("`standards review` says what to give a fresh agent", said)
+
+    def test_the_dashboards_word_is_enough_while_the_last_job_waits_for_a_machine(self):
+        waits = {"status": "in_progress", "conclusion": None}
+        with mock.patch.object(wait.time, "sleep", side_effect=InterruptedError):  # it would go on waiting
+            self.assertEqual(self.follow(run=waits, gate=["failure", "success"])[0], wait.GREEN)
+            for gate in ([], ["success", "failure"], [None]):
+                with self.assertRaises(InterruptedError):
+                    self.follow(run=waits, gate=gate)
+            with self.assertRaises(InterruptedError):
+                self.follow(run={**waits, "event": "push"}, gate=["success"])
 
     def test_a_failure_is_said_with_the_command_that_runs_it(self):
         check = {"id": 1, "status": "completed", "conclusion": "failure", "name": "ci / unit", "app": {"slug": "github-actions"}}

@@ -67,6 +67,27 @@ function Webhooks({ app }: { app: string }) {
   );
 }
 
+/** What the owner can allow the dashboard's App, so that nobody waits for a machine that only adds up what the others did. */
+function LastJob({ app }: { app: string }) {
+  const { data } = useData<Hooks>("settings/hooks", (w) => w === "github");
+  if (!data?.app || data.checks) return null;
+  return (
+    <div class="deck">
+      <div>
+        <Status of="queued" text="Green pull requests wait for one more machine" />
+        <p class="under">
+          The last job of a run only adds up what the others did, and waits for a machine like any test. Allow the App to write checks, and
+          the dashboard says it at once: under Repository permissions, set Checks to Read and write and save. GitHub then asks you to accept
+          it, under Settings, Applications.
+        </p>
+      </div>
+      <a class="button" href={`https://github.com/settings/apps/${app}/permissions`}>
+        Open the App's permissions
+      </a>
+    </div>
+  );
+}
+
 /** Whether what standards or GitHub could not finish may be merged. Standards has GitHub allow it, repository by repository. */
 function Anyway({ prefs, put }: { prefs: Prefs; put: (now: Prefs) => void }) {
   const { data } = useData<Repo[]>("repos", (w) => w.startsWith("repo:"));
@@ -235,6 +256,7 @@ export function SettingsPage({ github }: { github: boolean }) {
               </a>
             </div>
             <Webhooks app={prefs.app} />
+            <LastJob app={prefs.app} />
           </div>
         ) : github ? (
           <p class="quiet">Connected with the token the server was started with.</p>
@@ -313,23 +335,6 @@ export function SettingsPage({ github }: { github: boolean }) {
               />
               Merge Dependabot's patch updates once everything passed
             </label>
-          </div>
-        </section>
-        <section>
-          <h2>Machines for agents</h2>
-          <div class="plate pad stack">
-            <label class="check">
-              <input
-                type="checkbox"
-                checked={prefs.agents_first}
-                onChange={(e) => setPrefs({ ...prefs, agents_first: e.currentTarget.checked })}
-              />
-              Let an agent have one machine even while CI is waiting
-            </label>
-            <p class="quiet">
-              GitHub runs 20 jobs at a time and cannot hold a place free. With this on, an agent's first machine waits in line beside CI's
-              jobs and is not taken away for them. Nothing stands idle for it.
-            </p>
           </div>
         </section>
         <div class="acts" style={{ marginTop: "1.5rem" }}>

@@ -260,8 +260,9 @@ func New(now time.Time) *GitHub {
 	g.open("atlas", 212, "Import rows on every core", "alex", "faster-import", failed, "blocked", ago(20*time.Minute))
 	_, ready := g.add(run{repo: "harbor", title: "Retries wait longer each time", branch: "backoff", event: "pull_request", mode: "pr", pull: 41, outcome: "passed", at: ago(18 * time.Minute)})
 	g.open("harbor", 41, "Retries wait longer each time", "alex", "backoff", ready, "clean", ago(12*time.Minute))
-	_, held := g.add(run{repo: "atlas", title: "Bump serde from 1.0.219 to 1.0.221", branch: "dependabot/cargo/serde-1.0.221", event: "pull_request", mode: "pr", pull: 211, outcome: "pending", at: ago(3 * time.Hour), broken: "download base images"})
-	g.open("atlas", 211, "Bump serde from 1.0.219 to 1.0.221", "dependabot[bot]", "dependabot/cargo/serde-1.0.221", held, "blocked", ago(170*time.Minute))
+	// Longer ago than the dashboard starts a run again by itself: the interface's tests want it to stay as it is.
+	_, held := g.add(run{repo: "atlas", title: "Bump serde from 1.0.219 to 1.0.221", branch: "dependabot/cargo/serde-1.0.221", event: "pull_request", mode: "pr", pull: 211, outcome: "pending", at: ago(26 * time.Hour), broken: "download base images"})
+	g.open("atlas", 211, "Bump serde from 1.0.219 to 1.0.221", "dependabot[bot]", "dependabot/cargo/serde-1.0.221", held, "blocked", ago(26*time.Hour-10*time.Minute))
 	moving, going := g.add(run{repo: "atlas", title: "A legend for the map", branch: "legend", event: "pull_request", mode: "pr", pull: 213, at: ago(150 * time.Second), going: true})
 	g.open("atlas", 213, "A legend for the map", "alex", "legend", going, "blocked", ago(2*time.Minute))
 	g.Going = moving

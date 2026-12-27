@@ -145,6 +145,7 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
             {r.ended && r.jobs.length > 0 && (
               <span class="small quiet">{`${lasted(took(r))}, ${Math.round(r.minutes ?? 0)} runner minutes${r.attempt > 1 ? " with the attempts before" : ""}`}</span>
             )}
+            {r.again && <span class="small quiet">What is missing is started again by itself.</span>}
           </div>
           <div class="acts">
             {live ? (

@@ -326,7 +326,7 @@ export const journeys = (): Journey[] => [
         do: [back, open("Standards could not finish it")],
       },
       {
-        says: "Amber is never the repository's fault: standards or GitHub could not go on.",
+        says: "Amber is never the repository's fault: standards or GitHub could not go on. What is missing is asked for again.",
         do: [back, open("Two jobs without a machine")],
       },
       { says: "One lost its machine while it worked, and the hollow one never got any.", do: [back, open("Passed at the third attempt")] },
@@ -851,6 +851,7 @@ export const journeys = (): Journey[] => [
                   app: true,
                   heard: ago(5 * HOUR),
                   trouble: "The dashboard's address answered GitHub with 403. Is a sign-in in front of /hooks?",
+                  checks: true,
                   every: 7,
                 },
               }),
@@ -925,13 +926,8 @@ export const journeys = (): Journey[] => [
         },
       },
       {
-        says: "While jobs of CI wait for a machine, an agent gets none. Whoever wants it otherwise says so in Settings.",
-        do: [...more("Settings"), { tap: "Let an agent have one machine even while CI is waiting" }],
-      },
-      { says: "GitHub cannot hold one free, so the agent's waits in line with CI's.", do: [{ tap: "Save settings" }, ...more("Machines")] },
-      {
-        says: "One agent can ask for one now, however busy CI is. A second one waits until it is quiet.",
-        next: "One is asked for",
+        says: "While jobs of CI wait for a machine, an agent gets none: a pull request always goes first.",
+        next: "CI is done, and one is asked for",
         do: {
           then: (w) => {
             w.waits.linux = w.waits.macos = 0;
@@ -980,7 +976,7 @@ export const journeys = (): Journey[] => [
         },
       },
       {
-        says: "A pull request always goes first: while its job waits for a machine, no agent gets a second one.",
+        says: "A pull request always goes first: while its job waits for a machine, no agent gets another one.",
         next: "A busy hour",
         do: {
           then: (w) => {
@@ -1082,6 +1078,25 @@ export const journeys = (): Journey[] => [
       },
       {
         says: "A dashboard that was started with a token has no App to look after.",
+        next: "An App from before",
+        do: [
+          { then: (w) => w.be({ settings: undefined, hooks: { app: true, heard: ago(40_000), checks: false, every: 7 } }) },
+          visit("/settings"),
+          see(heading("GitHub")),
+        ],
+      },
+      {
+        says: "This one may not write checks, so a green pull request waits for a machine that has nothing left to test. It says what to allow.",
+        next: "It is allowed",
+        do: {
+          then: (w) => {
+            w.mend({ hooks: { app: true, heard: ago(1_000), checks: true, every: 7 } });
+            w.tell("github");
+          },
+        },
+      },
+      {
+        says: "Allowed, there is nothing left to say.",
         next: "It is updated",
         do: [mend, HOME, { then: (w) => w.tell("build:another") }],
       },

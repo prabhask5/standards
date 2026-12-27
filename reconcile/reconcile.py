@@ -37,6 +37,7 @@ NIGHT_S = 30 * 3600  # without a night for so long, one is started: a day, and w
 ISSUE_TITLE = "Repository standards"
 BRANCH = "standard/files"
 CHECKLIST = "STANDARD_CHECKLIST"
+GATE = "STANDARDS_GATE"  # the dashboard's App and the repositories it says the gate in, in a variable of STANDARDS_REPO
 ANYWAY = "STANDARDS_MERGE_ANYWAY"  # what the dashboard's Settings say of "Merge anyway", in a variable of STANDARDS_REPO
 NAMES = {"settings": "How pull requests are merged", "people": "Who can open, close and merge", "security": "Alerts and secret scanning", "ruleset": "What the default branch takes",
          "secrets": "The secrets every repository has", "files": "The files every repository has"}
@@ -55,6 +56,7 @@ class Trouble(Exception):
 class GitHub:
     def __init__(self, token: str, apply: bool):
         self.token, self.apply, self.changes = token, apply, 0
+        self.gate: tuple[int, set[str]] | None = None  # whose check the rules ask for (dashboard_gate); None: the job's
         self.anyway: list[int] | None = None  # the Apps "Merge anyway" lets through (merge_anyway); None: as it is
         self.said: list[dict] = []  # what of the repository at hand is as the standard has it, and what is not
 
@@ -192,7 +194,33 @@ def merge_anyway(gh: GitHub) -> list[int] | None:
     return [app] if on else []
 
 
-def desired_ruleset(std: dict, apps: list[int] = ()) -> dict:
+def dashboard_gate(gh: GitHub, address: str | None = None, sleep=time.sleep) -> tuple[int, set[str]] | None:
+    """The App whose check says at once what the job `ci / required` would say once it has a machine, and the repositories
+    it says it in, as the dashboard wrote them down (dashboard/gate.go). None while the dashboard does not answer: then
+    the rule asks for the job's own check again, which needs nobody."""
+    address = os.environ.get("STANDARDS_DASHBOARD", "") if address is None else address
+    kept = gh.get(f"/repos/{STANDARDS_REPO}/actions/variables/{GATE}", ok404=True)
+    if not kept or not address:
+        return None
+    try:
+        said = json.loads(kept["value"])
+        app, repos = said["app"], set(said["repos"])
+        if type(app) is not int:
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise Trouble(f"the variable {GATE} is not as the dashboard writes it") from None
+    for n in range(4 if repos else 0):  # (it is away for some seconds when it is updated)
+        try:
+            with urllib.request.urlopen(urllib.request.Request(address.rstrip("/") + "/hooks/gate", headers={"User-Agent": "repository-standards"}), timeout=10) as r:
+                if r.status == 200 and r.read(16).strip() == b"ok":  # (and not a sign-in's page)
+                    return app, repos
+        except (OSError, ValueError):
+            pass
+        sleep(5 * n)
+    return None
+
+
+def desired_ruleset(std: dict, apps: list[int] = (), gate: int | None = None) -> dict:
     rs = std["ruleset"]
     return {
         "name": rs["name"], "target": "branch", "enforcement": "active",
@@ -209,8 +237,8 @@ def desired_ruleset(std: dict, apps: list[int] = ()) -> dict:
                 "required_review_thread_resolution": False, "allowed_merge_methods": ["squash"]}},
             {"type": "required_status_checks", "parameters": {
                 "strict_required_status_checks_policy": False, "do_not_enforce_on_create": False,
-                "required_status_checks": [{"context": rs["required_check"],
-                                            "integration_id": rs["github_actions_app_id"]}]}},
+                "required_status_checks": [{"context": rs["dashboard_check"], "integration_id": gate} if gate else
+                                           {"context": rs["required_check"], "integration_id": rs["github_actions_app_id"]}]}},
         ],
     }
 
@@ -282,8 +310,10 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
     if apps is None:  # nobody has said: an App that is let through as this lets one through stays, and nobody else
         apps = [n for kind, mode, n in through if (kind, mode) == ("Integration", "pull_request")]
 
-    def hold(apps: list[int]) -> None:
-        want = desired_ruleset(std, apps)
+    gate = gh.gate[0] if gh.gate and name in gh.gate[1] else None
+
+    def hold(apps: list[int], gate: int | None) -> None:
+        want = desired_ruleset(std, apps, gate)
         if mine is None:
             gh.write("POST", f"/repos/{name}/rulesets", want, f"ruleset: create '{rs['name']}'")
             return
@@ -294,14 +324,14 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
             gh.write("PUT", f"/repos/{name}/rulesets/{mine['id']}", want, f"ruleset: update '{rs['name']}'")
 
     try:
-        hold(apps)
+        hold(apps, gate)
     except GitHubError as e:
-        if e.status != 422 or not apps:
+        if e.status != 422 or not apps and not gate:
             raise
-        # GitHub lets an App through only where it is installed. The rule itself holds all the same.
-        print(f"    ! ruleset: without \"Merge anyway\": is the dashboard's App installed here? ({e})")
+        # GitHub knows an App only where it is installed. The rule itself holds all the same.
+        print(f"    ! ruleset: without the dashboard: is its App installed here? ({e})")
         apps = []
-        hold(apps)
+        hold(apps, None)
     for old in existing:
         if old["name"] in rs.get("replaces", []):
             gh.write("DELETE", f"/repos/{name}/rulesets/{old['id']}", what=f"ruleset: remove '{old['name']}' (replaced)")
@@ -645,6 +675,11 @@ def main(argv: list[str] | None = None) -> int:
         except (GitHubError, Trouble) as e:
             failures += 1
             print(f"::error title=Merge anyway::{e}. Who is let through stays as it is.")
+        try:
+            gh.gate = dashboard_gate(gh)
+        except (GitHubError, Trouble) as e:
+            failures += 1
+            print(f"::error title=The dashboard's check::{e}. The rules ask for the job's.")
     for repo in repos:
         skip = set(std.get("repos", {}).get(repo["name"], {}).get("skip", []))
         print(f"{repo['full_name']} ({'private' if repo['private'] else 'public'})")

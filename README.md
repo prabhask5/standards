@@ -100,7 +100,7 @@ Each failure has the place, what it said and the command that runs it alone:
   alone: cargo nextest run -E 'binary_id(parser::suite) & test(=numbers::negative_exponents)'
 ```
 
-If `ci / required` stays yellow, nothing of yours failed: standards is waiting for something outside to come back and goes on by itself.
+If `ci / required` stays yellow, nothing of yours failed: standards is waiting for something outside to come back and goes on by itself. With [the dashboard](docs/dashboard.md) a run that had to give up is started again too, for a day.
 
 **Quarantine by hand**: the repository variable `STANDARDS_QUARANTINE`, `{"add": ["suite::test"], "release": []}`, or the dashboard.
 
@@ -118,7 +118,7 @@ crates = ["mytool"]
 `standards release minor` (or *Actions → CI → Run workflow → release*) then:
 
 1. **Works out the version** from the tags: the next patch, minor or major. The version in `Cargo.toml` is the lowest it may be, so a major is started by raising it there. Nothing is committed: the version is stamped into the checkout that is built.
-2. **Runs everything.**
+2. **Runs everything** that has not passed for this very commit already, on `main` or on its pull request. Usually that is all of it.
 3. **Builds** the programs for amd64 and arm64, each on a machine of its own architecture, static, and packs them.
 4. **Publishes, what cannot be undone last**: a draft with every file, `SHA256SUMS` and build attestations; the crates that changed, in order; then the draft is made public and its files are downloaded and compared.
 
@@ -173,7 +173,7 @@ What the reconciler does to each repository you own (not forks, not archived), e
 | settings | squash merges only, branches deleted after a merge, auto-merge allowed, pull requests only from collaborators |
 | people | checks that nobody but you, and what acts for you, can write: open, close or merge a pull request. `[people]` names who else may |
 | security | Dependabot alerts, secret scanning with push protection, private vulnerability reports (public repositories) |
-| ruleset | the default branch takes only pull requests whose `ci / required` passed, squashed; no force pushes. Nobody bypasses it, but the dashboard where you turned ["Merge anyway"](docs/dashboard.md#set-it-up) on. Applied only once the repository calls standards, so nothing is locked out on the way |
+| ruleset | the default branch takes only pull requests whose `ci / required` passed (or the dashboard's `standards / required`, which says the same sooner), squashed; no force pushes. Nobody bypasses it, but the dashboard where you turned ["Merge anyway"](docs/dashboard.md#set-it-up) on. Applied only once the repository calls standards, so nothing is locked out on the way |
 | secrets | copies the secrets that `standard.toml` names |
 | start | a repository without any workflow gets the workflow, the pre-push hook and a LICENSE on its default branch at once, an empty one too |
 | files | a pull request when the workflow or the pre-push hook is out of date, which merges by itself once its checks passed |

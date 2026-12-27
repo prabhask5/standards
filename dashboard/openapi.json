@@ -157,6 +157,9 @@
       },
       "Detail": {
         "properties": {
+          "again": {
+            "type": "boolean"
+          },
           "attempt": {
             "type": "integer"
           },
@@ -590,6 +593,9 @@
           "app": {
             "type": "boolean"
           },
+          "checks": {
+            "type": "boolean"
+          },
           "every": {
             "type": "integer"
           },
@@ -603,6 +609,7 @@
         },
         "required": [
           "app",
+          "checks",
           "every"
         ],
         "type": "object"
@@ -1558,9 +1565,6 @@
             },
             "type": "array"
           },
-          "kept": {
-            "type": "boolean"
-          },
           "most": {
             "type": "integer"
           },
@@ -1619,9 +1623,6 @@
         "properties": {
           "address": {
             "type": "string"
-          },
-          "agents_first": {
-            "type": "boolean"
           },
           "app": {
             "type": "string"
@@ -2112,6 +2113,9 @@
       },
       "Run": {
         "properties": {
+          "again": {
+            "type": "boolean"
+          },
           "attempt": {
             "type": "integer"
           },
@@ -4282,7 +4286,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "Changes `notify`, `auto_patch` and `agents_first`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on."
+        "summary": "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on."
       }
     },
     "/api/v1/settings/hooks": {

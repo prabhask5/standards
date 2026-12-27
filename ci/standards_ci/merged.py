@@ -2,7 +2,8 @@
 passed there, with this very code or with another, and which were flaky.
 
 `main` runs everything again, and a pull request's own run cannot write the history `main` reads. So the plan
-of a run on `main` fetches the record of the last run its pull request had. Without one nothing changes."""
+of a run on `main` fetches the record of the last run its pull request had. Without one nothing changes.
+A release takes over what passed on `main` or on the pull request with the very content it is made of."""
 
 from __future__ import annotations
 
@@ -22,6 +23,29 @@ def tree(root) -> str:
     return changes.git(root, "rev-parse", "HEAD^{tree}").strip()
 
 
+def _record(repo: str, run: dict) -> dict | None:
+    """What a run left, by its last attempt."""
+    if not run["path"].split("@")[0].endswith("/ci.yml") or machine.is_one(run) or run["conclusion"] == "cancelled":
+        return None
+    kept = [a for a in github.every(f"repos/{repo}/actions/runs/{run['id']}/artifacts", "artifacts") if a["name"] == "standards-record" and not a["expired"]]
+    return json.loads(github.artifact(repo, max(kept, key=lambda a: a.get("created_at", ""))["id"])["record.json"]) if kept else None
+
+
+def released(repo: str, sha: str, here: str) -> dict | None:
+    """{run, jobs} of the green run on `main` of the commit that is released, which has what it took over from the
+    pull request; else of the pull request's own run. Each only with the content `here`."""
+    try:
+        for run in github.get(f"repos/{repo}/actions/runs", head_sha=sha, event="push", status="completed", per_page=50)["workflow_runs"]:
+            got = _record(repo, run)
+            if got and got.get("mode") == "main" and got.get("outcome") == "passed" and here and got.get("tree") == here:
+                return {"run": str(got["run_id"]), "jobs": [j for j in got["jobs"] if j.get("id")]}
+        got = said(repo, sha, here)
+        return {"run": got["run"], "jobs": got["jobs"]} if got and got["jobs"] else None
+    except (github.Error, KeyError, ValueError, TypeError) as e:
+        print(f"What passed with this content is not known: {e}")
+        return None
+
+
 def said(repo: str, sha: str, here: str) -> dict | None:
     """{run, ended, passed, flaky}, with tests as suite::id. `passed` is empty unless that run had the content
     `here`: then a test that fails now failed for something that is not in the code."""
@@ -30,12 +54,9 @@ def said(repo: str, sha: str, here: str) -> dict | None:
         return None
     runs = github.get(f"repos/{repo}/actions/runs", head_sha=pull["head"]["sha"], event="pull_request", status="completed", per_page=50)["workflow_runs"]
     for run in runs:
-        if not run["path"].split("@")[0].endswith("/ci.yml") or machine.is_one(run) or run["conclusion"] == "cancelled":
-            continue
-        kept = [a for a in github.every(f"repos/{repo}/actions/runs/{run['id']}/artifacts", "artifacts") if a["name"] == "standards-record" and not a["expired"]]
-        if kept:
-            last = max(kept, key=lambda a: a.get("created_at", ""))
-            return of(json.loads(github.artifact(repo, last["id"])["record.json"]), here)
+        got = _record(repo, run)
+        if got:
+            return of(got, here)
     return None
 
 
@@ -51,7 +72,7 @@ def of(record: dict, here: str) -> dict | None:
 
 
 def reuse(planned: list[dict], said: dict) -> tuple[list[dict], list[dict]]:
-    """The jobs of a run on main that are still to run, and the records of those that are not: every part of the
+    """The jobs of a run on main, or of a release, that are still to run, and the records of those that are not: every part of the
     suite passed on the pull request, with this very content. An iPhone app is built again, because main hands it
     over. What a flaky test did was counted there."""
     by: dict[str, dict[int, dict]] = {}

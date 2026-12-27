@@ -437,17 +437,20 @@ def cmd_plan(args) -> int:
     except release.Refused as e:
         print(f"::error::{e}")
         return 1
-    if brought and p["release"]:  # what is released is tested as it is
+    if brought and p["release"]:  # what is released was tested with everything, here or before
         p["jobs"], p["not_touched"], brought = (again := planned(False))["jobs"], again["not_touched"], False
     if brought and args.out:
         print("Only standards' own files changed, as every repository has them: they were tried here before the tag moved.")
     p["measured"] = sorted({j["suite"] for j in p["jobs"] if j["runner"] in job.MEASURED})
+    before = None
     if p.get("merged"):
-        said = p["merged"].pop("jobs")
-        if not p["release"]:  # what is released was tested as it is
-            p["jobs"], p["reused"] = merged.reuse(p["jobs"], {**p["merged"], "jobs": said})
-        if p.get("reused"):
-            print(f"Passed on the pull request with this very content, in run {p['merged']['run']}, and not run again: " + ", ".join(r["id"] for r in p["reused"]))
+        before = {"run": p["merged"]["run"], "jobs": p["merged"].pop("jobs")}
+    elif args.mode == "release" and args.out and os.environ.get("GITHUB_REPOSITORY"):
+        before = merged.released(os.environ["GITHUB_REPOSITORY"], os.environ.get("GITHUB_SHA", ""), p["tree"])
+    if before:
+        p["jobs"], p["reused"] = merged.reuse(p["jobs"], before)
+        if p["reused"]:
+            print(f"Passed with this very content, in run {before['run']}, and not run again: " + ", ".join(r["id"] for r in p["reused"]))
     if p["release"]:
         print(f"Released when everything passes: {p['release']['tag']}, after {p['release']['last'] or 'nothing'}.")
     if args.out:

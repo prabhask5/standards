@@ -193,16 +193,6 @@ func (l *line) works() bool {
 	return false
 }
 
-// oldest says whether nobody has had a machine for longer. It holds the lock.
-func (ls *Lines) oldest(l *line) bool {
-	for _, x := range ls.all {
-		if x != l && x.ended.IsZero() && x.began.Before(l.began) {
-			return false
-		}
-	}
-	return true
-}
-
 // tidy forgets those that ended a while ago, and ends those that will not say it any more. It holds the lock.
 func (ls *Lines) tidy(now time.Time) {
 	for id, l := range ls.all {
@@ -434,7 +424,7 @@ func (s *Server) lineNext(w http.ResponseWriter, r *http.Request, l *line) {
 		return nil
 	}
 	s.until(r, l, func() bool { return next() != nil || !l.ended.IsZero() })
-	if !l.works() && l.ended.IsZero() && time.Since(l.last) > l.patience() && !(s.lines.oldest(l) && s.agentsFirst()) && s.watch.waits(time.Now().UTC())[l.system] > 0 {
+	if !l.works() && l.ended.IsZero() && time.Since(l.last) > l.patience() && s.watch.waits(time.Now().UTC())[l.system] > 0 {
 		l.over("full", "a pull request waits for a runner, and this machine had no work")
 	}
 	if !l.ended.IsZero() {

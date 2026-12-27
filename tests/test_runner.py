@@ -592,7 +592,31 @@ class Merged(unittest.TestCase):
         self.assertEqual((run["outcome"], name in [j["id"] for j in run["jobs"]], record.validate(run)), ("passed", True, []))
         self.assertIn("1 suite passed on the pull request", report.comment(run))
         released = plan(release={"tag": "v1.0.0", "last": "", "version": "1.0.0"})
-        self.assertIn(name, [j["id"] for j in released["jobs"]])
+        self.assertEqual((name in [j["id"] for j in released["jobs"]], [r["id"] for r in released["reused"]]), (False, [name]), "a merge that is released")
+
+    def test_a_release_takes_over_what_passed_with_its_content(self):
+        """The run on main first, which has what the pull request did; else the pull request's."""
+        main = {"mode": "main", "run_id": 8, "tree": "t1", "outcome": "passed", "jobs": [self.did("a")]}
+        pull = {**self.RECORD, "outcome": "passed", "jobs": [self.did("b")]}
+
+        def ask(here="t1", **kept):
+            runs = {"push": [{"id": 8, "path": ".github/workflows/ci.yml", "event": "push", "conclusion": "success"}], "pull_request": [{"id": 5, "path": ".github/workflows/ci.yml", "event": "pull_request", "conclusion": "success"}]}
+            got = {8: main, 5: pull, **kept.get("records", {})}
+            with mock.patch.object(github, "get", side_effect=lambda path, **q: [{"merged_at": "x", "merge_commit_sha": "sha", "head": {"sha": "h"}}] if path.endswith("/pulls") else {"workflow_runs": runs[q["event"]]}), \
+                    mock.patch.object(github, "every", side_effect=lambda path, key=None, **q: [{"name": "standards-record", "id": int(path.split("/")[-2]), "expired": False}] if got[int(path.split("/")[-2])] else []), \
+                    mock.patch.object(github, "artifact", side_effect=lambda repo, i: {"record.json": json.dumps(got[i]).encode()}), contextlib.redirect_stdout(io.StringIO()):
+                found = merged.released("o/r", "sha", here)
+            return found and (found["run"], [j["id"] for j in found["jobs"]])
+        self.assertEqual(ask(), ("8", ["a"]))
+        for no in (None, {**main, "outcome": "failed"}, {**main, "tree": "t0"}, {**main, "mode": "nightly"}):
+            self.assertEqual(ask(records={8: no}), ("5", ["b"]), no)
+        self.assertIsNone(ask("t2"), "another content")
+        self.assertIsNone(ask(""), "a content that is not known")
+        self.assertIsNone(ask(records={8: None, 5: {**pull, "outcome": "failed"}}))
+
+    def test_a_release_runs_its_other_systems_and_what_reads_the_change(self):
+        run, kept = self.left([("whole-ubuntu", "scenario"), ("whole-fedora", "scenario"), ("secrets", "secrets")], [self.did("whole-ubuntu"), self.did("secrets")])
+        self.assertEqual((run, [r["id"] for r in kept]), (["whole-fedora", "secrets"], ["whole-ubuntu"]))
 
     def test_nothing_is_said_without_a_pull_request_or_an_answer(self):
         self.assertIsNone(self.ask(pulls=[]))

@@ -62,9 +62,7 @@ const PlaceRow = ({ name, of: p }: { name: string; of: Places }) => (
         <span>{`${p.going.length} of ${p.most} in use`}</span>
       </p>
     </div>
-    {p.kept ? (
-      <Status of="passed" text="One, though CI is waiting" />
-    ) : p.room ? (
+    {p.room ? (
       <Status of="passed" text="Available" />
     ) : p.waits ? (
       <Status of="queued" text={p.waits === 1 ? "A CI job goes first" : `${p.waits} CI jobs go first`} />

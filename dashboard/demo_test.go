@@ -195,7 +195,7 @@ func must[T any](v T, err error) T {
 // that is new, makes a difference.
 func TestTheDemoIsWhatTheProgramAnswers(t *testing.T) {
 	if os.Getenv("UPDATE_GOLDEN") != "" {
-		data, err := json.Marshal(record(t))
+		data, err := json.MarshalIndent(record(t), "", "  ") // (so that a change of it can be read)
 		if err != nil {
 			t.Fatal(err)
 		}

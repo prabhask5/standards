@@ -49,6 +49,8 @@ health: /health
 4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it. Turn it on in Settings, under **Merge anyway**. The reconciler then has every repository's branch rule let the dashboard's App through, on pull requests only, and Settings shows how far it is. Turn it off the same way. Another App needs nothing of you.
 5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
 
+6. **Green without another machine** (an App from before). The last job of a run only adds up what the others did, and still waits for a machine. The dashboard says it at once where its App may write checks. A new App may; for an older one Settings says so, with a button to GitHub's page: under **Repository permissions** set **Checks** to **Read and write** and press **Save changes**. GitHub then asks you to accept it: [your installed Apps](https://github.com/settings/installations), **Review request**. The reconciler has the branch rules ask for the dashboard's check, `standards / required`, and for the job's again whenever the dashboard does not answer.
+
 **Agents link to it.** With its address in `standard.toml`, `[dashboard] address`, an agent that has the [agent kit](agent-kit.md) gives you the dashboard's links instead of GitHub's for pull requests, runs and repositories, from its next session on and as long as the dashboard answers. `/api/v1/instance` tells it so: where that path is open, it says that the dashboard is there and nothing else.
 
 For trying it, or where no App can be made, `GITHUB_TOKEN` (a fine-grained token over your repositories) works instead of an App. There are no webhooks then: while a page is open GitHub is asked for changes every 7 seconds instead.
@@ -90,6 +92,7 @@ Back up `/data`. Everything in it but `settings.json` can be read from GitHub ag
 | `/health` | `ok`, or 503 with one line: `the data directory cannot be written`, `the settings cannot be read`, `GitHub has not been read for 15 minutes`. For an uptime monitor. |
 | `/health/live` | `ok` while the process runs. For the container's own health check. |
 | `/hooks/github` | GitHub's webhooks. Each is checked against the App's secret, so it needs no sign-in in front of it. |
+| `/hooks/gate` | `ok`. The reconciler asks here whether the dashboard is there to say the gate, so a sign-in must not be in front of it. |
 | `/demo` | [The demo](#the-demo). It has nothing of yours, so it may be open to the internet. |
 | `/hooks/iphone` | What the page your [iPhone apps](iphone.md) are installed from has. It shows a token it signed itself, with the key it publishes. |
 | `/hooks/run`, `/hooks/progress` | What the tests of a running CI run did so far. Each run shows a token GitHub signed for it. |
