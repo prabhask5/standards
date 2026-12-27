@@ -475,7 +475,7 @@ class Cli(unittest.TestCase):
             code, out, err = self.call("--root", str(root), "plan", "--mode", mode, "--standard", str(std / "standard.toml"))
         self.assertEqual(code, 0, err)
         self.assertLessEqual(set(asked), {first})
-        suites = {j["suite"] for j in json.loads(out)["jobs"]}
+        suites = {j["suite"] for j in json.loads(out[out.index("{\n"):])["jobs"]}  # (a release is said in front of it)
         self.assertIn("hygiene", suites)
         return any("python" in s for s in suites)
 
