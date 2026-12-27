@@ -187,7 +187,7 @@ def needs(root: Path, system: str) -> dict:
     jobs = []
     for s in suites(root):
         one = {"id": s.name, "suite": s.name, "runner": s.runner, "dir": s.dir, "tier": 1, "services": [], "machines": [], "container": False,
-               "builds": [], "release": None, "limit_s": 60, "runs_on": SYSTEMS[system], "shard": [1, 1]}
+               "builds": [], "release": s.release.get("packages", []) if s.release and system == "linux" else None, "limit_s": 60, "runs_on": SYSTEMS[system], "shard": [1, 1]}
         jobs.append((s, runner.entry(root, one)))
     first = lambda key: next((e[key] for _, e in jobs if e[key]), "")
     weight = {"nextest": 5, "playwright": 4, "package-scripts": 3, "go": 2}
