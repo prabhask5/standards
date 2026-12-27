@@ -7,6 +7,7 @@ tunes any of this; a test with no history is estimated from its suite.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 STARTUP_S = 30.0        # what a new runner costs before the first test
@@ -96,12 +97,28 @@ def unit_cost(unit: str, history: dict[str, TestHistory]) -> float:
     return sum(inside) if inside else estimate(unit, {})
 
 
-def into(units: list[str], history: dict[str, TestHistory], jobs: int) -> list[list[str]]:
+LINE = re.compile(r":\d+(?=@|$)")
+
+
+def _inside(tests: dict[str, list[str]], history: dict[str, TestHistory]) -> dict[str, float]:
+    """What units take that say which tests they have. A test whose name has its line goes by another name once
+    something is written above it: then it takes what the middle one of its file did."""
+    known: dict[str, list[float]] = {}
+    for t, h in history.items():
+        if h.durations:
+            known.setdefault(LINE.sub("", t), []).append(percentile(h.durations, 90))
+    new = estimate("", history)
+    return {u: sum(estimate(t, history) if t in history and history[t].durations else percentile(known.get(LINE.sub("", t), [new]), 50) for t in all_)
+            for u, all_ in tests.items()}
+
+
+def into(units: list[str], history: dict[str, TestHistory], jobs: int, tests: dict[str, list[str]] | None = None) -> list[list[str]]:
     """Units into exactly `jobs` parts of about the same length, the longest placed first. Every job of
-    a suite computes this by itself from the same list and history, and takes its own part."""
+    a suite computes this by itself from the same list and history, and takes its own part. `tests` says what
+    is in a unit, where its tests' names do not begin with its own."""
     parts: list[list[str]] = [[] for _ in range(jobs)]
     load = [0.0] * jobs
-    cost = {u: unit_cost(u, history) for u in units}
+    cost = {u: unit_cost(u, history) for u in units} if tests is None else _inside(tests, history)
     for u in sorted(units, key=lambda u: (-cost[u], u)):
         i = min(range(jobs), key=lambda i: (load[i], i))
         parts[i].append(u)

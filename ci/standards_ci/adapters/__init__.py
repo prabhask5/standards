@@ -50,7 +50,7 @@ class Context:
     env: dict[str, str] = field(default_factory=dict)
     limit: float | None = None   # seconds for the whole run
     shard: tuple[int, int] = (1, 1)
-    pick: object = None          # (list of ids) -> the ids of this shard
+    pick: object = None          # (list of ids, the tests in each) -> the ids of this shard
     related: list[str] | None = None  # only the tests a change to these files can affect; None for all
 
     changed: dict | None = None  # the lines a change added, by file, when what runs them is to be measured

@@ -58,6 +58,9 @@ def needs(*tools):
 DOCKER = shutil.which("docker") and subprocess.run(["docker", "info"], capture_output=True).returncode == 0 and os.environ.get("CI")
 
 
+PLAYWRIGHT = Path(__file__).resolve().parents[1] / "build/playwright/node_modules/.bin/playwright"
+
+
 # Fails the first time it runs in a checkout, passes the second.
 FLAKY_JS = """
     import { test } from "node:test";
@@ -151,6 +154,32 @@ class Node(unittest.TestCase):
             r = job.run(root, {"id": "e2e"}, config.Suite(name="e2e", runner="playwright"), Path(tempfile.mkdtemp()), install=False)
             self.assertEqual((job.state(r), [t["verdict"] for t in r["tests"]]), (state, verdicts), r)
             self.assertEqual(r["tests"][0]["message"], "harness: listen tcp 127.0.0.1:47100: bind: address already in use")
+
+    @unittest.skipUnless(PLAYWRIGHT.exists() or os.environ.get("STANDARDS"), "npm install --prefix build/playwright @playwright/test")
+    def test_browser_tests_are_shared_out_by_what_their_files_take(self):
+        """With Playwright itself; no test of these asks for a browser."""
+        spec = 'import { test } from "@playwright/test";\ntest("adds › up", () => {});\ntest.describe("more", () => { test("adds", () => {}); });\n'
+        settings = """
+            import { defineConfig } from "@playwright/test";
+            export default defineConfig({ testDir: "e2e", workers: 1, fullyParallel: ALL, projects: [
+              { name: "sign in", testMatch: /setup\\.ts/ }, { name: "phone", dependencies: ["sign in"], testMatch: /spec\\.ts/ }, { name: "desk", testMatch: /spec\\.ts/ }] });
+            """
+        for every, jobs in (("false", 5), ("false", 8), ("true", 3)):
+            root = repo({"package.json": '{"scripts": {"test:e2e": "playwright test"}}', "playwright.config.ts": settings.replace("ALL", every), "e2e/setup.ts": spec,
+                         "e2e/a.spec.ts": spec, "e2e/deep/b.spec.ts": spec, "e2e/c.spec.ts": spec})
+            (root / "node_modules").symlink_to(PLAYWRIGHT.parents[1])
+            past = {f"e2e/{f}.spec.ts:{n}@{p}": planner.optimize.TestHistory(durations=[9.0 if p == "phone" else 1.0]) for f in ("a", "deep/b", "c") for n in (2, 3) for p in ("phone", "desk")}
+            parts = []
+            for n in range(1, jobs + 1):
+                r = job.run(root, {"id": f"e2e-{n}of{jobs}", "shard": [n, jobs]}, config.Suite(name="e2e", runner="playwright"), Path(tempfile.mkdtemp()), install=False, history=past)
+                self.assertEqual(job.state(r), "passed", r)
+                parts.append({t["id"] for t in r["tests"] if not t["id"].endswith("@sign in")})
+            self.assertEqual(sorted(x for p in parts for x in p), sorted(past), "each test in one part")
+            if jobs == 5:
+                self.assertEqual([len({x.rpartition("@")[2] for x in p}) for p in parts], [1] * 5)
+                self.assertEqual([len(p) for p in parts], [2, 2, 2, 4, 2], "a file on the phone alone; two of the desk's together, and one with what signs in")
+            elif jobs == 8:
+                self.assertEqual(sorted(len(p) for p in parts), [0, 0, 2, 2, 2, 2, 2, 2], "one part signs in, and one has nothing left to do")
 
     def test_what_nodes_assertion_compared_is_said_first(self):
         root = repo({"package.json": '{"scripts": {"test": "node --test"}}', "tests/a.test.mjs":

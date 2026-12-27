@@ -266,8 +266,12 @@ def playwright(ctx: Context, only: list[str] | None = None) -> Outcome:
         words = ["xvfb-run", "-a", *words]
     for d in getattr(ctx.suite, "projects", []) or []:
         extra.append(f"--project={d}")
+    mine: set[tuple[str, str]] = set()
     if only is None and ctx.shard[1] > 1:
-        extra.append(f"--shard={ctx.shard[0]}/{ctx.shard[1]}")
+        part, mine, bad = _part(ctx, words, extra[2:])
+        if bad:
+            return bad
+        extra.append(part)
     if only is not None:
         by_project: dict[str, list[str]] = {}
         for x in only:
@@ -279,7 +283,63 @@ def playwright(ctx: Context, only: list[str] | None = None) -> Outcome:
             out.tests += one.tests
             out.broken = out.broken or one.broken
         return out
-    return _playwright(ctx, [*words, *extra, f"--output={ctx.out / 'traces' / 'first'}"], report)
+    out = _playwright(ctx, [*words, *extra, f"--output={ctx.out / 'traces' / 'first'}"], report)
+    # Playwright passes over a line of the list that it finds no test for. A part that did so must not pass.
+    lost = sorted(mine - {(t.id.rpartition("@")[2], t.id.rpartition("@")[0].rpartition(":")[0]) for t in out.tests})
+    if lost and not out.broken:
+        out.broken, out.broken_command = "Playwright did not run what it had listed: " + ", ".join(f"{f} [{p}]" for p, f in lost), ctx.where() + shlex.join(words)
+    return out
+
+
+def _part(ctx: Context, words: list[str], projects: list[str]) -> tuple[str, set[tuple[str, str]], Outcome | None]:
+    """What makes Playwright run this job's part, and the files of it, by project. Its own `--shard` counts tests,
+    and WebKit takes several times as long for one as Chromium: a part took 41 minutes beside others of 16. So the
+    files are shared out by how long they took. A file's tests stay together, in their order, in every project. Where
+    a suite runs each test by itself, or this Playwright takes no list, it is `--shard`."""
+    count = f"--shard={ctx.shard[0]}/{ctx.shard[1]}", set(), None
+    if ctx.pick is None or "--test-list " not in ctx.shell([*words, "--help"], limit=120).output:
+        return count
+    file = ctx.out / "listed.json"
+    file.unlink(missing_ok=True)
+    done = ctx.shell([*words, *projects, "--list", "--reporter=json"], env={"PLAYWRIGHT_JSON_OUTPUT_NAME": str(file), "CI": "1", "FORCE_COLOR": "0"})
+    try:
+        data = json.loads(file.read_text())
+    except (OSError, ValueError):
+        # (Not `--shard` instead: the other parts may have read it, and some tests would run in none.)
+        return "", set(), Outcome(broken=shell.tail(done.output, 80, 8000), broken_command=ctx.where() + shlex.join([*words, "--list"]))
+    if data.get("errors") or data.get("config", {}).get("fullyParallel"):
+        return count  # (a file that does not load is said by the run itself)
+    base = Path(data["config"].get("rootDir") or ctx.dir)
+    units: dict[str, list[str]] = {}
+    where: dict[str, tuple[str, str, str]] = {}
+    for _, spec, t in _specs(data):
+        project, inside = t.get("projectName", ""), _inside(ctx, base, spec["file"])[1]
+        unit = f"[{project}] {inside}"
+        units.setdefault(unit, []).append(f"{inside}:{spec['line']}@{project}")
+        where[unit] = project, inside, spec["file"]
+    picked = [where[u] for u in ctx.pick(sorted(units), units)]
+    listed = ctx.out / "part.txt"
+    listed.write_text("".join(f"[{p}] › {f}\n" if p else f"{f}\n" for p, _, f in picked) or "# nothing is left for this part\n")
+    return f"--test-list={listed}", {(p, i) for p, i, _ in picked}, None
+
+
+def _inside(ctx: Context, base: Path, spec_file: str) -> tuple[str, str]:
+    """A test's file as the repository has it, and as the suite's directory does."""
+    file = ctx.rel(str(base / spec_file)) or spec_file
+    return file, os.path.relpath(ctx.root / file, ctx.dir)
+
+
+def _specs(data: dict):
+    """Every test of Playwright's report: the titles around it, its place, and it in one project."""
+    def walk(suite, around):
+        for s in suite.get("suites", []):
+            yield from walk(s, [*around, s.get("title", "")])
+        for spec in suite.get("specs", []):
+            for t in spec.get("tests", []):
+                yield around, spec, t
+
+    for top in data.get("suites", []):
+        yield from walk(top, [])
 
 
 def _playwright(ctx: Context, command: list[str], report: Path) -> Outcome:
@@ -291,34 +351,24 @@ def _playwright(ctx: Context, command: list[str], report: Path) -> Outcome:
         return Outcome(broken=shell.tail(done.output, 80, 8000), broken_command=ctx.where() + shlex.join(command))
     base = Path(data.get("config", {}).get("rootDir") or ctx.dir)
     out = Outcome()
-
-    def walk(suite, around):
-        for s in suite.get("suites", []):
-            yield from walk(s, [*around, s.get("title", "")])
-        for spec in suite.get("specs", []):
-            for t in spec.get("tests", []):
-                yield around, spec, t
-
-    for top in data.get("suites", []):
-        for around, spec, t in walk(top, []):
-            file = ctx.rel(str(base / spec["file"])) or spec["file"]
-            inside = os.path.relpath(ctx.root / file, ctx.dir)
-            result = (t.get("results") or [{}])[-1]
-            status = result.get("status") or "skipped"
-            project = t.get("projectName", "")
-            name = " › ".join(x for x in [*around, spec.get("title", "")] if x)
-            expected = t.get("status") in ("expected", "flaky")
-            verdict = "skipped" if status == "skipped" else "passed" if expected else "timed-out" if status == "timedOut" else "failed"
-            test = Test(id=f"{inside}:{spec['line']}@{project}", name=f"{file} › {name}" + (f" [{project}]" if project else ""),
-                        seconds=float(result.get("duration") or 0) / 1000, verdict=verdict, file=file, line=spec.get("line"),
-                        command=f"{ctx.where()}npx playwright test {inside}:{spec['line']}" + (f" --project={shlex.quote(project)}" if project else ""))
-            if verdict in ("failed", "timed-out"):
-                errors = "\n\n".join(shell.clean(e.get("message") or e.get("value") or "") for e in result.get("errors", []))
-                at = next((e["location"] for e in result.get("errors", []) if e.get("location")), None)
-                if at:
-                    test.file, test.line = ctx.rel(at["file"]), at["line"]
-                test.message, test.output = said(errors) or status, shell.tail(errors)
-            out.tests.append(test)
+    for around, spec, t in _specs(data):
+        file, inside = _inside(ctx, base, spec["file"])
+        result = (t.get("results") or [{}])[-1]
+        status = result.get("status") or "skipped"
+        project = t.get("projectName", "")
+        name = " › ".join(x for x in [*around, spec.get("title", "")] if x)
+        expected = t.get("status") in ("expected", "flaky")
+        verdict = "skipped" if status == "skipped" else "passed" if expected else "timed-out" if status == "timedOut" else "failed"
+        test = Test(id=f"{inside}:{spec['line']}@{project}", name=f"{file} › {name}" + (f" [{project}]" if project else ""),
+                    seconds=float(result.get("duration") or 0) / 1000, verdict=verdict, file=file, line=spec.get("line"),
+                    command=f"{ctx.where()}npx playwright test {inside}:{spec['line']}" + (f" --project={shlex.quote(project)}" if project else ""))
+        if verdict in ("failed", "timed-out"):
+            errors = "\n\n".join(shell.clean(e.get("message") or e.get("value") or "") for e in result.get("errors", []))
+            at = next((e["location"] for e in result.get("errors", []) if e.get("location")), None)
+            if at:
+                test.file, test.line = ctx.rel(at["file"]), at["line"]
+            test.message, test.output = said(errors) or status, shell.tail(errors)
+        out.tests.append(test)
     if data.get("errors") and not out.tests:
         # A server of the tests that did not start is only "exit code 1" in the report. What it said is in the output.
         servers = re.findall(r"^\[WebServer\] .*$", shell.clean(done.output), re.M)
