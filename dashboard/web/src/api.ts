@@ -457,7 +457,7 @@ const LOOK = 10_000;
  *  depends on is told. With `keep`, what is there stays until the answer to another question comes: for a
  *  list that is searched or grows. While `going` says so it is also read every few seconds: not everything a
  *  run does is told by GitHub. `put` shows something before it is read. `old` is true while what is there
- *  answers another question than the one that was asked last. */
+ *  answers another question than the one that was asked last; `gone`, that there is nothing at that address. */
 export function useData<T>(
   path: string,
   on: (what: string) => boolean = (what) => /^(pull|run|repo):|^(standards|first)$/.test(what),
@@ -465,9 +465,13 @@ export function useData<T>(
 ) {
   const [data, setData] = useState<T | undefined>(known.get(path) as T | undefined);
   const [error, setError] = useState("");
+  const [gone, setGone] = useState(false);
   const [answered, setAnswered] = useState(path);
   const latest = useRef(path);
   latest.current = path;
+  // What it listens for can change while the page stays: a run that had ended runs again.
+  const meant = useRef({ on, going });
+  meant.current = { on, going };
   const asked = useRef(0);
   const again = useCallback(async () => {
     const mine = ++asked.current;
@@ -481,7 +485,9 @@ export function useData<T>(
         setError("");
       }
     } catch (e) {
-      if (latest.current === path) setError((e as Error).message);
+      if (latest.current !== path) return;
+      setError((e as Error).message);
+      setGone((e as Refused).status === 404);
     }
   }, [path]);
   const put = useCallback(
@@ -514,7 +520,7 @@ export function useData<T>(
       if (due && ears.has(ear)) timer = window.setTimeout(() => void read(), GAP);
     };
     const ear = (what: string) => {
-      if (what !== "all" && !on(what)) return;
+      if (what !== "all" && !meant.current.on(what)) return;
       if (reading) due = true;
       else if (!timer) void read();
     };
@@ -522,7 +528,7 @@ export function useData<T>(
     void read();
     const look = window.setInterval(() => {
       const now = known.get(path) as T | undefined;
-      if (going && now !== undefined && !document.hidden && going(now)) ear("all");
+      if (now !== undefined && !document.hidden && meant.current.going?.(now)) ear("all");
     }, LOOK);
     return () => {
       ears.delete(ear);
@@ -530,7 +536,7 @@ export function useData<T>(
       window.clearInterval(look);
     };
   }, [path, again]);
-  return { data, error, again, put, old: answered !== path };
+  return { data, error, gone, again, put, old: answered !== path };
 }
 
 export const goes = (r: { state: State } | undefined) => r?.state === "running" || r?.state === "queued";

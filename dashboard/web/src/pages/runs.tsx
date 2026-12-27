@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { goes, type Detail, type Repo, type Run, useData } from "../api";
-import { Link } from "../router";
-import { Act, Asking, Empty, lasted, More, Named, RunBody, short, Status, Time, took } from "../ui";
+import { Link, useAsked } from "../router";
+import { Act, Asking, Empty, Entries, lasted, More, Named, RunBody, short, Status, Time, took } from "../ui";
 import { MODES, RunRow, standing } from "./home";
 import { Waiting } from "../loading";
 
@@ -54,8 +54,8 @@ export function byDay<T>(all: T[], when: (x: T) => string): [string, T[]][] {
 }
 
 export function RunsPage() {
-  const [repo, setRepo] = useState("");
-  const [state, setState] = useState("");
+  const [repo, setRepo] = useAsked("repo");
+  const [state, setState] = useAsked("state");
   const [most, setMost] = useState(PAGE);
   const { data, error, again, old } = useData<{ total: number; runs: Run[] }>(`runs?repo=${repo}&state=${state}&most=${most}`, undefined, {
     keep: true,
@@ -94,11 +94,11 @@ export function RunsPage() {
           {days.map(([day, runs]) => (
             <section class="day" key={day}>
               <h2>{day}</h2>
-              <ul class="plate entries">
+              <Entries>
                 {runs.map((r) => (
                   <RunRow run={r} key={r.repo + r.id} />
                 ))}
-              </ul>
+              </Entries>
             </section>
           ))}
           <More shown={data.runs.length} total={data.total} more={() => setMost((n) => Math.max(n, data.runs.length + PAGE))} busy={old} />
@@ -109,8 +109,8 @@ export function RunsPage() {
 }
 
 export function RunPage({ repo, id }: { repo: string; id: string }) {
-  const { data: r, error, again, put } = useData<Detail>(`runs/${repo}/${id}`, (w) => w === `run:${repo}/${id}`, { going: goes });
-  if (!r) return <Waiting like="run" error={error} again={again} />;
+  const { data: r, error, gone, again, put } = useData<Detail>(`runs/${repo}/${id}`, (w) => w === `run:${repo}/${id}`, { going: goes });
+  if (!r) return <Waiting like="run" error={error} again={again} gone={gone && "This run is gone"} />;
   const live = goes(r);
   const acted = (now: Run) => {
     put(({ pulls, jobs, failures, flakes, broken }) => ({ pulls, jobs, failures, flakes, broken, ...now }));

@@ -3,8 +3,7 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { play } from "./cast";
-
-export const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+import { still } from "./motion";
 
 /** An element's width, and whether it has been on the screen. */
 export function useStage() {

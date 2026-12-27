@@ -1,5 +1,5 @@
 import { type Run, useData } from "../api";
-import { Act, Dotted, Empty, Entry, Status, Time } from "../ui";
+import { Act, Dotted, Empty, Entries, Entry, Status, Time } from "../ui";
 import { RunRow } from "./home";
 import { Waiting } from "../loading";
 
@@ -26,7 +26,9 @@ export function StandardsPage() {
         <div>
           <h1>Standards</h1>
           <p>
-            {`${data.repos.standards ?? 0} repositories run the version the tag ${c?.tag ?? "v2"} points at`}
+            {data.repos.standards
+              ? `${data.repos.standards} ${data.repos.standards === 1 ? "repository runs" : "repositories run"} the version the tag ${c?.tag ?? "v2"} points at`
+              : "No repository calls standards yet"}
             {data.repos.v1 ? `, ${data.repos.v1} still the one before.` : "."}{" "}
             {c && (c.behind ? `Main is ${c.behind} ${c.behind === 1 ? "commit" : "commits"} ahead of it.` : "It is main's last commit.")}
           </p>
@@ -39,11 +41,11 @@ export function StandardsPage() {
             A run counts here when it ended for a reason its repository could not fix: a download, a machine, GitHub itself.
           </Empty>
         ) : (
-          <ul class="plate entries">
+          <Entries>
             {data.incidents.map((r) => (
               <RunRow run={r} key={r.id} />
             ))}
-          </ul>
+          </Entries>
         )}
       </section>
       {!c && (
@@ -62,7 +64,7 @@ export function StandardsPage() {
           <p class="quiet lead">
             {`These are commits of the standards repository itself. Every repository's CI runs the one marked “In use”, which the tag ${c.tag} points at. A merge into standards moves it forward by itself once it is tested. If a new version breaks CI, go back to an earlier one here.`}
           </p>
-          <ul class="plate entries">
+          <Entries>
             {c.past.map((x) => (
               <Entry
                 key={x.sha}
@@ -108,7 +110,7 @@ export function StandardsPage() {
                 }
               />
             ))}
-          </ul>
+          </Entries>
         </section>
       )}
     </>

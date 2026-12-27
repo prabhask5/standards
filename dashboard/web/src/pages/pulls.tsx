@@ -2,8 +2,8 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { goes, type Prefs, type Pull, type PullPage, type PullPhone, type Said, useData } from "../api";
 import { Diff } from "../diff";
-import { Act, Asking, Dotted, Empty, Entry, More, Named, Prose, RunBody, short, Status, Time } from "../ui";
-import { go, Link } from "../router";
+import { Act, Asking, Dotted, Empty, Entries, Entry, More, Named, Prose, RunBody, short, Status, Tabs, Time } from "../ui";
+import { go, Link, useAsked } from "../router";
 import { Waiting } from "../loading";
 import words from "../words.json";
 import { AppTab } from "./iphone";
@@ -24,25 +24,25 @@ const Top = ({ past, children }: { past: boolean; children: ComponentChildren })
       <h1>Pull requests</h1>
       {children}
     </header>
-    <div class="tabs" role="tablist">
-      <button type="button" role="tab" aria-selected={!past} onClick={() => go("/pulls")}>
-        Open
-      </button>
-      <button type="button" role="tab" aria-selected={past} onClick={() => past || go(PAST)}>
-        Merged and closed
-      </button>
-    </div>
+    <Tabs
+      of={[
+        ["open", "Open"],
+        ["past", "Merged and closed"],
+      ]}
+      now={past ? "past" : "open"}
+      choose={(to) => go(to === "past" ? PAST : "/pulls", true)}
+    />
   </>
 );
 
 function Open() {
   const { data, error, again } = useData<Pull[]>("pulls");
-  const [who, setWho] = useState<"all" | "people" | "bots">("all");
+  const [who, setWho] = useAsked("whose", "all");
   const shown = (data ?? []).filter((p) => who === "all" || p.bot === (who === "bots"));
   return (
     <>
       <Top past={false}>
-        <select class="filter" aria-label="Whose" value={who} onChange={(e) => setWho(e.currentTarget.value as typeof who)}>
+        <select class="filter" aria-label="Whose" value={who} onChange={(e) => setWho(e.currentTarget.value)}>
           <option value="all">Everyone's</option>
           <option value="people">People's and agents'</option>
           <option value="bots">Dependency updates</option>
@@ -57,7 +57,7 @@ function Open() {
             : "One shows here as soon as it is opened in any of your repositories. Once it is merged or closed, it is in the other tab."}
         </Empty>
       ) : (
-        <ul class="plate entries">
+        <Entries>
           {shown.map((p) => (
             <Entry
               key={p.repo + p.number}
@@ -77,7 +77,7 @@ function Open() {
               act={<Merge p={p} again={again} />}
             />
           ))}
-        </ul>
+        </Entries>
       )}
     </>
   );
@@ -113,7 +113,7 @@ function Past({ repo }: { repo: string }) {
           {days.map(([day, pulls]) => (
             <section class="day" key={day}>
               <h2>{day}</h2>
-              <ul class="plate entries">
+              <Entries>
                 {pulls.map((p) => (
                   <Entry
                     key={p.repo + p.number}
@@ -127,7 +127,7 @@ function Past({ repo }: { repo: string }) {
                     state={<Status of={p.state} />}
                   />
                 ))}
-              </ul>
+              </Entries>
             </section>
           ))}
           <More
@@ -165,17 +165,18 @@ function Merge({ p, again }: { p: Pull; again: (now: Pull) => void }) {
 type Tab = "talk" | "ci" | "diff" | "iphone";
 
 export function PullPageView({ repo, number }: { repo: string; number: string }) {
-  const { data, error, again, put } = useData<PullPage>(
+  const { data, error, gone, again, put } = useData<PullPage>(
     `pulls/${repo}/${number}`,
     (w) => w === `pull:${repo}#${number}` || (run.current ? w === `run:${repo}/${run.current}` : w.startsWith(`run:${repo}/`)),
     { going: (d) => goes(d.run) || d.pull.merge === "checking" },
   );
   const run = useRef<number | undefined>(undefined);
   run.current = data?.run?.id;
-  const [tab, setTab] = useState<Tab>("talk");
+  const [asked, setTab] = useAsked("tab", "talk");
   const phone = useData<PullPhone>(`pulls/${repo}/${number}/iphone`, (w) => w === "iphone" || w === `pull:${repo}#${number}`);
-  if (!data) return <Waiting like="pull" error={error} again={again} />;
+  if (!data) return <Waiting like="pull" error={error} again={again} gone={gone && "This pull request is not here"} />;
   const p = data.pull;
+  const reviewed = !!p.review && p.review !== "none";
   const acted = (now: Pull) => {
     put((d) => ({ ...d, pull: now }));
     again();
@@ -189,6 +190,7 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
   ];
   // Only where the pull request makes something of an app: the server alone changes most of what has one.
   if (phone.data && (phone.data.state !== "none" || phone.data.pictures)) tabs.push(["iphone", "iPhone"]);
+  const tab = tabs.find(([id]) => id === asked)?.[0] ?? "talk";
   return (
     <>
       <header class="head">
@@ -206,24 +208,18 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
           <div class="states">
             <Status of={p.state} />
             {p.state === "open" && <Status of={p.merge} />}
-            {p.state === "open" && (
-              <Status of={p.review === "none" ? "queued" : p.review} text={p.review === "none" ? "No agent has reviewed it" : undefined} />
-            )}
+            {p.state === "open" && <Status of={reviewed ? p.review : "queued"} text={reviewed ? undefined : "No agent has reviewed it"} />}
           </div>
           <PullActs p={p} at={at} acted={acted} />
         </div>
       </div>
-      <div class="tabs" role="tablist">
-        {tabs.map(([id, name]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
-            {name}
-          </button>
-        ))}
+      <Tabs of={tabs} now={tab} choose={setTab} />
+      <div class="tabbed" key={tab}>
+        {tab === "talk" && <Talk body={data.body} talk={data.talk} />}
+        {tab === "ci" && (data.run ? <RunBody run={data.run} /> : <NoRun p={p} />)}
+        {tab === "diff" && <Diff at={at} />}
+        {tab === "iphone" && phone.data && <AppTab it={phone.data} p={p} run={data.run} again={phone.again} />}
       </div>
-      {tab === "talk" && <Talk body={data.body} talk={data.talk} />}
-      {tab === "ci" && (data.run ? <RunBody run={data.run} /> : <NoRun p={p} />)}
-      {tab === "diff" && <Diff at={at} />}
-      {tab === "iphone" && phone.data && <AppTab it={phone.data} p={p} run={data.run} again={phone.again} />}
     </>
   );
 }

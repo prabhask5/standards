@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { call, type Device, type Hooks, type Notify, type Prefs, type Repo, useData } from "../api";
-import { Act, Command, Empty, Entry, Press, Status, Time, toast } from "../ui";
+import { Act, Command, Empty, Entries, Entry, Press, Status, Time, toast } from "../ui";
 import { BASE, enterDemo } from "../mode";
 import { Connect } from "./gate";
 import { Reading, Waiting } from "../loading";
+import { showIt } from "../motion";
 
 const RULES: [string, string, string][] = [
   [
@@ -71,7 +72,7 @@ function Anyway({ prefs, put }: { prefs: Prefs; put: (now: Prefs) => void }) {
   const { data } = useData<Repo[]>("repos", (w) => w.startsWith("repo:"));
   const on = prefs.merge_anyway;
   const rules = (data ?? []).flatMap((r) => r.standard.filter((x) => x.apps).map((x) => x.apps!.includes(prefs.app_id)));
-  const left = rules.filter((has) => has !== on).length || (on && !rules.length);
+  const left = rules.filter((has) => has !== on).length || (on && !rules.length && !!data?.length);
   return (
     <section>
       <h2>Merge anyway</h2>
@@ -134,7 +135,7 @@ function Apps() {
           it here.
         </Empty>
       ) : (
-        <ul class="plate entries">
+        <Entries>
           {data.map((d) => (
             <Entry
               key={d.id}
@@ -164,10 +165,10 @@ function Apps() {
               }
             />
           ))}
-        </ul>
+        </Entries>
       )}
       {code ? (
-        <div class="plate pad stack" style={{ marginTop: "0.75rem" }}>
+        <div class="plate pad stack comes-below" style={{ marginTop: "0.75rem" }} ref={showIt}>
           <p>Enter this in the app. It works once, for ten minutes.</p>
           <Command text={code} />
         </div>
@@ -355,7 +356,7 @@ export function SettingsPage({ github }: { github: boolean }) {
         ) : log.data.length === 0 ? (
           <Empty title="Nothing yet">Every merge, rerun, release and change of a setting is written down here.</Empty>
         ) : (
-          <ul class="plate entries">
+          <Entries>
             {log.data.map((e) => (
               <Entry
                 key={e.at + e.action}
@@ -365,7 +366,7 @@ export function SettingsPage({ github }: { github: boolean }) {
                 when={<Time at={e.at} />}
               />
             ))}
-          </ul>
+          </Entries>
         )}
       </section>
     </>

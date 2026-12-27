@@ -1,6 +1,6 @@
 import { goes, type Need, type Repo, type Run, type Signing, useData, useLine, type Week } from "../api";
 import { Link } from "../router";
-import { Act, Dotted, Empty, Entry, lasted, short, Status, Time, took } from "../ui";
+import { Act, Dotted, Empty, Entries, Entry, lasted, short, Status, Time, took } from "../ui";
 import { type FirstRead, Waiting } from "../loading";
 import words from "../words.json";
 import { daysLeft, Signs } from "./iphone";
@@ -81,7 +81,7 @@ export function HomePage() {
         </p>
       )}
       {data.needs.length > 0 && (
-        <ul class="plate entries">
+        <Entries>
           {data.needs.map((n) => (
             <Entry
               key={n.link + n.kind}
@@ -117,14 +117,14 @@ export function HomePage() {
               }
             />
           ))}
-        </ul>
+        </Entries>
       )}
       <section>
         <h2>Running now</h2>
         {data.going.length + data.signing.length === 0 ? (
           <Empty title="Nothing is running">A run shows here from the moment something is pushed, until it has ended.</Empty>
         ) : (
-          <ul class="plate entries">
+          <Entries>
             {data.signing.map((s) => (
               <Entry
                 key={s.name}
@@ -142,13 +142,13 @@ export function HomePage() {
             {data.going.map((r) => (
               <RunRow run={r} key={r.id} />
             ))}
-          </ul>
+          </Entries>
         )}
       </section>
       {watched.length > 0 && (
         <section>
           <h2>Main, everywhere</h2>
-          <ul class="plate entries">
+          <Entries>
             {watched.map((r) => (
               <Entry
                 key={r.name}
@@ -167,7 +167,7 @@ export function HomePage() {
                 }
               />
             ))}
-          </ul>
+          </Entries>
         </section>
       )}
     </>

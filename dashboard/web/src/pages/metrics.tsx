@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { type State, useData, type Week } from "../api";
 import { Card, Count, lines, Stage, ticks, type Tipped, useStage } from "../charts";
-import { go } from "../router";
+import { go, useAsked } from "../router";
 import { Empty, short } from "../ui";
 import { RepoFilter } from "./runs";
 import { Waiting } from "../loading";
@@ -72,9 +72,10 @@ function begun(weeks: Week[], has: (w: Week) => boolean): Week[] {
 }
 
 export function MetricsPage() {
-  const [repo, setRepo] = useState("");
-  const [table, setTable] = useState(false);
-  const [days, setDays] = useState(0); // the server picks what suits the runs
+  const [repo, setRepo] = useAsked("repo");
+  const [table, setTable] = useAsked("as");
+  const [asked, setDays] = useAsked("days"); // without one the server picks what suits the runs
+  const days = Number(asked);
   const { data, error, again } = useData<Numbers>(`metrics?repo=${repo}&days=${days}&zone=${-new Date().getTimezoneOffset()}`, (w) =>
     w.startsWith("run:"),
   );
@@ -92,8 +93,8 @@ export function MetricsPage() {
           <select
             class="filter"
             aria-label="How far back"
-            value={days || (data?.days ?? 84)}
-            onChange={(e) => setDays(Number(e.currentTarget.value))}
+            value={days || (data?.days ?? 30)}
+            onChange={(e) => setDays(e.currentTarget.value)}
           >
             {SPANS.map(([n, name]) => (
               <option key={n} value={n}>
@@ -101,7 +102,7 @@ export function MetricsPage() {
               </option>
             ))}
           </select>
-          <button type="button" class="button" aria-pressed={table} onClick={() => setTable(!table)}>
+          <button type="button" class="button" aria-pressed={!!table} onClick={() => setTable(table ? "" : "numbers")}>
             {table ? "Show charts" : "Show numbers"}
           </button>
         </div>
@@ -386,29 +387,31 @@ const BASE = PH - 20;
 
 const bar = (each: number) => Math.min(each * 0.68, 64);
 
+const LEFT = 34; // where the numbers stand that a height is read against
+
 function useWeek(weeks: Week[]) {
   const [over, setOver] = useState<number>();
   const at = (W: number) => {
-    const each = W / weeks.length;
-    return { each, x: (i: number) => each * (i + 0.5) };
+    const each = (W - LEFT) / weeks.length;
+    return { each, x: (i: number) => LEFT + each * (i + 0.5) };
   };
   const move = (e: PointerEvent) => {
     const box = (e.currentTarget as Element).getBoundingClientRect();
-    setOver(Math.max(0, Math.min(weeks.length - 1, Math.floor(((e.clientX - box.left) / box.width) * weeks.length))));
+    setOver(Math.max(0, Math.min(weeks.length - 1, Math.floor(((e.clientX - box.left - LEFT) / (box.width - LEFT)) * weeks.length))));
   };
   return { over, at, on: { onPointerMove: move, onPointerLeave: () => setOver(undefined) } };
 }
 
-/** The lines a height is read against, each with its number above it at the left. */
-const Rungs = ({ most, y, W, unit = "" }: { most: number; y: (v: number) => number; W: number; unit?: string }) => (
+/** The lines a height is read against, each with its number at the left of it. */
+const Rungs = ({ most, y, W }: { most: number; y: (v: number) => number; W: number }) => (
   <>
     {ticks(most)
       .slice(1)
       .map((t) => (
         <g key={t}>
-          <line class="axis" x1="0" x2={W} y1={y(t)} y2={y(t)} />
-          <text x="0" y={y(t) - 4}>
-            {t.toLocaleString() + unit}
+          <line class="axis" x1={LEFT} x2={W} y1={y(t)} y2={y(t)} />
+          <text x={LEFT - 6} y={y(t) + 4} text-anchor="end">
+            {t.toLocaleString()}
           </text>
         </g>
       ))}
@@ -430,12 +433,12 @@ const Dates = ({ at, W, y }: { at: [x: number, when: string | number][]; W: numb
 
 const Weeks = ({ weeks, W }: { weeks: Week[]; W: number }) => {
   const last = weeks.length - 1;
-  const each = W / weeks.length;
+  const each = (W - LEFT) / weeks.length;
   const shown = last < 4 ? weeks.map((_, i) => i) : [0, Math.round(last / 3), Math.round((last * 2) / 3), last];
   return (
     <>
-      <line class="axis" x1="0" x2={W} y1={BASE} y2={BASE} />
-      <Dates at={shown.map((i) => [each * (i + 0.5), weeks[i]!.start])} W={W} y={PH - 4} />
+      <line class="axis" x1={LEFT} x2={W} y1={BASE} y2={BASE} />
+      <Dates at={shown.map((i) => [LEFT + each * (i + 0.5), weeks[i]!.start])} W={W} y={PH - 4} />
     </>
   );
 };
@@ -507,7 +510,7 @@ function Band({ weeks, step }: { weeks: Week[]; step: number }) {
   const y = (v: number) => BASE - (v / most) * (BASE - 14);
   const w = over === undefined ? undefined : weeks[over];
   return (
-    <Card title="How long a run takes" says="The middle one, and up to where nine of ten stay">
+    <Card title="How long a run takes" says="Minutes: the middle one, and up to where nine of ten stay">
       <Stage
         height={PH}
         label="Minutes a pull request's run took, over time"
@@ -535,7 +538,7 @@ function Band({ weeks, step }: { weeks: Week[]; step: number }) {
           );
           return (
             <>
-              <Rungs most={most} y={y} W={W} unit=" min" />
+              <Rungs most={most} y={y} W={W} />
               <path
                 class="area wipe"
                 d={`M${known.map((v) => `${x(v.i)} ${y(v.b!)}`).join("L")}L${known

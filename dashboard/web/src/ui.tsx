@@ -1,7 +1,9 @@
 import DOMPurify from "dompurify";
 import type { ComponentChildren } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { address, go, here, Link } from "./router";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { ICONS } from "./icons";
+import { EASE, glide, lower, pulls, raise, still } from "./motion";
+import { address, back, behind, go, inHere, Link } from "./router";
 import { call, type Detail, type Failure, type Going, type Job, type Run, type State, useData, useNewer } from "./api";
 import { Reading } from "./loading";
 import words from "./words.json";
@@ -58,18 +60,27 @@ export const toast = (text: string) => tell(text);
 /** What the page says by itself, at its foot: what was done, and that a newer version of it is live. */
 export function Toast() {
   const newer = useNewer();
-  const [text, setText] = useState("");
+  const [now, setNow] = useState({ text: "", n: 0, leaves: false });
+  const timer = useRef(0);
+  const leave = () => {
+    window.clearTimeout(timer.current);
+    setNow((it) => ({ ...it, leaves: true }));
+    timer.current = window.setTimeout(() => setNow((it) => ({ ...it, text: "" })), still() ? 0 : 180);
+  };
   useEffect(() => {
-    let timer = 0;
-    tell = (t) => {
-      setText(t);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => setText(""), 6000);
+    tell = (text) => {
+      window.clearTimeout(timer.current);
+      setNow(({ n }) => ({ text, n: n + 1, leaves: false }));
+      timer.current = window.setTimeout(leave, 6000);
     };
   }, []);
   return (
     <div class="says" role="status" aria-live="polite">
-      {text && <p class="toast">{text}</p>}
+      {now.text && (
+        <p key={now.n} class={`toast ${now.leaves ? "leaves" : ""}`} onClick={leave}>
+          {now.text}
+        </p>
+      )}
       {newer && (
         <p class="toast newer">
           A new version is live.
@@ -94,7 +105,17 @@ export function Empty({ title, children }: { title: string; children?: Component
 }
 
 /** A list that is asked another question keeps what it had, and shows at once that the answer is on its way. */
-export function Asking({ old, error, again, children }: { old: boolean; error: string; again: () => void; children: ComponentChildren }) {
+export function Asking({
+  old,
+  error,
+  again,
+  children,
+}: {
+  old: boolean;
+  error: string;
+  again: () => unknown;
+  children: ComponentChildren;
+}) {
   return (
     <>
       {old && error && (
@@ -177,8 +198,12 @@ export function Act<T>({
 }) {
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  // What was asked stays as it was while its sheet goes: the page may know the answer before that.
+  const [asked, setAsked] = useState<{ ask: ComponentChildren; yes: ComponentChildren; title: ComponentChildren }>();
+  const it = asked ?? { ask, yes: yes ?? children, title: children };
   const go = async () => {
-    dialog.current?.close();
+    setAsked(it);
+    lower(dialog.current);
     setBusy(true);
     try {
       const now = await call<T>(method, path, body);
@@ -198,27 +223,128 @@ export function Act<T>({
         disabled={busy || !!off}
         aria-busy={busy}
         title={off}
-        onClick={() => (ask ? dialog.current?.showModal() : void go())}
+        onClick={() => {
+          setAsked(undefined);
+          if (ask) raise(dialog.current!);
+          else void go();
+        }}
       >
         {busy ? doing : children}
       </button>
       {ask && (
-        <dialog ref={dialog}>
-          <h2>{children}?</h2>
-          <div style={{ marginTop: "0.5rem" }}>{ask}</div>
+        <Sheet at={dialog} title={<>{it.title}?</>}>
+          {it.ask}
           <div class="acts">
-            <button type="button" class="button" onClick={() => dialog.current?.close()}>
+            <button type="button" class="button" onClick={() => lower(dialog.current)}>
               Not now
             </button>
             <button type="button" class={`button ${kind || "main"}`} onClick={() => void go()}>
-              {yes ?? children}
+              {it.yes}
             </button>
           </div>
-        </dialog>
+        </Sheet>
       )}
     </>
   );
 }
+
+/** What is asked before something happens: a sheet from below on a phone, which a finger can pull down again. */
+export function Sheet({
+  at,
+  title,
+  children,
+}: {
+  at: { current: HTMLDialogElement | null };
+  title: ComponentChildren;
+  children: ComponentChildren;
+}) {
+  return (
+    <dialog
+      ref={at}
+      tabIndex={-1}
+      onCancel={(e) => {
+        e.preventDefault();
+        lower(at.current);
+      }}
+      onClick={(e) => e.target === at.current && lower(at.current)}
+    >
+      <div class="in-sheet">
+        <header onPointerDown={pulls}>
+          <h2>{title}</h2>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+/** On a phone, out of a thing to where it was opened from. */
+export function Back() {
+  return (
+    <button type="button" class="back" onClick={back}>
+      {ICONS["before"]}
+      <span>{behind()}</span>
+    </button>
+  );
+}
+
+// Where the line under each row of tabs is, so that it goes on from there on the page that takes the row over.
+const under = new Map<string, { x: number; w: number }>();
+/** Parts of a page beside each other. The line under the chosen one goes to the next. */
+export function Tabs<T extends string>({ of, now, choose }: { of: [T, string][]; now: T; choose: (to: T) => void }) {
+  const row = useRef<HTMLDivElement>(null);
+  const which = of[0]![0];
+  const [at, setAt] = useState(under.get(which));
+  const names = of.map(([, name]) => name).join();
+  useLayoutEffect(() => {
+    const put = () => {
+      const tab = row.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!tab) return;
+      const to = { x: tab.offsetLeft, w: tab.offsetWidth };
+      under.set(which, to);
+      setAt(to);
+    };
+    put();
+    void document.fonts.ready.then(put);
+    window.addEventListener("resize", put);
+    return () => window.removeEventListener("resize", put);
+  }, [now, names]);
+  return (
+    <div class="tabs" role="tablist" ref={row}>
+      {of.map(([id, name]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={now === id}
+          onClick={(e) => {
+            e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+            if (now !== id) choose(id);
+          }}
+        >
+          {name}
+        </button>
+      ))}
+      {at && <i style={{ translate: `${at.x}px`, width: `${at.w}px` }} />}
+    </div>
+  );
+}
+
+/** The name of a test or a file, which breaks where it has a joint and not inside a word. */
+export const Soft = ({ text }: { text: string }) => (
+  <>
+    {text.split(/(?<=::|[_/.])(?=[^_/.:\s])/).map((part, i) =>
+      i ? (
+        <>
+          <wbr />
+          {part}
+        </>
+      ) : (
+        part
+      ),
+    )}
+  </>
+);
 
 /** A text of a repository that may name pull requests (#7): those of them the dashboard shows are links. */
 export function Named({ repo, text, pulls = [] }: { repo: string; text: string; pulls?: number[] }) {
@@ -256,7 +382,7 @@ export function Prose({ html }: { html: string }) {
         a.href = location.origin + address(to);
         a.removeAttribute("target");
         a.onclick = (e) => {
-          if (!here(e)) return;
+          if (!inHere(e)) return;
           e.preventDefault();
           go(to);
         };
@@ -295,11 +421,11 @@ export function Entry({
       <div class="what">
         {to ? (
           <Link to={to} class="plain title">
-            {title}
+            <Soft text={title} />
           </Link>
         ) : href ? (
           <a href={href} class="plain title">
-            {title}
+            <Soft text={title} />
           </a>
         ) : (
           <p class="title">{title}</p>
@@ -315,6 +441,39 @@ export function Entry({
       {act && <div class="act">{act}</div>}
       {when && <p class="when narrow-only">{when}</p>}
     </li>
+  );
+}
+
+const MANY = 60;
+/** A list of them. When one goes, the others close the gap; what is new comes in. */
+export function Entries({ children, hidden }: { children: ComponentChildren; hidden?: boolean }) {
+  const at = useRef<HTMLUListElement>(null);
+  const was = useRef<{ tall: number; tops: Map<Element, number> } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const list = at.current!;
+    const all = [...list.children] as HTMLElement[];
+    const before = was.current;
+    const tops = new Map<Element, number>(all.map((e) => [e, e.offsetTop]));
+    const tall = list.offsetHeight;
+    was.current = { tall, tops };
+    if (!before?.tall || !tall || still() || all.length > MANY || document.hidden) return;
+    const same = all.length === before.tops.size && all.every((e) => before.tops.has(e));
+    if (same) return;
+    const kept = all.filter((e) => before.tops.has(e));
+    if (!kept.length) return; // another question was asked: it is another list
+    if (Math.abs(tall - before.tall) < 900) glide(list, before.tall, tall);
+    for (const e of all) {
+      const from = before.tops.get(e);
+      const by = from === undefined ? 0 : from - tops.get(e)!;
+      if (from === undefined)
+        e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 140, easing: "ease-out", fill: "backwards" });
+      else if (by) e.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], { duration: 300, easing: EASE });
+    }
+  });
+  return (
+    <ul class="plate entries" ref={at} hidden={hidden}>
+      {children}
+    </ul>
   );
 }
 
@@ -351,7 +510,9 @@ export const Dotted = ({ children }: { children: ComponentChildren[] }) => (
 export function Command({ text }: { text: string }) {
   return (
     <div class="command">
-      <code>{text}</code>
+      <code>
+        <Soft text={text} />
+      </code>
       <button
         type="button"
         class="button"
@@ -389,13 +550,19 @@ export function took(r: Run): number {
   return ((r.ended ? new Date(r.ended).getTime() : Date.now()) - from) / 1000;
 }
 
+/** A name that has no room: what is in its brackets tells it from the others (restore (fedora, 3)). */
+function cut(name: string, most: number): string {
+  if (name.length <= most) return name;
+  const it = /\((.+)\)$/.exec(name)?.[1] ?? name;
+  return it.length > most ? `${it.slice(0, most - 1).trimEnd()}…` : it;
+}
 /** The line: each job over the run's time. A thin rail while it waits for a runner, a train while it
  *  runs. What a person sees at once is where the time went, and where it stopped. */
 export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: State; live: boolean; tall?: boolean }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!live) return;
-    const t = window.setInterval(() => setNow(Date.now()), 2000);
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, [live]);
   const jobs = all.filter((j) => !kept(j)); // they were before the time that is drawn
@@ -429,7 +596,7 @@ export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: S
           <g key={j.id} class={`is-${stands}`}>
             {tall && (
               <text x="0" y={y + 4} style={{ fill: "var(--ink)" }}>
-                {jobName(j.name).slice(0, narrow ? 14 : 22)}
+                {cut(jobName(j.name), narrow ? 14 : 22)}
               </text>
             )}
             <line class="wait" x1={x(at(j.queued))} x2={x(start)} y1={y} y2={y} />
@@ -448,7 +615,7 @@ export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: S
           </g>
         );
       })}
-      {live && <line class="now" x1={x(now)} x2={x(now)} y1="0" y2={H} />}
+      {live && <line class="now" style={{ transform: `translateX(${x(now)}px)` }} y1="0" y2={H} />}
       {tall &&
         Array.from({ length: Math.floor(minutes / step) + 1 }, (_, i) => (
           <text
@@ -469,7 +636,9 @@ export function Failures({ list }: { list: Failure[] }) {
     <div class="plate">
       {list.map((f, i) => (
         <article class="failure" key={i}>
-          <h3>{f.name}</h3>
+          <h3>
+            <Soft text={f.name} />
+          </h3>
           <p class="small quiet">
             {f.suite}
             {f.file && (
@@ -512,7 +681,7 @@ export function RunBody({ run }: { run: Detail }) {
       <div class="plate pad">
         <Line jobs={run.jobs} of={run.state} live={live} tall />
         {before > 0 && (
-          <p class="small quiet" style={{ marginTop: "0.75rem" }}>
+          <p class="small quiet">
             {before === 1 ? "One job passed in an earlier attempt and was" : `${before} jobs passed in an earlier attempt and were`} not run
             again.
           </p>
@@ -530,11 +699,11 @@ export function RunBody({ run }: { run: Detail }) {
       {early.length > 0 && (
         <section>
           <h2>{early.length === 1 ? "One test has failed so far" : `${early.length} tests have failed so far`}</h2>
-          <ul class="plate entries">
+          <Entries>
             {early.map((b, i) => (
               <Entry key={i} title={b.name} lines={[b.suite, lasted(b.seconds)]} state={<Status of="failed" />} />
             ))}
-          </ul>
+          </Entries>
           <p class="small quiet found-out">Each runs once more by itself before it counts. What it said is here when its suite ends.</p>
         </section>
       )}
@@ -620,10 +789,11 @@ function Held({ run }: { run: Detail }) {
 }
 
 /** A suite that runs: how many of its tests have ended, and the newest of them. */
-function Moving({ job, now }: { job: Job; now: Going }) {
+type Folds = { open: boolean; onToggle: (e: Event) => void };
+function Moving({ job, now, folds }: { job: Job; now: Going; folds: Folds }) {
   const ran = now.passed + now.failed;
   return (
-    <details class="file">
+    <details class="file" {...folds}>
       <summary class="suite">
         <span class="title">{jobName(job.name)}</span>
         <span class="quiet small">
@@ -663,6 +833,12 @@ function Moving({ job, now }: { job: Job; now: Going }) {
 }
 
 function Suites({ run, now }: { run: Detail; now: Going[] }) {
+  // One that was opened while it ran is open when it has ended: then other things of it are shown.
+  const open = useRef(new Set<string>());
+  const folds = (name: string) => ({
+    open: open.current.has(name),
+    onToggle: (e: Event) => void open.current[(e.currentTarget as HTMLDetailsElement).open ? "add" : "delete"](name),
+  });
   const all = run.jobs.flatMap((j) => (j.suites ?? []).map((s) => ({ ...s, job: j })));
   const shown = run.jobs.filter((j) => !j.suites?.length);
   return (
@@ -671,7 +847,7 @@ function Suites({ run, now }: { run: Detail; now: Going[] }) {
         const ran = s.tests.filter((t) => t.verdict !== "skipped");
         const bad = ran.filter((t) => t.verdict === "failed" || t.verdict === "timed-out").length;
         return (
-          <details key={s.id} class="file">
+          <details key={s.id} class="file" {...folds(jobName(s.job.name))}>
             <summary class="suite">
               <span class="title">{s.id}</span>
               <span class="quiet small">{`${ran.length} ${ran.length === 1 ? "check" : "checks"} in ${lasted(s.runner_seconds)}`}</span>
@@ -699,7 +875,9 @@ function Suites({ run, now }: { run: Detail; now: Going[] }) {
               <tbody>
                 {s.tests.map((t, i) => (
                   <tr key={i}>
-                    <td style={{ overflowWrap: "anywhere" }}>{t.name}</td>
+                    <td style={{ overflowWrap: "anywhere" }}>
+                      <Soft text={t.name} />
+                    </td>
                     <td class="num small">{lasted(t.seconds)}</td>
                     <td>
                       <Status of={t.verdict} />
@@ -716,15 +894,16 @@ function Suites({ run, now }: { run: Detail; now: Going[] }) {
       })}
       {shown.map((j) => {
         const going = !j.ended && now.find((g) => g.job === jobName(j.name));
-        return going ? <Moving key={j.id} job={j} now={going} /> : <Quiet key={j.id} run={run} job={j} />;
+        const its = folds(jobName(j.name));
+        return going ? <Moving key={j.id} job={j} now={going} folds={its} /> : <Quiet key={j.id} run={run} job={j} folds={its} />;
       })}
     </div>
   );
 }
 
-function Quiet({ run, job: j }: { run: Detail; job: Job }) {
+function Quiet({ run, job: j, folds }: { run: Detail; job: Job; folds: Folds }) {
   return (
-    <details class="file">
+    <details class="file" {...folds}>
       <summary class="suite">
         <span class="title">{jobName(j.name)}</span>
         <span class="quiet small">{j.started && j.ended ? lasted((+new Date(j.ended) - +new Date(j.started)) / 1000) : ""}</span>

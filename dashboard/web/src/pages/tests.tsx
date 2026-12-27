@@ -1,7 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { type TestLine, useData } from "../api";
-import { Link } from "../router";
-import { Act, Asking, Dotted, Empty, Entry, lasted, More, short, Status, Time } from "../ui";
+import { Link, useAsked } from "../router";
+import { Act, Asking, Dotted, Empty, Entries, Entry, lasted, More, short, Soft, Status, Time } from "../ui";
+import { dayOf } from "./iphone";
 import { RepoFilter } from "./runs";
 import { Waiting } from "../loading";
 
@@ -10,10 +11,10 @@ const STEADY = 20; // clean runs after which a test is no trouble any more
 const keyOf = (t: TestLine) => `${t.suite}::${t.id}`;
 
 export function TestsPage() {
-  const [repo, setRepo] = useState("");
-  const [find, setFind] = useState("");
-  const [sort, setSort] = useState<"trouble" | "slow">("trouble");
-  const [asked, setAsked] = useState("");
+  const [repo, setRepo] = useAsked("repo");
+  const [sort, setSort] = useAsked("order", "trouble");
+  const [asked, setAsked] = useAsked("find");
+  const [find, setFind] = useState(asked);
   const [most, setMost] = useState(PAGE);
   // The server searches every test there is; it is asked once the typing pauses.
   useEffect(() => {
@@ -44,7 +45,7 @@ export function TestsPage() {
             onInput={(e) => setFind(e.currentTarget.value)}
           />
           <RepoFilter value={repo} set={setRepo} />
-          <select class="filter" aria-label="Order" value={sort} onChange={(e) => setSort(e.currentTarget.value as typeof sort)}>
+          <select class="filter" aria-label="Order" value={sort} onChange={(e) => setSort(e.currentTarget.value)}>
             <option value="trouble">Most trouble</option>
             <option value="slow">Slowest</option>
           </select>
@@ -88,7 +89,7 @@ export function TestsPage() {
             </div>
           )}
           {(asked || repo) && <p class="small quiet found">{`${data.total.toLocaleString()} ${data.total === 1 ? "test" : "tests"}`}</p>}
-          <ul class="plate entries">
+          <Entries>
             {shown.map((t) => (
               <Entry
                 key={t.repo + keyOf(t)}
@@ -106,7 +107,7 @@ export function TestsPage() {
                 state={<TestState t={t} />}
               />
             ))}
-          </ul>
+          </Entries>
           <More shown={shown.length} total={data.total} more={() => setMost((n) => Math.max(n, shown.length + PAGE))} busy={old} />
         </Asking>
       )}
@@ -116,6 +117,7 @@ export function TestsPage() {
 
 function TestState({ t }: { t: TestLine }) {
   if (t.held) return <Status of="quarantined" />;
+  if (!t.runs) return <Status of="none" text="Not run lately" />;
   if (t.clean >= STEADY) return <Status of="passed" />;
   const since = t.clean > 1 ? `, not in the last ${t.clean}` : "";
   if (t.flakes) return <Status of="flaky" text={`Flaky in ${t.flakes} of ${t.runs}${since}`} />;
@@ -124,17 +126,19 @@ function TestState({ t }: { t: TestLine }) {
 }
 
 export function TestPage({ repo, test }: { repo: string; test: string }) {
-  const { data: t, error, again } = useData<TestLine>(`tests/${repo}?test=${encodeURIComponent(test)}`, (w) => w === `repo:${repo}`);
-  if (!t) return <Waiting like="test" error={error} again={again} />;
+  const { data: t, error, gone, again } = useData<TestLine>(`tests/${repo}?test=${encodeURIComponent(test)}`, (w) => w === `repo:${repo}`);
+  if (!t) return <Waiting like="test" error={error} again={again} gone={gone && "This test is gone"} />;
   const marks = (t.trail ?? []).slice(-90);
   const bad = marks.filter((m) => m.message).reverse();
   return (
     <>
       <header class="head">
         <div>
-          <h1>{t.name}</h1>
+          <h1>
+            <Soft text={t.name} />
+          </h1>
           <p class="small">
-            {`${short(repo)}, ${t.suite}, usually ${lasted(t.seconds)}`}
+            {`${short(repo)}, ${t.suite}${t.runs ? `, usually ${lasted(t.seconds)}` : ""}`}
             {t.id !== t.name && (
               <>
                 {", "}
@@ -151,7 +155,7 @@ export function TestPage({ repo, test }: { repo: string; test: string }) {
             {t.held && (
               <p class="under">
                 {t.held.since
-                  ? `Since ${new Date(t.held.since).toLocaleDateString()}. It runs without deciding, and comes back after ${t.held.needs} clean runs in a row; it has ${t.held.clean}.`
+                  ? `Since ${dayOf(t.held.since)}. It runs without deciding, and comes back after ${t.held.needs} clean runs in a row; it has ${t.held.clean}.`
                   : "Put there by hand. It runs without deciding until you let it decide again."}
               </p>
             )}

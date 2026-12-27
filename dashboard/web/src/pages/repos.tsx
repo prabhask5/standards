@@ -1,7 +1,7 @@
 import { useId, useState } from "preact/hooks";
 import { type Phones, type Pull, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
-import { Act, Empty, Entry, lasted, Named, short, Status, Time } from "../ui";
+import { Act, Empty, Entries, Entry, lasted, Named, short, Status, Time } from "../ui";
 import { RunRow } from "./home";
 import { AppRows } from "./iphone";
 import { Reading, Waiting } from "../loading";
@@ -22,7 +22,7 @@ export function ReposPage() {
           <Link to="/settings">Settings</Link>, Choose repositories.
         </Empty>
       )}
-      <ul class="plate entries" hidden={!on.length}>
+      <Entries hidden={!on.length}>
         {on.map((r) => (
           <Entry
             key={r.name}
@@ -45,7 +45,7 @@ export function ReposPage() {
             }
           />
         ))}
-      </ul>
+      </Entries>
       {off.length > 0 && (
         <section>
           <h2>Without standards</h2>
@@ -69,10 +69,15 @@ export function RepoPage({ repo }: { repo: string }) {
   const r = data?.find((x) => x.name === repo);
   if (!r || !(phones.data || phones.error))
     return data && !r ? (
-      <Empty title="The dashboard cannot see this repository">
-        It was renamed or deleted, or the dashboard's GitHub App is not allowed to see it: <Link to="/settings">Settings</Link>, Choose
-        repositories.
-      </Empty>
+      <>
+        <header class="head">
+          <h1>{short(repo)}</h1>
+        </header>
+        <Empty title="The dashboard cannot see this repository">
+          It was renamed or deleted, or the dashboard's GitHub App is not allowed to see it: <Link to="/settings">Settings</Link>, Choose
+          repositories.
+        </Empty>
+      </>
     ) : (
       <Waiting like="repo" error={error} again={again} />
     );
@@ -248,11 +253,11 @@ export function RepoPage({ repo }: { repo: string }) {
         ) : runs.data.runs.length === 0 ? (
           <Empty title="It has not run yet">Its first push or pull request starts a run, which shows here.</Empty>
         ) : (
-          <ul class="plate entries">
+          <Entries>
             {runs.data.runs.map((x) => (
               <RunRow run={x} key={x.id} />
             ))}
-          </ul>
+          </Entries>
         )}
       </section>
     </>
@@ -291,7 +296,7 @@ function OneSuite({ repo }: { repo: Repo }) {
         path={`repos/${repo.name}/suite`}
         body={{ suite, system, ref }}
         doing="Starting…"
-        done={`${suite} starts. It is among the runs in a moment.`}
+        done={`The suite ${suite} starts. It is among the runs in a moment.`}
         kind="main"
       >
         Run it
