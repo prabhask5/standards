@@ -2,7 +2,8 @@
 """Every repository's own tests under this version of the pipeline, before the tag they call moves to it
 (ARCHITECTURE.md § The workflow file and the pre-push hook).
 
-    canary.py --sha COMMIT [repository…]
+    canary.py --sha COMMIT [--found FILE] [repository…]
+    canary.py --sha COMMIT --tell FILE            what was found, in this repository's one issue for it
 
 Each repository that calls the pipeline gets a branch for an hour: its default branch, with a ci.yml that
 calls this commit. GitHub runs it there as it would any push, with that repository's own settings and
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from standards_ci import github, machine  # noqa: E402
@@ -32,6 +34,7 @@ PIPELINE = re.compile(r"^(ci/|actions/|\.github/workflows/standards\.yml$)")
 LIMIT = 330 * 60  # a day with many pull requests leaves it few machines, and waiting is nobody's fault
 RUNS = 20  # of a repository's default branch that are looked at for a green one
 NOTHING = "the run left no record"
+MARK, TITLE = "<!-- standards:canary -->", "The newest version of standards is held back"
 AT_ONCE = 3  # repositories: a plan gives an account so many machines, and a pull request that waits needs some
 CI = """name: CI
 run-name: Standards tries a new version
@@ -165,13 +168,26 @@ def suites(found: dict[str, str]) -> str:
     return "" if NOTHING in found else ",".join(sorted({k.partition(":")[0] for k in found}))
 
 
+def tell(here: str, sha: str, found: str) -> None:
+    """Holding a version back is no failure of this repository's `main`, so it is said in an issue, which closes
+    when a version passes."""
+    url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{here}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
+    github.upsert_issue(here, MARK, TITLE, found and f"{MARK}\n`{sha[:7]}` fails tests of repositories that pass with the version they call now. "
+                        f"The tag stays where it is, and nothing changes for them.\n\n```\n{found[:50_000]}\n```\n\n[The run]({url}). <sub>Closed by itself when a version passes.</sub>" or None)
+
+
 def main(argv: list[str], sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sha", required=True)
     ap.add_argument("--always", action="store_true", help="also when the pipeline did not change")
+    ap.add_argument("--found", metavar="FILE", help="where what holds the version back is written")
+    ap.add_argument("--tell", metavar="FILE", help="say what that file has, or that there is nothing, in the issue")
     ap.add_argument("only", nargs="*")
     args = ap.parse_args(argv)
     here = os.environ["GITHUB_REPOSITORY"]
+    if args.tell:
+        tell(here, args.sha, Path(args.tell).read_text().strip() if os.path.isfile(args.tell) else "")
+        return 0
     if not args.always and not changed(args.sha):
         print("The pipeline is as it was: there is nothing to try.")
         return 0
@@ -217,6 +233,8 @@ def main(argv: list[str], sleep=time.sleep) -> int:
     finally:
         for name in waiting:
             end(name, args.sha)
+    if args.found and broken:
+        Path(args.found).write_text("\n".join(broken))
     print("\n".join(broken) or f"The tests of {len(repos)} repositories say the same of this version as of the one they call.")
     return 1 if broken else 0
 

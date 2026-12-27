@@ -76,4 +76,4 @@ Looking at it yourself comes first and is not a test ([You check everything](../
 
 ## A flaky test
 
-It is a bug, in the test or in the program, and often a real race in the program. Read what it waited for and find the thing it should have waited for; do not add a retry, a sleep or a longer limit. standards runs a failed test once more by itself and says so when it then passes; after two flakes in two weeks it stops blocking and is listed until it has been clean for twenty runs. That is time to fix it, not a fix.
+It is a bug, in the test or in the program, and often a real race in the program. Read what it waited for and find the thing it should have waited for; do not add a retry, a sleep or a longer limit. standards runs a failed test once more by itself and says so when it then passes; after two flakes in two weeks, on `main` or on pull requests that were merged, it stops blocking and is listed until it has been clean for twenty runs. That is time to fix it, not a fix.

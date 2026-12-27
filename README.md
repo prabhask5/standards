@@ -14,7 +14,7 @@ jobs:
 - **Red means your code or your test.** A download that fails, a registry that is down, a runner that dies: standards tries again, on another machine if need be, and the check waits. It never turns red for something that is not in the repository.
 - **One round, every failure.** One comment on the pull request lists each failed test with its file, line, message, output and the command that runs it alone. `standards wait` prints them in your terminal as they happen.
 - **Fast by itself.** It learns how long each test takes, runs only what a change can affect, splits slow suites over several machines and puts quick ones together on one. Nobody tunes it.
-- **Flaky tests are handled honestly.** A failed test runs once more, alone. If it passes, it is reported as flaky and doesn't block; after two flakes in two weeks it is quarantined until it has been clean for twenty runs.
+- **Flaky tests are handled honestly.** A failed test runs once more, alone. If it passes, it is reported as flaky and doesn't block. What fails on `main` though it passed on the pull request with the same code, and a budget anywhere, gets one more try on a new machine; after two flakes in two weeks it is quarantined until it has been clean for twenty runs.
 - **Releases with one button or one command**: binaries, `.deb` and `.rpm`, crates, checksums and attestations. The version is worked out, never typed.
 - **iPhone apps without the App Store.** A folder `ios/` and three lines, and an app is built, tested, photographed, signed and on your iPhone, from your own page. [How](docs/iphone.md).
 - **Made for coding agents.** The rules, skills and hooks that teach an agent the loop come [with it](#for-coding-agents).

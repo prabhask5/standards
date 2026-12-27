@@ -12,7 +12,7 @@ inputs:
     default: "0"
 outputs:
   again:
-    description: "true when a suite could not finish for standards' own reason"
+    description: "true when a suite could not finish for standards' own reason, or its failure may be the machine's"
     value: ${{ steps.run.outputs.again }}
 runs:
   using: composite
@@ -110,6 +110,7 @@ runs:
       env:
         IDS: ${{ fromJSON(inputs.job).jobs }}
         PATIENCE: ${{ inputs.patience }}
+        AGAIN: ${{ fromJSON(inputs.job).again || '' }} # on a second machine: the tests to run of each job
         STANDARDS_RUNNER: ${{ fromJSON(inputs.job).id }}
         STANDARDS_CACHE: ${{ fromJSON(inputs.job).cache != '' && (steps.cache.outputs.cache-matched-key != '' && 'hit' || 'miss') || '' }}
         STANDARDS_FORBID: ${{ env.STANDARDS_FORBID }}
@@ -118,7 +119,7 @@ runs:
         set +e
         for wait in 0 $(seq -s ' ' 1 "$PATIENCE"); do
           [ "$wait" = 0 ] || { echo "standards: trying again in $((wait * 5)) minutes"; sleep $((wait * 300)); }
-          python3 "$RUNNER_TEMP/standards/ci/standards.py" job $IDS --plan "$RUNNER_TEMP/plan/plan.json" --history "$RUNNER_TEMP/plan/history.json" --out "$RUNNER_TEMP/results"
+          python3 "$RUNNER_TEMP/standards/ci/standards.py" job $IDS --plan "$RUNNER_TEMP/plan/plan.json" --history "$RUNNER_TEMP/plan/history.json" --out "$RUNNER_TEMP/results" ${AGAIN:+--again "$AGAIN"}
           code=$?
           [ "$code" = 3 ] || break
         done

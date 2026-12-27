@@ -31,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, phones, release, remote, report, review, runner, signing, tidy, wait, worker  # noqa: E402
+from standards_ci import agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, phones, release, remote, report, review, runner, signing, tidy, wait, worker  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
@@ -58,7 +58,7 @@ def cmd_suites(args) -> int:
 def _say(record: dict, seconds: float) -> None:
     state = job.state(record)
     ran = [t for t in record["tests"] if t["verdict"] != "skipped"]
-    mark = {"passed": "✓", "failed": "✗", "broken": "!"}[state]
+    mark = {"passed": "✓", "failed": "✗", "doubt": "✗", "broken": "!"}[state]
     print(f"{mark} {record['suite']}: {len(ran)} {'check' if len(ran) == 1 else 'checks'}, {seconds:.0f} s", flush=True)
 
 
@@ -298,7 +298,11 @@ def cmd_agents(args) -> int:
 
 
 def _backends(path: str | None) -> dict | None:
-    return tomllib.loads(Path(path).read_text()).get("ci", {}).get("backends") if path else None
+    return _ci(path).get("backends")
+
+
+def _ci(path: str | None) -> dict:
+    return tomllib.loads(Path(path).read_text()).get("ci", {}) if path else {}
 
 
 def cmd_release(args) -> int:
@@ -364,7 +368,13 @@ def cmd_plan(args) -> int:
     changed = changes.files(root, base) if base else iphone.changed(root) if args.mode == "main" else None
     past = history.load(Path(args.history) if args.history else None)
     p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past),
-                     one=args.suite or None, only=[t for t in (args.tests or "").splitlines() if t.strip()] or None)
+                     one=args.suite or None, only=[t for t in (args.tests or "").splitlines() if t.strip()] or None,
+                     before_merge=_ci(args.standard).get("before-merge") is True)
+    p["tree"] = merged.tree(root)
+    if args.out:
+        p["quarantined"] = sorted(history.quarantined(past, p["never_quarantine"], history.hold(os.environ.get("STANDARDS_QUARANTINE"))))
+        if args.mode == "main" and os.environ.get("GITHUB_REPOSITORY"):
+            p["merged"] = merged.ask(os.environ["GITHUB_REPOSITORY"], os.environ.get("GITHUB_SHA", ""), p["tree"])
     if base:  # the jobs have only the last commit: what the change added is worked out here
         p["changed_lines"] = {f: sorted(n) for f, n in changes.lines(root, base).items() if coverage.counts(f)}
         p["changed"] = changed
@@ -399,8 +409,11 @@ def cmd_job(args) -> int:
     lines = {f: set(n) for f, n in plan.get("changed_lines", {}).items()} or None
     past = history.tests(history.load(Path(args.history) if args.history else None))
     done = {r["id"]: r for r in report.gather(Path(args.out))}
+    held = set(plan.get("quarantined", []))
+    # On a second machine: which tests of a job were in doubt, and nothing where the job did not finish.
+    second = json.loads(args.again) if args.again else None
     for id_ in args.ids:
-        if id_ in done and job.state(done[id_]) != "broken":  # this runner's try before this one had it
+        if id_ in done and job.state(done[id_], held) != "broken":  # this runner's try before this one had it
             records.append(done[id_])
             continue
         j = next(x for x in plan["jobs"] if x["id"] == id_)
@@ -409,30 +422,41 @@ def cmd_job(args) -> int:
         own = {k.removeprefix(f"{suite.name}::"): v for k, v in past.items() if k.startswith(f"{suite.name}::")}
         if len(args.ids) > 1:
             print(f"::group::{id_}", flush=True)
-        r = job.run(root, j, suite, Path(args.out), only=j.get("only"), history=own, changed=lines, files=plan.get("changed"), plan_file=Path(args.plan))
+        only = (second or {}).get(id_)
+        r = job.run(root, j, suite, Path(args.out), only=only or j.get("only"), history=own, changed=lines, files=plan.get("changed"), plan_file=Path(args.plan))
+        unsure = [] if second is not None else job.doubt(r, suite.runner or "", set((plan.get("merged") or {}).get("passed", [])))
+        if only or unsure:
+            r.update({"only": only} if only else {"doubt": unsure})
+            (Path(args.out) / f"{job.slug(id_)}.json").write_text(json.dumps(r))
         if len(args.ids) > 1:
             print("::endgroup::", flush=True)
-        for line in report.annotations([r]):
+        for line in report.annotations([report.softened(r, held)]):
             print(line)
         _say(r, r["runner_seconds"])
         records.append(r)
     _finish(records)
-    states = {job.state(r) for r in records}
-    if "broken" in states:
+    states = {job.state(r, held) for r in records}
+    if "doubt" in states and "failed" not in states:
+        print("What failed may be this machine's: it runs once more on a new one, which decides.")
+    if states & {"broken", "doubt"}:
         with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
             f.write("again=true\n")
     return 1 if "failed" in states else job.FRAMEWORK if "broken" in states else 0
 
 
 def cmd_again(args) -> int:
-    """The jobs that did not finish for standards' own reason, or never reported: the matrix of the
-    second round, each on a new runner."""
+    """The jobs that did not finish for standards' own reason, or never reported, and the tests whose failure
+    may be the machine's: the matrix of the second round, each on a new runner."""
     root, plan = Path(args.root), json.loads(Path(args.plan).read_text())
-    states = {r["id"]: job.state(r) for r in report.gather(Path(args.results))}
+    held, records = set(plan.get("quarantined", [])), {r["id"]: r for r in report.gather(Path(args.results))}
+    states = {k: job.state(r, held) for k, r in records.items()}
     again = [j for j in plan["jobs"] if states.get(j["id"], "broken") == "broken"]
+    # Where something failed for sure the run is red whatever a second machine says.
+    unsure = [j for j in plan["jobs"] if states.get(j["id"]) == "doubt"] if "failed" not in states.values() else []
+    jobs = runner.matrix(root, again, second=True) + runner.doubtful(root, unsure, {j["id"]: records[j["id"]]["doubt"] for j in unsure})
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
-        f.write(f"jobs={json.dumps(runner.matrix(root, again, second=True))}\nany={'true' if again else 'false'}\n")
-    print("Tried again on a new runner: " + ", ".join(j["id"] for j in again) if again else "Every job finished.")
+        f.write(f"jobs={json.dumps(jobs)}\nany={'true' if jobs else 'false'}\n")
+    print("Tried again on a new runner: " + ", ".join(j["id"] for j in again + unsure) if jobs else "Every job finished.")
     return 0
 
 
@@ -469,7 +493,7 @@ def cmd_report(args) -> int:
     past = history.load(Path(args.history) if args.history else None)
     env = os.environ
     about = {"repository": env.get("GITHUB_REPOSITORY", ""), "run_id": env.get("GITHUB_RUN_ID", ""), "commit": args.commit or env.get("GITHUB_SHA", ""),
-             "ref": env.get("GITHUB_REF", ""), "started": args.started or history.now(), "ended": history.now()}
+             "ref": env.get("GITHUB_REF", ""), "started": args.started or history.now(), "ended": history.now(), "tree": plan.get("tree", "")}
     said = history.hold(env.get("STANDARDS_QUARANTINE"))
     apart = history.quarantined(past, plan.get("never_quarantine", []), said)
     jobs = report.gather(Path(args.results))
@@ -484,7 +508,8 @@ def cmd_report(args) -> int:
     (out / "record.json").write_text(json.dumps(run))
     (out / "failures.json").write_text(json.dumps(report.failures(run), indent=2))
     if args.new_history:
-        Path(args.new_history).write_text(json.dumps(history.update(past, run, said)))
+        Path(args.new_history).write_text(json.dumps(history.update(past, run, said, plan.get("merged"),
+                                                                   {j["suite"] for j in plan["jobs"] if j["runner"] in job.MEASURED})))
     url = f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{about['repository']}/actions/runs/{about['run_id']}"
     text = report.comment(run, url)
     if env.get("GITHUB_STEP_SUMMARY"):
@@ -602,6 +627,7 @@ def main(argv: list[str] | None = None) -> int:
     j.add_argument("--plan", required=True)
     j.add_argument("--out", required=True)
     j.add_argument("--history")
+    j.add_argument("--again", help="on a second machine: the tests to run of each job, as JSON; of a job that is not in it, all")
     m = add("on-machine", cmd_on_machine)
     m.add_argument("what", choices=("hello", "run", "work", "close"))
     m.add_argument("--system", choices=sorted(machine.SYSTEMS), default="linux")

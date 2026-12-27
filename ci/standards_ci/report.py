@@ -9,18 +9,19 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from . import coverage, history, record
+from . import coverage, history, job, record
 
 MARK = "<!-- standards:report -->"
 SHOWN = 25            # failures written out in the comment; the rest are counted and in failures.json
 COMMENT = 60_000      # GitHub takes 65,536 characters
 
 
-SECOND = "standards-job-again-"  # the results of what shared a runner in the second round
+SECOND = "standards-job-again-"  # the results of the second round, where they do not take the first one's place
 
 
 def gather(folder: Path) -> list[dict]:
-    """The records of the run's jobs. A job run again on a new runner writes over its first record."""
+    """The records of the run's jobs. A job run again on a new runner writes over its first record; where only
+    its doubtful tests ran again, what they did there goes into it."""
     found: dict[str, dict] = {}
     for p in sorted(folder.rglob("*.json"), key=lambda p: (SECOND in str(p), p.stat().st_mtime)):
         try:
@@ -28,7 +29,7 @@ def gather(folder: Path) -> list[dict]:
         except (OSError, ValueError):
             continue
         if isinstance(d, dict) and "tests" in d and "steps" in d:
-            found[d["id"]] = d
+            found[d["id"]] = job.settle(found[d["id"]], d) if d.get("only") and d["id"] in found else d
     return list(found.values())
 
 
@@ -168,6 +169,12 @@ def read(text: str) -> list[dict]:
 
 def _plural(n: int, what: str) -> str:
     return f"{n} {what}{'' if n == 1 else 's'}"
+
+
+def softened(record: dict, held: set[str]) -> dict:
+    """A job's record for its own annotations: what does not decide, or not yet, is a warning."""
+    soft = {f"{record['suite']}::{i}" for i in record.get("doubt", [])} | held
+    return {**record, "tests": [{**t, "verdict": "flaky"} if t["verdict"] in ("failed", "timed-out") and f"{record['suite']}::{t.get('id')}" in soft else t for t in record["tests"]]}
 
 
 def annotations(jobs: list[dict]) -> list[str]:
