@@ -197,6 +197,17 @@ class Optimize(unittest.TestCase):
         self.assertEqual(optimize.estimate("new", h), 20)
         self.assertEqual(optimize.estimate("new", {}), optimize.DEFAULT_TEST_S)
 
+    def test_units_that_name_their_tests_are_shared_by_what_those_take(self):
+        """WebKit takes four times as long as Chromium for the same file, which its number of tests does not say."""
+        tests = {f"[{p}] {f}": [f"{f}:{n}@{p}" for n in (3, 9)] for p in ("chromium", "webkit") for f in ("a.ts", "b.ts", "c.ts", "d.ts")}
+        h = {t: optimize.TestHistory(durations=[80.0 if "webkit" in t else 20.0]) for some in tests.values() for t in some}
+        cost = lambda part: sum(80 if "webkit" in u else 20 for u in part)  # noqa: E731
+        parts = optimize.into(sorted(tests), h, 2, tests)
+        self.assertEqual([cost(p) for p in parts], [200, 200])
+        self.assertEqual(sorted(u for p in parts for u in p), sorted(tests))
+        moved = {u: [t.replace(":3@", ":5@") for t in some] for u, some in tests.items()}  # a line was written above it
+        self.assertEqual([cost(p) for p in optimize.into(sorted(moved), h, 2, moved)], [200, 200])
+
     def test_split_is_deterministic(self):
         h = {f"t{i}": optimize.TestHistory(durations=[float(i % 7 + 30)]) for i in range(40)}
         self.assertEqual(optimize.split(list(h), h, 300, 8), optimize.split(list(reversed(list(h))), h, 300, 8))

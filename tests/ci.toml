@@ -10,6 +10,14 @@ nightly = { systems = ["ubuntu", "debian", "fedora", "rocky", "arch", "opensuse"
 [suite.workflows]
 run = "pipx run --spec actionlint-py==1.7.12.24 actionlint -shellcheck= .github/workflows/*.yml templates/*.yml"
 
+# Playwright itself, whose own list the parts of a suite of browser tests are made from. No browser is asked for one.
+[build.playwright]
+fetch = "npm install --silent --no-audit --no-fund --prefix build/playwright @playwright/test@1.66.1"
+files = ["build/playwright/node_modules/.bin/playwright"]
+
+[suite.python-unit]
+needs = ["build:playwright"]
+
 # The three agents themselves, their newest versions, with a stand-in for their model: each is told the start lines.
 [build.agents]
 fetch = "npm install --silent --no-audit --no-fund --prefix build/agents @anthropic-ai/claude-code@latest @openai/codex@latest opencode-ai@latest"

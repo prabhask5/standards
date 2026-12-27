@@ -37,7 +37,7 @@ def run(root: Path, job: dict, suite: Suite, out: Path, install: bool = True, hi
     ctx = adapters.Context(root=root.resolve(), dir=(root / suite.dir).resolve(), out=out, suite=suite,
                            limit=limit or job.get("limit_s"), shard=tuple(job.get("shard") or (1, 1)), related=related, changed=changed, files=files, base=os.environ.get("STANDARDS_BASE") or None, container=suite.container or None, whole=suite.whole_history, system=job.get("system"))
     if ctx.shard[1] > 1:
-        ctx.pick = lambda ids: optimize.into(ids, history or {}, ctx.shard[1])[ctx.shard[0] - 1]
+        ctx.pick = lambda ids, tests=None: optimize.into(ids, history or {}, ctx.shard[1], tests)[ctx.shard[0] - 1]
     ctx.env.update({"CI": "true", "STANDARDS": "2"} if install else {"STANDARDS": "2"})
     ctx.env["STANDARDS_KEEP"] = str(out / "traces")  # what a suite leaves here is kept with the run
     if suite.runner not in plan.QUICK:
