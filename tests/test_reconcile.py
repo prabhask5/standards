@@ -482,6 +482,31 @@ class Leftovers(unittest.TestCase):
         self.assertEqual([p.rpartition("-")[2] for _, p, _ in gh.sent], ["1", "4"])
 
 
+class Night(unittest.TestCase):
+    CI = {"/repos/prabhask5/x/contents/.github/workflows/ci.yml": {"content": base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode(), "sha": "s"}}
+    RUNS = "/repos/prabhask5/x/actions/workflows/ci.yml/runs"
+
+    def look(self, *runs, ci=None):
+        gh = FakeGitHub({**(self.CI if ci is None else ci), self.RUNS: {"workflow_runs": [{"event": e, "display_title": t} for e, t in runs]}})
+        reconcile.step_night(gh, repo(), now=1797897600)
+        return gh.sent
+
+    def test_one_that_was_started_is_enough(self):
+        self.assertEqual(self.look(("push", "Nightly"), ("workflow_dispatch", "Nightly")), [])
+        self.assertEqual(self.look(("schedule", "CI")), [])
+
+    def test_a_repository_without_a_night_gets_it(self):
+        self.assertEqual(self.look(("push", "Nightly"), ("workflow_dispatch", "One suite, unit")),
+                         [("POST", "/repos/prabhask5/x/actions/workflows/ci.yml/dispatches", {"ref": "main", "inputs": {"mode": "nightly"}})])
+
+    def test_one_that_does_not_call_the_pipeline_has_none(self):
+        self.assertEqual(self.look(ci={}), [])
+
+    def test_github_starts_no_second_one_by_its_own_clock(self):
+        for file in ("templates/ci.yml", ".github/workflows/ci.yml"):
+            self.assertNotIn("schedule", (ROOT / file).read_text(), file)
+
+
 class Audit(unittest.TestCase):
     def tree(self, *paths):
         return {"tree": [{"path": p} for p in paths]}

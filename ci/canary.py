@@ -20,22 +20,24 @@ import base64
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from standards_ci import github, machine  # noqa: E402
 
 BRANCH = "standards/run-canary-"
-PIPELINE = re.compile(r"^(ci/|actions/|\.github/workflows/standards\.yml$)")
+PIPELINE = re.compile(r"^(ci/(?!(canary|neighbours|supply)\.py$)|actions/|\.github/workflows/standards\.yml$)")
 LIMIT = 330 * 60  # a day with many pull requests leaves it few machines, and waiting is nobody's fault
 RUNS = 20  # of a repository's default branch that are looked at for a green one
 NOTHING = "the run left no record"
 MARK, TITLE = "<!-- standards:canary -->", "The newest version of standards is held back"
-AT_ONCE = 3  # repositories: a plan gives an account so many machines, and a pull request that waits needs some
+AT_ONCE = 3  # repositories, whatever the machines: more only while none of their jobs waits for one
 OUTDATED = 3  # the exit code of a trial that a newer version made pointless
 CI = """name: CI
 run-name: Standards tries a new version
@@ -71,6 +73,7 @@ class Try:
     head: str  # the commit of the default branch it was made from
     since: float = field(default_factory=time.monotonic)
     first: dict[str, str] | None = None
+    waits: bool = True  # a job of it waits for a machine, or it is too new to tell
 
 
 def changed(sha: str) -> bool:
@@ -96,6 +99,23 @@ def stop(name: str, commit: str) -> None:
                 github.call("POST", f"repos/{name}/actions/runs/{run['id']}/cancel")
     except github.Error as e:
         print(f"A trial's run goes on to its end: {e.status}", flush=True)  # (no name: it may be a private one)
+
+
+def takes(repo: dict) -> float:
+    """How long its default branch takes, by the middle one of its last green runs; 0 where that is not known."""
+    at = lambda run, key: datetime.fromisoformat(run[key].replace("Z", "+00:00")).timestamp()  # noqa: E731
+    try:
+        runs = github.get(f"repos/{repo['full_name']}/actions/workflows/ci.yml/runs", branch=repo["default_branch"], event="push", status="success", per_page=5)["workflow_runs"]
+        return statistics.median([at(r, "updated_at") - at(r, "run_started_at") for r in runs] or [0.0])
+    except (github.Error, KeyError):
+        return 0.0
+
+
+def waits(name: str, run: dict) -> bool:
+    """Whether a job of the run has no machine yet: then there is none for a pull request either."""
+    if run["status"] != "in_progress":
+        return run["status"] != "completed"
+    return any(j["status"] != "completed" and j["status"] != "in_progress" for j in github.every(f"repos/{name}/actions/runs/{run['id']}/jobs", "jobs"))
 
 
 def users(here: str) -> list[dict]:
@@ -212,12 +232,13 @@ def main(argv: list[str], sleep=time.sleep) -> int:
         print("The pipeline is as it was: there is nothing to try.")
         return 0
     repos = [r for r in users(here) if not args.only or r["full_name"] in args.only]
-    later, broken, began = list(repos), [], time.monotonic()
+    # The one that takes longest begins first, so that nothing is left to wait for alone at the end.
+    later, broken, began = sorted(repos, key=takes, reverse=True), [], time.monotonic()
     waiting: dict[str, Try] = {}
     try:
-        print(f"{len(repos)} repositories, {AT_ONCE} at a time", flush=True)
+        print(f"{len(repos)} repositories, {AT_ONCE} at a time and more while there are machines", flush=True)
         while (waiting or later) and time.monotonic() - began < LIMIT:
-            while later and len(waiting) < AT_ONCE:
+            while later and (len(waiting) < AT_ONCE or not any(t.waits for t in waiting.values())):
                 r = later.pop(0)
                 waiting[r["full_name"]] = Try(r, *start(r["full_name"], r["default_branch"], here, args.sha))
             sleep(60)
@@ -235,6 +256,7 @@ def main(argv: list[str], sleep=time.sleep) -> int:
                     if not runs or runs[0]["status"] != "completed":
                         if not runs and time.monotonic() - t.since > 1200:
                             raise github.Error(404, "GitHub started no run in 20 minutes")
+                        t.waits = not runs or waits(name, runs[0])
                         continue
                     found = verdict(name, base, runs[0], t.head)
                     if found and t.first is None:

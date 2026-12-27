@@ -93,31 +93,55 @@ class Canary(unittest.TestCase):
         gh.file, gh.goes_on = "docs/x.md", False  # nothing of the pipeline: this version is the newest there is
         self.assertEqual(self.go(gh), 0)
 
-    def test_a_few_repositories_at_a_time_so_that_pull_requests_find_a_machine(self):
-        """The machines are the account's: ten repositories at once would leave none for a change that waits."""
-        now, most = [], 0
+    def many(self, job: str) -> tuple[int, list[str], list[str]]:
+        """Eight repositories whose runs go on for some minutes, with a job that is `job`: how many were tried at once at
+        most, in which order they began, and what was left. The highest number takes longest."""
+        now, order, most = [], [], 0
 
         class Many(GitHub):
             def every(self, path, key=None, **q):
+                if path.endswith("/jobs"):
+                    return [{"status": "completed"}, {"status": job}]
                 return [{"full_name": f"o/app{n}", "archived": False, "fork": False, "default_branch": "main", "private": False} for n in range(8)] if path == "user/repos" else super().every(path, key, **q)
 
             def get(self, path, **q):
-                return {"content": CALLS} if path.endswith("ci.yml") else super().get(path, **q)
+                name = "/".join(path.split("/")[1:3])
+                if path.endswith("ci.yml"):
+                    return {"content": CALLS}
+                if path.endswith("/actions/workflows/ci.yml/runs"):
+                    return {"workflow_runs": [{"run_started_at": "2026-12-27T10:00:00Z", "updated_at": f"2026-12-27T10:0{name[-1]}:00Z"}]}
+                got = super().get(path, **q)
+                if path.endswith("/actions/runs"):
+                    asked[name] = asked.get(name, 0) + 1
+                    if asked[name] < 9:
+                        got["workflow_runs"][0]["status"] = "in_progress"
+                return got
 
             def call(self, method, path, body=None, raw=False):
                 nonlocal most
                 name = path.split("/git/")[0]
                 if path.endswith("/refs"):
                     now.append(name)
+                    order.append(name[-1])
                     most = max(most, len(now))
                 elif method == "DELETE" and name in now:
                     now.remove(name)
-                    done.add(name)
                 return super().call(method, path, body, raw)
 
-        done: set[str] = set()
+        asked: dict[str, int] = {}
         self.assertEqual(self.go(Many(said("canary"), conclusion="success")), 0)
-        self.assertEqual((most, len(done), now), (canary.AT_ONCE, 8, []))
+        return most, order, now
+
+    def test_a_few_repositories_at_a_time_while_a_job_waits_for_a_machine(self):
+        """The machines are the account's: ten repositories at once would leave none for a change that waits."""
+        self.assertEqual(self.many("queued"), (canary.AT_ONCE, list("76543210"), []))
+
+    def test_all_of_them_while_there_are_machines_and_the_longest_first(self):
+        self.assertEqual(self.many("in_progress"), (8, list("76543210"), []))
+
+    def test_what_never_runs_in_a_repository_is_not_tried_there(self):
+        runs = [f for f in ("ci/canary.py", "ci/neighbours.py", "ci/supply.py", "docs/x.md", "ci/standards_ci/plan.py", "ci/gateway.py", "actions/job/action.yml") if canary.PIPELINE.match(f)]
+        self.assertEqual(runs, ["ci/standards_ci/plan.py", "ci/gateway.py", "actions/job/action.yml"])
 
     def test_what_fails_only_now_holds_the_tag(self):
         self.assertEqual(self.go(GitHub(said("canary", "adds"), said("main"))), 1)
