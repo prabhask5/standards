@@ -6,18 +6,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import date
 from pathlib import Path
 
 from .providers import CCACHE, CMAKE, GO, NODE, RUST, cargo_project
 
-SHORT_S = 60    # a suite that takes no longer shares a runner
-PACK_S = 150.0  # and the ones that share take no longer together
+SHORT_S = {1: 60, 2: 120}      # by tier: a suite that takes no longer shares a runner
+PACK_S = {1: 150.0, 2: 300.0}  # and the ones that share take no longer together
+SHARED = {1: "quick", 2: "short"}  # the names of such a runner
 MAC = ("iphone-build", "iphone-unit", "iphone-ui", "iphone-look", "iphone-budgets")  # in this order
 MAC_MINUTES = 75
 FIRST_GUESS = {"hygiene": 15, "sync": 5, "secrets": 45, "ruff": 10}
 TOOLS = {"nextest": "cargo-nextest@0.9.154", "cargo-deny": "cargo-deny@0.22.1", "rust-lint": "cargo-machete@0.10.1"}
 PACKAGERS = {"deb": "cargo-deb", "rpm": "cargo-generate-rpm"}
+PART = re.compile(r"-\d+of\d+$")
 NODE_FILES = (".node-version", ".nvmrc", ".tool-versions")
 LOCKS = {"node": ("package-lock.json", "pnpm-lock.yaml"), "rust": ("Cargo.lock", "Cargo.toml", "rust-toolchain.toml", "rust-toolchain"), "go": ("go.sum", "go.mod")}
 PATHS = {"node": ["~/.npm", "~/.local/share/pnpm/store"], "go": ["~/go/pkg/mod", "~/.cache/go-build"],
@@ -51,6 +54,19 @@ def on_a_mac(job: dict) -> bool:
     return job["runner"] in MAC
 
 
+def cached_as(job: dict) -> str:
+    """The name of a job's cache: the parts of a split suite share one, because they build and fetch the same."""
+    return PART.sub("", job["id"]) if job["shard"][1] > 1 else job["id"]
+
+
+def shares(job: dict, took: float | None) -> bool:
+    """Whether a job may run on a machine beside others, one after another. What measures, needs a device or a
+    release's files, or makes machines of its own has one to itself."""
+    if job["tier"] not in SHORT_S or took is None or took > SHORT_S[job["tier"]] or job["machines"] or job["shard"][1] > 1:
+        return False
+    return job["tier"] == 1 or not (job["runner"] == "bench" or job.get("devices") or job.get("release") is not None)
+
+
 def together(jobs: list[dict], seconds: dict[str, float]) -> list[list[dict]]:
     """The jobs by runner: quick ones share one, because a runner takes longer to come than they take to
     run. `seconds` is what each suite took lately; before anything is known, only what cannot be long shares."""
@@ -60,20 +76,21 @@ def together(jobs: list[dict], seconds: dict[str, float]) -> list[list[dict]]:
         if on_a_mac(j):
             continue
         took = seconds.get(j["suite"], FIRST_GUESS.get(j["runner"]))
-        if j["tier"] == 1 and took is not None and took <= SHORT_S and not j["machines"] and j["shard"][1] == 1:
-            shared.setdefault(json.dumps(j["runs_on"]), []).append((took, j))
+        if shares(j, took):
+            shared.setdefault((j["tier"], json.dumps(j["runs_on"])), []).append((took, j))
         else:
             alone.append([j])
     packs = []
-    for some in shared.values():
+    for (tier, _), some in shared.items():
         room = 0.0
-        for took, j in sorted(some, key=lambda x: (x[0], x[1]["id"])):
+        # An image first: it is built from the checkout, which is to be as it came.
+        for took, j in sorted(some, key=lambda x: (x[1]["runner"] != "image", x[0], x[1]["id"])):
             if room < took:
                 packs.append([])
-                room = PACK_S
+                room = PACK_S[tier]
             packs[-1].append(j)
             room -= took
-    return packs + alone + ([apple] if apple else [])
+    return sorted(packs + alone, key=lambda p: p[0]["tier"]) + ([apple] if apple else [])
 
 
 def minutes(limit: float) -> int:
@@ -85,22 +102,24 @@ def minutes(limit: float) -> int:
 def matrix(root: Path, jobs: list[dict], seconds: dict[str, float] | None = None, today: date | None = None, second: bool = False) -> list[dict]:
     """The workflow's matrix: one entry for each runner, with the jobs it runs one after another. What several share
     has another name in the second round, so that its results do not take the place of the first one's."""
-    out, quick = [], 0
+    out, count = [], {}
     packs = together(jobs, seconds or {})
-    several = sum(len(p) > 1 and not on_a_mac(p[0]) for p in packs) > 1
+    of_tier = [p[0]["tier"] for p in packs if len(p) > 1 and not on_a_mac(p[0])]
     for pack in packs:
         parts = [entry(root, j, today) for j in pack]
         one = parts[0]
         if on_a_mac(pack[0]):
             one = {**one, "id": "iphone", "minutes": MAC_MINUTES}
         elif len(parts) > 1:
-            quick += 1
+            tier = pack[0]["tier"]
+            count[tier] = count.get(tier, 0) + 1
+            name = SHARED[tier] + (f"-{count[tier]}" if of_tier.count(tier) > 1 else "")
             keys = "".join(p["cache"] for p in parts)
-            one = {**one, "id": f"quick-{quick}" if several else "quick", "node": next((p["node"] for p in parts if p["node"]), ""),
+            one = {**one, "id": name, "cache_of": name, "node": next((p["node"] for p in parts if p["node"]), ""),
                    "go": next((p["go"] for p in parts if p["go"]), ""), "tools": ",".join(sorted({t for p in parts for t in p["tools"].split(",")} - {""})),
                    "docker": any(p["docker"] for p in parts), "cache": f"{hashlib.sha256(keys.encode()).hexdigest()[:16]}" if keys else "",
                    "cache_paths": "\n".join(dict.fromkeys(x for p in parts for x in p["cache_paths"].splitlines())),
-                   "minutes": minutes(sum(min(j["limit_s"], 300) for j in pack))}
+                   "minutes": minutes(sum(min(j["limit_s"], 300 * tier) for j in pack))}
         if second and len(pack) > 1 or second and on_a_mac(pack[0]):
             one = {**one, "id": "again-" + one["id"]}
         out.append({**one, "jobs": " ".join(j["id"] for j in pack), **({"again": "{}"} if second else {})})
@@ -114,7 +133,7 @@ def doubtful(root: Path, jobs: list[dict], tests: dict[str, list[str]], today: d
     out = []
     for pack in [[j] for j in jobs if not on_a_mac(j)] + ([macs] if macs else []):
         one = matrix(root, pack, today=today, second=True)[0]
-        out.append({**one, "id": f"again-{one['id'].removeprefix('again-')}", "cache_of": one["id"].removeprefix("again-"),
+        out.append({**one, "id": f"again-{one['id'].removeprefix('again-')}", "cache_of": one["cache_of"],
                     "again": json.dumps({j["id"]: tests[j["id"]] for j in pack})})
     return out
 
@@ -151,6 +170,6 @@ def entry(root: Path, job: dict, today: date | None = None) -> dict:
     if CCACHE in paths:  # a compiler cache is worth what it knows: each day's
         week = (today or date.today()).isoformat()
     tools = [t for t in (TOOLS.get(job["runner"], ""), *[PACKAGERS[p] for p in job.get("release") or []]) if t]
-    return {"id": job["id"], "tier": job["tier"], "runs_on": job["runs_on"], "node": node, "go": go,
+    return {"id": job["id"], "cache_of": cached_as(job), "tier": job["tier"], "runs_on": job["runs_on"], "node": node, "go": go,
             "tools": ",".join(tools), "machines": isinstance(job["machines"], str), "docker": job["runner"] == "image" or bool(job.get("container")) or bool(job["services"]) or bool(job["machines"]) or job.get("release") is not None,
             "cache": f"{h.hexdigest()[:16]}-{week}" if paths else "", "cache_paths": "\n".join(paths), "minutes": minutes(job["limit_s"])}

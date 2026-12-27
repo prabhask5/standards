@@ -183,9 +183,11 @@ jobs:
           passed() { echo "passed=true" >> "$GITHUB_OUTPUT"; }
           [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: only the checks above were tried."; passed; exit 0; }
           python3 ci/canary.py --sha "$GITHUB_SHA" --found "$RUNNER_TEMP/found.txt" && passed && exit 0
+          [ $? != 3 ] || { echo "outdated=true" >> "$GITHUB_OUTPUT"; exit 0; } # a newer version is tried instead: the tag waits for it
           [ -s "$RUNNER_TEMP/found.txt" ] || exit 1 # it could not try them: that is this repository's
           echo "::warning title=v2 stays where it is::What this version turns red in other repositories is in the log and in an issue."
-      - env:
+      - if: steps.try.outputs.outdated != 'true'
+        env:
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/canary.py --sha "$GITHUB_SHA" --tell "$RUNNER_TEMP/found.txt"
 

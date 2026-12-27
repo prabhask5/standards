@@ -201,6 +201,15 @@ class Optimize(unittest.TestCase):
         h = {f"t{i}": optimize.TestHistory(durations=[float(i % 7 + 30)]) for i in range(40)}
         self.assertEqual(optimize.split(list(h), h, 300, 8), optimize.split(list(reversed(list(h))), h, 300, 8))
 
+    def test_no_more_parts_than_can_end_sooner(self):
+        h = lambda *s, **k: {f"t{i}": optimize.TestHistory(durations=[x], **k) for i, x in enumerate(s)}
+        self.assertEqual(optimize.shards(h(1250.0), 900, 8), 1)  # one test cannot be divided
+        self.assertEqual(optimize.shards(h(1000.0, 200.0, 200.0), 900, 8), 2)
+        self.assertEqual(optimize.shards(h(*[10.0] * 120), 300, 8), 5)
+        self.assertEqual(optimize.shards(h(*[10.0] * 120), 300, 8, pace=0.5), 3)  # two at a time
+        self.assertEqual(optimize.shards(h(*[10.0] * 120, gone=True), 300, 8), 1)
+        self.assertEqual(optimize.shards({}, 300, 8), 1)
+
     def test_likely_failures_go_first(self):
         h = {"a": optimize.TestHistory(), "b": optimize.TestHistory(flaky_recently=True),
              "c": optimize.TestHistory(changed=True), "d": optimize.TestHistory(failed_recently=True)}
