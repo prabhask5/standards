@@ -1394,11 +1394,14 @@ class Runners(unittest.TestCase):
         self.assertEqual(history.seconds(data), {"a": 12.0})
         self.assertEqual(data["suites"]["a"]["fixed"], [6.0, 8.0])
 
-    def test_the_history_learns_how_many_tests_run_at_once_and_which_are_gone(self):
-        at = lambda day, *tests: {"ended": f"2026-12-0{day}T00:00:00Z", "jobs": [{"suite": "a", "runner_seconds": 60, "steps": [{"seconds": 10, "ok": True}], "tests": [{"id": t, "seconds": 50, "verdict": "passed"} for t in tests]}]}
-        data = history.update(history.update({"version": 1, "tests": {}}, at(1, "x", "old")), at(2, "x", "new"))
-        self.assertEqual(history.paces(data), {"a": 0.5})
-        self.assertEqual({k: h.gone for k, h in history.tests(data).items()}, {"a::x": False, "a::old": True, "a::new": False})
+    def test_the_history_learns_how_long_a_whole_suite_keeps_machines_busy(self):
+        def job_(ident, seconds, ok=True):
+            return {"id": ident, "suite": "a", "runner_seconds": seconds, "steps": [{"seconds": 10, "ok": ok}], "tests": [{"id": "x", "seconds": 50, "verdict": "passed"}]}
+        learn = lambda data, *jobs: history.update(data, {"ended": "2026-12-01T00:00:00Z", "jobs": list(jobs)})
+        data = learn({"version": 1, "tests": {}}, job_("a-1of2", 60), job_("a-2of2", 70))
+        self.assertEqual(history.works(data), {"a": 110})
+        self.assertEqual(history.works(learn(data, job_("a-1of2", 60), job_("a-2of2", 5, ok=False))), {"a": 110})  # not all of it
+        self.assertEqual(history.works(learn({"version": 1, "tests": {}}, job_("a-ubuntu", 60), job_("a-fedora", 90))), {"a": 80})
 
 
 class Report(unittest.TestCase):

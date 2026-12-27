@@ -7,6 +7,7 @@ run and which are quarantined. It is kept small on purpose: 20 durations and 30 
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -17,6 +18,7 @@ FLAKY_DAYS = 14
 FLAKES = 2
 CLEAN_RUNS = 20
 FORGET_DAYS = 60  # a test not seen for this long is gone
+PART = re.compile(r"-\d+of\d+$")  # what the id of a split suite's job ends with
 PULLS = 50        # runs of pull requests that were counted: none counts twice
 
 
@@ -79,29 +81,29 @@ def update(data: dict, record: dict, said: dict | None = None, merged: dict | No
             if h.get("quarantined") and h["clean"] >= CLEAN_RUNS:
                 h.pop("quarantined")
                 h["flakes"] = []
-    for suite, pace in _paces(record["jobs"]).items():
+    for suite, work in _works(record["jobs"]).items():
         took = data["suites"][suite]
-        took["pace"] = [*took.get("pace", []), pace][-DURATIONS:]
+        took["work"] = [*took.get("work", []), work][-DURATIONS:]
     old = _day(now) - timedelta(days=FORGET_DAYS)
     data["tests"] = {k: v for k, v in data["tests"].items() if _day(v.get("seen", now)) >= old}
     data["suites"] = {k: v for k, v in data.get("suites", {}).items() if _day(v["seen"]) >= old}
     return data
 
 
-def _paces(jobs: list[dict]) -> dict[str, float]:
-    """For each suite whose jobs all went well: the seconds its machines were busy, once they were prepared, for
-    each second of its tests."""
-    busy: dict[str, float] = {}
-    tests: dict[str, float] = {}
+def _works(jobs: list[dict]) -> dict[str, float]:
+    """How long each suite whose jobs all went well kept machines busy, all its parts together, once they were
+    prepared. Of one that ran on several systems, the longest."""
+    by: dict[str, dict[str, float]] = {}
     bad = {j["suite"] for j in jobs if not all(s["ok"] for s in j.get("steps", []))}
     for j in jobs:
-        busy[j["suite"]] = busy.get(j["suite"], 0) + j.get("took", j.get("runner_seconds") or 0) - sum(s["seconds"] for s in j.get("steps", []))
-        tests[j["suite"]] = tests.get(j["suite"], 0) + sum(t.get("seconds", 0) for t in j["tests"])
-    return {s: round(busy[s] / tests[s], 3) for s in busy if s not in bad and tests[s] > 0 and busy[s] > 0}
+        whole = by.setdefault(j["suite"], {})
+        name = PART.sub("", j.get("id") or j["suite"])
+        whole[name] = whole.get(name, 0) + j.get("took", j.get("runner_seconds") or 0) - sum(s.get("seconds", 0) for s in j.get("steps", []))
+    return {s: round(max(w.values()), 1) for s, w in by.items() if s not in bad and max(w.values()) > 0}
 
 
-def paces(data: dict) -> dict[str, float]:
-    return {k: percentile(v["pace"], 50) for k, v in data.get("suites", {}).items() if v.get("pace")}
+def works(data: dict) -> dict[str, float]:
+    return {k: percentile(v["work"], 50) for k, v in data.get("suites", {}).items() if v.get("work")}
 
 
 def _hold(h: dict, now: str, since: datetime) -> None:
@@ -116,12 +118,7 @@ def seconds(data: dict) -> dict[str, float]:
 
 
 def tests(data: dict) -> dict[str, TestHistory]:
-    last = {k: _day(v["seen"]) for k, v in data.get("suites", {}).items() if v.get("seen")}
-
-    def gone(test: str, seen: str | None) -> bool:
-        suite = test.partition("::")[0]
-        return bool(seen) and suite in last and _day(seen) < last[suite]
-    return {k: TestHistory(durations=v.get("s", []), failed_recently=bool(v.get("failed")), flaky_recently=bool(v.get("flakes")), gone=gone(k, v.get("seen")))
+    return {k: TestHistory(durations=v.get("s", []), failed_recently=bool(v.get("failed")), flaky_recently=bool(v.get("flakes")))
             for k, v in data.get("tests", {}).items()}
 
 
