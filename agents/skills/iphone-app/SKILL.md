@@ -1,0 +1,61 @@
+---
+name: iphone-app
+description: How to build an iPhone app in a repository of the standard, from an empty folder to the app on the owner's iPhone. Use whenever you start an iPhone app, work on anything under ios/, want to see, tap or photograph the app without a Mac, or somebody asks how a version or a pull request of it gets onto the phone.
+---
+
+# An iPhone app
+
+The repository holds `ios/` and `[iphone]` in `tests/ci.toml`. standards does the rest: the Xcode project, the builds and tests on GitHub's Macs, pictures of every screen, signing, versions, and the page it is installed from. [The guide](../../../docs/iphone.md) is the reference for every key, folder and rule named here: **read it whole before the first line of Swift.**
+
+## Start
+
+```
+standards iphone new --name Notes --id notes --colour "#2663eb" --with widgets,share,notifications
+```
+
+That is a small app that works. Open its pull request before you change much, so that the way to the phone is known to be good. `--id` can never change: ask the person you work for when it is not obvious.
+
+**Never add**: an `.xcodeproj`, an Info.plist, entitlements, a signing setting, fastlane, a workflow, a script that builds. standards refuses the first ones and does the work of the others. What you would have written there is a key of `[iphone]` (`asks`, `background`, `rights`, `opens`, `passkeys`, `packages`); a key that is missing is a gap of standards', to be said in your report.
+
+## The loop
+
+1. **What has no screen goes in `ios/Core`**: data, sync, rules. It is built and tested on Linux in seconds (`standards run iphone-core <test>`), and a Mac is slow to come by. Keep views thin.
+2. **Each screen and state is a step of the demo** (`ios/App/Demo/steps.json`), in the same change: empty, full, loading, offline, wrong, very long text. The steps are what is photographed, what a preview opens with, and how you get to a state. Put them in the order a user would meet them, so that going through them is a walk through the app.
+3. **Open it and use it**:
+
+   ```
+   standards iphone open --picture .qa/pictures/first.png          # the app itself
+   standards iphone open empty --picture .qa/pictures/empty.png    # at a step of its demo
+   ```
+
+   On a Mac that is its own simulator. Anywhere else a Mac of GitHub's is started for this checkout, and the picture comes back here. The first time takes some minutes and the next ones seconds, because the Mac stays; touch the app there:
+
+   ```
+   standards machine run --mac -- 'axe describe-ui --udid $SIMULATOR_UDID'                  # what is on the screen
+   standards machine run --mac -- 'axe tap --id draft --udid $SIMULATOR_UDID'               # by accessibilityIdentifier, or --label Add
+   standards machine run --mac -- 'axe type "Water the fern" --udid $SIMULATOR_UDID'
+   standards machine run --mac -- 'mkdir -p .qa && xcrun simctl io $SIMULATOR_UDID screenshot .qa/after.png'
+   standards machine get --mac .qa/after.png
+   ```
+
+   Open every picture and look at it. Try it in the dark, with the largest text (`xcrun simctl ui $SIMULATOR_UDID content_size accessibility-extra-extra-extra-large`), without the network, and with a finger that taps twice.
+4. **What you tried by hand becomes a test**: `Tests/Core` for rules, `Tests/Screens` for a walk through the app. `Tests/App` is for what needs the app and no finger.
+5. `standards check --cover`, a review, the push, `standards wait`, as for every change. The pull request then has a picture of each step, before and after, by day and by night.
+
+**When there is no Mac** (`standards machine` ends with 3 and says why), go on with `Core` and push: CI has a Mac for the pull request, and its pictures show the same. Ask for the Mac early and in the background (`standards machine start --mac`), because GitHub may take minutes to give one. End it with `standards machine stop`.
+
+## How it gets onto the iPhone
+
+You do nothing for this, and there is nothing to add for it.
+
+- **Each push to a pull request** hands the app over by itself, and it stands on the page of apps and on the dashboard under its number. The owner presses *Try*, it is signed, and they install it beside the real app. It opens in its demo, with nothing of theirs in it.
+- **A merge** that changes the app is its next version once `main` is green. It is signed by itself, and the owner hears that it is ready.
+- **Before the owner has Apple's membership** everything works but signing: the app is built, tested and photographed, and waits on the page. That is no failure and nothing to work around. Don't ask for keys, a team or a certificate, and don't sign it another way. Say in one line of your report what only a real iPhone can show: pushes, Live Activities, how a gesture or a haptic feels.
+
+## What makes it a good app
+
+- **It is the app of its server, not a web page.** Native navigation, sheets and gestures; no web view.
+- **The first screen shows at once**, from what is on the phone. Nothing the finger does waits for the network; a write is kept on the phone first and sent after. `iphone-budgets` measures the start and the scrolling.
+- **Its server may be newer or older than it.** An answer it does not know is kept as it is, never written over ([what each side owes the other](../../../docs/iphone.md#what-its-server-has-to-do)).
+- **It says itself when it is old** or its signature ends, in its own look (`Updates`), as the new app does already.
+- Text as large as the user set it, VoiceOver names on what has only a symbol, less motion where that is asked for, safe areas, both appearances.

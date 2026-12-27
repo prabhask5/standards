@@ -27,6 +27,7 @@ from . import github, machine, remote, worker
 
 COMES = 25 * 60     # seconds a machine may take to be there: GitHub gives up on a Mac after 15 minutes
 WAIT = 20
+WORDS = {"asked": "waits for GitHub"}
 
 
 class Refused(Exception):
@@ -111,14 +112,22 @@ class One:
         """Leaves a piece of work for the machine; its number."""
         return self.ask("POST", "/work", json.dumps({"id": secrets.token_hex(8), **what}).encode())["n"]
 
+    def comes(self) -> bool:
+        """Whether GitHub still has the run that becomes the machine."""
+        try:
+            return bool(self.is_.get("run")) and github.get(f"repos/{self.is_['repo']}/actions/runs/{self.is_['run']}")["status"] != "completed"
+        except github.Error as e:
+            return e.status != 404
+
     def stands(self) -> dict | None:
         """How it stands, or None where there is none."""
         if not self.is_:
             return None
         try:
             now = self.ask("GET")
-        except Lost:
-            now = {"stands": {"state": "ended"}}
+            self.keep(called=True)
+        except Lost:  # before its first word nobody but GitHub knows of it: whoever asked may have had to go meanwhile
+            now = {"is": "", "going": [], "stands": {"state": "asked" if not self.is_.get("called") and self.comes() else "ended"}}
         if now["stands"]["state"] == "ended":
             self.forget()
             return None
@@ -131,6 +140,8 @@ def start(one: One, say=lambda text: print(text, file=sys.stderr, flush=True)) -
     if not now:
         _begin(one, say)
         now = {"is": "", "stands": {"state": "asked"}}
+    elif now["stands"]["state"] == "asked":
+        say(f"The one asked for before still waits for GitHub: https://github.com/{one.is_['repo']}/actions/runs/{one.is_['run']}")
     try:
         return _ready(one, now, say)
     except BaseException:
@@ -165,13 +176,15 @@ def _ready(one: One, now: dict, say) -> dict:
             raise Refused("the machine did not come up: " + (now["stands"].get("says") or now["stands"].get("why") or "it ended"))
         try:
             new = one.ask("GET", f"?wait={WAIT}&was={urllib.parse.quote(now['is'])}", timeout=WAIT + 30)
+            if not one.is_.get("called"):
+                one.keep(called=True)
             if new["is"] != now["is"] and new["stands"].get("doing"):
                 say(f"  {new['stands']['doing']}")
             now = new
         except Lost:  # it has not called yet
             if time.monotonic() - looked > 15:
                 looked = time.monotonic()
-                if one.is_["run"] and github.get(f"repos/{one.is_['repo']}/actions/runs/{one.is_['run']}")["status"] == "completed":
+                if one.is_["run"] and not one.comes():
                     raise Refused("GitHub had no machine to give, or it did not begin. Try again, or run it here") from None
             time.sleep(3)
         if time.monotonic() - began > COMES:
@@ -241,8 +254,11 @@ def run(one: One, command: list[str], files: bool = True) -> int:
 
 def get(one: One, paths: list[str], to: Path) -> None:
     """Files of the machine, into a folder here."""
-    if not one.stands():
+    now = one.stands()
+    if not now:
         raise Refused("this checkout has no machine")
+    if now["stands"]["state"] != "ready":
+        raise Refused("this checkout's machine is not ready yet")
     came = finished(one, one.work(do="give", paths=paths))
     if came["code"]:
         raise Refused(came.get("says") or "it could not pack them")
@@ -296,7 +312,7 @@ def command(root: Path, args) -> int:
             for system in ("linux", "macos"):
                 other = One(Path(top), system)
                 now = other.stands()
-                print(f"{system}: " + (f"{now['stands']['state']}, {len(now['going'])} at work, https://github.com/{other.is_['repo']}/actions/runs/{other.is_['run']}" if now else "none"))
+                print(f"{system}: " + (f"{WORDS.get(now['stands']['state'], now['stands']['state'])}, {len(now['going'])} at work, https://github.com/{other.is_['repo']}/actions/runs/{other.is_['run']}" if now else "none"))
     except (Refused, Lost, remote.Refused, github.Error) as e:
         print(f"standards: {e}", file=sys.stderr)
         return 3

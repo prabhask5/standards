@@ -217,7 +217,8 @@ def prepare(root: Path, system: str, out: Path) -> tuple[dict[str, str], Bench]:
     """Every tool and package the repository's suites need, once. (what the environment gets, what was done)"""
     bench, env, done = Bench(), {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "line-tables-only", "CARGO_PROFILE_TEST_DEBUG": "line-tables-only"}, set()
     out.mkdir(parents=True, exist_ok=True)
-    env["PATH"] = os.pathsep.join(p for p in (apple.path() if system == "macos" else "", os.environ.get("PATH", "")) if p)
+    # (`standards` too, as the kit puts it on the PATH of a computer)
+    env["PATH"] = os.pathsep.join(p for p in (str(KIT / "agents/bin"), apple.path() if system == "macos" else "", os.environ.get("PATH", "")) if p)
     base = lambda s: Context(root=root, dir=(root / s.dir).resolve(), out=out, suite=replace(s, builds={}, services=[], machines=[], release=None), env=env)
     whole = Context(root=root, dir=root, out=out, suite=config.Suite(name="machine"), env=env)
     if system == "linux" and os.path.exists("/dev/kvm"):  # virtual machines, and Android's emulator

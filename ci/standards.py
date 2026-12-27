@@ -22,17 +22,20 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, phones, release, remote, report, review, runner, signing, tidy, wait, worker  # noqa: E402
+from standards_ci import adapters, agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, phones, providers, release, remote, report, review, runner, signing, tidy, wait, worker  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
+from standards_ci.adapters import iphone as iphone_suites  # noqa: E402
 
 CHECK_LIMIT = 150  # seconds a suite may take in `check`: it is for the minute before a push
 
@@ -202,6 +205,8 @@ def cmd_iphone(args) -> int:
             print(f"+ {f}")
         config.load(root)  # (says what is wrong with the name)
         print(f"\n{name} opens, keeps notes, has a demo and knows when it is old. Its pull request builds and tests it; `standards suites` says with what.")
+    elif args.what == "open":
+        return cmd_iphone_open(root, args)
     elif args.what == "before":  # in CI, before anything of the repository runs
         print("Main's pictures are here." if looks.before(os.environ["GITHUB_REPOSITORY"], Path(args.to)) else "Main has no pictures yet.")
     elif args.what == "pictures":
@@ -243,6 +248,30 @@ def cmd_iphone(args) -> int:
             f.write(f"due={'true' if why else 'false'}\n")
     elif args.what == "sign":
         return signing.main()
+    return 0
+
+
+def cmd_iphone_open(root: Path, args) -> int:
+    """The app of this checkout, open on a simulated iPhone: here on a Mac, on one of GitHub's anywhere else."""
+    if not config.load(root).iphone:
+        print("This repository has no iPhone app: `standards iphone new` makes one.", file=sys.stderr)
+        return 2
+    if args.picture and (Path(args.picture).is_absolute() or ".." in Path(args.picture).parts):
+        print("--picture is a file in this repository, like .qa/pictures/home.png.", file=sys.stderr)
+        return 2
+    if sys.platform != "darwin":
+        there = lambda **kw: hired.command(root, argparse.Namespace(mac=True, **kw))
+        words = ["standards", "--root", ".", "iphone", "open", *([args.step] if args.step else []), *(["--still"] if args.still else []), *(["--picture", args.picture] if args.picture else [])]
+        code = there(what="run", command=[shlex.join(words)], no_files=False)
+        return code or (there(what="get", paths=[args.picture], to=str(root)) if args.picture else 0)
+    with tempfile.TemporaryDirectory() as d:
+        ctx = adapters.Context(root=root.resolve(), dir=root.resolve(), out=Path(d), suite=config.Suite(name="iphone-open", runner="iphone-look"), limit=1800)
+        try:
+            on = iphone_suites.opened(ctx, args.step, args.still, root.resolve() / args.picture if args.picture else None)
+        except (iphone_suites.Theirs, providers.Failed) as e:
+            print(e, file=sys.stderr)
+            return 1
+    print(f"{config.load(root).iphone.name} is open on {on}." + (f" Its picture: {args.picture}" if args.picture else ""))
     return 0
 
 
@@ -585,6 +614,10 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--id", default="", help="the end of its name at Apple and of its page, which can never change (the repository's name)")
     n.add_argument("--colour", default="", help="its icon's, like #2663eb")
     n.add_argument("--with", dest="with_", default="", metavar="PARTS", help="also widgets, share, notifications")
+    op = phone.add_parser("open", help="build this checkout's app and open it on a simulated iPhone, here or on a Mac of GitHub's")
+    op.add_argument("step", nargs="?", default="", help="a step of its demo; without one, the app itself")
+    op.add_argument("--still", action="store_true", help="nothing in it moves, as for CI's pictures")
+    op.add_argument("--picture", default="", metavar="FILE", help="also photograph it, into this file of the repository")
     phone.add_parser("setup", help="once for all apps: Apple's key, and the sign-in of the page they are installed from").add_argument("--again", action="store_true", help="ask for everything anew")
     b = phone.add_parser("before", help=argparse.SUPPRESS)
     b.add_argument("--to", required=True)

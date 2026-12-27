@@ -23,6 +23,22 @@ The first command of a checkout starts a machine and takes a minute or more; the
 - **It works for its own repository alone**, as GitHub's terms ask, and it has no secret of it.
 - **Nobody sees what runs there.** The run's log, which anybody can read where the repository is public, says only that there was a machine.
 
+## When to use one
+
+| You want | Use |
+|---|---|
+| To know whether a change is good | A push. CI does all of it, on more machines than one |
+| One suite this computer cannot run | `standards run <suite> --on ci`: nothing to start or stop |
+| A whole build, an app with its services, an emulator, a program that needs root or could break something | `standards machine run -- …` |
+| Xcode, an iPhone that is tapped | `standards machine run --mac -- …`; for the repository's own app `standards iphone open` |
+| Something small, or many short commands in a row | This computer. Each command on a machine sends the checkout first, and `--no-files` leaves that out |
+
+- **Ask for it before you need it.** `standards machine start` in the background, and go on meanwhile: GitHub may take minutes, for a Mac above all. Whoever has a time limit for its commands may be cut off while it waits; the same command again goes on with the machine that was asked for.
+- **Put what belongs together into one command**, in quotes: `standards machine run -- 'make && ./try.sh'`. Each command is a shell of its own; files, containers and what was started in the background stay.
+- **On a Linux machine you are root** (`sudo` without a password), under systemd, and the machine is thrown away afterwards. So a program that changes the system it runs on can be tried there as on a server, as long as it is this repository's own. It cannot be restarted: for that, and for other distributions, a suite has [virtual machines](ci-toml.md#scenarios).
+- **When it ends with 3 there is none now**, and it says why. That is no failure: do it here, or leave it to CI.
+- **`stop` when you are done**, so that a pull request has the runner.
+
 For one suite of `tests/ci.toml`, `standards run <suite> --on ci` is simpler: it needs no machine that stays.
 
 ## How the two meet

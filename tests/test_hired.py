@@ -1,0 +1,126 @@
+"""`standards machine` as whoever hires one sees it (docs/machines.md). The command, the dashboard and the machine's
+side together are tried in dashboard/line_test.go; here is what happens before a machine's first word."""
+
+import io
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ci"))
+import standards  # noqa: E402
+from standards_ci import github, hired  # noqa: E402
+
+
+class Asked(unittest.TestCase):
+    """GitHub has not given it yet, and the dashboard has never heard of it."""
+
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+        env = mock.patch.dict(os.environ, {"XDG_STATE_HOME": self.home.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.runs, self.asked, self.cancelled = {7: "queued"}, 0, []
+        self.answers = [hired.Lost("there is no such machine")]
+        self.one().keep(dashboard="https://ci.example.com", id="m1", secret="FAKE", repo="alex/atlas", run=7, sent=[])
+        for name, does in (("ask", self.dashboard), ("_begin", self.begin)):
+            p = mock.patch.object(hired, name, does)
+            p.start()
+            self.addCleanup(p.stop)
+        for name, does in (("get", self.run_of), ("call", lambda method, path, *a: self.cancelled.append(path))):
+            p = mock.patch.object(github, name, does)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def one(self):
+        return hired.One(Path(self.home.name), "macos")
+
+    def dashboard(self, *_a, **_kw):
+        said = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    def run_of(self, path):
+        return {"status": self.runs[int(path.rpartition("/")[2])]}
+
+    def begin(self, one, say):
+        self.asked += 1
+        one.keep(dashboard="https://ci.example.com", id="m2", secret="FAKE", repo="alex/atlas", run=8, sent=[])
+
+    ready = {"is": "2", "going": [], "stands": {"state": "ready", "tools": {}}}
+
+    def test_a_second_command_goes_on_with_the_one_that_waits(self):
+        self.answers = [hired.Lost("none"), self.ready]
+        said = []
+        self.assertEqual(hired.start(self.one(), said.append)["stands"]["state"], "ready")
+        self.assertEqual((self.asked, self.one().is_["run"]), (0, 7))
+        self.assertIn("actions/runs/7", said[0])
+
+    def test_one_github_gave_up_on_is_asked_for_anew(self):
+        self.runs[7] = "completed"
+        self.answers = [hired.Lost("none"), self.ready]
+        hired.start(self.one(), lambda _t: None)
+        self.assertEqual((self.asked, self.one().is_["run"]), (1, 8))
+
+    def test_one_that_was_there_and_is_gone_is_not_waited_for(self):
+        self.answers = [self.ready, hired.Lost("gone")]
+        self.assertTrue(self.one().stands())
+        self.assertIsNone(self.one().stands())  # its run may say so a little later
+        self.assertEqual(self.one().is_, {})
+
+    def test_what_is_said_of_it_meanwhile(self):
+        out, bad = io.StringIO(), io.StringIO()
+        with redirect_stdout(out):
+            for system in ("linux", "macos"):
+                now = hired.One(Path(self.home.name), system).stands()
+                print(system, now and now["stands"]["state"])
+        self.assertEqual(out.getvalue(), "linux None\nmacos asked\n")
+        with redirect_stderr(bad), self.assertRaisesRegex(hired.Refused, "not ready yet"):
+            hired.get(self.one(), ["x"], Path(self.home.name))
+
+    def test_stop_takes_it_out_of_the_queue(self):
+        hired.stop(self.one())
+        self.assertEqual(self.cancelled, ["repos/alex/atlas/actions/runs/7/cancel"])
+        self.assertEqual(self.one().is_, {})
+
+
+class Open(unittest.TestCase):
+    """`standards iphone open` on a computer that is no Mac."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = Path(d.name) / "notes"
+        self.root.mkdir()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(standards.main(["--root", str(self.root), "iphone", "new", "--name", "Notes"]), 0)
+
+    def opened(self, *words, code=0):
+        did = []
+        with mock.patch.object(sys, "platform", "linux"), mock.patch.object(hired, "command", lambda root, a: did.append(a) or code), redirect_stderr(io.StringIO()) as bad:
+            ended = standards.main(["--root", str(self.root), "iphone", "open", *words])
+        return ended, did, bad.getvalue()
+
+    def test_a_mac_opens_it_and_the_picture_comes_back(self):
+        ended, did, _ = self.opened("empty", "--picture", ".qa/pictures/it's empty.png")
+        self.assertEqual((ended, [(a.what, a.mac) for a in did]), (0, [("run", True), ("get", True)]))
+        self.assertEqual(did[0].command, ["""standards --root . iphone open empty --picture '.qa/pictures/it'"'"'s empty.png'"""])
+        self.assertEqual((did[1].paths, Path(did[1].to).name), ([".qa/pictures/it's empty.png"], "notes"))
+
+    def test_where_there_is_no_mac_it_says_so_and_fetches_nothing(self):
+        ended, did, _ = self.opened("--picture", "a.png", code=3)
+        self.assertEqual((ended, len(did)), (3, 1))
+
+    def test_a_picture_stays_in_the_repository(self):
+        for path in ("/tmp/a.png", "../a.png"):
+            self.assertEqual(self.opened("--picture", path)[:2], (2, []))
+
+
+if __name__ == "__main__":
+    unittest.main()
