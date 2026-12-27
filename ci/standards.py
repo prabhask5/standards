@@ -499,8 +499,11 @@ def cmd_on_machine(args) -> int:
     root = Path(args.root)
     if args.what == "work":
         return worker.main()
+    if args.what == "up":
+        return machine.up(root_of(args.root), args.suite, args.system)
     try:
         if args.what == "hello":
+            args.system = args.system or "linux"
             machine.hello(root, args.system, args.address, args.session)
             with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
                 f.write(f"job={json.dumps(machine.needs(root, args.system))}\n")
@@ -596,8 +599,17 @@ def main(argv: list[str] | None = None) -> int:
         return q
     x = one("run", "runs a command there as if it ran here: starts the machine if there is none, sends the checkout as it is, gives back output and exit code")
     x.add_argument("--no-files", action="store_true", help="leave the files there as they are")
+    x.add_argument("--in", dest="within", default="", metavar="NAME", help="as root in a virtual machine that `up` left")
     x.add_argument("command", nargs=argparse.REMAINDER, metavar="COMMAND")
     one("start", "starts it and waits until it is ready, to have it later without a wait")
+    x = kind.add_parser("up", help="makes the virtual machines of a suite there and leaves them up, for whoever wants to use what the suite tests")
+    x.add_argument("suite")
+    x.add_argument("--system", default="", help="one of the suite's systems (its first)")
+    x = one("open", "a port of it at an address here, until this is stopped: a page, an API")
+    x.add_argument("port", type=int)
+    x.add_argument("--in", dest="within", default="", metavar="NAME", help="a virtual machine's that `up` left")
+    x.add_argument("--host", default="", help="the name it is asked by (the Host header), where it answers to its own alone")
+    x.add_argument("--at", type=int, default=0, metavar="PORT", help="another port here")
     x = one("get", "fetches files and folders from it")
     x.add_argument("paths", nargs="+", metavar="PATH")
     x.add_argument("--to", default=".", help="a folder here (this one)")
@@ -662,8 +674,9 @@ def main(argv: list[str] | None = None) -> int:
     j.add_argument("--history")
     j.add_argument("--again", help="on a second machine: the tests to run of each job, as JSON; of a job that is not in it, all")
     m = add("on-machine", cmd_on_machine)
-    m.add_argument("what", choices=("hello", "run", "work", "close"))
-    m.add_argument("--system", choices=sorted(machine.SYSTEMS), default="linux")
+    m.add_argument("what", choices=("hello", "run", "work", "close", "up"))
+    m.add_argument("suite", nargs="?", default="")
+    m.add_argument("--system", default="")
     m.add_argument("--address", default="")
     m.add_argument("--session", default="")
     g = add("again", cmd_again)

@@ -13,7 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ci"))
 import standards  # noqa: E402
-from standards_ci import github, hired  # noqa: E402
+from standards_ci import door, github, hired  # noqa: E402
 
 
 class Asked(unittest.TestCase):
@@ -88,6 +88,34 @@ class Asked(unittest.TestCase):
         hired.stop(self.one())
         self.assertEqual(self.cancelled, ["repos/alex/atlas/actions/runs/7/cancel"])
         self.assertEqual(self.one().is_, {})
+
+
+class Request(unittest.TestCase):
+    """What `standards machine open` passes on of what a browser sends."""
+
+    def passed(self, said: bytes, host="") -> bytes:
+        self.back = []
+        return door.request(io.BytesIO(said).read, self.back.append, host)
+
+    def test_it_is_passed_on_whole_and_asks_for_one_answer(self):
+        self.assertEqual(self.passed(b"GET /a?b HTTP/1.1\r\nHost: localhost:3000\r\nConnection: keep-alive\r\nAccept: */*\r\n\r\nGET /next"),
+                         b"GET /a?b HTTP/1.1\r\nHost: localhost:3000\r\nAccept: */*\r\nConnection: close\r\n\r\n")
+        self.assertIn(b"\r\nHost: moi.example.com\r\n", self.passed(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n", "moi.example.com"))
+        self.assertEqual(self.passed(b""), b"")
+
+    def test_its_body_however_it_is_sent(self):
+        self.assertTrue(self.passed(b"POST / HTTP/1.1\r\nContent-Length: 3\r\n\r\na\x00bGET").endswith(b"\r\n\r\na\x00b"))
+        chunks = b"3\r\nabc\r\n0\r\n\r\n"
+        self.assertTrue(self.passed(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n" + chunks + b"GET").endswith(b"\r\n\r\n" + chunks))
+        self.passed(b"POST / HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 1\r\n\r\na")
+        self.assertEqual(self.back, [b"HTTP/1.1 100 Continue\r\n\r\n"])
+
+    def test_what_cannot_go_through_is_said(self):
+        for said, status in ((b"GET / HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", 501), (b"POST / HTTP/1.1\r\nContent-Length: 9000000\r\n\r\n", 413),
+                             (b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nab", 400), (b"GET / HTTP/1.1\r\nX: " + b"x" * 70_000, 431)):
+            with self.assertRaises(door.Bad) as e:
+                self.passed(said)
+            self.assertEqual(e.exception.args[0], status)
 
 
 class Open(unittest.TestCase):

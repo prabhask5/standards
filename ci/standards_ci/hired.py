@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import github, machine, remote, worker
+from . import config, door, github, machine, machines, remote, worker
 
 COMES = 25 * 60     # seconds a machine may take to be there: GitHub gives up on a Mac after 15 minutes
 WAIT = 20
@@ -109,8 +109,9 @@ class One:
         return ask(method, self.at + path, self.is_["secret"], data, **kw)
 
     def work(self, **what) -> int:
-        """Leaves a piece of work for the machine; its number."""
-        return self.ask("POST", "/work", json.dumps({"id": secrets.token_hex(8), **what}).encode())["n"]
+        """Leaves a piece of work for the machine; its number. (The branch is for the owner, who sees whose machine it is.)"""
+        branch = subprocess.run(["git", "branch", "--show-current"], cwd=self.root, capture_output=True, text=True).stdout.strip()
+        return self.ask("POST", "/work", json.dumps({"id": secrets.token_hex(8), **({"branch": branch} if branch else {}), **what}).encode())["n"]
 
     def comes(self) -> bool:
         """Whether GitHub still has the run that becomes the machine."""
@@ -233,15 +234,18 @@ def finished(one: One, n: int, out=None) -> dict:
             return got["came"]
 
 
-def run(one: One, command: list[str], files: bool = True) -> int:
-    """The command on the machine, as if it ran here: its output, and its exit code."""
+def run(one: One, command: list[str], files: bool = True, name: str = "", within: str = "") -> int:
+    """The command on the machine, as if it ran here: its output, and its exit code. `name` is what the owner sees
+    instead of the command; `within`, a virtual machine there that `up` left."""
     now = start(one)
     if files:
         send(one, now)
     here = Path.cwd().resolve()
     folder = str(here.relative_to(one.root)) if here.is_relative_to(one.root) else "."
     line = command[0] if len(command) == 1 else shlex.join(command)
-    n = one.work(do="run", run=line, folder=folder)
+    if within:
+        name, line = name or f"{within}: {line}"[:200], machines.inside(within, line)
+    n = one.work(do="run", run=line, folder=folder, **({"name": name} if name else {}))
     try:
         came = finished(one, n, sys.stdout.buffer)
     except KeyboardInterrupt:
@@ -268,6 +272,14 @@ def get(one: One, paths: list[str], to: Path) -> None:
         to.mkdir(parents=True, exist_ok=True)
         with tarfile.open(packed) as t:
             t.extractall(to, filter="data")
+
+
+def up(one: One, suite: str, system: str) -> int:
+    """The virtual machines of a suite, made and brought to the end of its scenario, and left there."""
+    have = [n for n, s in config.load(one.root).suites.items() if isinstance(s.machines, str)]
+    if suite not in have:
+        raise Refused(f"{suite} is no suite with virtual machines" + (f"; there {'are' if len(have) > 1 else 'is'} {', '.join(have)}" if have else ": tests/ci.toml has none"))
+    return run(one, [shlex.join(["standards", "--root", ".", "on-machine", "up", suite, *(["--system", system] if system else [])])], name=f"building {suite}")
 
 
 def stop(one: One) -> None:
@@ -297,9 +309,14 @@ def command(root: Path, args) -> int:
             if not line:
                 raise Refused("say what to run: standards machine run -- cargo test")
             try:
-                return run(one, line, not args.no_files)
+                within = getattr(args, "within", "")
+                return run(one, line, not args.no_files and not within, within=within)
             except Lost as e:
                 raise Refused(f"the machine is gone ({e}). What ran there ended with it; run this again for a new one") from None
+        if args.what == "up":
+            return up(one, args.suite, args.system)
+        if args.what == "open":
+            return door.open_(one, args.port, args.within, args.host, args.at)
         if args.what == "start":
             now = start(one)
             print("ready: " + ", ".join(f"{k} {v}" for k, v in (now["stands"].get("tools") or {}).items()))

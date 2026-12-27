@@ -3,6 +3,7 @@ worker): it calls out for the next piece of work and says what came of it. Nothi
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import signal
@@ -102,8 +103,10 @@ class Worker:
     def command(self, x: dict) -> int:
         """Runs it and sends what it prints as it comes."""
         where = (self.folder / x.get("folder", "")).resolve()
-        p = subprocess.Popen(["bash", "-c", x["run"]], cwd=where, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        p = subprocess.Popen(["bash", "-c", x["run"]], cwd=where, env=self.env, stdin=subprocess.PIPE if x.get("input") else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         self.running[x["n"]] = p
+        if x.get("input"):
+            threading.Thread(target=self.feed, args=(p, base64.b64decode(x["input"])), daemon=True).start()
         at = 0
         try:
             while said := p.stdout.read1(PIECE):
@@ -115,6 +118,15 @@ class Worker:
         finally:
             del self.running[x["n"]]
         return code if code >= 0 else 128 - code
+
+    @staticmethod
+    def feed(p: subprocess.Popen, what: bytes) -> None:
+        """What a command is given to read. It may end without having read all of it."""
+        try:
+            with p.stdin:
+                p.stdin.write(what)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def stop(self, n: int) -> None:
         p = self.running.get(n)

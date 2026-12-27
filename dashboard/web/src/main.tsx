@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preac
 import { call, listen } from "./api";
 import { Connect, Gate, type Session } from "./pages/gate";
 import { HomePage, useHome } from "./pages/home";
+import { MachinesPage } from "./pages/machines";
 import { MetricsPage } from "./pages/metrics";
 import { PairPage } from "./pages/pair";
 import { PullPageView, PullsPage } from "./pages/pulls";
@@ -48,6 +49,8 @@ function Page({ at, github }: { at: URL; github: boolean }) {
       return <MetricsPage />;
     case "repos":
       return name ? <RepoPage key={at.pathname} repo={repo} /> : <ReposPage />;
+    case "machines":
+      return <MachinesPage />;
     case "standards":
       return <StandardsPage />;
     case "settings":

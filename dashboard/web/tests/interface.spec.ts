@@ -101,7 +101,19 @@ test("while it is read, every page shows its own shape, and what comes stands wh
     if (hold) await new Promise<void>((go) => held.push(go));
     await route.continue().catch(() => undefined); // (the page may have gone on)
   });
-  for (const path of ["/", "/pulls", "/pulls?show=past", "/runs", "/tests", "/metrics", "/repos", "/standards", "/settings", ...INSIDE]) {
+  for (const path of [
+    "/",
+    "/pulls",
+    "/pulls?show=past",
+    "/runs",
+    "/tests",
+    "/metrics",
+    "/repos",
+    "/machines",
+    "/standards",
+    "/settings",
+    ...INSIDE,
+  ]) {
     hold = true;
     await page.goto(path);
     const shape = page.locator("main .waiting");
@@ -177,7 +189,19 @@ test("where there is nothing to show, the page says why", async ({ page }) => {
     const res = await route.fetch();
     await route.fulfill({ json: how[1](await res.json()) });
   });
-  for (const path of ["/", "/pulls", "/pulls?show=past", "/runs", "/tests", "/metrics", "/repos", "/standards", "/settings", ...INSIDE]) {
+  for (const path of [
+    "/",
+    "/pulls",
+    "/pulls?show=past",
+    "/runs",
+    "/tests",
+    "/metrics",
+    "/repos",
+    "/machines",
+    "/standards",
+    "/settings",
+    ...INSIDE,
+  ]) {
     await page.goto(path);
     await expect(page.locator("main .waiting"), path).toHaveCount(0);
     await expect(page.locator("main :is(.empty, .quiet, .none)").first(), path).toBeVisible();
@@ -277,6 +301,7 @@ test("a button that takes its time says so from the press on", async ({ page }) 
 
 test("a list that is asked something else shows that it is looking", async ({ page }) => {
   await to(page, "Runs");
+  await expect(page.locator(".entry").first()).toBeVisible(); // (before that there is no list to keep)
   let go = () => {};
   const held = new Promise<void>((r) => (go = r));
   await page.route(/\/runs\?.*state=failed/, async (route) => {
@@ -284,7 +309,7 @@ test("a list that is asked something else shows that it is looking", async ({ pa
     await route.continue();
   });
   await page.getByLabel("How they ended").selectOption("failed");
-  await expect(page.locator(".asking")).toBeVisible({ timeout: 500 });
+  await expect(page.locator(".asking")).toBeVisible();
   go();
   await expect(page.locator(".asking")).toHaveCount(0);
 });

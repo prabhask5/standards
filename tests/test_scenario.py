@@ -1,14 +1,18 @@
 """Scenarios: what the file may say, and how its steps run, on machines that are stood in for. The real ones
 are the suite `machines` of tests/ci.toml."""
 
+import io
+import shlex
 import sys
 import tempfile
 import textwrap
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ci"))
-from standards_ci import adapters, config, discover, job, machines, plan, providers, scenario, shell  # noqa: E402
+from standards_ci import adapters, config, discover, job, machine, machines, plan, providers, scenario, shell  # noqa: E402
 from standards_ci.adapters import scenario as runs  # noqa: E402
 
 GOOD = """
@@ -186,6 +190,50 @@ class Running(Case):
         self.assertEqual(self.go(only=[first.tests[0].id]).tests[0].verdict, "passed")
         later = self.go(only=[first.tests[0].id], answers=[("moi verify", 1, "")])  # it got further and failed there
         self.assertEqual([(t.id, t.verdict) for t in later.tests], [(first.tests[0].id, "failed")])
+
+
+class Left(Case):
+    """`standards machine up`: the machines of a suite stay for whoever hired the one they are on."""
+
+    def up(self, answers=(), system=""):
+        self.load(GOOD)
+        self.write("tests/ci.toml", """
+            version = 2
+            [release]
+            binaries = "moi"
+            [suite.restore]
+            machines = "tests/e2e/s.toml"
+            needs = "release"
+            nightly = { systems = ["fedora", "ubuntu"], first = "main" }
+            """)
+
+        def provide(ctx, bench, install=True):
+            self.host = host = ctx.host = machines.Host(ctx)
+            host.did, host.answers, host.lost, host.env = [], answers, False, {}
+            host.machine = lambda name, system: host.made.append(m := Stand(host, name, system)) or m
+            bench.undo.append(host.close)
+
+        said = io.StringIO()
+        with mock.patch.object(providers, "provide", provide), mock.patch.object(machines, "carry", lambda *a: shell.Done(0, "", 0)), mock.patch.dict("os.environ"), redirect_stdout(said):
+            code = machine.up(self.root, "restore", system)
+        return code, said.getvalue()
+
+    def test_the_last_one_stays_at_the_end_of_its_steps(self):
+        code, said = self.up()
+        self.assertEqual((code, [m.name for m in self.host.made]), (0, ["new"]))
+        self.assertIn("There is new (fedora): `standards machine run --in new -- …`", said)
+        self.assertIn("✓ new: until moi verify", said)
+        self.assertIn("new (ubuntu)", self.up(system="ubuntu")[1])
+
+    def test_where_a_step_fails_it_stays_as_it_was_then(self):
+        code, said = self.up(answers=[("make.sh", 1, "no disk")])
+        self.assertEqual((code, [m.name for m in self.host.made]), (1, ["old"]))
+        self.assertIn("no disk", said)
+        self.assertIn("It stands as it was when “old: make.sh --all” failed.", said)
+
+    def test_a_command_goes_into_it_as_a_step_does(self):
+        self.assertEqual(shlex.split(machines.inside("new", "moi status; echo 'a b'")),
+                         ["sudo", "incus", "exec", "standards-new", "--cwd", "/root", "--env", f"OUTSIDE={machines.OUTSIDE}", "--", "bash", "-o", "pipefail", "-c", "moi status; echo 'a b'"])
 
 
 if __name__ == "__main__":
