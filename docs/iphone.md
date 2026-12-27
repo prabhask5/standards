@@ -43,6 +43,15 @@ Only `App/` has to be there. A part exists when its folder has a Swift file. No 
 - `Share/` has a class `Share`, `Notifications/` a class `Notifications`: iOS starts them by that name.
 - **The format** is `swift format`'s own, or your `ios/.swift-format`.
 
+## Seeing it without a Mac
+
+```
+standards iphone open                                       # the app of this checkout, on a simulated iPhone
+standards iphone open empty --picture .qa/pictures/empty.png   # at a step of its demo, and a picture of it
+```
+
+On a Mac with Xcode it opens there. Anywhere else a [machine](machines.md) of GitHub's is started, a Mac that stays while it is used, and `standards machine run --mac -- 'axe tap --label Add --udid $SIMULATOR_UDID'` taps in it.
+
 ## `[iphone]` in `tests/ci.toml`
 
 ```toml

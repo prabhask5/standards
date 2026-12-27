@@ -29,6 +29,7 @@ from pathlib import Path
 
 from . import apple, config, discover, providers, runner, shell
 from .adapters import Context
+from .adapters import scenario as scenario_suites
 
 VERSION = 1
 SYSTEMS = {"linux": "ubuntu-24.04", "macos": apple.LABEL}
@@ -217,7 +218,8 @@ def prepare(root: Path, system: str, out: Path) -> tuple[dict[str, str], Bench]:
     """Every tool and package the repository's suites need, once. (what the environment gets, what was done)"""
     bench, env, done = Bench(), {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "line-tables-only", "CARGO_PROFILE_TEST_DEBUG": "line-tables-only"}, set()
     out.mkdir(parents=True, exist_ok=True)
-    env["PATH"] = os.pathsep.join(p for p in (apple.path() if system == "macos" else "", os.environ.get("PATH", "")) if p)
+    # (`standards` too, as the kit puts it on the PATH of a computer)
+    env["PATH"] = os.pathsep.join(p for p in (str(KIT / "agents/bin"), apple.path() if system == "macos" else "", os.environ.get("PATH", "")) if p)
     base = lambda s: Context(root=root, dir=(root / s.dir).resolve(), out=out, suite=replace(s, builds={}, services=[], machines=[], release=None), env=env)
     whole = Context(root=root, dir=root, out=out, suite=config.Suite(name="machine"), env=env)
     if system == "linux" and os.path.exists("/dev/kvm"):  # virtual machines, and Android's emulator
@@ -256,6 +258,33 @@ def tools(root: Path, env: dict[str, str]) -> dict[str, str]:
         if done.ok and (m := re.search(r"Swift version (\d[\w.-]*)", done.output) or re.search(r"(\d+\.\d+[\w.-]*)", done.output)):
             out[name] = m[1]
     return out
+
+
+def up(root: Path, name: str, system: str) -> int:
+    """The virtual machines of a suite, made as CI makes them and brought to the end of its scenario; there they
+    stay, for whoever hired this machine (`standards machine up`)."""
+    suite = discover.suites(root, config.load(root))[name]
+    system = system or next(iter((suite.nightly or {}).get("systems", [])) if isinstance(suite.nightly, dict) else iter(()), "")
+    temp = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+    out = temp / f"standards-up-{name}"
+    out.mkdir(parents=True, exist_ok=True)
+    os.environ.update(STANDARDS_STORE=f"ghcr.io/{owner().lower()}/standards-supply", STANDARDS_GATEWAY=str(temp / "gateway"))
+    ctx = Context(root=root.resolve(), dir=(root / suite.dir).resolve(), out=out, suite=suite, env={"STANDARDS": "2"}, limit=LONGEST, system=system or None)
+    ctx.bench = providers.Bench()
+    try:
+        providers.provide(ctx, ctx.bench)
+        said = scenario_suites.run(ctx)
+    except (providers.Failed, providers.Theirs) as e:
+        print(f"standards: {name} could not be made: {e}", flush=True)
+        return 1
+    bad = next((t for t in said.tests if t.verdict != "passed"), None)
+    for t in said.tests:
+        print(f"{'✓' if t.verdict == 'passed' else '✗'} {t.name}, {t.seconds:.0f} s", flush=True)
+    if bad:
+        print(f"\n{bad.output}\n\nIt stands as it was when “{bad.name}” failed.", flush=True)
+    there = [f"{m.name} ({m.system})" for m in ctx.host.made]
+    print(f"There {'are' if len(there) > 1 else 'is'} {' and '.join(there)}: `standards machine run --in {ctx.host.made[0].name} -- …`" if there else "Its scenario leaves no machine.", flush=True)
+    return 1 if bad else 0
 
 
 # ---- The worker -----------------------------------------------------------------------------------

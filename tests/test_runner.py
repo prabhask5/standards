@@ -499,11 +499,71 @@ class Merged(unittest.TestCase):
             return merged.ask("o/r", "sha", here)
 
     def test_what_passed_with_the_same_content(self):
-        self.assertEqual(self.ask(), {"run": "5", "ended": "2026-12-03T00:00:00Z", "passed": ["u::a", "u::b"], "flaky": ["u::b"]})
+        self.assertEqual(self.ask(), {"run": "5", "ended": "2026-12-03T00:00:00Z", "passed": ["u::a", "u::b"], "flaky": ["u::b"], "jobs": []})
 
     def test_with_other_content_only_its_flakes_count(self):
         for got in (self.ask("t2"), self.ask(""), self.ask("t1", record={k: v for k, v in self.RECORD.items() if k != "tree"})):
             self.assertEqual((got["passed"], got["flaky"]), ([], ["u::b"]))
+
+    @staticmethod
+    def did(ident, verdict="passed", ok=True, **more):
+        return {"id": ident, "suite": ident.split("-")[0], "tier": 1, "runner_seconds": 50, "queue_seconds": 9, "runner": ident, "tests": [{"id": "t", "name": "t", "seconds": 40, "verdict": verdict, "attempts": 1}],
+                "steps": [{"name": "s", "owner": "standards", "seconds": 1, "ok": ok}], **more}
+
+    def left(self, planned, did):
+        """Of these jobs of main, those that still run, and the records of the others."""
+        jobs = [{"id": i, "suite": i.split("-")[0], "runner": r} for i, r in planned]
+        run, kept = merged.reuse(jobs, {"run": "5", "jobs": did})
+        return [j["id"] for j in run], kept
+
+    def test_a_suite_that_passed_with_this_content_is_not_run_again(self):
+        run, kept = self.left([("a", "go"), ("b", "go"), ("c-1of2", "go"), ("c-2of2", "go"), ("image", "image"), ("image-arm64", "image")],
+                              [self.did("a"), self.did("c-1of3"), self.did("c-2of3", tests=[]), self.did("c-3of3"), self.did("image")])
+        self.assertEqual(run, ["b", "image-arm64"])
+        self.assertEqual([r["id"] for r in kept], ["a", "c-1of3", "c-2of3", "c-3of3", "image"])
+        self.assertEqual((kept[0]["reused"], kept[0]["took"], kept[0]["runner_seconds"], kept[0]["queue_seconds"]), ("5", 50, 0, 0))
+        self.assertNotIn("runner", kept[0])
+
+    def test_what_did_not_wholly_pass_runs(self):
+        for did in ([self.did("a", "failed")], [self.did("a", "timed-out")], [self.did("a", ok=False)], [self.did("a", tests=[])], [self.did("a-1of2")], [self.did("a-1of2"), self.did("a-2of2", "failed")]):
+            self.assertEqual(self.left([("a", "go")], did), (["a"], []))
+
+    def test_what_reads_the_change_and_an_app_run_on_main_too(self):
+        planned = [("a", "hygiene"), ("b", "secrets"), ("c", "sync"), ("d", "cmake-lint"), ("e", "iphone-build")]
+        self.assertEqual(self.left(planned, [self.did(i) for i, _ in planned])[0], ["a", "b", "c", "d", "e"])
+
+    def test_only_a_green_run_is_taken_over(self):
+        jobs = [self.did("a")]
+        for outcome, n in (("passed", 1), ("failed", 0), ("pending", 0)):
+            self.assertEqual(len(self.ask(record={**self.RECORD, "jobs": jobs, "outcome": outcome})["jobs"]), n)
+        self.assertEqual(self.ask("t2", record={**self.RECORD, "jobs": jobs, "outcome": "passed"})["jobs"], [])
+
+    def test_the_history_learns_from_what_was_taken_over_and_counts_a_flake_once(self):
+        _, kept = self.left([("a", "go")], [self.did("a", "flaky")])
+        run = {"ended": "2026-12-03T00:00:00Z", "jobs": kept}
+        data = history.update({"version": 1, "tests": {}}, run, merged={"run": "5", "ended": run["ended"], "flaky": ["a::t"]})
+        self.assertEqual((len(data["tests"]["a::t"]["flakes"]), data["tests"]["a::t"]["s"], data["suites"]["a"]["s"]), (1, [40], [50]))
+
+    def test_the_plan_of_main_leaves_them_out_and_the_report_has_them(self):
+        root, d = repo({"tests/test_a.py": "import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\n"}), Path(tempfile.mkdtemp())
+        did = [self.did("python-unittest", suite="python-unittest")]
+
+        def plan(**more):
+            p = {"run": "5", "ended": "2026-12-03T00:00:00Z", "passed": [], "flaky": [], "jobs": [dict(x) for x in did]}
+            with mock.patch.object(merged, "ask", return_value=p), mock.patch.object(standards, "_releasing", return_value=[]), mock.patch.object(standards.release, "wanted", return_value=more.get("release")), \
+                    mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(d / "out"), "GITHUB_STEP_SUMMARY": ""}), contextlib.redirect_stdout(io.StringIO()):
+                standards.main(["--root", str(root), "plan", "--mode", "main", "--out", str(d / "plan.json")])
+            return json.loads((d / "plan.json").read_text())
+        name = next(j["id"] for j in plan()["jobs"] + plan().get("reused", []) if "python" in j["id"])
+        did[0].update(id=name, suite=name)
+        p = plan()
+        self.assertNotIn(name, [j["id"] for j in p["jobs"]])
+        self.assertIn("hygiene", [j["id"] for j in p["jobs"]])
+        run = report.assemble(p, [self.did(j["id"], suite=j["suite"]) for j in p["jobs"]] + p["reused"], {"run_id": "9", "commit": "abcdef0", "repository": "o/r", "ref": "", "started": "x", "ended": "y"})
+        self.assertEqual((run["outcome"], name in [j["id"] for j in run["jobs"]], record.validate(run)), ("passed", True, []))
+        self.assertIn("1 suite passed on the pull request", report.comment(run))
+        released = plan(release={"tag": "v1.0.0", "last": "", "version": "1.0.0"})
+        self.assertIn(name, [j["id"] for j in released["jobs"]])
 
     def test_nothing_is_said_without_a_pull_request_or_an_answer(self):
         self.assertIsNone(self.ask(pulls=[]))
@@ -1294,7 +1354,23 @@ class Runners(unittest.TestCase):
 
     def test_a_suite_joins_once_it_has_shown_that_it_is_quick(self):
         jobs = [self.job("hygiene", "hygiene"), self.job("js-unit"), self.job("slow"), self.job("browser", tier=2), self.job("part", shard=[1, 2])]
-        self.assertEqual(self.packs(jobs, {"js-unit": 4, "slow": 200, "browser": 3, "part": 9}), [["js-unit", "hygiene"], ["slow"], ["browser"], ["part"]])
+        self.assertEqual(self.packs(jobs, {"js-unit": 4, "slow": 200, "browser": 3, "part": 9}), [["js-unit", "hygiene"], ["slow"], ["part"], ["browser"]])
+
+    def test_short_suites_with_services_share_too_and_an_image_is_built_first(self):
+        jobs = [self.job("db", "command", 2, services=["db.yml"]), self.job("image", "image", 2), self.job("bench", "bench", 2), self.job("phone", "command", 2, devices=["android"]),
+                self.job("files", "command", 2, release=["deb"]), self.job("long", "command", 2), self.job("e2e", "playwright", 2, runs_on="other"), self.job("hygiene", "hygiene")]
+        self.assertEqual(self.packs(jobs, {"db": 50, "image": 110, "bench": 9, "phone": 9, "files": 9, "long": 121, "e2e": 90}),
+                         [["hygiene"], ["image", "db"], ["e2e"], ["bench"], ["phone"], ["files"], ["long"]])
+        with tempfile.TemporaryDirectory() as d:
+            m = runner.matrix(Path(d), jobs, {"db": 50, "image": 40})
+        self.assertEqual([(x["id"], x["cache_of"], x["docker"]) for x in m if " " in x["jobs"]], [("short", "short", True)])
+
+    def test_the_parts_of_a_suite_share_a_cache(self):
+        parts = [self.job("e2e", "playwright", 2, id=f"e2e-{i}of2", shard=[i, 2]) for i in (1, 2)]
+        with tempfile.TemporaryDirectory() as d:
+            m = runner.matrix(Path(d), parts)
+            again = runner.doubtful(Path(d), parts[:1], {"e2e-1of2": ["t"]})
+        self.assertEqual([(x["id"], x["cache_of"]) for x in m + again], [("e2e-1of2", "e2e"), ("e2e-2of2", "e2e"), ("again-e2e-1of2", "e2e")])
 
     def test_a_full_runner_is_followed_by_another_and_systems_do_not_mix(self):
         jobs = [self.job(f"s{i}") for i in range(5)] + [self.job("mac", runs_on="xcode-27")]
@@ -1317,6 +1393,15 @@ class Runners(unittest.TestCase):
             data = history.update(data, {"ended": "2026-12-01T00:00:00Z", "jobs": [{"suite": "a", "runner_seconds": s, "steps": [], "tests": [{"id": "x", "seconds": 4, "verdict": "passed"}]}]})
         self.assertEqual(history.seconds(data), {"a": 12.0})
         self.assertEqual(data["suites"]["a"]["fixed"], [6.0, 8.0])
+
+    def test_the_history_learns_how_long_a_whole_suite_keeps_machines_busy(self):
+        def job_(ident, seconds, ok=True):
+            return {"id": ident, "suite": "a", "runner_seconds": seconds, "steps": [{"seconds": 10, "ok": ok}], "tests": [{"id": "x", "seconds": 50, "verdict": "passed"}]}
+        learn = lambda data, *jobs: history.update(data, {"ended": "2026-12-01T00:00:00Z", "jobs": list(jobs)})
+        data = learn({"version": 1, "tests": {}}, job_("a-1of2", 60), job_("a-2of2", 70))
+        self.assertEqual(history.works(data), {"a": 110})
+        self.assertEqual(history.works(learn(data, job_("a-1of2", 60), job_("a-2of2", 5, ok=False))), {"a": 110})  # not all of it
+        self.assertEqual(history.works(learn({"version": 1, "tests": {}}, job_("a-ubuntu", 60), job_("a-fedora", 90))), {"a": 80})
 
 
 class Report(unittest.TestCase):

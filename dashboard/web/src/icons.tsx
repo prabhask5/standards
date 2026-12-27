@@ -54,6 +54,13 @@ export const ICONS: Record<string, ComponentChildren> = {
       <path d="m12 4 8 4-8 4-8-4 8-4ZM4 12l8 4 8-4M4 16l8 4 8-4" />
     </Icon>
   ),
+  "/machines": (
+    <Icon>
+      <path d="M4 15V8.5A1.5 1.5 0 0 1 5.5 7H9l1.5-2.5h8A1.5 1.5 0 0 1 20 6v9M4 15h16v2H4v-2ZM13 9h4" />
+      <circle cx="8" cy="19" r="1.5" />
+      <circle cx="16" cy="19" r="1.5" />
+    </Icon>
+  ),
   "/standards": (
     <Icon>
       <path d="M9 20V4M6 20h6M9 5.5l10-1.5v4L9 9.5" />

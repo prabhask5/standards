@@ -7,6 +7,7 @@ run and which are quarantined. It is kept small on purpose: 20 durations and 30 
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -17,6 +18,7 @@ FLAKY_DAYS = 14
 FLAKES = 2
 CLEAN_RUNS = 20
 FORGET_DAYS = 60  # a test not seen for this long is gone
+PART = re.compile(r"-\d+of\d+$")  # what the id of a split suite's job ends with
 PULLS = 50        # runs of pull requests that were counted: none counts twice
 
 
@@ -56,10 +58,11 @@ def update(data: dict, record: dict, said: dict | None = None, merged: dict | No
         if test in data["tests"]:
             _hold(data["tests"][test], now, since)
     for job in record["jobs"]:
-        if job.get("runner_seconds") and all(s["ok"] for s in job["steps"]):  # what a job of the suite took, and how much of it before its tests
+        busy = job.get("took", job.get("runner_seconds"))  # (one that was taken over from the pull request took it there)
+        if busy and all(s["ok"] for s in job["steps"]):  # what a job of the suite took, and how much of it before its tests
             took = data.setdefault("suites", {}).setdefault(job["suite"], {"s": [], "fixed": []})
-            took["s"] = [*took["s"], job["runner_seconds"]][-DURATIONS:]
-            took["fixed"] = [*took["fixed"], round(max(0.0, job["runner_seconds"] - sum(t["seconds"] for t in job["tests"])), 1)][-DURATIONS:]
+            took["s"] = [*took["s"], busy][-DURATIONS:]
+            took["fixed"] = [*took["fixed"], round(max(0.0, busy - sum(t["seconds"] for t in job["tests"])), 1)][-DURATIONS:]
             took["seen"] = now
         for t in job["tests"]:
             if t["verdict"] == "skipped" or not t.get("id"):
@@ -78,10 +81,29 @@ def update(data: dict, record: dict, said: dict | None = None, merged: dict | No
             if h.get("quarantined") and h["clean"] >= CLEAN_RUNS:
                 h.pop("quarantined")
                 h["flakes"] = []
+    for suite, work in _works(record["jobs"]).items():
+        took = data["suites"][suite]
+        took["work"] = [*took.get("work", []), work][-DURATIONS:]
     old = _day(now) - timedelta(days=FORGET_DAYS)
     data["tests"] = {k: v for k, v in data["tests"].items() if _day(v.get("seen", now)) >= old}
     data["suites"] = {k: v for k, v in data.get("suites", {}).items() if _day(v["seen"]) >= old}
     return data
+
+
+def _works(jobs: list[dict]) -> dict[str, float]:
+    """How long each suite whose jobs all went well kept machines busy, all its parts together, once they were
+    prepared. Of one that ran on several systems, the longest."""
+    by: dict[str, dict[str, float]] = {}
+    bad = {j["suite"] for j in jobs if not all(s["ok"] for s in j.get("steps", []))}
+    for j in jobs:
+        whole = by.setdefault(j["suite"], {})
+        name = PART.sub("", j.get("id") or j["suite"])
+        whole[name] = whole.get(name, 0) + j.get("took", j.get("runner_seconds") or 0) - sum(s.get("seconds", 0) for s in j.get("steps", []))
+    return {s: round(max(w.values()), 1) for s, w in by.items() if s not in bad and max(w.values()) > 0}
+
+
+def works(data: dict) -> dict[str, float]:
+    return {k: percentile(v["work"], 50) for k, v in data.get("suites", {}).items() if v.get("work")}
 
 
 def _hold(h: dict, now: str, since: datetime) -> None:

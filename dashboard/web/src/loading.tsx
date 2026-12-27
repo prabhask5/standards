@@ -291,6 +291,17 @@ const SHAPES = {
       </Part>
     </>
   ),
+  machines: () => (
+    <>
+      <Head />
+      <Part>
+        <Rows n={2} act from={0} />
+      </Part>
+      <Part w={11}>
+        <Rows n={3} from={2} />
+      </Part>
+    </>
+  ),
   standards: () => (
     <>
       <Head />

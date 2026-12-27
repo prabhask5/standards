@@ -7,8 +7,13 @@ of a run on `main` fetches the record of the last run its pull request had. With
 from __future__ import annotations
 
 import json
+import re
 
 from . import changes, github, history, machine
+
+# What says something else on main: the checks of the change itself, which read its commits or its files alone.
+OF_THE_CHANGE = ("hygiene", "secrets", "sync", "cmake-lint")
+PART = re.compile(r"-(\d+)of(\d+)$")
 
 
 def tree(root) -> str:
@@ -41,7 +46,33 @@ def of(record: dict, here: str) -> dict | None:
     same = bool(here) and record.get("tree") == here
     return {"run": str(record["run_id"]), "ended": record["ended"],
             "passed": sorted({n for n, t in tests if t["verdict"] in ("passed", "flaky")}) if same else [],
-            "flaky": sorted({n for n, t in tests if t["verdict"] == "flaky"})}
+            "flaky": sorted({n for n, t in tests if t["verdict"] == "flaky"}),
+            "jobs": [j for j in record["jobs"] if j.get("id")] if same and record.get("outcome") == "passed" else []}
+
+
+def reuse(planned: list[dict], said: dict) -> tuple[list[dict], list[dict]]:
+    """The jobs of a run on main that are still to run, and the records of those that are not: every part of the
+    suite passed on the pull request, with this very content. An iPhone app is built again, because main hands it
+    over. What a flaky test did was counted there."""
+    by: dict[str, dict[int, dict]] = {}
+    whole: dict[str, int] = {}
+    for r in said["jobs"]:
+        m = PART.search(r["id"])
+        name, i, n = (r["id"][: m.start()], int(m[1]), int(m[2])) if m else (r["id"], 1, 1)
+        by.setdefault(name, {})[i] = r
+        whole[name] = n
+    good = {name for name, parts in by.items() if len(parts) == whole[name] and any(r["tests"] for r in parts.values()) and all(
+        all(s["ok"] for s in r["steps"]) and all(t["verdict"] in ("passed", "flaky", "quarantined", "skipped") for t in r["tests"]) for r in parts.values())}
+    left, taken = [], set()
+    for j in planned:
+        name = PART.sub("", j["id"])
+        if name in good and j["runner"] not in OF_THE_CHANGE and not j["runner"].startswith("iphone-"):
+            taken.add(name)
+        else:
+            left.append(j)
+    drop = ("changed_lines", "runner", "ended_seconds", "images", "gateway_misses", "cache_hits", "cache_misses")
+    return left, [{**{k: v for k, v in r.items() if k not in drop}, "reused": said["run"], "took": r.get("took", r["runner_seconds"]), "runner_seconds": 0, "queue_seconds": 0,
+                   "tests": [{**t, "verdict": "passed", "attempts": 1} if t["verdict"] == "flaky" else t for t in r["tests"]]} for name in sorted(taken) for _, r in sorted(by[name].items())]
 
 
 def ask(repo: str, sha: str, here: str) -> dict | None:

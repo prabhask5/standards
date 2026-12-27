@@ -44,6 +44,16 @@ def tag(system: str) -> str:
     return f"machine-{system}-{how.hexdigest()[:12]}"
 
 
+def called(name: str) -> str:
+    """What Incus calls the machine a scenario calls `name`."""
+    return f"standards-{name}"
+
+
+def inside(name: str, command: str) -> str:
+    """The command line that runs a command as root in a machine that is up, as a step of its scenario would."""
+    return shlex.join(["sudo", "incus", "exec", called(name), "--cwd", "/root", "--env", f"OUTSIDE={OUTSIDE}", "--", "bash", "-o", "pipefail", "-c", command])
+
+
 class Host:
     """The runner's side: Incus, its bridge, and the gateway on it."""
 
@@ -116,7 +126,7 @@ class Machine:
         if system not in IMAGES:
             raise Failed(f"no image is known for {system}; there are {', '.join(IMAGES)}")
         self.host, self.name, self.system = host, name, system
-        self.id = f"standards-{name}"
+        self.id = called(name)
 
     # ---- making it
 

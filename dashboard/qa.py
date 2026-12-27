@@ -189,7 +189,7 @@ def reads(c: Check, api: dict) -> dict:
             c.that(False, f"{path} is described")
         return got
 
-    all_ = {p: read(p) for p in ("home", "repos", "pulls", "pulls/past?most=100", "runs?most=400", "tests?most=500", "standards", "iphone", "settings", "settings/hooks", "audit", "notices", "words")}
+    all_ = {p: read(p) for p in ("home", "repos", "pulls", "pulls/past?most=100", "runs?most=400", "tests?most=500", "standards", "machines", "iphone", "settings", "settings/hooks", "audit", "notices", "words")}
     if any(x is None for x in all_.values()):
         return all_
     for p in all_["pulls"]:

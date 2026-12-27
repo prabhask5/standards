@@ -190,3 +190,126 @@ func TestTheFreeMinutesOfPrivateRepositories(t *testing.T) {
 		t.Errorf("a month later: %+v %v", m, err)
 	}
 }
+
+func TestTheOwnerSeesWhoHasAMachineAndEndsIt(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	page := w.letIn().listen()
+	now := time.Now().UTC()
+	one := func() Machine {
+		t.Helper()
+		var room Room
+		w.ask("GET", "machines", nil, &room)
+		if len(room.Linux.Going) != 1 {
+			t.Fatalf("there are %+v", room.Linux.Going)
+		}
+		return room.Linux.Going[0]
+	}
+	is := func(state, what string) {
+		t.Helper()
+		page.within(time.Second, time.Time{}, "machines")
+		if m := one(); m.State != state || m.What != what {
+			t.Errorf("it is %q, %q, not %q, %q", m.State, m.What, state, what)
+		}
+	}
+	w.webhook("workflow_run", M{"action": "requested", "workflow_run": aMachine(99001, "linux", "queued", now)})
+	is("waits", "")
+	w.fake.Set(func() { w.fake.Began("alex/atlas", aMachine(99001, "linux", "in_progress", now)) })
+	w.webhook("workflow_run", M{"action": "in_progress", "workflow_run": aMachine(99001, "linux", "in_progress", now)})
+	is("elsewhere", "") // until it calls here
+	key := w.begins(1)
+	is("preparing", "")
+	w.line("POST", aLine+"/state", key, Stands{State: "preparing", Doing: "crates"}, nil)
+	is("preparing", "crates")
+	w.line("POST", aLine+"/state", key, Stands{State: "ready"}, nil)
+	is("idle", "")
+	w.line("POST", aLine+"/work", "FAKE-secret", M{"do": "take", "commit": "abc"}, nil)
+	w.line("POST", aLine+"/work", "FAKE-secret", M{"do": "run", "run": "make all\nmake try", "branch": "faster-import"}, nil)
+	is("works", "make all …")
+	if m := one(); m.Branch != "faster-import" || m.Repo != "alex/atlas" || !strings.HasSuffix(m.URL, "/actions/runs/99001") {
+		t.Errorf("who has it: %+v", m)
+	}
+	w.line("POST", aLine+"/came/1", key, Came{}, nil)
+	is("idle", "make all …")
+	w.line("POST", aLine+"/work", "FAKE-secret", M{"do": "run", "run": "exec 3<>/dev/tcp", "name": "port 3000"}, nil)
+	is("works", "port 3000")
+
+	// A run of CI is not ended here, and nothing is that is not there.
+	ci := w.s.watch.runsOf("alex/atlas")[0]
+	for _, id := range []string{itoa(ci.ID), "5"} {
+		if code, _ := w.ask("POST", "machines/alex/atlas/"+id+"/stop", M{}, nil); code != 404 {
+			t.Errorf("run %s: %d", id, code)
+		}
+	}
+	var room Room
+	if code, _ := w.ask("POST", "machines/alex/atlas/99001/stop", M{}, &room); code != 200 || len(room.Linux.Going) != 1 || room.Linux.Going[0].State != "stopping" {
+		t.Fatalf("%d %+v", code, room.Linux)
+	}
+	var got heardOf
+	if w.line("GET", aLine+"/work/2", "FAKE-secret", nil, &got); got.Came == nil || !strings.Contains(got.Came.Says, "the owner ended it") {
+		t.Errorf("the agent hears %+v", got.Came)
+	}
+	if code, _ := w.line("POST", aLine+"/next", key, M{}, nil); code != 410 {
+		t.Errorf("the machine goes on: %d", code)
+	}
+	w.webhook("workflow_run", M{"action": "completed", "workflow_run": aMachine(99001, "linux", "completed", now)})
+	room = Room{}
+	if w.ask("GET", "machines", nil, &room); len(room.Linux.Going) != 0 {
+		t.Errorf("it is over, and still there: %+v", room.Linux.Going)
+	}
+	var log []Entry
+	if w.ask("GET", "audit", nil, &log); log[0].Action != "stop a machine" || log[0].Target != "alex/atlas run 99001" {
+		t.Errorf("the log says %+v", log[0])
+	}
+}
+
+func TestTheAgentsHaveOneAlwaysWhereTheOwnerWantsIt(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	now := time.Now().UTC().Add(-time.Minute)
+	run := aMachine(99010, "", "in_progress", now)
+	run["display_title"], run["event"] = "Something", "pull_request"
+	w.webhook("workflow_run", M{"action": "in_progress", "workflow_run": run})
+	for i, label := range []string{"xcode-27", "ubuntu-24.04"} {
+		w.webhook("workflow_job", M{"action": "queued", "workflow_job": M{"id": 6 + i, "run_id": 99010, "run_attempt": 1, "name": "ci / " + label, "head_branch": "x", "status": "queued", "created_at": now, "labels": []string{label}}})
+	}
+	is := func(linux, mac bool) {
+		t.Helper()
+		var room Room
+		if w.ask("GET", "machines", nil, &room); room.Linux.Room != linux || room.MacOS.Room != mac || room.Linux.Kept != linux || room.MacOS.Kept != mac || room.Linux.Waits != 1 {
+			t.Errorf("Linux %+v, macOS %+v", room.Linux, room.MacOS)
+		}
+	}
+	is(false, false)
+	var p Prefs
+	w.ask("GET", "settings", nil, &p)
+	yes := true
+	p.AgentsFirst = &yes
+	page := w.letIn().listen()
+	w.must(200, "PUT", "settings", p, `"agents_first":true`)
+	page.within(time.Second, time.Time{}, "machines")
+	is(true, true)
+	p.AgentsFirst = nil // an app that knows nothing of it
+	w.must(200, "PUT", "settings", p, `"agents_first":true`)
+
+	// The first is asked for and stays though it does nothing; a second is neither.
+	w.webhook("workflow_run", M{"action": "requested", "workflow_run": aMachine(99001, "linux", "queued", now)})
+	is(false, false)
+	key := w.begins(1)
+	idle := func() {
+		w.s.lines.mu.Lock()
+		w.s.lines.all[strings.TrimPrefix(aLine, "/hooks/machines/")].last = time.Now().Add(-5 * time.Minute)
+		w.s.lines.mu.Unlock()
+	}
+	idle()
+	if code, text := w.line("POST", aLine+"/next", key, M{}, nil); code != 200 {
+		t.Errorf("the one they may always have was sent away: %d %s", code, text)
+	}
+	w.s.lines.mu.Lock()
+	w.s.lines.all["another"] = &line{began: time.Now().Add(-time.Hour), changed: make(chan struct{})}
+	w.s.lines.mu.Unlock()
+	idle()
+	if code, _ := w.line("POST", aLine+"/next", key, M{}, nil); code != 410 {
+		t.Errorf("a second one without work stays while CI waits: %d", code)
+	}
+}

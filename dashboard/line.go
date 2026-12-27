@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,11 +31,14 @@ import (
 
 const (
 	linesAtOnce  = 40
-	keptAfter    = time.Hour         // a machine that ended can still be asked what became of it
-	outputKept   = 4 << 20           // of each piece of work, the newest
-	largestFile  = 90 << 20          // Cloudflare takes no more than 100 MB
-	waitsAtMost  = 25 * time.Second  // for something to say: under what a proxy allows
-	idleWhenFull = time.Minute       // a machine without work goes when CI waits for a runner
+	keptAfter    = time.Hour        // a machine that ended can still be asked what became of it
+	outputKept   = 4 << 20          // of each piece of work, the newest
+	largestFile  = 90 << 20         // Cloudflare takes no more than 100 MB
+	outputsKept  = 60               // pieces of work that have ended and can still be read again
+	largestWork  = 2 << 20          // what a command is given to read is in it
+	waitsAtMost  = 25 * time.Second // for something to say: under what a proxy allows
+	idleWhenFull = time.Minute      // a machine without work goes when CI waits for a runner (patience)
+	patienceMost = 10 * time.Minute
 	lineAlive    = 390 * time.Minute // GitHub ends a job after six hours; what is said to go on for longer ended unheard
 )
 
@@ -47,7 +51,12 @@ type Work struct {
 	Folder string   `json:"folder,omitempty"`
 	Commit string   `json:"commit,omitempty"`
 	Paths  []string `json:"paths,omitempty"`
-	Of     int      `json:"of,omitempty"` // which work to stop
+	Of     int      `json:"of,omitempty"`    // which work to stop
+	Input  []byte   `json:"input,omitempty"` // what a command reads
+
+	// For the owner's page (machines.go): on which branch it is done, and what it is called where its command says little.
+	Branch string `json:"branch,omitempty"`
+	Name   string `json:"name,omitempty"`
 }
 
 // Came is how a piece of work ended.
@@ -60,6 +69,7 @@ type Came struct {
 type work struct {
 	Work
 	taken  bool
+	left   time.Time // when it was left here
 	output []byte
 	from   int // where output begins: what came before was let go
 	came   *Came
@@ -84,6 +94,9 @@ type line struct {
 	attempt      int
 	stands       Stands
 	all          []*work
+	branch       string
+	ready        time.Time
+	shown        string            // what the owner's page was last told of
 	files        map[string]string // where what one side sent the other lies: "in" to the machine, "out" of it
 	last         time.Time         // something was asked of it
 	began, ended time.Time
@@ -127,6 +140,50 @@ func (l *line) drop() {
 	clear(l.files)
 }
 
+// patience is how long it may be without work when CI waits for a runner: longer the more was put into it. A test
+// server that took ten minutes to build is not taken from somebody who thinks for two.
+func (l *line) patience() time.Duration {
+	most := idleWhenFull
+	if !l.ready.IsZero() {
+		most = max(most, l.ready.Sub(l.began))
+	}
+	for _, x := range l.all {
+		if x.came != nil {
+			most = max(most, time.Duration(x.came.Seconds*float64(time.Second)))
+		}
+	}
+	return min(most, patienceMost)
+}
+
+// does is what it does now, for the owner's page: its state, what of, and since when.
+func (l *line) does() (state, what string, since time.Time) {
+	if l.stands.State != "ready" {
+		return "preparing", l.stands.Doing, l.began
+	}
+	for _, x := range slices.Backward(l.all) {
+		if x.Do != "run" {
+			continue
+		}
+		what = cmp.Or(x.Name, firstLine(x.Run))
+		if x.came == nil {
+			return "works", what, x.left
+		}
+		break
+	}
+	return "idle", what, l.last
+}
+
+func firstLine(command string) string {
+	first, rest, _ := strings.Cut(strings.TrimSpace(command), "\n")
+	if r := []rune(first); len(r) > 120 {
+		first, rest = string(r[:120]), "…"
+	}
+	if rest != "" {
+		first += " …"
+	}
+	return first
+}
+
 func (l *line) works() bool {
 	for _, x := range l.all {
 		if x.came == nil {
@@ -134,6 +191,16 @@ func (l *line) works() bool {
 		}
 	}
 	return false
+}
+
+// oldest says whether nobody has had a machine for longer. It holds the lock.
+func (ls *Lines) oldest(l *line) bool {
+	for _, x := range ls.all {
+		if x != l && x.ended.IsZero() && x.began.Before(l.began) {
+			return false
+		}
+	}
+	return true
 }
 
 // tidy forgets those that ended a while ago, and ends those that will not say it any more. It holds the lock.
@@ -174,7 +241,7 @@ func sent(w http.ResponseWriter, v any) {
 }
 
 func lettered(w http.ResponseWriter, r *http.Request, into any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(into); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, largestWork)).Decode(into); err != nil {
 		plain(w, 400, "not what is said here")
 		return false
 	}
@@ -263,6 +330,7 @@ func (s *Server) lineHello(w http.ResponseWriter, r *http.Request) {
 	l := &line{secret: strings.ToLower(said.Session), key: fingerprint(key), repo: c.Repository, system: said.System, run: c.Run, attempt: said.Attempt,
 		stands: Stands{State: "preparing"}, files: map[string]string{}, last: now, began: now, changed: make(chan struct{})}
 	s.lines.all[id] = l
+	defer s.lineShows(l)
 	if why != "" {
 		l.over("full", why)
 		plain(w, 410, why)
@@ -274,7 +342,7 @@ func (s *Server) lineHello(w http.ResponseWriter, r *http.Request) {
 // lined lets in whoever has the right word for a machine: its own key, or the secret it was started with.
 func (s *Server) lined(agent bool, h func(http.ResponseWriter, *http.Request, *line)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20)) // before the lock: whoever is slow keeps nobody waiting
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, largestWork)) // before the lock: whoever is slow keeps nobody waiting
 		if err != nil {
 			plain(w, 413, "it did not come whole")
 			return
@@ -301,6 +369,16 @@ func (s *Server) lined(agent bool, h func(http.ResponseWriter, *http.Request, *l
 			return
 		}
 		h(w, r, l)
+		s.lineShows(l)
+	}
+}
+
+// lineShows tells the owner's page when something it shows of this machine is not as it was. It holds the lock.
+func (s *Server) lineShows(l *line) {
+	state, what, _ := l.does()
+	if now := strings.Join([]string{state, what, l.branch, strconv.FormatBool(l.ended.IsZero())}, "\n"); now != l.shown {
+		l.shown = now
+		s.hub.tell("machines")
 	}
 }
 
@@ -337,6 +415,9 @@ func (s *Server) lineState(w http.ResponseWriter, r *http.Request, l *line) {
 		l.over(said.Why, said.Says)
 	} else {
 		l.stands, l.last = said, time.Now()
+		if said.State == "ready" && l.ready.IsZero() {
+			l.ready = l.last
+		}
 		l.tell()
 	}
 	sent(w, map[string]bool{})
@@ -353,7 +434,7 @@ func (s *Server) lineNext(w http.ResponseWriter, r *http.Request, l *line) {
 		return nil
 	}
 	s.until(r, l, func() bool { return next() != nil || !l.ended.IsZero() })
-	if !l.works() && l.ended.IsZero() && time.Since(l.last) > idleWhenFull && s.watch.waits(time.Now().UTC())[l.system] > 0 {
+	if !l.works() && l.ended.IsZero() && time.Since(l.last) > l.patience() && !(s.lines.oldest(l) && s.agentsFirst()) && s.watch.waits(time.Now().UTC())[l.system] > 0 {
 		l.over("full", "a pull request waits for a runner, and this machine had no work")
 	}
 	if !l.ended.IsZero() {
@@ -462,8 +543,17 @@ func (s *Server) lineWork(w http.ResponseWriter, r *http.Request, l *line) {
 		}
 	}
 	x.N = len(l.all) + 1
-	l.all = append(l.all, &work{Work: x})
 	l.last = time.Now()
+	l.all = append(l.all, &work{Work: x, left: l.last})
+	if x.Branch != "" {
+		l.branch = x.Branch
+	}
+	// (each request to a port of it is one: what they answered is not kept for as long as the machine is there)
+	if n := len(l.all) - 1 - outputsKept; n >= 0 {
+		if old := l.all[n]; old.came != nil {
+			old.from, old.output, old.Input = old.from+len(old.output), nil, nil
+		}
+	}
 	l.tell()
 	sent(w, map[string]int{"n": x.N})
 }

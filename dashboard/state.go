@@ -47,8 +47,8 @@ type State struct {
 	Synced time.Time        `json:"synced"`
 	Heard  time.Time        `json:"heard,omitzero"` // the last webhook
 
-	Machines map[string]Machine `json:"machines"`        // those of sessions that are there, by run
-	Spent    *Spent             `json:"spent,omitempty"` // of this month's free minutes
+	Machines map[string]machineRun `json:"machines"`        // those of sessions that are there, by run
+	Spent    *Spent                `json:"spent,omitempty"` // of this month's free minutes
 
 	// iPhone apps (iphone.go). Each is made anew for every change, and never changed where it is.
 	AppsPage   string           `json:"apps_page,omitempty"` // where they are installed from
@@ -58,7 +58,7 @@ type State struct {
 }
 
 func newState() *State {
-	return &State{Repos: map[string]*Repo{}, Pulls: map[string]*Pull{}, Runs: map[string][]Run{}, Past: map[string]*Pull{}, Whole: map[string]bool{}, Machines: map[string]Machine{}, Icons: map[string]int64{}, AppChanges: map[string]int{}}
+	return &State{Repos: map[string]*Repo{}, Pulls: map[string]*Pull{}, Runs: map[string][]Run{}, Past: map[string]*Pull{}, Whole: map[string]bool{}, Machines: map[string]machineRun{}, Icons: map[string]int64{}, AppChanges: map[string]int{}}
 }
 
 func pullKey(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }

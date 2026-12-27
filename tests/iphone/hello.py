@@ -95,6 +95,11 @@ def main(only: list[str]) -> int:
         TOOK.extend(t["name"] for t in r["tests"] if r["suite"] == "iphone-budgets")
     for n, f in enumerate(report.failures({"jobs": records}), 1):
         print(wait.say(f, n))
+    opens = True
+    if not only and sys.platform == "darwin":  # as an agent opens it, to use it
+        done = shell.run([sys.executable, str(HERE / "ci/standards.py"), "iphone", "open", "notes", "--picture", ".qa/notes.png"], root, limit=900)
+        opens = done.ok and (root / ".qa/notes.png").stat().st_size > 10_000
+        print(shell.tail(done.output, 10, 2000))
     app = next(iter(out.rglob("app/app.zip")), None)
     signed = True
     if app and sys.platform == "darwin":
@@ -110,7 +115,7 @@ def main(only: list[str]) -> int:
                 print(f"flaky: {t['name']}: {' '.join((t.get('output') or t.get('message') or '').split())[:400]}")
     shutil.rmtree(root.parent, ignore_errors=True)
     print(json.dumps({r["suite"]: job.state(r) for r in records}))
-    return 0 if signed and records and all(job.state(r) == "passed" for r in records) else 1
+    return 0 if signed and opens and records and all(job.state(r) == "passed" for r in records) else 1
 
 
 if __name__ == "__main__":

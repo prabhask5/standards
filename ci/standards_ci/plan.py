@@ -121,7 +121,7 @@ def limit(s: Suite, t: int, known: float) -> int:
 
 def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None = None,
          backends: dict | None = None, trusted: bool = True, changed: list[str] | None = None, seconds: dict[str, float] | None = None,
-         one: str | None = None, only: list[str] | None = None, before_merge: bool = False) -> dict:
+         one: str | None = None, only: list[str] | None = None, before_merge: bool = False, works: dict[str, float] | None = None) -> dict:
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
     where = backends_.load(backends)
@@ -153,7 +153,7 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
             continue
         t = tier(s)
         own = {k.removeprefix(f"{name}::"): v for k, v in history.items() if k.startswith(f"{name}::")}
-        n = optimize.shards(own, TIERS[t], MAX_JOBS_PER_SUITE) if s.runner in SHARDED else 1
+        n = optimize.shards(own, TIERS[t], MAX_JOBS_PER_SUITE, work=(works or {}).get(name, 0)) if s.runner in SHARDED else 1
         known = sum(optimize.percentile(h.durations, 90) for h in own.values() if h.durations)
         if s.runner in SHARDED and not known:
             n = first_guess(root, s)

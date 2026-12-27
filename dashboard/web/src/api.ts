@@ -250,6 +250,33 @@ export interface Signing {
   link: string;
   making: Making;
 }
+/** One of GitHub's machines that an agent has. */
+export interface Machine {
+  repo: string;
+  run: number;
+  system: "linux" | "macos";
+  created: string;
+  state: "waits" | "preparing" | "works" | "idle" | "elsewhere" | "stopping";
+  branch?: string;
+  /** The step it is at, or its command: the last one where it is idle. */
+  what?: string;
+  since: string;
+  url: string;
+}
+export interface Places {
+  going: Machine[];
+  most: number;
+  /** Jobs of CI that have no runner yet. */
+  waits: number;
+  room: boolean;
+  /** There is room though CI waits: the owner lets the agents have one always. */
+  kept?: boolean;
+}
+export interface Room {
+  minutes: { used: number; included: number; left: number; again: string };
+  linux: Places;
+  macos: Places;
+}
 export interface Week {
   start: string;
   slow: number | null;
@@ -302,6 +329,8 @@ export interface Prefs {
   notify: Notify;
   has_token: boolean;
   auto_patch: boolean;
+  /** One machine of the agents comes also while CI waits. */
+  agents_first: boolean;
   merge_anyway: boolean;
   app: string;
   app_id: number;

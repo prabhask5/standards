@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -216,6 +218,54 @@ func TestAMachineGivesWayToAPullRequest(t *testing.T) {
 	}
 }
 
+// What was long in the making is not taken from whoever thinks for a moment.
+func TestAMachineIsKeptForAsLongAsItTookToGetItReady(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		ready time.Duration
+		took  float64
+		want  time.Duration
+	}{{0, 0, time.Minute}, {20 * time.Second, 3, time.Minute}, {3 * time.Minute, 3, 3 * time.Minute}, {time.Minute, 400, 400 * time.Second}, {time.Minute, 4000, patienceMost}} {
+		l := &line{began: now, all: []*work{{came: &Came{Seconds: c.took}}, {}}}
+		if c.ready > 0 {
+			l.ready = now.Add(c.ready)
+		}
+		if got := l.patience(); got != c.want {
+			t.Errorf("ready after %s, and the longest command took %v s: it may be idle for %s, not %s", c.ready, c.took, got, c.want)
+		}
+	}
+}
+
+func TestWhatACommandReadsArrivesWhole(t *testing.T) {
+	w := start(t)
+	key := w.begins(1)
+	bytes := []byte("GET / HTTP/1.1\r\n\x00\xff")
+	w.line("POST", aLine+"/work", "FAKE-secret", M{"do": "run", "run": "cat", "input": bytes}, nil)
+	var next struct{ Work *Work }
+	if w.line("POST", aLine+"/next", key, M{}, &next); next.Work == nil || string(next.Work.Input) != string(bytes) {
+		t.Errorf("it got %+v", next.Work)
+	}
+}
+
+func TestWhatWasSaidLongAgoIsLetGo(t *testing.T) {
+	w := start(t)
+	key := w.begins(1)
+	n := outputsKept + 3
+	for i := range n {
+		at := itoa(int64(i + 1))
+		w.line("POST", aLine+"/work", "FAKE-secret", M{"do": "run", "run": "curl"}, nil)
+		w.line("POST", aLine+"/next", key, M{}, nil)
+		w.line("POST", aLine+"/said/"+at+"?at=0", key, []byte("an answer"), nil)
+		w.line("POST", aLine+"/came/"+at, key, Came{}, nil)
+	}
+	var first, last heardOf
+	w.line("GET", aLine+"/work/1", "FAKE-secret", nil, &first)
+	w.line("GET", aLine+"/work/"+itoa(int64(n)), "FAKE-secret", nil, &last)
+	if len(first.Output) != 0 || first.Lost != len("an answer") || first.Came == nil || string(last.Output) != "an answer" {
+		t.Errorf("the first: %+v, the last: %+v", first, last)
+	}
+}
+
 func TestNothingIsLeftOfAMachineThatEnded(t *testing.T) {
 	w := start(t)
 	key := w.begins(1)
@@ -383,6 +433,61 @@ func TestACommandRunsOnAMachine(t *testing.T) {
 	if n := len(w.fake.Machines); n != 1 {
 		t.Errorf("%d machines were asked for", n)
 	}
+	// A port of it at an address here: what a page asks goes there, and what streams streams.
+	at := make(chan http.Header, 9)
+	page := httptest.NewServer(http.HandlerFunc(func(a http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Header.Set("Host", r.Host)
+		at <- r.Header
+		if r.URL.Path == "/events" {
+			_, _ = a.Write([]byte("data: one\n\n"))
+			a.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		a.Header().Set("X-Here", "yes")
+		a.WriteHeader(201)
+		_, _ = a.Write(append([]byte(r.Method+" "+r.URL.String()+" "), body...))
+	}))
+	defer page.Close()
+	_, port, _ := net.SplitHostPort(page.Listener.Addr().String())
+	free, _ := net.Listen("tcp", "127.0.0.1:0")
+	_, mineToo, _ := net.SplitHostPort(free.Addr().String())
+	_ = free.Close()
+	door := exec.Command("python3", program, "machine", "open", port, "--at", mineToo, "--host", "app.example.com")
+	door.Dir, door.Env = here, append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}, mine...)
+	said, _ := door.StdoutPipe()
+	if err := door.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = door.Process.Kill(); _ = door.Wait() }()
+	if line, _ := bufio.NewReader(said).ReadString('\n'); !strings.Contains(line, "http://127.0.0.1:"+mineToo+" is port "+port) {
+		t.Fatalf("it says %q", line)
+	}
+	big := strings.Repeat("a line of a form\x00\xff", 5000)
+	res, err := http.Post("http://127.0.0.1:"+mineToo+"/save?x=1", "text/plain", strings.NewReader(big))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 201 || res.Header.Get("X-Here") != "yes" || string(got) != "POST /save?x=1 "+big || (<-at).Get("Host") != "app.example.com" {
+		t.Errorf("%d, %d bytes", res.StatusCode, len(got))
+	}
+	if res, err = http.Get("http://127.0.0.1:" + mineToo + "/events"); err != nil {
+		t.Fatal(err)
+	}
+	if line, _ := bufio.NewReader(res.Body).ReadString('\n'); line != "data: one\n" {
+		t.Errorf("the stream begins with %q", line)
+	}
+	_ = res.Body.Close()
+	page.CloseClientConnections()
+	_ = page.Listener.Close()
+	if res, err = http.Get("http://127.0.0.1:" + mineToo + "/"); err != nil || res.StatusCode != 502 {
+		t.Errorf("with nobody there: %v %v", res, err)
+	}
+	if _, bad, code = run(here, "up", "nothing"); code != 3 || !strings.Contains(bad, "no suite with virtual machines") {
+		t.Errorf("up: %d %s", code, bad)
+	}
 	if out, bad, code = run(here, "stop"); code != 0 {
 		t.Errorf("stop: %s%s", out, bad)
 	}
@@ -393,7 +498,7 @@ func TestACommandRunsOnAMachine(t *testing.T) {
 	// Where there is none to be had, that is said, and nothing is started.
 	w.s.watch.state.mu.Lock()
 	for n := range machinesAtOnce["macos"] {
-		w.s.watch.state.Machines[itoa(int64(n))] = Machine{"alex/atlas", int64(n), "macos", time.Now()}
+		w.s.watch.state.Machines[itoa(int64(n))] = machineRun{Repo: "alex/atlas", Run: int64(n), System: "macos", Created: time.Now()}
 	}
 	w.s.watch.state.mu.Unlock()
 	if _, bad, code = run(here, "run", "--mac", "true"); code != 3 || !strings.Contains(bad, "no machine now: as many as there may be") || len(w.fake.Machines) != 1 {

@@ -183,9 +183,11 @@ jobs:
           passed() { echo "passed=true" >> "$GITHUB_OUTPUT"; }
           [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: only the checks above were tried."; passed; exit 0; }
           python3 ci/canary.py --sha "$GITHUB_SHA" --found "$RUNNER_TEMP/found.txt" && passed && exit 0
+          [ $? != 3 ] || { echo "outdated=true" >> "$GITHUB_OUTPUT"; exit 0; } # a newer version is tried instead: the tag waits for it
           [ -s "$RUNNER_TEMP/found.txt" ] || exit 1 # it could not try them: that is this repository's
           echo "::warning title=v2 stays where it is::What this version turns red in other repositories is in the log and in an issue."
-      - env:
+      - if: steps.try.outputs.outdated != 'true'
+        env:
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/canary.py --sha "$GITHUB_SHA" --tell "$RUNNER_TEMP/found.txt"
 
@@ -201,7 +203,10 @@ jobs:
       actions: write # to start the reconciler
     steps:
       - env:
-          GH_TOKEN: ${{ github.token }}
+          # GitHub refuses the job's own token a commit whose workflows are not those of main any more, and a trial
+          # takes hours: something may have been merged since.
+          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN || github.token }}
+          STARTS: ${{ github.token }}
         run: |
           ref="repos/$GITHUB_REPOSITORY/git/refs"
           # (gh prints the answer's body when there is no such tag.)
@@ -211,7 +216,7 @@ jobs:
           gh api -X PATCH "$ref/tags/v2" -f sha="$GITHUB_SHA" -F force=true --jq .ref
           # The files every repository has come from the tag: when they changed, bring them now.
           if gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("templates/"))] | length > 0' | grep true >/dev/null; then
-            gh workflow run reconcile.yml -R "$GITHUB_REPOSITORY" --ref main
+            GH_TOKEN="$STARTS" gh workflow run reconcile.yml -R "$GITHUB_REPOSITORY" --ref main
           fi
 
   # The webhook Worker (webhook/), with the Cloudflare token `node webhook/setup.mjs` stored. Without
