@@ -17,13 +17,12 @@ import sys
 import tarfile
 import tempfile
 import time
-import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import config, door, github, machine, machines, remote, worker
+from . import agents, config, door, github, machine, machines, remote, worker
 
 COMES = 25 * 60     # seconds a machine may take to be there: GitHub gives up on a Mac after 15 minutes
 WAIT = 20
@@ -40,10 +39,10 @@ class Lost(Exception):
 
 def dashboard() -> str:
     """Where both sides meet: this standard's dashboard."""
-    at = os.environ.get("STANDARDS_DASHBOARD") or tomllib.loads((machine.KIT / "standard.toml").read_text()).get("dashboard", {}).get("address", "")
+    at = agents.dashboard()
     if not at:
         raise Refused("this standard has no dashboard, over which a machine and this computer talk (docs/dashboard.md); its address belongs in standard.toml, [dashboard]")
-    return at.rstrip("/")
+    return at
 
 
 def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60, to: Path | None = None, tries: int = 6):

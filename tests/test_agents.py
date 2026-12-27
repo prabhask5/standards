@@ -5,17 +5,20 @@ import importlib.util
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
-from standards_ci import agents, github, pictures, review, tidy, wait  # noqa: E402
+from standards_ci import agents, github, hired, pictures, review, tidy, wait  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("standards_cli", ROOT / "ci/standards.py")
 cli = importlib.util.module_from_spec(spec)
@@ -331,8 +334,57 @@ class Setup(Folder):
         self.assertEqual(command("agents", "check", "--home", home)[0], 1)
 
     def test_the_greeting_is_silent_outside_the_standard(self):
-        self.assertEqual(command("--root", self.root, "hello"), (0, ""))
-        self.assertIn("Suites: hygiene", command("--root", ROOT, "hello")[1])
+        with mock.patch.object(agents, "links", return_value="The dashboard is there."):
+            self.assertEqual(command("--root", self.root, "hello"), (0, ""))
+            said = command("--root", ROOT, "hello")[1]
+        self.assertIn("Suites: hygiene", said)
+        self.assertIn("\nThe dashboard is there.\n", said)
+
+    def dashboard(self, status):
+        """The address of one that answers its open path like this."""
+        class Answer(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                self.send_response(status if self.path == "/api/v1/instance" else 404)
+                self.end_headers()
+
+            def log_message(self, *_a):
+                pass
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def test_agents_link_to_the_dashboard_wherever_it_is(self):
+        at, who = self.dashboard(200), agents.owner()
+        with mock.patch.dict(os.environ, {"STANDARDS_DASHBOARD": at + "/"}):
+            said = agents.links()
+        for github_, ours in ((f"{who}/REPO/pull/N", f"pulls/{who}/REPO/N"), (f"{who}/REPO/actions/runs/ID", f"runs/{who}/REPO/ID"), (f"{who}/REPO", f"repos/{who}/REPO")):
+            self.assertIn(f"github.com/{github_}", said)
+            self.assertIn(f" is {at}/{ours}", said)
+            self.assertIn(f'return "/{ours.split("/")[0]}/" + repo', (ROOT / "dashboard/links.go").read_text())
+
+    def test_the_address_is_the_standards_own(self):
+        kit = self.root / "kit"
+        kit.mkdir()
+        with mock.patch.dict(os.environ), mock.patch.object(agents, "KIT", kit):
+            os.environ.pop("STANDARDS_DASHBOARD", None)
+            for text, at in (('[dashboard]\naddress = "https://checks.example.org/"\n', "https://checks.example.org"), ('[dashboard]\naddress = ""\n', ""), ("", "")):
+                (kit / "standard.toml").write_text(text)
+                self.assertEqual(agents.dashboard(), at)
+                if at:
+                    self.assertEqual(hired.dashboard(), at)
+                else:
+                    self.assertRaises(hired.Refused, hired.dashboard)
+            self.assertEqual(agents.links(), "")  # none is set up: nothing is asked
+
+    def test_a_dashboard_that_does_not_answer_is_not_linked_to(self):
+        gone = socket.socket()
+        gone.bind(("127.0.0.1", 0))  # (it takes no connection)
+        self.addCleanup(gone.close)
+        for at in (self.dashboard(404), self.dashboard(502), f"http://127.0.0.1:{gone.getsockname()[1]}", "no address"):
+            with self.subTest(at), mock.patch.dict(os.environ, {"STANDARDS_DASHBOARD": at}):
+                self.assertEqual(agents.links(), "")
 
     def test_a_computer_gets_the_kit_once_and_keeps_its_own(self):
         (self.root / ".claude").mkdir()
