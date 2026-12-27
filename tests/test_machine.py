@@ -205,6 +205,16 @@ class Needs(unittest.TestCase):
         self.assertIn("ms-playwright", got["cache_paths"])
         self.assertEqual(machine.needs(ROOT, "macos")["runs_on"], apple.LABEL)
 
+    def test_it_can_make_the_release_a_suites_machines_install(self):
+        """`machine up` of such a suite builds the packages first."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "tests").mkdir()
+            (root / "Cargo.toml").write_text('[package]\nname = "x"\n')
+            (root / "tests/ci.toml").write_text('version = 2\n[release]\nbinaries = ["x"]\npackages = ["deb", "rpm"]\n[suite.whole]\nrun = "true"\nneeds = ["release"]\n')
+            self.assertLessEqual({"cargo-deb", "cargo-generate-rpm"}, set(machine.needs(root, "linux")["tools"].split(",")))
+            self.assertNotIn("cargo-deb", machine.needs(root, "macos")["tools"])
+
     def test_a_mistake_in_ci_toml_is_no_reason_to_have_none(self):
         with mock.patch.object(config, "load", side_effect=config.ConfigError(["suite.x: unknown key"])), mock.patch("builtins.print"):
             self.assertEqual(machine.needs(ROOT, "linux")["go"], "dashboard/go.mod")
