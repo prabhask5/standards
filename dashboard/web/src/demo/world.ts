@@ -88,7 +88,11 @@ export interface How {
   held?: number;
   /** No update of a dependency is open. */
   people?: boolean;
-  measured?: "nothing" | "little";
+  measured?: "nothing" | "little" | "stopped";
+  /** The same for one repository. */
+  measuredOf?: Record<string, "nothing" | "little" | "stopped">;
+  /** GitHub makes the App, as if somebody had pressed Create there. */
+  makesApp?: boolean;
   /** Nobody has an iPhone app. */
   noApps?: boolean;
 }
@@ -146,11 +150,19 @@ interface Playing {
   from: number;
   /** Jobs that are not run again. */
   kept: Job[];
+  /** It goes on for as long as the journey is about something else. */
+  stays?: boolean;
   then: () => void;
 }
+const TICK = 400;
 const WAITS = 1500;
 const PLANS = 2500;
 const RUNS = 28_000;
+const SETUP = [
+  { name: "set up the toolchain", seconds: 6.2, ok: true },
+  { name: "JavaScript packages", seconds: 12, ok: true },
+  { name: "browsers (chromium)", seconds: 18, ok: true },
+];
 const ends = (j: Job) => Date.parse(j.ended ?? j.started ?? j.queued);
 
 export class World {
@@ -205,7 +217,10 @@ export class World {
       if (/^pulls\/.*\/files$/.test(path)) this.files.set(id.replace("/files", ""), x as File[]);
       else if (/^pulls\/.*\/\d+$/.test(path)) this.pages.set(id, x as PullPage);
     }
+    for (const p of this.past) p.files ||= 2;
     for (const p of this.pulls) this.pages.get(`${p.repo}/${p.number}`)!.pull = p;
+    this.looksAt("alex/atlas/212", "The rows come back in the order the workers finish. Sort them, or collect into slots.");
+    this.looksAt("alex/harbor/41", "Read the whole change and ran it against a queue that refuses: nothing to add.");
     this.settings = {
       ...this.got<Prefs>("settings"),
       app: "alex-standards",
@@ -227,11 +242,25 @@ export class World {
       { at: ago(26 * HOUR), action: "release", target: "alex/atlas minor" },
       { at: ago(27 * HOUR), action: "rerun-failed", target: "alex/harbor/7628", error: "GitHub: This workflow run cannot be retried" },
     ];
-    this.clock = window.setInterval(() => this.tick(), 400);
+    this.clock = window.setInterval(() => this.tick(), TICK);
     this.onAMac("alex/harbor", this.pages.get("alex/harbor/41")!.run!.id);
     // The run that goes on when the demo is opened is somewhere in its middle, and ends.
     const going = this.runs.find((r) => r.state === "running");
     if (going) this.play(going, this.passed(going.repo, "pr"), () => this.settled(going), Date.now() - WAITS - PLANS - RUNS / 3);
+  }
+
+  /** What an agent wrote that looked at a pull request. */
+  private looksAt(pull: string, says: string): void {
+    const { talk, pull: p } = this.pages.get(pull)!;
+    const at = talk[0]?.at ?? p.updated;
+    talk.splice(1, 0, {
+      author: "github-actions[bot]",
+      avatar: "",
+      kind: "agent-review",
+      body: `<p>${says}</p>`,
+      at,
+      url: `${p.url}#review`,
+    });
   }
 
   /** The suites of an iPhone app, on a run of a repository that has one. */
@@ -270,6 +299,54 @@ export class World {
   end(): void {
     window.clearInterval(this.clock);
     this.asked++;
+    this.soon.forEach((x) => window.clearTimeout(x.timer));
+    this.soon.clear();
+    this.over = true;
+  }
+  private over = false;
+  /** The page is opened anew. */
+  restart = (): void => undefined;
+
+  // ---- time ----------------------------------------------------------------------------------------
+
+  /** Nothing takes any time: a journey is brought to one of its steps. */
+  fast = false;
+  private soon = new Set<{ timer: number; at: number; f: () => void }>();
+  /** Does something in a while. */
+  after(ms: number, f: () => void): void {
+    if (this.over) return;
+    const it = { timer: 0, at: Date.now() + ms, f };
+    const now = () => {
+      this.soon.delete(it);
+      f();
+    };
+    this.soon.add(it);
+    it.timer = window.setTimeout(now, this.fast ? 0 : ms);
+  }
+  private later = (ms: number) => new Promise<void>((go) => (this.fast ? go() : window.setTimeout(go, ms)));
+  /** Whether something goes on by itself: a run, a signature, what follows a press. */
+  get busy(): boolean {
+    return this.soon.size > 0 || [...this.playing.values()].some((p) => !p.run.stopping && !p.stays);
+  }
+  /** Brings what goes on to its end. */
+  finish(): void {
+    for (let i = 0; i < 200 && this.busy; i++) {
+      const next = [...this.soon].sort((a, b) => a.at - b.at)[0];
+      if (next) {
+        window.clearTimeout(next.timer);
+        this.soon.delete(next);
+        next.f();
+        continue;
+      }
+      for (const p of [...this.playing.values()])
+        if (!p.run.stopping && !p.stays) {
+          p.from = Date.now() - WAITS - PLANS - RUNS - 1;
+          p.run[p.run.attempt > 1 ? "started" : "created"] = new Date(p.from).toISOString();
+          this.frame(p);
+        }
+    }
+    this.tell("all");
+    this.tell("iphone");
   }
 
   // ---- the line ------------------------------------------------------------------------------------
@@ -311,10 +388,11 @@ export class World {
     const { how } = this;
     if (how.gone) throw new TypeError("nobody is there");
     try {
+      if (!this.signedIn && at.pathname.startsWith("/api/")) throw new No(401, "signed out");
       if (method === "GET" && how.fails?.test(at.pathname))
         throw new No(502, "GitHub did not answer in time. It is asked again by itself.");
       if (method !== "GET" && how.refuse && !at.pathname.startsWith("/auth/session")) throw new No(422, how.refuse);
-      return answered(200, this.answer(method, at, body));
+      return answered(200, await this.answer(method, at, body));
     } catch (e) {
       if (e instanceof No) return answered(e.status, { error: e.message });
       throw e;
@@ -326,7 +404,7 @@ export class World {
     const meant = method === "GET" ? !only || only.test(path) : false;
     const held = method === "GET" ? pace === "never" && meant : busy;
     if (held) await new Promise<void>((go) => this.waiting.push(go));
-    else await later(method === "GET" ? (pace === "slow" && meant ? 2500 : 60) : 700);
+    else await this.later(method === "GET" ? (pace === "slow" && meant ? 2500 : 60) : 700);
   }
 
   private answer(method: string, at: URL, body: Record<string, unknown>): unknown {
@@ -401,12 +479,18 @@ export class World {
         this.enter();
         return { signed_in: true };
       case "GET github":
-        throw new No(409, "The demo does not go to GitHub. There you would name the App and press Create, and come back here.");
+        if (!this.how.makesApp)
+          throw new No(409, "The demo does not go to GitHub. There you would name the App and press Create, and come back here.");
+        this.after(1200, () => {
+          this.connected = true;
+          this.reads();
+          window.dispatchEvent(new Event("signed-out")); // (as the page does that GitHub comes back to)
+        });
+        return new Promise(() => undefined);
       case "POST github":
         if (!String(body["key"]).includes("PRIVATE KEY"))
           throw new No(400, "that is not a private key as GitHub gives it: it begins with -----BEGIN");
         this.connected = true;
-        this.be({});
         return { ok: true };
       case "POST pair":
         if (!/^[\w-]{43}$/.test(String(body["challenge"])))
@@ -415,10 +499,6 @@ export class World {
           this.devices = [{ id: String(Date.now()), name: String(body["name"]), made: ago(0), seen: ago(0) }, ...this.devices];
         return { go: body["back"] ? "#the-app-opens-here" : "" };
       case "POST pair/code":
-        window.setTimeout(() => {
-          this.devices = [{ id: String(Date.now()), name: "An app with a code", made: ago(0), seen: ago(0) }, ...this.devices];
-          this.tell("devices");
-        }, 12_000);
         return { code: "Q0dZ-made-up-7mPkR2vXw", until: ago(-600_000) };
       case "PUT merge-anyway": {
         const on = !!body["on"];
@@ -427,16 +507,13 @@ export class World {
         this.repos
           .filter((r) => r.pipeline !== "none")
           .forEach((r, i) =>
-            window.setTimeout(
-              () => {
-                if (this.settings.merge_anyway !== on) return; // it was turned back meanwhile
-                this.letThrough(r, on);
-                this.tell(`repo:${r.name}`);
-              },
-              2500 + i * 1200,
-            ),
+            this.after(2500 + i * 1200, () => {
+              if (this.settings.merge_anyway !== on) return; // it was turned back meanwhile
+              this.letThrough(r, on);
+              this.tell(`repo:${r.name}`);
+            }),
           );
-        window.setTimeout(() => this.tell("log"), 50);
+        this.after(50, () => this.tell("log"));
         return { ...this.settings, ...this.how.settings };
       }
       case "GET devices":
@@ -467,7 +544,7 @@ export class World {
     const first = how.first ? { first: how.first } : {};
     const synced = ago(how.stale ? 47 * 60_000 : 30_000);
     const week = this.got<Home>("home").week;
-    if (how.empty) return { needs: [], going: [], signing: [], repos: [], week: [], synced, ...deaf, ...first };
+    if (how.empty || !this.connected) return { needs: [], going: [], signing: [], repos: [], week: [], synced, ...deaf, ...first };
     if (how.first) return { needs: [], going: [], signing: [], repos: [], week: [], synced, ...first };
     const repos = this.shownRepos();
     const needs: Need[] = how.noApps ? [] : this.phoneNeeds();
@@ -548,7 +625,7 @@ export class World {
     const past = this.past.find((p) => p.repo === repo && p.number === Number(number));
     if (!past) throw new No(404, "It is not there, or this dashboard may not see it.");
     const run = this.runs.find((r) => r.repo === repo && r.title === past.title && r.mode === "pr");
-    const all = { pull: past, body: "<p>It was merged a while ago. What it changed is in the last tab.</p>", talk: [] };
+    const all = { pull: past, body: `<p>It was ${past.state} a while ago. What it changed is in the last tab.</p>`, talk: [] };
     return run ? { ...all, run: this.detail(repo, run.id)! } : all;
   }
 
@@ -603,7 +680,13 @@ export class World {
         const line = (t: (typeof tests)[number]) => ({ name: t.name, verdict: t.verdict, seconds: t.seconds });
         const bad = done.filter((t) => t.verdict === "failed" || t.verdict === "timed-out");
         const name = x.like.name.split(" / ").at(-1)!;
-        const setup = x.like.suites?.[0]?.steps ?? [];
+        // What it sets up comes one after the other in the time before its first test ends.
+        const recorded = x.like.suites?.[0]?.steps ?? [];
+        const setup = recorded.length > 2 ? recorded : [...recorded, ...SETUP.slice(recorded.length)];
+        const ready = Math.min(
+          setup.length - 1,
+          Math.floor(((now - x.started) / (x.ended - x.started)) * (tests.length + 1) * setup.length),
+        );
         return {
           job: name,
           suite: x.like.suites?.[0]?.suite ?? name,
@@ -611,8 +694,8 @@ export class World {
           failed: bad.length,
           skipped: 0,
           ended: false,
-          doing: done.length ? "" : (setup.at(-1)?.name ?? "packages"),
-          steps: done.length ? setup : setup.slice(0, -1),
+          doing: done.length ? "" : setup[ready]!.name,
+          steps: done.length ? setup : setup.slice(0, ready),
           last: done.slice(-6).reverse().map(line),
           broken: bad.map(line),
         };
@@ -628,6 +711,25 @@ export class World {
     if (order === "slow") all.sort((a, b) => b.seconds - a.seconds);
     const held = this.how.held ?? this.tests.filter((t) => t.held && (!repo || t.repo === repo)).length;
     return { total: all.length, held, tests: all.slice(0, most) };
+  }
+
+  /** Whoever opened a pull request closes it. */
+  gives(repo: string, number: number): void {
+    this.onPull(repo, number, "close");
+    this.tell("all");
+  }
+  /** What a pull request made of an app is no longer kept, and its pictures are main's now. */
+  dayLater(pull: string): void {
+    const p = this.previews.get(pull)!;
+    p.state = "none";
+    delete p.making;
+    if (p.pictures) Object.assign(p.pictures, { changed: 0, steps: [], gone: [] });
+    this.tell("iphone");
+  }
+
+  /** Tests are put aside, on another screen. */
+  aside(...names: string[]): void {
+    for (const t of this.tests) if (names.includes(t.name)) t.held = { test: `${t.suite}::${t.id}`, since: "", clean: 0, needs: 20 };
   }
 
   private test(repo: string, test: string): TestLine {
@@ -653,8 +755,18 @@ export class World {
 
   private metrics(repo: string, days: number): unknown {
     const all = this.got<{ runs: unknown[]; weeks: Week[] }>(`metrics?repo=${repo}&days=${days}`) ?? this.got(`metrics?repo=&days=${days}`);
-    if (this.how.empty || this.how.measured === "nothing") return { ...all, runs: [], weeks: [] };
-    if (this.how.measured === "little") return { ...all, again: [], suites: [], runs: all.runs.slice(0, 3), weeks: all.weeks.slice(-1) };
+    const measured = this.how.measuredOf?.[repo] ?? this.how.measured;
+    if (this.how.empty || measured === "nothing") return { ...all, runs: [], weeks: [] };
+    if (measured === "stopped") {
+      // Every run of it was cancelled, on main too: there are some, and nothing in them to draw.
+      const week = (w: Week) => ({ ...w, passed: 0, failed: 0, standards: 0, whole: null, slow: null, minutes: 0, checks: 0, runs: 3 });
+      const runs = (all.runs as { m: string }[]).filter((r) => r.m === "main").slice(-3);
+      return { ...all, again: [], suites: [], tiers: [], runs: runs.map((r) => ({ ...r, s: "cancelled" })), weeks: all.weeks.map(week) };
+    }
+    if (measured === "little") {
+      const before = Object.fromEntries(Object.keys((all as unknown as { before: object }).before).map((k) => [k, null]));
+      return { ...all, again: [], suites: [], runs: all.runs.slice(-3), weeks: all.weeks.slice(-1), before };
+    }
     return all;
   }
 
@@ -663,7 +775,7 @@ export class World {
   private act(method: string, kind: string, owner: string, repo: string, id: string, what: string, body: Record<string, unknown>): unknown {
     const write = (action: string, target: string) => {
       this.audit = [{ at: ago(0), action, target }, ...this.audit];
-      window.setTimeout(() => this.tell("all"), 50);
+      this.after(50, () => this.tell("all"));
     };
     switch (kind) {
       case "pulls":
@@ -734,7 +846,7 @@ export class World {
       this.drop(this.past, p);
       this.past.unshift(p);
     };
-    const page = this.pages.get(key);
+    const page = this.specimens.pulls.get(key) ?? this.pages.get(key);
     const again = (title = p.title) => {
       p.merge = "waiting";
       p.ci = "running";
@@ -746,7 +858,7 @@ export class World {
       case "merge":
       case "merge-anyway":
         leaves("merged");
-        window.setTimeout(() => this.onMain(repo, p.title), 1500);
+        this.after(1500, () => this.onMain(repo, p.title));
         break;
       case "close":
         leaves("closed");
@@ -754,6 +866,7 @@ export class World {
       case "reopen":
         p.state = "open";
         delete p.ended;
+        [p.merge, p.ci, p.review] = ["ready", "passed", "none"];
         this.drop(this.past, p);
         this.pulls.unshift(p);
         break;
@@ -795,13 +908,13 @@ export class World {
     if (!d) throw new No(404, "It is not there.");
     if (what === "cancel") {
       this.change(d, { stopping: true });
-      window.setTimeout(() => {
+      this.after(4000, () => {
         this.playing.delete(at(d));
         const now = this.detail(repo, id)!;
         const jobs = now.jobs.map((j) => (j.ended ? j : { ...j, state: "cancelled" as State, ended: ago(0) }));
         this.change({ ...now, jobs }, { stopping: false, state: "cancelled", ended: ago(0) });
         this.tell(`run:${at(d)}`);
-      }, 4000);
+      });
       return this.lineOf(d);
     }
     return this.rerun(d, what === "rerun-failed");
@@ -809,7 +922,7 @@ export class World {
 
   private onRepo(repo: string, what: string, body: Record<string, unknown>): unknown {
     const r = this.repos.find((x) => x.name === repo)!;
-    const soon = (f: () => void) => window.setTimeout(f, 2500);
+    const soon = (f: () => void) => this.after(2500, f);
     switch (what) {
       case "nightly":
         soon(() => this.start(repo, "nightly", "Nightly", r.default));
@@ -855,11 +968,12 @@ export class World {
 
   private phoneNeeds(): Need[] {
     const out: Need[] = [];
-    const wrong = this.phones.trouble ?? this.phones.apps.find((a) => a.trouble && !a.trouble.again)?.trouble;
+    const its = this.phones.apps.find((a) => a.trouble && !a.trouble.again);
+    const wrong = this.phones.trouble ?? its?.trouble;
     if (wrong)
       out.push({
         kind: "apple",
-        repo: "",
+        repo: this.phones.trouble ? "" : its!.repo,
         title: wrong.title,
         text: wrong.text,
         link: "/",
@@ -867,12 +981,27 @@ export class World {
         at: ago(20 * 60_000),
       });
     for (const a of this.phones.apps) {
-      const has = a.installed[0];
+      const has = a.installed.find((x) => x.newer) ?? a.installed[0];
+      if (!has && a.newest && this.phones.phones.length && Date.now() - Date.parse(a.newest.released) < 7 * DAY)
+        out.push({
+          kind: "app",
+          repo: a.repo,
+          title: `${a.name} ${a.newest.version} is ready`,
+          text: "It is on no iPhone yet.",
+          link: `/repos/${a.repo}`,
+          url: a.page,
+          at: a.newest.released,
+        });
       if (!has?.newer || !a.newest) continue;
       const days = Math.max(0, Math.round((Date.parse(has.ends ?? "2099-01-01") - Date.now()) / DAY));
       const all = { repo: a.repo, link: `/repos/${a.repo}`, url: a.page, at: a.newest.released };
       if (has.version !== a.newest.version)
-        out.push({ ...all, kind: "app", title: `${a.name} ${a.newest.version} is ready`, text: `You have ${has.version}.` });
+        out.push({
+          ...all,
+          kind: "app",
+          title: `${a.name} ${a.newest.version} is ready`,
+          text: this.phones.phones.length > 1 ? `${has.name} has ${has.version}.` : `You have ${has.version}.`,
+        });
       else if (days <= 30)
         out.push({
           ...all,
@@ -900,17 +1029,14 @@ export class World {
 
   /** A signature, step by step in some seconds. */
   sign(show: (it: Making | undefined) => void, version: string | undefined, then: () => void): void {
-    const from = Date.now();
-    const timer = window.setInterval(() => {
-      const step = Math.floor((Date.now() - from - 2000) / 250);
-      const base = { ...(version ? { version } : {}), of: 26, at: new Date(from).toISOString() };
-      if (step >= 26) {
-        window.clearInterval(timer);
-        show(undefined);
-        then();
-      } else show(step < 0 ? { ...base, state: "waiting", step: 0 } : { ...base, state: "signing", step });
+    const base = { ...(version ? { version } : {}), of: 26, at: ago(0) };
+    const step = (n: number) => {
+      show(n < 26 ? { ...base, state: n < 0 ? "waiting" : "signing", step: Math.max(0, n) } : undefined);
+      if (n >= 26) then();
+      else this.after(n < 0 ? 2500 : 260, () => step(n + 1));
       this.tell("iphone");
-    }, 250);
+    };
+    step(-1);
   }
 
   /** A version is signed, and is on the page. */
@@ -950,7 +1076,6 @@ export class World {
           undefined,
           () => Object.assign(p, { state: "ready", size: 18_000_000 }),
         );
-        Object.assign(p, { state: "waiting", making: { state: "waiting", step: 0, of: 26, at: ago(0) } });
         break;
       }
       case "back":
@@ -959,18 +1084,19 @@ export class World {
         break;
       case "withdraw":
         write("withdraw", `${a.name} ${String(body["version"])}`);
-        window.setTimeout(() => {
+        this.after(2500, () => {
           const [first, ...rest] = a.earlier;
           if (first) Object.assign(a, { newest: { ...a.newest, ...first }, earlier: rest });
+          for (const h of a.installed) h.newer = h.version !== a.newest?.version;
           this.tell("iphone");
-        }, 2500);
+        });
         break;
       case "release": {
         write("release", `${a.name} ${String(body["kind"])}`);
         const version = body["kind"] === "patch" ? `1.${minor}.${patch + 1}` : `1.${minor + 1}.0`;
-        window.setTimeout(() => {
+        this.after(2500, () => {
           this.start(a.repo, "main", "CI", "main", undefined, () => this.comesOut(a, version, ["What was merged since"]));
-        }, 2500);
+        });
         break;
       }
       case "pushes":
@@ -996,6 +1122,10 @@ export class World {
       () => {
         r.main = fails ? "failed" : "passed";
         r.main_run = run.id;
+        // What is merged of an app comes out as its next version.
+        const app = this.app(repo) as PhoneApp | undefined;
+        const [, minor = 0] = (app?.newest?.version ?? "1.0.0").split(".").map(Number);
+        if (app && !fails) this.comesOut(app, `1.${minor + 1}.0`, [title]);
       },
       like,
     );
@@ -1053,7 +1183,8 @@ export class World {
   }
 
   private settled(run: Run): void {
-    const p = this.pulls.find((x) => x.repo === run.repo && x.number === run.pull);
+    const its = (x: Pull) => x.repo === run.repo && x.number === run.pull;
+    const p = this.pulls.find(its) ?? [...this.specimens.pulls.values()].map((x) => x.pull).find(its);
     if (p) {
       p.ci = run.state;
       p.merge = run.state === "passed" ? "ready" : "failing";
@@ -1061,6 +1192,10 @@ export class World {
     }
     const r = this.repos.find((x) => x.name === run.repo);
     if (r && run.mode === "nightly") [r.nightly, r.night_run] = [run.state, run.id];
+    if (r && r.main_run === run.id) {
+      r.main = run.state;
+      if (run.state === "passed") r.issues = [];
+    }
   }
 
   private play(run: Run, like: Detail, then: () => void, from = Date.now(), kept: Job[] = []): void {
@@ -1123,10 +1258,13 @@ export class World {
     }
   }
 
+  /** What runs does not end now: somebody still reads what comes before that. */
+  holds = false;
   private seen = new Map<string, string>();
   private tick(): void {
     for (const [key, p] of this.playing) {
-      if (p.run.stopping) continue;
+      if (p.run.stopping || p.stays) continue;
+      if (this.holds && Date.now() > p.from + WAITS + PLANS + RUNS * 0.6) p.from += TICK;
       this.frame(p);
       const d = this.details.get(key)!;
       const looks = d.state + d.jobs.map((j) => j.state).join();
@@ -1169,17 +1307,106 @@ export class World {
     return structuredClone(d);
   }
   likePull = (at: string) => structuredClone(this.pages.get(at)!);
+  /** What of this is asked from now on is not answered, until `mend`. */
+  hold(what: RegExp): void {
+    this.how = { ...this.how, pace: "never", only: what };
+  }
+  /** It is answered that it cannot be read; what waits too. */
+  fail(what: RegExp): void {
+    const { pace: _, only: __, ...rest } = this.how;
+    this.how = { ...rest, pace: "quick", fails: what };
+    this.answerAll();
+  }
+  /** Everything is answered again. `how` is what stays of it. */
+  mend(how: Partial<How> = {}): void {
+    const { each, people } = this.how;
+    this.how = { ...NORMAL, ...(each ? { each } : {}), ...(people ? { people } : {}), ...how };
+    this.lines.forEach((l) => l.cut(!!this.how.cut));
+    this.answerAll();
+  }
+  private answerAll(): void {
+    const all = this.waiting;
+    this.waiting = [];
+    all.forEach((f) => f());
+  }
+  /** Everything that runs is brought some way through: 0 is where its first suite begins, 1 its end. */
+  through(share: number): void {
+    for (const x of [...this.soon].sort((a, b) => a.at - b.at)) {
+      window.clearTimeout(x.timer);
+      this.soon.delete(x);
+      x.f();
+    }
+    for (const p of [...this.playing.values()])
+      if (!p.run.stopping && !p.stays) {
+        p.from = Math.min(p.from, Date.now() - WAITS - PLANS - RUNS * share);
+        this.frame(p);
+      }
+    this.tell("all");
+  }
+  /** How many wrong passcodes there have been in a row. */
+  tried(n: number): void {
+    this.wrong = n;
+  }
+  /** A repository was compared with the standard, and has all of it. */
+  compared(repo: string): void {
+    this.repo(repo).standard = this.repo("alex/atlas").standard.map(({ name }) => ({ name, ok: true }));
+    this.tell(`repo:${repo}`);
+  }
+  anyway(on: boolean): void {
+    this.settings = { ...this.settings, merge_anyway: on };
+    this.repos.forEach((r) => this.letThrough(r, on));
+  }
+  /** The newest version of an app is on the iPhone. */
+  installs(repo: string): void {
+    const a = this.app(repo);
+    for (const h of a.installed) Object.assign(h, { version: a.newest!.version, since: ago(0), newer: false });
+    this.tell("iphone");
+  }
+  /** Nothing is open and nothing is red. */
+  calm(): void {
+    this.pulls.splice(0);
+    for (const p of this.playing.values()) p.stays = false;
+    this.playing.clear();
+    for (const r of this.runs) if (!r.ended) Object.assign(r, { state: "passed", ended: ago(HOUR), recorded: true, tests: 17 });
+    for (const r of this.repos) if (r.main === "failed") Object.assign(r, { main: "passed", issues: [] });
+  }
+
+  /** Somebody else's browser, or a new day. */
   signOut(): void {
     this.signedIn = false;
   }
-  signIn(): void {
-    this.signedIn = this.connected = this.set = true;
-    this.wrong = 0;
+  /** Nobody has been here: no passcode, no App. */
+  fresh(): void {
+    this.signedIn = this.connected = this.set = false;
+    this.settings = { ...this.settings, has_token: false };
+  }
+  repo = (name: string): Repo => this.repos.find((r) => r.name === name)!;
+  pull = (repo: string, number: number): Pull | undefined => this.pulls.find((p) => p.repo === repo && p.number === number);
+  /** The run that goes on when the demo is opened: it stays, or ends now. */
+  going(stays: boolean): void {
+    for (const p of this.playing.values()) p.stays = stays;
+  }
+  /** The newest run there is. */
+  newest = (): Run => this.runs[0]!;
+  /** What is told from outside: somebody's pull request, a night's run. */
+  letIn(name: string): void {
+    this.devices = [{ id: String(Date.now()), name, made: ago(0), seen: ago(0) }, ...this.devices];
+    this.tell("devices");
+  }
+  /** GitHub is read for the first time, one repository after the other. */
+  reads(): void {
+    const names = ["alex/atlas", "alex/lantern", "alex/harbor", "alex/standards", "alex/recipes", "alex/almanac", "alex/post-office"];
+    const step = (read: number) => {
+      const { first: _, ...rest } = this.how;
+      this.how = read > names.length ? rest : { ...rest, first: { repos: names.map((name, i) => ({ name, read: i < read })) } };
+      this.tell("first");
+      if (read <= names.length) this.after(1800, () => step(read + 1));
+    };
+    step(0);
   }
 }
 
 const at = (r: { repo: string; id: number }) => `${r.repo}/${r.id}`;
-const later = (ms: number) => new Promise<void>((go) => window.setTimeout(go, ms));
 const answered = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 /** As Go writes a query. */

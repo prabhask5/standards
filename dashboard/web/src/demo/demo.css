@@ -1,195 +1,451 @@
-/* The bar over the demo. It takes room of its own, so that nothing of the page is covered by it: what fills the
-   screen there is as much shorter (--over). */
+/* The guide at the foot of the screen, and what it lays over the page. The page makes room for it (--guide), so
+   that nothing of it is covered: on a phone the whole of it ends where the guide begins. */
 :root {
-  --over: 3.5rem;
-  scroll-padding-top: calc(var(--over) + 1rem);
+  --guide: 9rem;
+  --board: #143a34;
+  --board-ink: #f3f8f5;
+  --board-soft: #b4cbc2;
+  --board-line: #2f5a51;
 }
-.demo {
-  position: sticky;
-  top: 0;
-  z-index: 6;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --board: #1f3a35;
+    --board-line: #3c635a;
+  }
+}
+.demo-layer {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: none;
+  color: var(--ink);
+  pointer-events: none;
+  view-transition-name: guide;
+}
+.demo-layer :is(button, select, .guide, .walks, .pushes) {
+  pointer-events: auto;
+}
+
+.guide {
+  position: absolute;
+  inset: auto 1rem 1rem auto;
+  width: 25rem;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  padding: max(0.5rem, env(safe-area-inset-top)) 0.75rem 0.5rem;
-  background: var(--ground);
-  border-bottom: 1px solid var(--rule);
+  gap: 0.625rem;
+  padding: 1rem 1rem 0.875rem;
+  overflow: hidden;
+  border-radius: 1.125rem;
+  background: var(--board);
+  color: var(--board-ink);
+  box-shadow: var(--lift);
 }
-.demo-bar {
-  display: flex;
+.guide .way {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--board-line);
+}
+.guide .way::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #7fd0a5;
+  transform: scaleX(var(--way));
+  transform-origin: 0 50%;
+  transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.says-now {
+  /* always three lines high: the page above it does not jump from step to step */
+  min-height: 4.0625rem;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  text-wrap: pretty;
+  animation: shows 0.3s ease-out;
+}
+.does {
+  display: grid;
+  grid-template-columns: repeat(3, 2.25rem) minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.25rem;
-  max-width: 100%;
-  min-height: 2.5rem;
-  padding: 0.1875rem;
-  border-radius: 1.25rem;
-  background: var(--press);
-  color: var(--press-ink);
-  font-size: 0.875rem;
-  font-weight: 600;
 }
-.demo-bar button {
-  min-height: 2.125rem;
+.guide button {
+  min-height: 2.75rem;
+  padding: 0;
   border: 0;
-  border-radius: 1.0625rem;
+  border-radius: 1.375rem;
   background: none;
   color: inherit;
   font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    scale 0.12s ease-out,
+    opacity 0.2s;
 }
-.demo-bar button:disabled {
-  opacity: 0.35;
+.guide button:active:not(:disabled) {
+  scale: 0.95;
+}
+.guide button:disabled {
   cursor: default;
+  opacity: 0.35;
 }
-.demo-bar .demo-press {
-  padding: 0 0.875rem;
-  background: var(--press-ink);
-  color: var(--press);
-  white-space: nowrap;
+.guide button > svg {
+  margin-inline: auto;
+  width: 1.375rem;
+  height: 1.375rem;
 }
-.demo-word {
-  display: flex;
-  gap: 0.5rem;
-  padding: 0 0.625rem 0 0.875rem;
-}
-.demo-word span {
-  font-weight: 450;
-}
-.demo-bar .demo-step {
+.guide .which {
   display: grid;
-  place-items: center;
-  flex: none;
-  width: 2.125rem;
+  gap: 0.0625rem;
+  padding: 0 0.375rem;
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  text-align: left;
 }
-.demo-bar .demo-step svg {
-  width: 1.125rem;
-  height: 1.125rem;
-}
-.demo-bar .demo-name {
-  display: flex;
-  gap: 0.625rem;
-  min-width: 0;
-  padding: 0 0.25rem;
-  align-items: center;
-}
-.demo-name span:last-child {
+.guide .which span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.demo-name .num {
-  font-variant-numeric: tabular-nums;
-  font-weight: 450;
+.guide .which .num {
+  white-space: nowrap;
+  color: var(--board-soft);
+  font-weight: 500;
 }
-.demo-says {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+.guide .next {
+  min-width: 5.75rem;
+  padding: 0 1.125rem;
+  background: var(--board-ink);
+  color: #143a34;
+}
+.guide .next:disabled {
+  opacity: 1;
+}
+.guide .next.plays {
+  background: none;
+  color: var(--board-ink);
+  box-shadow: inset 0 0 0 1.5px var(--board-line);
+}
+.dots {
+  display: block;
+  width: 1.75rem;
+  height: 0.375rem;
+  margin-inline: auto;
+  background: radial-gradient(circle closest-side, currentColor 90%, transparent) 0 0 / 0.5833rem 100%;
+  animation: breathe 1s ease-in-out infinite;
+}
+.guide.free {
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  column-gap: 1rem;
-  padding-top: 0.25rem;
+  padding-block: 0.625rem;
+}
+.guide.free p span {
+  margin-left: 0.375rem;
+  color: var(--board-soft);
+}
+.guide.free button:last-child {
+  padding: 0 0.75rem;
+}
+
+/* The finger that shows a tap, and the ring round what comes next. */
+.finger,
+.ring {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+}
+.finger {
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: -1.375rem;
+  border-radius: 50%;
+  opacity: 0;
+  background: rgb(20 33 31 / 0.34);
+  border: 2px solid rgb(255 255 255 / 0.9);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+}
+.ring {
+  opacity: 0;
+  box-shadow: 0 0 0 2.5px var(--caution);
+  transition: opacity 0.2s;
+}
+.ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px var(--caution);
+  animation: rings 1.9s ease-out infinite;
+}
+@keyframes rings {
+  from {
+    opacity: 0.55;
+    scale: 1;
+  }
+  70%,
+  to {
+    opacity: 0;
+    scale: 1.06 1.22;
+  }
+}
+.further {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--guide) + 5.25rem + var(--says, 0px));
+  transition: bottom 0.2s;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.375rem 0.875rem 0.375rem 0.5rem;
+  border-radius: 1.25rem;
+  background: var(--caution);
+  color: #fff;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  translate: -50%;
+  animation: shows 0.25s ease-out;
+}
+@media (prefers-color-scheme: dark) {
+  .further {
+    color: #221500;
+  }
+}
+.further svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  animation: nods 1.2s ease-in-out infinite alternate;
+}
+@keyframes nods {
+  to {
+    translate: 0 3px;
+  }
+}
+
+/* The journeys. */
+.walks {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--ground);
+  animation: opens 0.22s ease-out;
+}
+.walks > div {
+  max-width: 44rem;
+  margin-inline: auto;
+  padding: calc(2rem + env(safe-area-inset-top)) 1rem calc(2rem + env(safe-area-inset-bottom));
+}
+.walks header p {
+  margin-top: 0.5rem;
+  color: var(--soft);
+}
+.walks > div > ol {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.5rem 0;
+}
+.walks > div > ol > li {
+  padding: 1rem;
+  border-radius: 10px;
+  background: var(--plate);
+}
+.walk {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.75rem;
+}
+.walk p {
   color: var(--soft);
   font-size: 0.875rem;
-  text-align: center;
 }
-.demo-says button {
-  min-height: 2rem;
-  padding: 0;
+.lamp-of {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--idle);
+  font-size: 0.875rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.lamp-of.begun {
+  box-shadow: inset 0 0 0 2px var(--moving);
+}
+.lamp-of.done {
+  background: var(--clear);
+  box-shadow: none;
+  color: var(--plate);
+}
+.walks .acts {
+  margin-top: 0.75rem;
+}
+.walks .button {
+  min-height: var(--tap);
+}
+.walks .steps-of {
+  min-height: var(--tap);
+  margin-left: auto;
+  padding: 0 0.25rem;
   border: 0;
   background: none;
   color: var(--link);
-  font: inherit;
+  font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
 }
-
-.demo-list {
-  position: fixed;
-  inset: var(--over) 0 0 auto;
-  z-index: 6;
-  width: min(24rem, 100vw);
-  padding: 1rem 1rem calc(2rem + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  background: var(--plate);
-  border-left: 1px solid var(--rule);
-  box-shadow: var(--lift);
+.steps {
+  margin-top: 0.5rem;
+  border-top: 1px solid var(--rule);
 }
-.demo-list > p {
-  margin-top: 0.75rem;
-}
-.demo-list section {
-  margin-top: 1.5rem;
-}
-.demo-list h2 {
-  font-size: 1rem;
-  margin-bottom: 0.25rem;
-}
-.demo-list li button {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
+.steps button {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  gap: 0.25rem;
   width: 100%;
-  min-height: 2.5rem;
-  padding: 0.25rem 0.625rem;
+  min-height: var(--tap);
+  padding: 0.5rem 0.25rem;
   border: 0;
   border-radius: 6px;
   background: none;
-  color: var(--ink);
+  color: inherit;
   font: inherit;
+  font-size: 0.875rem;
   text-align: left;
   cursor: pointer;
 }
-.demo-list li button:hover,
-.demo-list li button[aria-current="true"] {
-  background: var(--ground);
+.steps button .num {
+  color: var(--soft);
 }
-.demo-list .state {
-  color: var(--ink);
-  font-weight: 500;
+.steps [aria-current] {
+  background: var(--sunk);
+  font-weight: 600;
+}
+.walks .foot {
+  margin-top: 1.25rem;
+}
+.walks .shut {
+  position: fixed;
+  inset: calc(0.75rem + env(safe-area-inset-top)) 0.75rem auto auto;
+  display: grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--plate);
+  color: inherit;
+  box-shadow: var(--lift);
+  cursor: pointer;
+}
+html[data-demo-list] {
+  overflow: hidden;
+}
+html[data-demo-list] :is(.guide, .finger) {
+  visibility: hidden;
 }
 
-/* What fills the screen makes room for the bar. */
-.frame,
-.gate {
-  min-height: calc(100dvh - var(--over));
+/* What comes to the phone, as its lock screen has it. */
+.pushes {
+  position: absolute;
+  inset: 0 0 var(--guide);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: calc(1rem + env(safe-area-inset-top)) 0.75rem 1rem;
+  background: rgb(10 26 23 / 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  animation: shows 0.3s ease-out;
 }
-.rail {
-  top: var(--over);
-  height: calc(100dvh - var(--over));
-}
-
 .pushes ul {
   display: grid;
-  gap: 0.75rem;
-  margin-top: 1rem;
+  gap: 0.5rem;
+  max-width: 26rem;
+  margin-inline: auto;
 }
 .pushes li {
   padding: 0.75rem 0.875rem;
-  border-radius: 12px;
-  background: var(--ground);
+  border-radius: 1.25rem;
+  background: var(--plate);
+  animation: comes 0.4s calc(var(--i) * 90ms) cubic-bezier(0.2, 0.9, 0.3, 1.1) backwards;
 }
 .pushes .title {
   font-weight: 650;
 }
 .pushes .push {
+  font-size: 0.9375rem;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
 .pushes .links {
   display: flex;
   gap: 1.25rem;
-  margin-top: 0.5rem;
+  margin-top: 0.375rem;
   color: var(--link);
+  font-size: 0.9375rem;
   font-weight: 600;
 }
 
+/* On the way to a step nothing is shown of it. */
+html[data-demo-way] #app {
+  opacity: 0;
+}
+#app {
+  transition: opacity 0.2s;
+}
+html[data-demo-way] #app {
+  transition: none;
+}
+
 @media (max-width: 48rem) {
-  .demo-word span {
-    display: none;
+  .guide {
+    inset: auto 0 0;
+    width: auto;
+    padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+    border-radius: 0;
+    box-shadow: none;
   }
-  .demo-list {
-    border-left: 0;
+  /* The page ends where the guide begins. */
+  .frame,
+  .gate {
+    min-height: calc(100dvh - var(--guide));
+  }
+  .bar {
+    bottom: calc(var(--guide) + 0.625rem);
+  }
+  .says {
+    bottom: calc(var(--guide) + 5.25rem);
+  }
+  main:not(.gate) {
+    padding-bottom: calc(6rem + var(--guide));
+  }
+  .gate {
+    margin-bottom: var(--guide);
+  }
+  dialog {
+    bottom: var(--guide);
+  }
+  .in-sheet {
+    max-height: calc(100dvh - var(--guide) - 3rem);
+    padding-bottom: 1.25rem;
+  }
+}
+@media (min-width: 48.01rem) {
+  .says {
+    bottom: calc(var(--guide) + 2rem);
+  }
+  main:not(.gate) {
+    padding-bottom: calc(4rem + var(--guide));
   }
 }

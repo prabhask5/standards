@@ -731,6 +731,7 @@ test("a release that is being made cannot be asked for again", async ({ page }) 
     await page.getByRole("dialog").getByRole("button", { name: "Release", exact: true }).click();
     await expect(page.getByRole("status")).toContainText("The release starts.");
   }
+  await expect(page.getByRole("dialog")).toBeHidden(); // (it goes down first)
   await expect(making).toBeDisabled();
   await expect(page.getByLabel("Which number goes up")).toBeDisabled();
   await expect(page.getByRole("link", { name: "Its run" })).toBeVisible();

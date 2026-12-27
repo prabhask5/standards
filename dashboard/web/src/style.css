@@ -142,8 +142,10 @@ a.plain {
   color: inherit;
   text-decoration: none;
 }
-a.plain:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  a.plain:hover {
+    text-decoration: underline;
+  }
 }
 code,
 pre,
@@ -159,7 +161,6 @@ pre {
 :focus-visible {
   outline: 3px solid var(--link);
   outline-offset: 2px;
-  border-radius: 3px;
 }
 button,
 input,
@@ -202,8 +203,10 @@ select {
   text-decoration: none;
   font-weight: 550;
 }
-.rail a:hover {
-  color: var(--ink);
+@media (hover: hover) {
+  .rail a:hover {
+    color: var(--ink);
+  }
 }
 .rail a[aria-current] {
   background: var(--plate);
@@ -340,6 +343,10 @@ main > .plate + .plate {
 .row .wide {
   grid-column: 1 / -1;
 }
+.deck > :not(.with-icon) .under {
+  color: var(--soft);
+  font-size: 0.875rem;
+}
 /* An iPhone app, by its icon. */
 .with-icon {
   display: grid;
@@ -388,6 +395,7 @@ main > .plate + .plate {
 }
 /* A thing of a list. Wide: what it is, then how it stands and what can be done, each in its column. */
 .entries {
+  position: relative;
   --how: 13.5rem;
   --act: 9.5rem;
 }
@@ -400,6 +408,22 @@ main > .plate + .plate {
 }
 .entry.has-act {
   grid-template-columns: minmax(0, 1fr) var(--how) var(--act);
+}
+/* All of it opens what it is about; what else can be pressed lies over that. */
+.entry {
+  position: relative;
+}
+.entry .what > a.title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.entry :is(.act, .under a, .how a) {
+  position: relative;
+  z-index: 1;
+}
+.entry:has(.what > a.title:active) {
+  background: var(--sunk);
 }
 .entry .title {
   font-weight: 600;
@@ -503,9 +527,19 @@ main > .plate + .plate {
   text-decoration: none;
   color: var(--ink);
   white-space: nowrap;
+  transition:
+    background-color 0.2s,
+    border-color 0.2s,
+    color 0.2s,
+    scale 0.12s ease-out;
 }
-.button:hover {
-  border-color: var(--soft);
+.button:active:not(:disabled) {
+  scale: 0.975;
+}
+@media (hover: hover) {
+  .button:hover {
+    border-color: var(--soft);
+  }
 }
 .button.main {
   background: var(--press);
@@ -566,6 +600,7 @@ main > .plate + .plate {
   border-radius: 50%;
   background: var(--c, var(--idle));
   flex: none;
+  transition: background-color 0.3s;
 }
 .is-merged {
   --c: var(--merged);
@@ -624,25 +659,39 @@ main > .plate + .plate {
 .line .job {
   fill: var(--c, var(--idle)); /* as the lamp has it: without the second a state with no colour is black */
 }
+/* While it runs the page draws it once a second, and the trains go on in between. */
+.line .job {
+  transition:
+    x 1s linear,
+    width 1s linear,
+    fill 0.3s;
+}
 .line .never {
   fill: transparent;
   stroke: var(--c, var(--idle));
   stroke-width: 1.5;
 }
-.line .job:hover {
-  opacity: 0.75;
+@media (hover: hover) {
+  .line .job:hover {
+    opacity: 0.75;
+  }
+}
+.line + p {
+  margin-top: 0.75rem;
 }
 .line text {
   font-size: 12px;
   fill: var(--soft);
 }
 .line .now {
+  transition: transform 1s linear;
   stroke: var(--ink);
   stroke-width: 1;
   stroke-dasharray: 2 3;
 }
 
 .tabs {
+  position: relative;
   display: flex;
   gap: 1.25rem;
   border-bottom: 1px solid var(--rule);
@@ -661,7 +710,19 @@ main > .plate + .plate {
 }
 .tabs button[aria-selected="true"] {
   color: var(--ink);
-  box-shadow: inset 0 -3px var(--ink);
+}
+.tabs > i {
+  position: absolute;
+  inset: auto auto 0 0;
+  height: 3px;
+  background: var(--ink);
+  transition:
+    translate 0.28s cubic-bezier(0.32, 0.72, 0, 1),
+    width 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+}
+/* What the chosen tab holds comes in softly: the line under the tabs says where one is. */
+.tabbed {
+  animation: shows 0.22s ease-out;
 }
 
 .field {
@@ -682,6 +743,10 @@ select {
   background: var(--plate);
   font-size: 1rem;
   width: 100%;
+}
+::placeholder {
+  color: var(--soft);
+  opacity: 1;
 }
 input[type="file"] {
   padding: 0.35rem;
@@ -747,6 +812,9 @@ form.stack,
 .note.bad {
   border-color: var(--danger);
 }
+.note.bad > .button {
+  margin-top: 0.75rem;
+}
 
 .failure + .failure {
   border-top: 1px solid var(--rule);
@@ -801,14 +869,19 @@ summary.suite::before {
   height: 0.75rem;
   background: var(--chevron) center / contain no-repeat;
   rotate: -90deg;
+  transition: rotate 0.22s ease-out;
 }
-details[open] > summary.suite::before {
+details[open]:not([data-folds]) > summary.suite::before {
   rotate: 0deg;
 }
 
 .files {
   display: grid;
   gap: 1rem;
+}
+/* (motion.ts, showIt: above the bar, and what is said over it) */
+.comes-below {
+  scroll-margin-bottom: calc(var(--guide, 0px) + 10rem);
 }
 .one-file {
   margin: 0;
@@ -1325,9 +1398,11 @@ table.list {
   stroke-width: 1.5;
   cursor: pointer;
 }
-.stage .drop:hover {
-  fill-opacity: 1;
-  stroke: var(--ink);
+@media (hover: hover) {
+  .stage .drop:hover {
+    fill-opacity: 1;
+    stroke: var(--ink);
+  }
 }
 /* It took longer than the chart is high: an open ring on the top edge. */
 .stage .drop.over {
@@ -1442,11 +1517,6 @@ table.list {
   .stage.in .bridge {
     animation: shows 0.4s 1s backwards;
   }
-  @keyframes shows {
-    from {
-      opacity: 0;
-    }
-  }
   .stage.in .pop {
     transform-box: fill-box;
     transform-origin: center;
@@ -1499,8 +1569,35 @@ dialog {
   padding: 1.5rem;
   width: min(30rem, calc(100vw - 2rem));
 }
+dialog:focus-visible {
+  outline: 0;
+}
 dialog::backdrop {
   background: rgb(8 16 15 / 0.5);
+}
+.in-sheet > header {
+  margin-bottom: 0.5rem;
+}
+dialog[open] {
+  animation: opens 0.16s ease-out;
+}
+dialog[open]::backdrop {
+  animation: shows 0.25s ease-out;
+}
+dialog[data-leaves]::backdrop {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+@keyframes shows {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes opens {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
 }
 /* Its buttons lie beside each other wherever it was opened: it is inside the row of what was pressed, whose
    own rules for buttons (doubled classes are to outweigh them) are not meant for it. */
@@ -1530,6 +1627,21 @@ dialog .acts.acts .button.button {
   padding: 0.75rem 1rem;
   border-radius: 8px;
   max-width: min(26rem, calc(100vw - 2rem));
+  box-shadow: var(--lift);
+  animation: comes 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+.toast.leaves {
+  opacity: 0;
+  translate: 0 0.5rem;
+  transition:
+    opacity 0.18s,
+    translate 0.18s;
+}
+@keyframes comes {
+  from {
+    opacity: 0;
+    translate: 0 1rem;
+  }
 }
 .newer {
   display: flex;
@@ -1572,6 +1684,10 @@ dialog .acts.acts .button.button {
   color: var(--danger);
   font-weight: 600;
   font-size: 0.875rem;
+}
+/* Room for two lines from the start: the keys stay where they are. */
+.keypad .refusal {
+  min-height: 2.625rem;
 }
 .keypad {
   display: grid;
@@ -1667,8 +1783,64 @@ dialog .acts.acts .button.button {
 }
 
 .bar,
+.back,
 .shade {
   display: none;
+}
+
+/* From page to page on a phone (motion.ts): into a thing it slides in from the right over what was there, which
+   gives way a little; out of it the other way round; from place to place they change softly. */
+::view-transition-group(*) {
+  animation-duration: 0.36s;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+  animation: none;
+}
+/* (what stays where it is stays solid. The one before stays under the new one because WebKit 27.2 does not always
+   paint the new one until the movement is over) */
+::view-transition-old(bar),
+::view-transition-old(guide),
+::view-transition-old(says),
+::view-transition-new(bar),
+::view-transition-new(guide),
+::view-transition-new(says) {
+  mix-blend-mode: normal;
+  animation: none;
+}
+html[data-goes="in"]::view-transition-old(root) {
+  animation: aside 0.36s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+html[data-goes="in"]::view-transition-new(root) {
+  animation: from-right 0.36s cubic-bezier(0.32, 0.72, 0, 1) both;
+  box-shadow: var(--lift);
+}
+html[data-goes="out"]::view-transition-old(root) {
+  z-index: 1;
+  animation: from-right 0.36s cubic-bezier(1, 0, 0.68, 0.28) reverse both;
+  box-shadow: var(--lift);
+}
+html[data-goes="out"]::view-transition-new(root) {
+  animation: aside 0.36s cubic-bezier(1, 0, 0.68, 0.28) reverse both;
+}
+html[data-goes="over"]::view-transition-old(root) {
+  animation: shows 0.12s ease-in reverse both;
+}
+html[data-goes="over"]::view-transition-new(root) {
+  animation: shows 0.2s 0.06s ease-out both;
+}
+@keyframes from-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes aside {
+  to {
+    transform: translateX(-28%);
+    filter: brightness(0.92);
+  }
 }
 
 @media (max-width: 48rem) {
@@ -1690,6 +1862,73 @@ dialog .acts.acts .button.button {
     border-radius: 1.875rem;
     background: var(--plate);
     box-shadow: var(--lift);
+    view-transition-name: bar;
+  }
+  .says {
+    view-transition-name: says;
+  }
+  .back {
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+    min-height: var(--tap);
+    margin: -0.5rem 0 0.25rem -0.375rem;
+    padding: 0 0.75rem 0 0;
+    border: 0;
+    background: none;
+    color: var(--link);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .back svg {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  .back:active {
+    opacity: 0.5;
+  }
+  /* A question rises from below, where the thumb is. */
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+  dialog {
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    /* (what is in it scrolls, not the sheet: Safari forgets the corners of one that scrolls and moves) */
+    overflow: visible;
+    border-radius: 1.25rem 1.25rem 0 0;
+  }
+  .in-sheet {
+    max-height: calc(100dvh - 3rem);
+    padding: 0 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  dialog[open] {
+    animation: rises 0.38s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  @keyframes rises {
+    from {
+      transform: translateY(100%);
+    }
+  }
+  .in-sheet > header {
+    margin-inline: -1.25rem;
+    padding: 0.625rem 1.25rem 0;
+    touch-action: none;
+  }
+  .in-sheet > header::before {
+    content: "";
+    display: block;
+    width: 2.25rem;
+    height: 0.3125rem;
+    margin: 0 auto 0.875rem;
+    border-radius: 0.1875rem;
+    background: var(--idle);
+    opacity: 0.5;
   }
   .bar > a,
   .bar > button {
@@ -1709,7 +1948,6 @@ dialog .acts.acts .button.button {
     text-decoration: none;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    transition: background-color 0.2s;
   }
   .bar > a[aria-current],
   .bar > button.on,
@@ -1821,6 +2059,7 @@ dialog .acts.acts .button.button {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .head .acts > :only-child,
+  .head .acts > .filter ~ .button:last-child,
   .head .acts > input {
     grid-column: 1 / -1;
   }
@@ -1872,6 +2111,10 @@ dialog .acts.acts .button.button {
   }
   .deck .acts .danger {
     order: 1;
+  }
+  .apart > .acts,
+  .apart > .acts .button {
+    width: 100%;
   }
   .head .filter {
     width: 100%;
@@ -1935,7 +2178,11 @@ dialog .acts.acts .button.button {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
     animation: none !important;
+    transition: none !important;
   }
 }

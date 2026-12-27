@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { call } from "../api";
 import { Keypad, LEAST } from "../keypad";
 import { BASE } from "../mode";
-import { address } from "../router";
+import { go } from "../router";
 import { Press } from "../ui";
 
 export interface Session {
@@ -38,7 +38,7 @@ function useSend() {
   const [tries, setTries] = useState(0);
   const [busy, setBusy] = useState(false);
   const refuse = (why: string) => {
-    setError(why);
+    setError(why[0]!.toUpperCase() + why.slice(1) + (/[.!?]$/.test(why) ? "" : "."));
     setTries((n) => n + 1);
   };
   const send = async (work: () => Promise<unknown>) => {
@@ -127,6 +127,7 @@ function SetUp({ done }: { done: () => void }) {
     <Keypad
       key="again"
       title="Enter it once more"
+      says="The same digits again."
       word="Set passcode"
       {...{ error, tries, busy }}
       length={chosen.length}
@@ -187,7 +188,8 @@ function KnownApp() {
         e.preventDefault();
         void send(async () => {
           await call("POST", "/auth/github", { id: Number(id), key });
-          location.assign(address("/"));
+          go("/");
+          window.dispatchEvent(new Event("signed-out")); // (who is signed in, and to what, is asked again)
         });
       }}
     >

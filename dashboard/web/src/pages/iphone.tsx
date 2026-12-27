@@ -58,7 +58,10 @@ export function AppRows({ repo, all, again }: { repo: Repo; all: Phones; again: 
       {app.installed.map((h) => (
         <div class="row" key={h.phone}>
           <p class="title">{phones.length > 1 ? `On ${h.name}` : "On your iPhone"}</p>
-          <Status of="passed" text={`${h.version}, since ${dayOf(h.since)}`} />
+          <Status
+            of={h.newer ? "behind" : "passed"}
+            text={`${h.version}, since ${dayOf(h.since)}${h.newer ? ". A newer one can be installed" : ""}`}
+          />
         </div>
       ))}
       {!app.installed.length && v && (

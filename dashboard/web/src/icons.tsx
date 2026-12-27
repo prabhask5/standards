@@ -83,6 +83,26 @@ export const ICONS: Record<string, ComponentChildren> = {
       <path d="m9.5 6 6 6-6 6" />
     </Icon>
   ),
+  up: (
+    <Icon>
+      <path d="m6 14.5 6-6 6 6" />
+    </Icon>
+  ),
+  down: (
+    <Icon>
+      <path d="m6 9.5 6 6 6-6" />
+    </Icon>
+  ),
+  again: (
+    <Icon>
+      <path d="M19 12a7 7 0 1 1-2.2-5.1M19.2 4v4h-4" />
+    </Icon>
+  ),
+  close: (
+    <Icon>
+      <path d="m7 7 10 10M17 7 7 17" />
+    </Icon>
+  ),
   back: (
     <Icon size={26}>
       <path d="M9 6h10.5v12H9l-5.5-6L9 6ZM12 10l4 4M16 10l-4 4" />

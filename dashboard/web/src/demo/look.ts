@@ -1,5 +1,7 @@
 // Shows the page as another device would: dark or light, with or without motion. The page asks the browser with
 // media queries, so those are answered here, in its style sheets and where the scripts ask.
+import { keep, read, tab } from "./store";
+
 export type Theme = "" | "light" | "dark";
 export type Motion = "" | "full" | "less";
 
@@ -29,7 +31,7 @@ function each(rules: CSSRuleList): void {
   }
 }
 
-export function look(t: Theme, m: Motion): void {
+function look(t: Theme, m: Motion): void {
   theme = t;
   motion = m;
   for (const s of document.styleSheets) if (!s.href || s.href.startsWith(location.origin)) each(s.cssRules);
@@ -43,3 +45,18 @@ export function look(t: Theme, m: Motion): void {
     return is === undefined ? real(query) : real(is ? "all" : "not all");
   };
 }
+
+const LOOKS = "standards-demo-looks";
+/** What whoever looks has chosen. */
+let chosenNow = read<{ theme: Theme; motion: Motion }>(tab, LOOKS, { theme: "", motion: "" });
+export const choice = () => chosenNow;
+export function dress(to: Partial<typeof chosenNow>) {
+  chosenNow = { ...chosenNow, ...to };
+  keep(tab, LOOKS, chosenNow);
+  look(chosenNow.theme, chosenNow.motion);
+  return chosenNow;
+}
+/** It gets dark, or light again, for as long as a journey says so. */
+export const wear = (t: Theme) => look(t, chosenNow.motion);
+export const undress = () => (chosenNow.theme || chosenNow.motion || theme || motion) && look(chosenNow.theme, chosenNow.motion);
+undress();

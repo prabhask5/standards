@@ -58,7 +58,7 @@ UPDATE_GOLDEN=1 go test -run TheDemo .          # what the demo shows (web/src/d
 
 While you work on the interface, `npm run dev` in `web` serves it with the running program behind it. With `SLOW=300ms`, the invented GitHub takes that long for every answer, to look at what is on the page meanwhile.
 
-A state the interface did not have gets a step in `web/src/demo/scenes.ts`: `/demo` is where the look is checked, and the browser tests go through every step. `python3 dashboard/qa.py <address>` checks a dashboard that runs, through its API ([Is it right?](dashboard.md#is-it-right)).
+A state the interface did not have gets a step in one of the journeys of `web/src/demo/journeys.ts`, where it would come in that story: `/demo` is where the look is checked, and `npx playwright test journeys` names what no journey shows. `python3 dashboard/qa.py <address>` checks a dashboard that runs, through its API ([Is it right?](dashboard.md#is-it-right)).
 
 ## CI
 

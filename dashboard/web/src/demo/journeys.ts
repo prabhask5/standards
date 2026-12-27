@@ -1,0 +1,1078 @@
+// The journeys through the dashboard. Each is one story, told in the order somebody would live it, and what is
+// done in it stays done. Together they show every page, state, message and movement there is: whoever adds one adds
+// it to the story it belongs to (tests/demo.spec.ts says what no journey shows). It is how the look is checked.
+import { go } from "../router";
+import { wear } from "./look";
+import { type Find, having, heading, type Journey, type Part, type Step } from "./play";
+import { hasOlder, needs, pulls, REPO, runs, runsOut, signsNow, TERMS, TOO_LONG } from "./specimens";
+
+const narrow = window.matchMedia("(max-width: 48rem)").matches;
+const HOUR = 3600_000;
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+/** Opens the entry of a list with this title. */
+const open = (title: string): Part => ({
+  tap: () => {
+    const all = [...document.querySelectorAll<HTMLElement>("#app .entry .what > a")].filter((a) => a.checkVisibility());
+    return all.find((a) => a.textContent === title) ?? all.find((a) => a.textContent?.includes(title));
+  },
+});
+/** A button of the entry with this title. */
+const its =
+  (title: string, button: string): Find =>
+  () =>
+    [...(having(".entry", title)()?.querySelectorAll<HTMLElement>("button, a.button") ?? [])].find((b) => b.textContent === button);
+const back: Part = narrow ? { tap: ".back" } : { then: () => history.back() };
+/** To one of the places: on a phone some of them are behind More. */
+const place = (name: RegExp): Part => ({ tap: name, among: narrow ? ".bar" : ".rail" });
+const more = (name: string): Part[] => (narrow ? [{ tap: "More" }, { tap: name, among: ".sheet" }] : [place(new RegExp(`^${name}`))]);
+const HOME = place(/^Home/);
+const PULLS = place(/^Pull requests/);
+const RUNS = place(/^Runs/);
+const TESTS = place(/^Tests/);
+const pr = (n: number) => new RegExp(`/pulls/alex/\\w+/${n}$`);
+const API = /\/api\//;
+const mend: Part = { then: (w) => w.mend() };
+const arrives = (says: string, more: Partial<Step> = {}): Step => ({ says, next: "It arrives", do: mend, ...more });
+const see = (what: Find): Part => ({ see: what });
+/** Opens an address as a link from outside does: the page starts there. */
+const visit = (to: string): Part => ({
+  then: (w) => {
+    go(to, false, "over");
+    w.restart();
+  },
+});
+const main = () => document.querySelector("#app main")?.textContent ?? "";
+const TOP = see(() => document.querySelector("#app main h1"));
+/** Not every repository has as much to draw. */
+const MEASURED = { "alex/harbor": "little", "alex/lantern": "stopped", "alex/standards": "nothing" } as const;
+const PAIR = `/pair?name=DevRex&challenge=${"k3Jd9xQ2".padEnd(43, "a")}`;
+
+export const journeys = (): Journey[] => [
+  {
+    id: "start",
+    name: "The first evening",
+    says: "From an address nobody has opened to a dashboard that knows your repositories.",
+    first: (w) => {
+      w.fresh();
+      w.be({ pace: "never", only: /\/auth\/session/, empty: true, makesApp: true });
+    },
+    steps: [
+      {
+        says: "The dashboard's address is opened for the first time. Until its server answers, a train is on its way.",
+        next: "It answers",
+        do: { then: (w) => w.mend({ empty: true, makesApp: true }) },
+      },
+      {
+        says: "Nobody has set it up yet, so it asks whose server this is. First, a key that is wrong.",
+        do: [{ type: "Setup key", text: "my-server" }, { tap: "Continue" }],
+      },
+      {
+        says: "It is refused, in words. The right one is in the server's own log.",
+        do: [{ type: "Setup key", text: "demo-7fQ2-kT9x" }, { tap: "Continue" }],
+      },
+      { says: "Now a passcode of six digits or more. The dots fill as the keys are tapped.", do: [{ pad: "482615" }, { tap: "Continue" }] },
+      { says: "Once more, to be sure. Here a finger slips at the last digit.", do: { pad: "482616" } },
+      {
+        says: "Two different ones: the pad shakes, says so, and begins again. This time both are the same.",
+        do: [{ pad: "482615" }, { tap: "Continue" }, { pad: "482615" }],
+      },
+      {
+        says: "The door is done. Now it needs GitHub: through an App it has GitHub make, or one you have already.",
+        do: { tap: "I have an App for this dashboard already" },
+      },
+      {
+        says: "The way for an App that exists folds out. Here somebody picks the wrong file.",
+        do: [{ type: "App ID", text: "1234567" }, { type: "The file with its key", text: "Dear diary," }, { tap: "Connect this App" }],
+      },
+      {
+        says: "It says what is wrong with it. The short way is the button above. GitHub's own page would come next; it is left out here.",
+        do: { tap: "Connect GitHub" },
+      },
+      { says: "GitHub is read for the first time. The train stops at each repository, and the line under it fills.", plays: true },
+      { says: "Home, before anything has run. An empty page always says what will be on it, and what brings it.", do: PULLS },
+      { says: "No pull requests yet.", do: { choose: "Whose", to: "Dependency updates" } },
+      { says: "None of a bot, either. The line under the tabs goes to the one you choose.", do: { tap: "Merged and closed" } },
+      { says: "None that ended. Pages of the bar change softly from one to the next.", do: RUNS },
+      { says: "No runs.", do: TESTS },
+      { says: narrow ? "No tests. What has no room in the bar rises from More." : "No tests.", do: more("Metrics") },
+      { says: "Nothing to measure.", do: more("Repositories") },
+      { says: "No repository that uses standards.", do: more("Standards") },
+      { says: "And standards itself, which has held nothing up.", do: more("Settings") },
+      {
+        says: "Settings. What comes to your phone, and when: an address, and a rule for each kind of news.",
+        do: [
+          { type: "The ntfy topic's address", text: "https://ntfy.sh/alex-9b2e" },
+          { choose: "A pull request failed", to: "At once" },
+        ],
+      },
+      { says: "It counts once it is saved.", do: { tap: "Save settings" } },
+      { says: "Saved, says a line at the foot. It goes by itself, or when you tap it.", do: { tap: "Send a test push" } },
+      {
+        says: "Every kind of push, as the phone shows them. The sign in front says at a glance how it stands. Scroll through them.",
+        shows: "pushes",
+        do: { tap: "Sign out" },
+      },
+      {
+        says: "Another evening, and somebody guesses. The last digit sends it, because this browser knows how many there are.",
+        do: { pad: "111111" },
+      },
+      {
+        says: "It shakes and says so. The fifth wrong one in a row was the last for now.",
+        do: [{ then: (w) => w.tried(5) }, { pad: "222222" }, { tap: "Sign in" }],
+      },
+      {
+        says: "Too many: it waits for half a minute.",
+        next: "Later",
+        do: [{ then: (w) => w.tried(0) }, { pad: "482615" }, { tap: "Sign in" }],
+      },
+      { says: "And in. That was the first evening." },
+    ],
+  },
+  {
+    id: "morning",
+    name: "A red morning",
+    says: "Main broke. From the first page to the test that failed, and back to green.",
+    first: (w) => w.hold(API),
+    steps: [
+      arrives("The page has the shape of what is coming, and a train goes over it with its light. The bar is there at once."),
+      {
+        says: "Three things need you, the most urgent first. Each says what it is, how it stands and what to do about it.",
+        do: see(heading("Running now")),
+      },
+      { says: "Below: what runs now, and how main stands in every repository.", do: { tap: "See what failed" } },
+      {
+        says: "The page slides in. The run as a line: thin while a suite waits for its machine, thick while it works, red where it broke.",
+        do: see(heading("One failure")),
+      },
+      { says: "The test that failed, where, and what it said. All it printed is folded away.", do: { tap: "Output" } },
+      { says: "Folded out. Below it is the command that repeats this on your computer.", do: { tap: "Copy" } },
+      { says: "Copied. Now the suites, each with its checks and its time.", do: [see(heading("Suites")), { tap: /^e2e/ }] },
+      { says: "One opens to its checks. The last thing in it is its log.", do: { tap: "Show the log", among: "details[open]" } },
+      { says: "The end of the log, which is mostly what one wants of it.", do: { tap: "Run failed jobs again" } },
+      {
+        says: "It is asked for: waiting, then planned, then its line grows. The suite you had open is open again as soon as it runs.",
+        do: { see: () => /attempt 2/.test(main()) && having("details.file", /^e2e.*(Getting ready|so far|checks)/)(), soon: true },
+      },
+      {
+        says: "While it runs: its machine is made ready, then each test drops in on top as it ends. Half a minute here, minutes on GitHub.",
+        plays: true,
+      },
+      { says: "Passed. Suites that had passed before did not run again, and it says so.", do: back },
+      { says: "Back where you were, one thing less, and main is green everywhere." },
+    ],
+  },
+  {
+    id: "pull",
+    name: "From red to main",
+    says: "A pull request whose CI failed: read, run again, merged and cleared away.",
+    to: "/pulls",
+    first: (w) => w.hold(API),
+    steps: [
+      arrives("Pull requests. The heading is there at once, the rest is on its way."),
+      {
+        says: "Every open one, of every repository. Merge can be pressed where nothing is in the way.",
+        do: { choose: "Whose", to: "Dependency updates" },
+      },
+      {
+        says: "Only what bots opened.",
+        next: "It is closed",
+        do: { then: (w) => w.gives("alex/atlas", 211) },
+      },
+      {
+        says: "The bot took it back. The list closes the gap, and says what is there instead.",
+        do: [{ choose: "Whose", to: "Everyone's" }, { then: (w) => w.hold(pr(212)) }, open("Import rows on every core")],
+      },
+      arrives("A pull request, before it is read."),
+      { says: "How it stands, what can be done, and what was said: the description first.", do: see(heading("Comments")) },
+      {
+        says: "Standards says what failed; the agent's review and people's comments follow, with the line they are about.",
+        do: { tap: /^CI/ },
+      },
+      {
+        says: "Its CI: the same line and the same failure as on the run's own page.",
+        do: [{ then: (w) => w.hold(/\/files$/) }, { tap: /changed files$/ }],
+      },
+      arrives("The changes are read when somebody wants to see them."),
+      { says: "Coloured as in an editor. A file folds away when its name is pressed.", do: { tap: ".one-file h3 button" } },
+      { says: "Folded. What was below has moved up.", do: [{ tap: ".one-file h3 button" }, { tap: "Run failed jobs again" }] },
+      { says: "The button says what it is doing until GitHub has answered. Merge waits, greyed out.", do: { tap: /^CI/ } },
+      { says: "The run goes by here too. When it has passed, Merge wakes up by itself.", plays: true },
+      { says: "Ready to merge, and Home counts one more.", do: { tap: "Merge" } },
+      { says: "Merged. From here it can be taken back, and its branch cleared away.", do: { tap: "Revert" } },
+      {
+        says: narrow
+          ? "What cannot simply be undone asks first, in a sheet from below. It can be pulled down, or tapped away beside it."
+          : "What cannot simply be undone asks first.",
+        do: { tap: "Not now" },
+      },
+      { says: "Nothing happened. Now for real.", do: [{ tap: "Revert" }, { tap: "Revert" }] },
+      { says: "A pull request that takes it back is open. The branch can go.", do: [{ tap: "Delete branch" }, { tap: "Delete branch" }] },
+      { says: "Done.", do: back },
+      { says: "The list has closed the gap, and the one that takes it back is on top.", do: { tap: "Merged and closed" } },
+      { says: "What ended, under its day.", do: { choose: "Repository", to: "atlas" } },
+      { says: "Of one repository. One of these was closed and never merged.", do: open("Bump rayon") },
+      { says: "It is read from what is left of it.", do: { tap: "CI" } },
+      { says: "Its run is no longer kept, and it says so.", do: { tap: "Reopen" } },
+      { says: "Open again.", do: [HOME, see(heading("Running now"))] },
+      { says: "On Home, main has the change, and runs with it.", plays: true },
+    ],
+  },
+  {
+    id: "stuck",
+    name: "What stands in the way",
+    says: "Every way a pull request can stand that is not simply ready, and what helps.",
+    to: "/pulls",
+    first: (w) => {
+      pulls(w);
+      w.be({ each: true });
+      w.anyway(false);
+    },
+    steps: [
+      { says: "A list with one of each kind: a lamp and a word for every way a pull request can stand.", do: open("Its CI is running") },
+      { says: "Its CI is running, so Merge waits.", do: [back, open("Standards could not finish its CI")] },
+      {
+        says: "Nothing of it failed, but standards could not finish. Merging it anyway is turned off, and the button says so.",
+        do: { tap: "Merge anyway is off" },
+      },
+      { says: "It leads to where it is turned on.", do: { tap: "Turn on" } },
+      { says: "It asks, because it takes something away that protects main.", do: { tap: "Turn on" } },
+      { says: "Standards changes the rule of one repository after the other, and the line counts them.", plays: true },
+      { says: "On, everywhere.", do: back },
+      { says: "And here it can be pressed now.", do: { tap: "Merge anyway" } },
+      { says: "It says what was not checked.", do: { tap: "Merge anyway" } },
+      { says: "Merged, and written into the log.", do: [back, open("Behind its base")] },
+      { says: "Main has moved on under this one.", do: { tap: "Update branch" } },
+      { says: "The branch is brought up to date, and its CI runs once more.", plays: true },
+      { says: "Ready.", do: [back, open("Conflicts with its base")] },
+      { says: "This one conflicts with main.", do: { tap: "CI" } },
+      { says: "GitHub starts nothing for it, and it says why.", do: [back, open("GitHub is still working out")] },
+      {
+        says: "GitHub is still working out whether it can be merged. The lamp breathes.",
+        do: [back, open("Ready, and its review is due")],
+      },
+      { says: "It could be merged, but no agent has looked at the last commit yet.", do: [back, open("A draft")] },
+      { says: "A draft cannot be merged. This one is given up.", do: { tap: "Close" } },
+      { says: "It can come back for as long as its branch is there.", do: { tap: "Close" } },
+      { says: "Closed.", do: [back, open("Without a word")] },
+      { says: "One without a description and without a comment.", do: { tap: "0 changed files" } },
+      { says: "It does not change anything either.", do: [back, open("Its screens were photographed")] },
+      { says: "Here an agent took pictures of the screens it changed.", do: see(having(".prose h3", "What it looks like")) },
+      { says: "By day and by night, on a phone and a computer. The table scrolls sideways by itself.", do: [back, open(TOO_LONG)] },
+      { says: "One with a very long title, and a description with everything GitHub can write.", do: see(".prose table") },
+      { says: "Tables, code, quotes, lists, and parts that fold.", do: { tap: /changed files$/ } },
+      {
+        says: "A change of 1,400 lines, coloured as you scroll. Then the smaller ones.",
+        do: see(having(".one-file", "src/tiles/cache.rs")),
+      },
+      {
+        says: "A file that was only moved, a picture, a new file and one that is gone.",
+        do: [
+          back,
+          {
+            then: (w) =>
+              (w.how = {
+                ...w.how,
+                refuse:
+                  "GitHub: At least 1 approving review is required by reviewers with write access. The base branch requires all commits to be signed, and one of them is not.",
+              }),
+          },
+          { tap: its("Ready, and reviewed by an agent", "Merge") },
+        ],
+      },
+      {
+        says: "GitHub refuses, and what it says is said here as it is.",
+        do: [mend, { tap: its("Ready, and reviewed by an agent", "Merge") }],
+      },
+      { says: "Then it goes, and the list closes the gap." },
+    ],
+  },
+  {
+    id: "runs",
+    name: "However a run goes",
+    says: "Every way a run can stand and end, and one that is stopped halfway.",
+    to: "/runs",
+    first: (w) => {
+      runs(w);
+      w.be({ each: true });
+      w.hold(API);
+    },
+    steps: [
+      { ...arrives("Runs, before they are read."), do: { then: (w) => w.mend() } },
+      { says: "One of each kind, the way a list has them. Tap anywhere on one to open it.", do: open("Waits for a machine") },
+      { says: "It waits for GitHub to give it a machine.", do: [back, open("Waits for the run before it")] },
+      { says: "Runs of one branch go one after the other. It names the one it waits for.", do: [back, open("Is being planned")] },
+      { says: "Standards works out what has to run.", do: [back, open("Is being cancelled")] },
+      {
+        says: "It is being stopped: what had ended keeps its colour, the rest never begins.",
+        do: [back, open("Was cancelled before anything ran")],
+      },
+      { says: "Stopped before anything ran.", do: [back, open("Was cancelled halfway")] },
+      {
+        says: "Stopped halfway: grey is what was cut off, hollow is what never got a machine.",
+        do: [back, open("Ended without running anything")],
+      },
+      { says: "GitHub started nothing at all.", do: [back, open("Twelve tests failed")] },
+      {
+        says: "Twelve failures, with a name that is far too long, one that ran out of time, and one that says nothing.",
+        do: see(having(".failure", "says nothing at all")),
+      },
+      { says: "Each has only what there is to say of it.", do: [see(heading("Suites")), { tap: /^unit/ }] },
+      { says: "In its suite: passed, failed, skipped, and out of time.", do: [back, open("Failed, and no test is named")] },
+      { says: "Something around the tests failed.", do: [back, open("Failed, and was not read yet")] },
+      { says: "What its suites found has not been read yet.", do: [back, open("Two tests passed on the second try")] },
+      {
+        says: "Two tests failed once and then passed by themselves. The run is green, and they are not forgotten.",
+        do: [back, open("Standards could not finish it")],
+      },
+      {
+        says: "Amber is never the repository's fault: standards or GitHub could not go on.",
+        do: [back, open("Two jobs without a machine")],
+      },
+      { says: "One lost its machine while it worked, and the hollow one never got any.", do: [back, open("Passed at the third attempt")] },
+      { says: "The third attempt. Only what ran again is drawn.", do: [back, open("A night with thirty jobs")] },
+      { says: "A night, with every system.", do: [back, open("Release v1.4.0")] },
+      { says: "A release.", do: [back, open("One suite, static")] },
+      { says: "One suite by itself.", do: [back, open("Suites that wrote nothing down"), { tap: /^static/ }] },
+      { says: "Its machine could not be made ready, so there are no checks in it.", do: [back, open(TOO_LONG)] },
+      { says: "And one whose title somebody took their time with.", do: [back, { choose: "How they ended", to: "Held up by standards" }] },
+      { says: "The list can be narrowed: here to what standards held up.", do: { choose: "Repository", to: "harbor" } },
+      {
+        says: "Nothing is like that, and it says what to do.",
+        next: "All of them",
+        do: [
+          { choose: "Repository", to: "Every repository" },
+          { choose: "How they ended", to: "Any result" },
+          {
+            then: (w) => {
+              w.be({});
+              w.tell("all");
+            },
+          },
+        ],
+      },
+      {
+        says: "The runs of an ordinary day.",
+        next: "A merge",
+        do: {
+          then: (w) => {
+            w.onMain(REPO, "Roads have names");
+            w.tell("all");
+          },
+        },
+      },
+      { says: "A new one comes in on top, by itself.", do: open("Roads have names") },
+      { says: "It waits, is planned, and runs.", do: { tap: "Cancel run" } },
+      { says: "It can be stopped.", do: { tap: "Cancel run" } },
+      { says: "GitHub takes a moment for it.", plays: true },
+      { says: "Cancelled, and nothing failed.", do: { tap: "Run everything again" } },
+      { says: "All of it runs again.", plays: true },
+      { says: "Passed, at the second attempt." },
+    ],
+  },
+  {
+    id: "release",
+    name: "Release day",
+    says: "A repository, its suites, its settings, and a new version of it.",
+    to: "/repos",
+    first: (w) => {
+      Object.assign(w.repo("alex/harbor"), { releases: true, suites: [], standard: [] });
+      w.hold(API);
+    },
+    steps: [
+      arrives("Repositories, before they are read."),
+      {
+        says: "Each with its last version, its main and its night. Those without standards are named below.",
+        do: [{ then: (w) => w.hold(/\/iphone$|\/runs$/) }, open("atlas")],
+      },
+      arrives("One of them, before it is read."),
+      { says: "Main, the night, and the version that is out.", do: { tap: "Check its settings" } },
+      { says: "That is asked of standards, and takes a while there. Meanwhile: the suites.", do: see(heading("Suites")) },
+      {
+        says: "One suite can be run by itself, on main or on a pull request.",
+        do: [{ choose: "Which suite", to: "restore on fedora" }, { tap: "Run it" }],
+      },
+      { says: "It starts. Further down: what the standard asks of every repository.", do: see(heading("Its settings and files")) },
+      {
+        says: "Two are not as they should be. What there is to say of one shows when it is tapped.",
+        do: { tap: "The files every repository has" },
+      },
+      { says: "The pull request that brings it is named above.", do: see(heading("Its last runs")) },
+      {
+        says: "The suite is among the last runs. Now the new version.",
+        do: [{ choose: "Which number goes up", to: "Minor" }, { tap: "Release" }],
+      },
+      { says: "It says what will happen, and what will not be in it because it was not merged.", do: { tap: "Release" } },
+      { says: "The row says that one is being made, and soon which run does it.", do: { tap: "Its run", soon: true } },
+      { says: "Everything is checked, built and published.", plays: true },
+      { says: "Done.", do: back },
+      { says: "The new version is out, and nothing has been merged since. But something is wrong with it.", do: { tap: "Withdraw" } },
+      { says: "Taken back for whoever has not got it yet.", do: { tap: "Withdraw" } },
+      { says: "The one before is the newest again.", do: { tap: "Run the nightly now" } },
+      { says: "The night's run begins early.", do: [back, open("standards")] },
+      { says: "A repository in which nothing has run.", do: [see(heading("Its last runs"))] },
+      { says: "It says what would bring something here.", do: [back, open("harbor")] },
+      { says: "A repository that has never released, whose suites nobody knows yet.", do: see(heading("Its settings and files")) },
+      {
+        says: "It was never compared with the standard.",
+        next: "It is compared",
+        do: [{ then: (w) => w.compared("alex/harbor") }, see(heading("Its settings and files"))],
+      },
+      {
+        says: "Everything is as the standard asks.",
+        next: "A bad night",
+        do: [
+          {
+            then: (w) => {
+              w.finish();
+              Object.assign(w.repo(REPO), {
+                main: "failed",
+                nightly: "failed",
+                issues: [1, 2].map((n) => ({
+                  repo: REPO,
+                  number: 90 + n,
+                  title: n === 1 ? "CI on main: 3 failures" : "The nightly run: 1 failure",
+                  url: `https://github.com/${REPO}/issues/${90 + n}`,
+                  created: ago(n * 5 * HOUR),
+                })),
+              });
+              w.tell("all");
+            },
+          },
+          back,
+          open("atlas"),
+          see(having(".row", "The nightly run: 1 failure")),
+        ],
+      },
+      { says: "Main and the night are red. What standards wrote down about it is linked here." },
+    ],
+  },
+  {
+    id: "tests",
+    name: "Tests and numbers",
+    says: "Finding a test, putting one aside, and every chart there is.",
+    to: "/tests",
+    first: (w) => {
+      w.hold(API);
+      w.how = { ...w.how, measuredOf: MEASURED };
+    },
+    steps: [
+      arrives("Tests, before they are read.", {
+        do: { then: (w) => w.mend({ measuredOf: MEASURED }) },
+      }),
+      { says: "What makes trouble comes first: flaky, failed, or put aside.", do: { choose: "Order", to: "Slowest" } },
+      { says: "Or the slowest.", do: open("tile_decode") },
+      { says: "One that has never failed.", do: [back, { type: "Find a test", text: "zebra" }] },
+      { says: "Every test there is gets searched while you type. None is called that.", do: { type: "Find a test", text: "keeps_the" } },
+      { says: "Part of a name is enough.", do: [{ then: (w) => w.hold(/\/tests\//) }, open("keeps_the_order")] },
+      {
+        ...arrives("One test, before it is read."),
+        do: { then: (w) => w.mend({ measuredOf: MEASURED }) },
+      },
+      { says: "Its last forty runs, the newest at the right, and what it said when it failed.", do: { tap: "Quarantine" } },
+      { says: "It can be put aside.", do: { tap: "Quarantine" } },
+      { says: "It still runs, and stops nobody.", do: { tap: "Let it decide again" } },
+      { says: "And it counts again. Each mark is a run.", do: { tap: () => [...document.querySelectorAll(".trail a")].at(-1) } },
+      { says: "This is where it failed.", do: [back, back, { type: "Find a test", text: "pointer" }, open("zooms where the pointer is")] },
+      {
+        says: "One that standards put aside by itself. After twenty clean runs it comes back by itself, too.",
+        do: [back, { type: "Find a test", text: "" }],
+      },
+      {
+        says: "One is in quarantine, and the list begins with that.",
+        next: "Two more",
+        do: [{ then: (w) => (w.aside("route::finds_the_shortest_way", "TestQueueKeepsOrder"), w.tell("all")) }],
+      },
+      { says: "Somebody put two more aside.", do: { tap: /^Let (it|all) decide again$/ } },
+      { says: "Or all of them at once, when what made them flaky is mended.", do: { tap: /^Let (it|all) decide again$/ } },
+      { says: "They decide again.", do: [{ then: (w) => w.hold(/\/metrics/) }, ...more("Metrics")] },
+      {
+        ...arrives("The numbers, before they are read."),
+        do: { then: (w) => w.mend({ measuredOf: MEASURED }) },
+      },
+      { says: "The last seven days in eight numbers. They count up, and each draws its line.", do: see(heading("The board")) },
+      {
+        says: "Every chart draws itself when you come to it. The board: a lamp for each day.",
+        do: see(heading("Every pull request's run")),
+      },
+      { says: "Every run falls to its place. Touch one to read it; a press opens it.", do: see(heading("How runs ended")) },
+      { says: "How they ended.", do: see(heading("How long a run takes")) },
+      { says: "How long one takes: the middle one, and how far nine of ten go.", do: see(heading("Against the targets")) },
+      { says: "Each group of suites against the time it may take.", do: see(heading("When runs start")) },
+      { says: "The hours of the week.", do: see(heading("Where the minutes go")) },
+      { says: "Which suites take the machines' time.", do: see(heading("What had to be tried again")) },
+      { says: "What failed on standards' side and was simply tried again.", do: see(heading("Machine minutes")) },
+      { says: "All of it in minutes.", do: see(heading("Checks on main")) },
+      { says: "And how many checks main has.", do: { choose: "How far back", to: "Last 7 days" } },
+      { says: "A week.", do: { choose: "How far back", to: "Last 12 weeks" } },
+      { says: "Twelve weeks: now each point is a week.", do: { tap: "Show numbers" } },
+      { says: "The same as a table, which scrolls sideways.", do: [{ tap: "Show charts" }, { choose: "Repository", to: "harbor" }] },
+      {
+        says: "A repository on its first day: hardly anything to draw, and nothing to compare with.",
+        do: [{ choose: "Repository", to: "lantern" }, see(heading("Every pull request's run"))],
+      },
+      {
+        says: "One whose runs were all cancelled: every chart says for itself that there is nothing.",
+        do: see(heading("Against the targets")),
+      },
+      { says: "Down to the last.", do: [{ choose: "Repository", to: "standards" }] },
+      {
+        says: "And one in which nothing has run.",
+        do: [
+          { choose: "Repository", to: "Every repository" },
+          see(heading("Every pull request\'s run")),
+          { tap: () => [...document.querySelectorAll(".drop")].at(-1) },
+        ],
+      },
+      { says: "From a dot in the chart to the run it stands for." },
+    ],
+  },
+  {
+    id: "app",
+    name: "An app on your iPhone",
+    says: "From a pull request you try out to the version on your phone, and what Apple wants.",
+    to: "/pulls/alex/harbor/41",
+    first: (w) => void (w.previews.get("alex/harbor/41")!.state = "none"),
+    steps: [
+      { says: "Where a pull request changes an iPhone app, it has one more tab.", do: { tap: "iPhone" } },
+      { says: "The app is not built yet, but its screens were photographed.", do: see(heading("What looks different")) },
+      {
+        says: "Before and now, by day and by night, for every step of the app's demo that looks different.",
+        do: see(heading("Checks for the app")),
+      },
+      {
+        says: "And what was checked on a Mac.",
+        next: "It is built",
+        do: [
+          {
+            then: (w) => {
+              w.previews.get("alex/harbor/41")!.state = "try";
+              w.tell("iphone");
+            },
+          },
+          { tap: "Try it" },
+        ],
+      },
+      { says: "It is signed for your iPhone: it waits for a Mac, and then says how far it is.", plays: true },
+      {
+        says: "Ready, beside the app you have.",
+        do: [
+          { tap: "Install preview" },
+          {
+            then: (w) => {
+              w.previews.get("alex/harbor/41")!.state = "installed";
+              w.tell("iphone");
+            },
+          },
+        ],
+      },
+      { says: "On the iPhone. It is good, so it goes in.", do: [{ tap: "Merge" }, HOME, see(heading("Running now"))] },
+      { says: "Main runs with it. Then the next version is signed, step by step, among what is running.", plays: true, do: TOP },
+      {
+        says: "The new version is there, and says which one you have.",
+        do: [
+          { tap: its("is ready", "Install") },
+          { then: (w) => w.installs("alex/harbor") },
+          PULLS,
+          { tap: "Merged and closed" },
+          open("Retries wait longer"),
+          { then: (w) => w.dayLater("alex/harbor/41") },
+          { tap: "iPhone" },
+        ],
+      },
+      {
+        says: "Installed. A day later the pull request has nothing to try any more, and its screens are main's.",
+        do: HOME,
+      },
+      {
+        says: "And it is gone from what needs you. Now an app that went wrong.",
+        do: [
+          {
+            then: (w) => {
+              w.repo("alex/lantern").main = "passed";
+              w.repo("alex/lantern").issues = [];
+              w.tell("all");
+            },
+          },
+          see(heading("Main, everywhere")),
+          open("lantern"),
+          see(having(".row", "iPhone app")),
+        ],
+      },
+      { says: "Its version, how long it opens, and what is on your iPhone.", do: { tap: "Go back" } },
+      { says: "Back to an earlier version. Which one?", do: { choose: "To which version", to: "1.3.0" } },
+      { says: "It comes out again under a new number, because an iPhone never installs an older one.", do: { tap: "Go back" } },
+      { says: "It is signed.", plays: true },
+      {
+        says: "It is the newest now, and your iPhone has an older one.",
+        do: [{ tap: "Go back" }, { choose: "To which version", to: "none" }],
+      },
+      { says: "Or it is only not offered any more.", do: { tap: "Withdraw" } },
+      { says: "Then the one before is the newest again. That one is on your iPhone.", plays: true },
+      {
+        says: "The page follows by itself.",
+        next: "Two merges",
+        do: [
+          {
+            then: (w) => {
+              w.installs("alex/lantern");
+              w.app("alex/lantern").changes = 2;
+              w.tell("iphone");
+            },
+          },
+          { tap: "Release" },
+        ],
+      },
+      { says: "A version comes by itself with every merge. This asks for one now.", do: { tap: "Release" } },
+      { says: "Main is tested first, and then it is signed.", plays: true },
+      {
+        says: "There it is.",
+        next: "Apple says no",
+        do: {
+          then: (w) => {
+            w.installs("alex/lantern");
+            w.app("alex/lantern").trouble = {
+              title: "Apple has to allow NFC",
+              text: "[iphone] rights asks for it. Ask Apple for it once, or take it out.",
+              link: "https://developer.apple.com/contact/request/nfc",
+              again: false,
+            };
+            w.tell("iphone");
+          },
+        },
+      },
+      {
+        says: "What Apple has to allow is said with the way to it.",
+        next: "Another no",
+        do: {
+          then: (w) => {
+            w.app("alex/lantern").trouble = {
+              title: "Another account has its identifier",
+              text: "com.example.lantern is taken. Choose another in tests/ci.toml.",
+              again: false,
+            };
+            w.tell("iphone");
+          },
+        },
+      },
+      { says: "One that only a change of the app mends.", do: [HOME, TOP] },
+      {
+        says: "That needs you, so it is on the first page, too.",
+        do: [more("Repositories"), open("lantern"), see(having(".row", "iPhone app"))].flat(),
+      },
+      {
+        says: "It stays until a version could be signed.",
+        next: "Apple is away",
+        do: {
+          then: (w) => {
+            w.app("alex/lantern").trouble = { title: "Signing did not finish", text: "Apple did not answer in time.", again: true };
+            w.tell("iphone");
+          },
+        },
+      },
+      {
+        says: "What passes by itself is only told.",
+        next: "A second iPhone",
+        do: {
+          then: (w) => {
+            const a = w.app("alex/lantern");
+            delete a.trouble;
+            w.phones.phones.push({ id: "phone-2", name: "iPhone Air", state: "ready", added: ago(3 * HOUR) });
+            a.installed.push({ ...a.installed[0]!, phone: "phone-2", name: "iPhone Air", version: "1.4.0", newer: true });
+            w.tell("iphone");
+          },
+        },
+      },
+      { says: "Two iPhones, each with what it has.", do: { tap: /^Pushes about this app/ } },
+      {
+        says: "No more pushes about this one.",
+        next: "Long before",
+        do: {
+          then: (w) => {
+            Object.assign(w.app("alex/lantern"), { installed: [], earlier: [] });
+            w.tell("iphone");
+          },
+        },
+      },
+      {
+        says: "An app that nobody has installed yet.",
+        next: "And before",
+        do: {
+          then: (w) => {
+            w.phones.phones = [];
+            w.tell("iphone");
+          },
+        },
+      },
+      {
+        says: "There was not even an iPhone, nor a version before this one.",
+        next: "Before that",
+        do: {
+          then: (w) => {
+            delete w.app("alex/lantern").newest;
+            w.tell("iphone");
+          },
+        },
+      },
+      {
+        says: "One without any version.",
+        next: "Months later",
+        do: [
+          {
+            then: (w) => {
+              w.phones.phones = [{ id: "phone-1", name: "iPhone 18 Pro", state: "ready", added: ago(120 * 24 * HOUR) }];
+              const fresh = structuredClone(w.app("alex/harbor"));
+              Object.assign(w.app("alex/lantern"), {
+                newest: { ...fresh.newest!, version: "1.5.0" },
+                earlier: [{ version: "1.4.0", released: ago(90 * 24 * HOUR) }],
+                installed: [{ ...fresh.installed[0]! }],
+              });
+              hasOlder(w, "alex/lantern");
+              runsOut(w, "alex/harbor", 24);
+              signsNow(w);
+              w.phones.trouble = TERMS;
+              w.tell("iphone");
+            },
+          },
+          HOME,
+        ],
+      },
+      {
+        says: "All an app can need you for: new terms of Apple's, one that stops opening soon, and a new version.",
+        do: { tap: "Open Apple" },
+      },
+      {
+        says: "The demo stays here.",
+        next: "Weeks later",
+        do: [
+          {
+            then: (w) => {
+              delete w.phones.trouble;
+              runsOut(w, "alex/harbor", 1);
+              w.tell("iphone");
+            },
+          },
+          TOP,
+        ],
+      },
+      {
+        says: "Nobody installed it again, and it opens for one more day.",
+        next: "The next day",
+        do: {
+          then: (w) => {
+            runsOut(w, "alex/harbor", 0);
+            w.tell("iphone");
+          },
+        },
+      },
+      { says: "The last one. And below, two are being signed.", do: see(heading("Running now")) },
+      { says: "That was the app." },
+    ],
+  },
+  {
+    id: "signal",
+    name: "In the tunnel",
+    says: "A bad line, answers that do not come, and links that lead nowhere.",
+    steps: [
+      {
+        says: "The lamp under the heading says Live: what happens on GitHub is here at once.",
+        next: "Into the tunnel",
+        do: {
+          then: (w) => {
+            w.how = { ...w.how, cut: true };
+            w.be({ cut: true });
+          },
+        },
+      },
+      {
+        says: "The line is gone. It says so quietly, and everything that was there stays.",
+        do: [{ then: (w) => w.hold(/\/runs$/) }, RUNS],
+      },
+      { says: "A page that was not read before stays a shape.", next: "Time runs out", do: { then: (w) => w.fail(/\/runs$/) } },
+      { says: "It says what is wrong, and what can be done.", do: { tap: "Try again" } },
+      { says: "Still no answer.", next: "Out again", do: mend },
+      {
+        says: "The line is back, and with it everything is read again by itself.",
+        do: [{ then: (w) => w.hold(/\/runs$/) }, { choose: "How they ended", to: "Failed" }],
+      },
+      {
+        says: "A list that is asked something else keeps what it had, paler, with a light running over it.",
+        next: "No answer",
+        do: { then: (w) => w.fail(/\/runs$/) },
+      },
+      { says: "The old answer is still there, and says so.", do: [mend, { tap: "Try again" }] },
+      {
+        says: "Now the right one.",
+        do: [
+          open("Drafts are kept offline"),
+          { tap: /^e2e/ },
+          { then: (w) => w.hold(/\/log$/) },
+          { tap: "Show the log", among: "details[open]" },
+        ],
+      },
+      { says: "A log is a large thing to ask GitHub for.", next: "No answer", do: { then: (w) => w.fail(/\/log$/) } },
+      { says: "The button becomes the way out.", do: [{ then: (w) => w.mend({ log: "" }) }, { tap: "Try again", among: "details[open]" }] },
+      {
+        says: "This one had nothing in it, and it says that, too.",
+        do: [mend, PULLS, open("Import rows on every core"), { then: (w) => w.fail(/\/files$/) }, { tap: /changed files$/ }],
+      },
+      { says: "The changes cannot be read. The rest of the page does not mind.", do: [mend, { tap: "Try again" }] },
+      {
+        says: "Here they are.",
+        do: [...more("Repositories"), { then: (w) => w.hold(/\/runs$/) }, open("harbor"), see(heading("Its last runs"))],
+      },
+      { says: "Only the last part of this page is still on its way.", next: "No answer", do: { then: (w) => w.fail(/\/runs$/) } },
+      {
+        says: "And only that part says so.",
+        do: [
+          {
+            then: (w) => {
+              w.mend();
+              w.hold(/hooks|audit|devices/);
+            },
+          },
+          ...more("Settings"),
+        ],
+      },
+      {
+        says: "In Settings, three parts are asked for by themselves.",
+        next: "No answer",
+        do: [{ then: (w) => w.fail(/hooks|audit|devices/) }, see(heading("Apps"))],
+      },
+      {
+        says: "Each says for itself what it cannot show.",
+        next: "Later",
+        do: [
+          {
+            then: (w) =>
+              w.mend({
+                deaf: "GitHub's webhooks do not arrive: the dashboard's address answered GitHub with 403.",
+                hooks: {
+                  app: true,
+                  heard: ago(5 * HOUR),
+                  trouble: "The dashboard's address answered GitHub with 403. Is a sign-in in front of /hooks?",
+                  every: 7,
+                },
+              }),
+          },
+          HOME,
+        ],
+      },
+      { says: "GitHub cannot reach the dashboard. It asks GitHub instead, and says so.", do: { tap: "Settings", among: ".note" } },
+      { says: "What GitHub was told, and where to look.", do: { tap: "What GitHub sent" } },
+      { says: "The demo stays here.", next: "An hour later", do: [{ then: (w) => w.mend({ stale: true }) }, HOME] },
+      {
+        says: "GitHub has not been read for a while, so it no longer says Live.",
+        next: "It runs out",
+        do: [mend, { then: (w) => w.signOut() }, RUNS],
+      },
+      { says: "The passcode is asked for in the middle of it.", do: [{ pad: "123456" }, { tap: "Sign in" }] },
+      { says: "And the page goes on where it was.", next: "An old link", do: visit(`/runs/${REPO}/1`) },
+      { says: "A run that is gone.", next: "Another", do: visit(`/pulls/${REPO}/9999`) },
+      { says: "A pull request that is not there.", next: "Another", do: visit(`/tests/${REPO}?test=unit::gone`) },
+      {
+        says: "A test that is gone.",
+        next: "Another",
+        do: visit(`/tests/${REPO}?test=${encodeURIComponent("unit::nobody runs it any more")}`),
+      },
+      { says: "A test that no run has any more.", next: "Another", do: visit("/repos/alex/gone") },
+      { says: "A repository it may not see.", next: "Another", do: visit("/nothing-here") },
+      { says: "An address that is none.", do: { tap: "Go to the start" } },
+      {
+        says: "The start.",
+        next: "It restarts",
+        do: {
+          then: (w) => {
+            w.be({ gone: true });
+            w.restart();
+          },
+        },
+      },
+      { says: "The page was opened while the server was away.", do: [mend, { tap: "Try again" }] },
+      {
+        says: "It is back.",
+        do: [
+          { then: (w) => w.be({ standards: { channel: null } }) },
+          ...more("Standards"),
+          see(heading("The version of standards in use")),
+        ],
+      },
+      {
+        says: "Here something cannot be read because GitHub does not let it.",
+        next: "One more error",
+        do: [mend, visit("/settings?error=GitHub%20did%20not%20make%20the%20App%3A%20the%20code%20was%20used%20already.")],
+      },
+      { says: "Somebody comes back from GitHub with an error. That was the tunnel." },
+    ],
+  },
+  {
+    id: "keeper",
+    name: "Looking after it",
+    says: "The version of standards itself, which apps are let in, and a new version of this page.",
+    to: "/standards",
+    first: (w) => w.hold(API),
+    steps: [
+      arrives("Standards itself, before it is read."),
+      { says: "The runs it held up, none of which was a repository's fault.", do: see(heading("The version of standards in use")) },
+      {
+        says: "Which version every repository's CI runs. A merge moves it on by itself.",
+        do: { tap: its("One issue for each kind of run", "Use this version") },
+      },
+      { says: "If one breaks something, an earlier one is a press away.", do: { tap: "Use this version" } },
+      { says: "It is in use, from everybody's next run on.", do: { tap: its("Retries read the registry", "Use this version") } },
+      { says: "Forward again asks as well, for its own tests may still run.", do: { tap: "Not now" } },
+      {
+        says: "It stays as it is. Or it is main's newest, for everybody.",
+        do: [{ tap: its("Retries read the registry", "Use this version") }, { tap: "Use this version" }, TOP],
+      },
+      {
+        says: "The tag is where main is.",
+        next: "One left behind",
+        do: {
+          then: (w) => {
+            w.be({ standards: { repos: { standards: 3, v1: 1 } } });
+            w.tell("all");
+          },
+        },
+      },
+      {
+        says: "One repository still calls version 1, and is counted apart.",
+        do: [mend, ...more("Settings"), { tap: "Merge Dependabot's patch updates once everything passed" }, { tap: "Save settings" }],
+      },
+      { says: "Small updates of dependencies merge themselves from now on.", do: see(heading("Merge anyway")) },
+      { says: "Turning this off only makes main safer, so it does not ask.", do: { tap: "Turn off" } },
+      { says: "One repository after the other.", plays: true },
+      { says: "Off. Below: the apps that were let in.", do: { tap: "Make a code for an app" } },
+      {
+        says: "A code for an app that no browser can come back to. It works once.",
+        next: "An app uses it",
+        do: { then: (w) => w.letIn("Shortcuts on Mac") },
+      },
+      { says: "It is used up, and the app is in the list.", do: { tap: its("Shortcuts on Mac", "Remove") } },
+      { says: "It would be signed out at once.", do: { tap: "Remove" } },
+      {
+        says: "Gone. The log below has all of it.",
+        next: "Many apps",
+        do: {
+          then: (w) => {
+            for (const n of ["A script", "An app with a name that somebody made much longer than any list has room for", "DevRex on iPad"])
+              w.letIn(n);
+          },
+        },
+      },
+      { says: "A list of them.", next: "An app asks", do: visit(`${PAIR}&back=devrex://paired`) },
+      { says: "An app on this phone opens this page: it wants in.", do: { tap: "Let it in" } },
+      { says: "It goes back to the app by itself.", next: "Another one", do: visit(PAIR) },
+      { says: "From another device it shows six signs, which have to be the same there.", do: { tap: "Not now" } },
+      { says: "It was not let in.", next: "One more", do: visit("/pair?name=DevRex&back=devrex://paired") },
+      { says: "This one's address is not complete.", do: { tap: "Let it in" } },
+      {
+        says: "It says what helps.",
+        next: "By a token",
+        do: [{ then: (w) => w.be({ settings: { app: "", app_id: 0 } }) }, visit("/settings")],
+      },
+      {
+        says: "A dashboard that was started with a token has no App to look after.",
+        next: "It is updated",
+        do: [mend, HOME, { then: (w) => w.tell("build:another") }],
+      },
+      { says: "A new version of this page is live. It waits until you want it.", do: { tap: "Reload", leaves: true } },
+      { says: "Loaded again, and you are where you were." },
+    ],
+  },
+  {
+    id: "night",
+    name: "A busy day, and night",
+    says: "A quiet day gets busy, everything that can need you does, and then it is dark.",
+    first: (w) => {
+      runs(w);
+      pulls(w);
+      w.calm();
+    },
+    steps: [
+      {
+        says: "The line is clear: nothing needs you, and main is green everywhere.",
+        next: "Three pushes",
+        do: {
+          then: (w) => {
+            for (const [i, t] of ["Roads have names", "Tiles come from the disk", "A search in the map"].entries())
+              w.after(i * 900, () => {
+                w.start(REPO, "pr", t, `topic-${i}`);
+                w.tell("all");
+              });
+          },
+        },
+      },
+      {
+        says: "They come in one after the other and run beside each other.",
+        do: { tap: () => having(".entry", "A search in the map")()?.querySelector(".what > a"), soon: true },
+      },
+      { says: "Each as it goes.", do: HOME },
+      { says: "Home counts down as they end.", plays: true },
+      {
+        says: "Quiet again.",
+        next: "Main breaks",
+        do: {
+          then: (w) => {
+            w.onMain(REPO, "Tiles are read twice", true);
+            w.tell("all");
+          },
+        },
+      },
+      {
+        says: "Main runs with it. Look at it while it does.",
+        do: { tap: () => having(".entry", "Tiles are read twice")()?.querySelector(".what > a"), soon: true },
+      },
+      {
+        says: "It is planned, and its suites begin.",
+        do: { see: () => heading("One test has failed so far")() ?? heading("One failure")(), soon: true },
+      },
+      { says: "A test fails while the others still run: it is said at once, before the run has ended.", plays: true, do: HOME },
+      {
+        says: "One thing needs you, and the bar counts it.",
+        next: "All of it",
+        do: {
+          then: (w) => {
+            w.be({ needs: needs(w) });
+            w.tell("all");
+          },
+        },
+      },
+      { says: "Everything that can need you: main, a night, a release, two to merge and one to decide.", do: see(heading("Running now")) },
+      {
+        says: "It was a long day.",
+        next: "It gets dark",
+        do: [{ then: () => wear("dark") }, TOP],
+      },
+      {
+        says: "The same page by night. From here the main pages once more in the dark.",
+        do: [
+          {
+            then: (w) => {
+              w.be({ each: true });
+              w.tell("all");
+            },
+          },
+          PULLS,
+        ],
+      },
+      { says: "Every lamp of a pull request.", do: open("Its CI failed") },
+      { says: "One of them.", do: { tap: /^CI/ } },
+      { says: "Its failure.", do: { tap: /changed files$/ } },
+      { says: "Its changes, in the colours of the night.", do: { tap: "Close" } },
+      { says: "A question.", do: [{ tap: "Not now" }, RUNS] },
+      { says: "Every lamp of a run.", do: open("A night with thirty jobs") },
+      { says: "The night's run.", do: [{ then: (w) => w.hold(/\/tests/) }, TESTS] },
+      arrives("The train by night, with its light on."),
+      { says: "The tests.", do: more("Metrics") },
+      { says: "The numbers.", do: see(heading("The board")) },
+      { says: "The board.", do: see(heading("How runs ended")) },
+      { says: "The charts.", do: see(heading("When runs start")) },
+      { says: "The hours.", do: [...more("Repositories"), open("atlas")] },
+      { says: "A repository.", do: more("Standards") },
+      { says: "Standards.", do: more("Settings") },
+      { says: "Settings.", do: { tap: "Sign out" } },
+      { says: "And the door. Good night." },
+    ],
+  },
+];

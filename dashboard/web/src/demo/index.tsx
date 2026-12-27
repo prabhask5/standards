@@ -1,25 +1,21 @@
-// The demo: the whole interface over made-up data (world.ts), under a bar that shows, one after the other,
-// everything it can look like (scenes.ts).
+// The demo: the whole interface over made-up data (world.ts), and journeys through it (journeys.ts) with a guide at
+// the foot of the screen. A journey is one story: what is done in it stays done, and it goes on when whoever looks
+// presses Next, or does themselves what is marked.
 import { type ComponentType, render } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { createPortal } from "preact/compat";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { forget, wire } from "../api";
 import { ICONS } from "../icons";
 import { enterDemo, leaveDemo } from "../mode";
-import { go } from "../router";
-import { Status, toast } from "../ui";
+import { hurry } from "../motion";
+import { go, shown } from "../router";
+import { toast } from "../ui";
 import "./demo.css";
-import { look, type Motion, type Theme } from "./look";
-import { type Group, scenes } from "./scenes";
-import { type How, World } from "./world";
-
-const SEEN = "standards-demo-seen";
-const seenBefore = (): string[] => {
-  try {
-    return JSON.parse(localStorage.getItem(SEEN) ?? "[]") as string[];
-  } catch {
-    return [];
-  }
-};
+import { journeys } from "./journeys";
+import { choice, dress, type Motion, type Theme, undress } from "./look";
+import { Hand, inRoom, type Journey, type Part, partsOf, room, targetOf } from "./play";
+import { always, keep, read, tab } from "./store";
+import { World } from "./world";
 
 /** /demo while the mode is off. */
 export function Switch() {
@@ -28,8 +24,8 @@ export function Switch() {
       <div class="stack asks">
         <h1>Look around</h1>
         <p>
-          This is a dashboard for the CI of a few invented repositories. Press everything: nothing here is real, nothing is saved, and
-          nothing reaches GitHub.
+          This is a dashboard for the CI of a few invented repositories. Walk through it step by step, or press everything yourself: nothing
+          here is real, nothing is saved, and nothing reaches GitHub.
         </p>
         <p class="quiet">It stays on in this browser until you leave it: every page of the dashboard opens here meanwhile.</p>
         <div class="acts">
@@ -41,6 +37,30 @@ export function Switch() {
     </main>
   );
 }
+
+// ---- what is remembered ------------------------------------------------------------------------------
+
+interface Kept {
+  /** The step each journey was left at, and those that were gone through. */
+  at: Record<string, number>;
+  done: string[];
+}
+const KEPT = "standards-demo-journeys";
+const NOW = "standards-demo-now"; // the journey that goes on in this tab, also after it is loaded again
+// ---- the guide's own layer ---------------------------------------------------------------------------
+
+/** Lies over everything, a question of the page too: whatever is under an open question cannot be pressed, so the
+ *  layer goes into it for as long as it is open. */
+const layer = document.createElement("div");
+layer.className = "demo-layer";
+layer.popover = "manual";
+function lay(over: HTMLElement): void {
+  if (layer.isConnected && layer.parentElement === over && layer.matches(":popover-open")) return;
+  if (layer.isConnected && layer.matches(":popover-open")) layer.hidePopover();
+  over.append(layer);
+  layer.showPopover();
+}
+const home = () => document.querySelector<HTMLDialogElement>("dialog[open]") ?? document.body;
 
 export function start(App: ComponentType, root: HTMLElement): void {
   // It has invented addresses only, some of which are somebody's on GitHub.
@@ -54,205 +74,565 @@ export function start(App: ComponentType, root: HTMLElement): void {
     },
     true,
   );
+  // A press that the guide shows is none of a person's, and only those may copy.
+  if (navigator.clipboard) navigator.clipboard.writeText = () => Promise.resolve();
+  const open = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    open.call(this);
+    lay(this);
+  };
+  // What is pressed in the layer is not pressed in the question it lies in.
+  for (const what of ["click", "pointerdown"] as const) layer.addEventListener(what, (e) => e.stopPropagation());
   render(<Demo App={App} />, root);
+  lay(document.body);
 }
 
-/** Everything is as it was at the beginning, whatever was pressed since. */
-function begin(before?: World) {
-  before?.end();
-  const world = new World();
-  wire.ask = world.ask;
-  wire.line = world.line;
-  const groups = scenes(world);
-  return { world, groups, all: groups.flatMap((g) => g.scenes.map((s) => ({ ...s, key: `${g.name}: ${s.name}` }))) };
+const all = journeys();
+
+interface Now {
+  j: Journey;
+  step: number;
+  /** Which part of the step is next. */
+  part: number;
 }
 
 function Demo({ App }: { App: ComponentType }) {
-  const [{ world, groups, all }, setState] = useState(() => begin());
-  const [now, setNow] = useState(-1);
+  const world = useRef<World>(undefined as unknown as World);
   const [turn, setTurn] = useState(0);
+  const [now, setNow] = useState<Now>();
+  const [busy, setBusy] = useState<"" | "hand" | "way">("");
+  const [plays, setPlays] = useState(false);
   const [listed, setListed] = useState(false);
-  const [held, setHeld] = useState(false);
-  const [seen, setSeen] = useState(seenBefore);
-  const scene = all[now];
+  const [kept, setKept] = useState(() => read<Kept>(always, KEPT, { at: {}, done: [] }));
+  const finger = useRef<HTMLSpanElement>(null);
+  const hand = useMemo(
+    () =>
+      new Hand(
+        () => world.current,
+        () => finger.current,
+      ),
+    [],
+  );
+  const latest = useRef({ now, busy });
+  latest.current = { now, busy };
 
-  const show = (i: number) => {
-    document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
-    const next = begin(world);
-    const s = next.all[i]!;
-    const w = next.world;
-    w.be(s.how ?? {});
-    s.first?.(w);
+  /** Everything is as it was at the beginning, whatever was pressed since. */
+  const anew = useCallback((j?: Journey, to = "/") => {
+    world.current?.end();
+    document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((d) => d.close());
+    const w = new World();
+    world.current = w;
+    wire.ask = w.ask;
+    wire.line = w.line;
+    undress();
+    try {
+      localStorage.removeItem("standards-digits/demo"); // (how long the passcode is, which the page remembers)
+    } catch {
+      // nothing is remembered
+    }
+    w.restart = () => setTurn((n) => n + 1);
+    if (j) w.going(true);
+    j?.first?.(w);
     forget();
-    setState(next);
-    setListed(false);
-    setNow(i);
-    setTurn((n) => n + 1);
-    go(s.to ?? "/");
+    go(j?.to ?? to, false, "over");
     window.scrollTo(0, 0);
-    setHeld(holds(w.how));
-    // (once the page of the scene before is gone, whose buttons may have the same words)
-    window.setTimeout(() => void Promise.resolve(s.then?.(w)).then(() => setHeld(holds(w.how))), 60);
-    setSeen((had) => {
-      const all = had.includes(s.key) ? had : [...had, s.key];
-      try {
-        localStorage.setItem(SEEN, JSON.stringify(all));
-      } catch {
-        // then it is known until the page is closed
-      }
-      return all;
+    setTurn((n) => n + 1);
+    return w;
+  }, []);
+  if (!world.current) {
+    const w = new World();
+    world.current = w;
+    wire.ask = w.ask;
+    wire.line = w.line;
+  }
+
+  const stand = (j: Journey, step: number) => {
+    world.current.holds = !j.steps[step]!.plays;
+    setNow({ j, step, part: 0 });
+    latest.current.now = { j, step, part: 0 };
+    keep(tab, NOW, { id: j.id, step });
+    setKept((had) => {
+      const last = step === j.steps.length - 1;
+      const to = { at: { ...had.at, [j.id]: last ? 0 : step }, done: last && !had.done.includes(j.id) ? [...had.done, j.id] : had.done };
+      keep(always, KEPT, to);
+      return to;
     });
   };
-  /** The page stays where it is, and behaves again. */
-  const end = () => {
-    setNow(-1);
+
+  /** To a step of a journey, by the way that leads there: at once, and unseen. */
+  const to = async (j: Journey, step: number) => {
     setListed(false);
-    setHeld(false);
-    world.signIn();
-    world.be({});
-    forget();
-    setTurn((n) => n + 1);
+    setBusy("way");
+    latest.current.busy = "way";
+    document.documentElement.dataset["demoWay"] = "";
+    hurry(true);
+    const w = anew(j);
+    w.fast = true;
+    if (step) {
+      await hand.rest();
+      for (let i = 0; i < step && world.current === w; i++) {
+        for (const p of partsOf(j.steps[i])) {
+          if ("tap" in p && p.leaves) continue;
+          if (!(await hand.do(p))) console.error(`The way of “${j.name}” ends at step ${i + 1}: ${what(p)} is not there.`);
+          await hand.rest();
+        }
+        if (j.steps[i + 1]?.plays && i + 1 < step) {
+          w.finish();
+          await hand.rest();
+        }
+      }
+    }
+    if (world.current !== w) return;
+    w.fast = false;
+    hurry(false);
+    stand(j, step);
+    delete document.documentElement.dataset["demoWay"];
+    setBusy("");
+    latest.current.busy = "";
   };
 
-  // What stands below the bar has to know how tall it is.
-  const bar = useRef<HTMLDivElement>(null);
+  /** What is left of this step is done, and the next one is there. */
+  const on = async (from?: number, retried = false) => {
+    const { now, busy } = latest.current;
+    if (!now || busy) return;
+    const { j, step } = now;
+    const w = world.current;
+    const parts = partsOf(j.steps[step]);
+    setBusy("hand");
+    latest.current.busy = "hand";
+    if (j.steps[step]!.plays && w.busy && from === undefined) {
+      w.finish(); // to its end, which is looked at before it goes on
+      await hand.rest();
+      setBusy("");
+      latest.current.busy = "";
+      return;
+    }
+    for (let i = from ?? now.part; i < parts.length; i++) {
+      const p = parts[i]!;
+      // Whoever does it themselves goes on doing so: only what happens elsewhere comes by itself.
+      if (from !== undefined && !("then" in p)) {
+        setNow({ j, step, part: i });
+        setBusy("");
+        latest.current = { now: { j, step, part: i }, busy: "" };
+        return;
+      }
+      if ("tap" in p && p.leaves) keep(tab, NOW, { id: j.id, step: step + 1 });
+      if (!(await hand.do(p))) {
+        console.error(`“${j.name}”, step ${step + 1}: ${what(p)} is not there.`);
+        // Somebody went elsewhere meanwhile: the way is gone once more, and then this.
+        setBusy("");
+        latest.current.busy = "";
+        await to(j, step);
+        if (!retried) await on(undefined, true);
+        return;
+      }
+      if (world.current !== w) return;
+      await hand.rest();
+    }
+    setBusy("");
+    latest.current.busy = "";
+    if (step + 1 < j.steps.length) stand(j, step + 1);
+    else {
+      // It is over: the list has the next one.
+      keep(tab, NOW, null);
+      setNow(undefined);
+      setListed(true);
+    }
+  };
+  const act = useRef(on);
+  act.current = on;
+
+  // Whoever does what is marked has gone on by that.
   useEffect(() => {
-    const eye = new ResizeObserver(() => document.documentElement.style.setProperty("--over", `${bar.current?.offsetHeight ?? 0}px`));
-    eye.observe(bar.current!);
+    let digits = 0;
+    let told = false; // (a choice is told twice, as input and as change)
+    const did = (is: (p: Part) => boolean) => {
+      const { now, busy } = latest.current;
+      if (!now || busy || told) return;
+      const parts = partsOf(now.j.steps[now.step]);
+      const i = parts.findIndex((p, n) => n >= now.part && is(p));
+      if (i < 0) return;
+      digits = 0;
+      if ("tap" in parts[i]! && parts[i].leaves) keep(tab, NOW, { id: now.j.id, step: now.step + 1 });
+      told = true;
+      window.setTimeout(() => {
+        told = false;
+        void act.current(i + 1);
+      }, 0);
+    };
+    const click = (e: MouseEvent) => {
+      if (!e.isTrusted || layer.contains(e.target as Node)) return;
+      const key = (e.target as Element).closest(".keys button");
+      if (key && /^\d$/.test(key.textContent ?? "")) digits++;
+      did((p) => ("tap" in p ? !!targetOf(p)?.contains(e.target as Node) : "pad" in p && digits >= p.pad.length));
+    };
+    const change = (e: Event) => {
+      if (!e.isTrusted) return;
+      const it = e.target as HTMLInputElement | HTMLSelectElement;
+      did((p) =>
+        "choose" in p
+          ? targetOf(p) === it && [it.value, (it as HTMLSelectElement).selectedOptions?.[0]?.text].includes(p.to)
+          : "type" in p && targetOf(p) === it && (it.type === "file" || it.value === p.text),
+      );
+    };
+    // A page scrolls by itself, too, when it gets shorter: only what a hand, a wheel or a key set going counts.
+    let own = 0;
+    const moves = (e: Event) => e.isTrusted && !layer.contains(e.target as Node) && (own = Date.now());
+    let resting = 0;
+    const scroll = () => {
+      if (Date.now() - own > 400) return;
+      own = Date.now(); // (it glides on for a while)
+      window.clearTimeout(resting);
+      resting = window.setTimeout(() => {
+        did((p) => {
+          if (!("see" in p)) return false;
+          const at = targetOf(p)?.getBoundingClientRect().top ?? -1;
+          return at >= -8 && at < innerHeight * 0.4;
+        });
+      }, 160);
+    };
+    const popped = (e: PopStateEvent) => e.isTrusted && window.setTimeout(() => did((p) => "tap" in p && p.tap === ".back"), 0);
+    document.addEventListener("click", click, true);
+    document.addEventListener("change", change, true);
+    document.addEventListener("input", change, true);
+    const OWN = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+    for (const what of OWN) window.addEventListener(what, moves, { passive: true, capture: true });
+    window.addEventListener("scroll", scroll, { passive: true });
+    window.addEventListener("popstate", popped);
+    return () => {
+      document.removeEventListener("click", click, true);
+      document.removeEventListener("change", change, true);
+      document.removeEventListener("input", change, true);
+      for (const what of OWN) window.removeEventListener(what, moves, { capture: true });
+      window.removeEventListener("scroll", scroll);
+      window.removeEventListener("popstate", popped);
+    };
+  }, []);
+
+  // Something goes on by itself: Next says when it has ended.
+  const step = now?.j.steps[now.step];
+  useEffect(() => {
+    if (!step?.plays) return setPlays(false);
+    setPlays(world.current.busy);
+    const t = window.setInterval(() => setPlays(world.current.busy), 200);
+    return () => window.clearInterval(t);
+  }, [step, turn]);
+
+  // The first time, and after the page was loaded again in the middle of one.
+  useEffect(() => {
+    const was = read<{ id: string; step: number } | null>(tab, NOW, null);
+    const j = all.find((x) => x.id === was?.id);
+    if (j && was) void to(j, Math.min(was.step, j.steps.length - 1));
+    else if (shown() === "/") setListed(true);
+  }, []);
+
+  // A question that closed, or went away with its page, had the layer in it.
+  useEffect(() => {
+    const eye = new MutationObserver(() => {
+      const it = layer.closest("dialog");
+      if (!layer.isConnected || (it && !it.open)) lay(home());
+    });
+    eye.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
     return () => eye.disconnect();
   }, []);
 
-  const label = world.how.pace === "never" || world.how.busy ? "Let it arrive" : "Mend it";
+  const freely = () => {
+    keep(tab, NOW, null);
+    setListed(false);
+    setNow(undefined);
+    anew();
+  };
+
   return (
     <>
-      <div class="demo" ref={bar}>
-        <div class="demo-bar">
-          {scene ? (
-            <>
-              <button type="button" class="demo-step" aria-label="The one before" disabled={now === 0} onClick={() => show(now - 1)}>
-                {ICONS["before"]}
-              </button>
-              <button type="button" class="demo-name" aria-expanded={listed} onClick={() => setListed(!listed)}>
-                <span class="num">{`${now + 1}/${all.length}`}</span>
-                <span>{scene.name}</span>
-              </button>
-              <button
-                type="button"
-                class="demo-step"
-                aria-label="The next one"
-                disabled={now === all.length - 1}
-                onClick={() => show(now + 1)}
-              >
-                {ICONS["after"]}
-              </button>
-            </>
-          ) : (
-            <p class="demo-word">
-              <strong>Demo</strong>
-              <span>made-up data, nothing is saved</span>
-            </p>
-          )}
-          {!scene && (
-            <button type="button" class="demo-press" aria-expanded={listed} onClick={() => setListed(!listed)}>
-              Show…
-            </button>
-          )}
-          <button type="button" class="demo-press" onClick={leaveDemo}>
-            Exit
-          </button>
-        </div>
-        {scene && (
-          <p class="demo-says">
-            {scene.says && <span>{scene.says}</span>}
-            {held && (
-              <button
-                type="button"
-                onClick={() => {
-                  setHeld(false);
-                  world.release();
-                }}
-              >
-                {label}
-              </button>
-            )}
-            <button type="button" onClick={() => show(now)}>
-              Again
-            </button>
-            <button type="button" onClick={end}>
-              Look around freely
-            </button>
-          </p>
-        )}
-      </div>
-      {listed && (
-        <List groups={groups} now={now} seen={seen} show={(s) => show(all.findIndex((x) => x.key === s))} close={() => setListed(false)} />
-      )}
       <App key={turn} />
-      {scene?.shows === "pushes" && <Pushes key={turn} world={world} />}
+      {createPortal(
+        <>
+          {now && !busy && !listed && step && <Mark part={partsOf(step)[now.part]} />}
+          {step?.shows === "pushes" && !busy && !listed && <Pushes world={world.current} />}
+          <span class="finger" ref={finger} />
+          <Guide
+            now={now}
+            busy={busy}
+            plays={plays}
+            next={() => void on()}
+            before={() => now && void to(now.j, now.step - 1)}
+            again={() =>
+              now &&
+              void to(now.j, Math.max(0, now.step - 1)).then(() => {
+                if (now.step > 0) window.setTimeout(() => void act.current(), 350);
+              })
+            }
+            list={() => setListed(true)}
+          />
+          {listed && (
+            <Journeys
+              kept={kept}
+              now={now}
+              open={(j, n) => void to(j, n)}
+              close={now ? () => setListed(false) : undefined}
+              freely={freely}
+            />
+          )}
+        </>,
+        layer,
+      )}
     </>
   );
 }
 
-/** Whether a scene holds something back that can be let go. */
-const holds = (how: How) => how.pace === "never" || !!how.busy || !!how.fails || !!how.gone || !!how.refuse || !!how.cut;
+const what = (p: Part): string => ("tap" in p ? String(p.tap) : JSON.stringify(p));
 
-function List({
-  groups,
+/** At the foot of the screen: what is to be seen, and on to the next. */
+function Guide({
   now,
-  seen,
-  show,
-  close,
+  busy,
+  plays,
+  next,
+  before,
+  again,
+  list,
 }: {
-  groups: Group[];
-  now: number;
-  seen: string[];
-  show: (key: string) => void;
-  close: () => void;
+  now: Now | undefined;
+  busy: string;
+  plays: boolean;
+  next: () => void;
+  before: () => void;
+  again: () => void;
+  list: () => void;
 }) {
-  let n = 0;
+  const at = useRef<HTMLElement>(null);
+  const [folded, setFolded] = useState(false);
+  useLayoutEffect(() => {
+    const eye = new ResizeObserver(() => document.documentElement.style.setProperty("--guide", `${at.current?.offsetHeight ?? 0}px`));
+    eye.observe(at.current!);
+    return () => eye.disconnect();
+  }, []);
   useEffect(() => {
-    document.querySelector(".demo-list [aria-current]")?.scrollIntoView({ block: "center" });
-    const on = (e: KeyboardEvent) => e.key === "Escape" && close();
+    const on = (e: KeyboardEvent) => {
+      if (!now || (e.target as Element).closest?.("input, select, textarea")) return;
+      if (e.key === "ArrowRight") next();
+      if (e.key === "ArrowLeft" && now.step > 0 && !busy) before();
+    };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, []);
+  });
+  if (!now)
+    return (
+      <aside class="guide free" ref={at} aria-label="Demo">
+        <p>
+          <strong>Demo</strong> <span>made-up data</span>
+        </p>
+        <button type="button" class="next" onClick={list}>
+          Journeys
+        </button>
+        <button type="button" onClick={leaveDemo}>
+          Exit
+        </button>
+      </aside>
+    );
+  const { j, step } = now;
+  const s = j.steps[step]!;
+  const last = step === j.steps.length - 1;
   return (
-    <aside class="demo-list" aria-label="What there is to see">
-      <Looks />
-      <p class="small quiet">
-        Everything the dashboard can look like. Choose one, or go through them with the arrows. A lit lamp was looked at.
-      </p>
-      {groups.map((g) => (
-        <section key={g.name}>
-          <h2>{g.name}</h2>
-          <ol>
-            {g.scenes.map((s) => {
-              const i = n++;
-              const key = `${g.name}: ${s.name}`;
-              return (
-                <li key={key}>
-                  <button type="button" aria-current={i === now} onClick={() => show(key)}>
-                    <Status of={seen.includes(key) ? "passed" : "none"} text={s.name} />
-                    <span class="num small quiet">{i + 1}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-      ))}
+    <aside class={`guide ${folded ? "folded" : ""}`} ref={at} aria-label="Guide">
+      <div class="way" style={{ "--way": (step + 1) / j.steps.length }} />
+      {!folded && (
+        <p key={`${j.id} ${step}`} class="says-now" aria-live="polite">
+          {s.says}
+        </p>
+      )}
+      <div class="does">
+        <button type="button" aria-label="The step before" disabled={!step || !!busy} onClick={before}>
+          {ICONS["before"]}
+        </button>
+        <button type="button" aria-label="Show it again" disabled={!step || !!busy} onClick={again}>
+          {ICONS["again"]}
+        </button>
+        <button type="button" aria-label={folded ? "Show the words" : "Hide the words"} onClick={() => setFolded(!folded)}>
+          {ICONS[folded ? "up" : "down"]}
+        </button>
+        <button type="button" class="which" onClick={list}>
+          <span>{j.name}</span>
+          <span class="num">{`${step + 1} of ${j.steps.length}`}</span>
+        </button>
+        <button type="button" class={`next ${plays ? "plays" : ""}`} disabled={!!busy} onClick={next}>
+          {busy ? <i class="dots" aria-label="It goes on" /> : plays ? "Skip ahead" : (s.next ?? (last ? "Done" : "Next"))}
+        </button>
+      </div>
     </aside>
   );
 }
 
-let chosen: { theme: Theme; motion: Motion } = { theme: "", motion: "" };
+/** Where the next step begins: a ring round it, or which way it lies. */
+function Mark({ part }: { part: Part | undefined }) {
+  const ring = useRef<HTMLSpanElement>(null);
+  const [way, setWay] = useState<"" | "up" | "down">("");
+  useEffect(() => {
+    if (!part || "then" in part) return setWay("");
+    let it: HTMLElement | undefined;
+    let looked = 0;
+    let frame = 0;
+    const draw = (t: number) => {
+      frame = requestAnimationFrame(draw);
+      if (t - looked > 200) {
+        looked = t;
+        it = targetOf(part);
+        if (it?.matches(".what > a")) it = it.closest<HTMLElement>(".entry")!; // all of it can be pressed
+        const r = it?.getBoundingClientRect();
+        const there = !!it && inRoom(it);
+        const says = document.querySelector<HTMLElement>("#app .says .toast")?.offsetHeight ?? 0;
+        document.documentElement.style.setProperty("--says", `${says && says + 10}px`);
+        setWay(
+          !it || !r || ("see" in part ? r.top >= 0 && r.top < innerHeight * 0.4 : there)
+            ? ""
+            : r.top < room().top
+              ? "up"
+              : "see" in part && scrollY + innerHeight > document.documentElement.scrollHeight - 4
+                ? "" // it cannot come any higher
+                : "down",
+        );
+      }
+      const el = ring.current;
+      if (!el) return;
+      const on = !!it?.isConnected && !("see" in part) && inRoom(it);
+      el.style.opacity = on ? "1" : "0";
+      if (!on || !it) return;
+      const r = it.getBoundingClientRect();
+      const round = parseFloat(getComputedStyle(it).borderRadius) || 6;
+      Object.assign(el.style, {
+        translate: `${r.left - 5}px ${r.top - 5}px`,
+        width: `${r.width + 10}px`,
+        height: `${r.height + 10}px`,
+        borderRadius: `${Math.min(round, r.height / 2) + 5}px`,
+      });
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [part]);
+  if (!part || "then" in part) return null;
+  return (
+    <>
+      <span class="ring" ref={ring} />
+      {way && (
+        <span class="further" aria-hidden="true">
+          {ICONS[way]}
+          {way === "down" ? "Further down" : "Further up"}
+        </span>
+      )}
+    </>
+  );
+}
+
+function Journeys({
+  kept,
+  now,
+  open,
+  close,
+  freely,
+}: {
+  kept: Kept;
+  now: Now | undefined;
+  open: (j: Journey, step: number) => void;
+  close: (() => void) | undefined;
+  freely: () => void;
+}) {
+  const [shown, setShown] = useState(now?.j.id ?? "");
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    document.documentElement.dataset["demoList"] = "";
+    box.current?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: "center" });
+    const on = (e: KeyboardEvent) => e.key === "Escape" && close?.();
+    window.addEventListener("keydown", on);
+    return () => {
+      delete document.documentElement.dataset["demoList"];
+      window.removeEventListener("keydown", on);
+    };
+  }, []);
+  const next = all.find((j) => !kept.done.includes(j.id));
+  return (
+    <section class="walks" ref={box} aria-label="Journeys">
+      <div>
+        <header>
+          <h1>Walk through it</h1>
+          <p>
+            Each journey is one story. It goes on when you press Next, or when you press yourself what is marked. Everything the dashboard
+            can show is in one of them.
+          </p>
+        </header>
+        <ol>
+          {all.map((j, i) => {
+            const at = kept.at[j.id] ?? 0;
+            const is = now?.j.id === j.id;
+            return (
+              <li key={j.id} class={is ? "is" : ""}>
+                <div class="walk">
+                  <span class={`lamp-of ${kept.done.includes(j.id) ? "done" : at ? "begun" : ""}`}>{i + 1}</span>
+                  <div>
+                    <h2>{j.name}</h2>
+                    <p>{j.says}</p>
+                  </div>
+                </div>
+                <p class="acts">
+                  <button
+                    type="button"
+                    class={`button ${(now ? is : j === next) ? "main" : ""}`}
+                    onClick={() => (is && close ? close() : open(j, at))}
+                  >
+                    {is ? "Go on" : at ? `Go on at step ${at + 1}` : kept.done.includes(j.id) ? "Walk it again" : "Begin"}
+                  </button>
+                  {(at > 0 || is) && (
+                    <button type="button" class="button" onClick={() => open(j, 0)}>
+                      From the start
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    class="steps-of"
+                    aria-expanded={shown === j.id}
+                    onClick={() => setShown(shown === j.id ? "" : j.id)}
+                  >
+                    {`${j.steps.length} steps`}
+                  </button>
+                </p>
+                {shown === j.id && (
+                  <ol class="steps">
+                    {j.steps.map((s, n) => (
+                      <li key={n}>
+                        <button type="button" aria-current={is && now?.step === n ? "step" : undefined} onClick={() => open(j, n)}>
+                          <span class="num">{n + 1}</span>
+                          <span>{s.says}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+        <Looks />
+        <p class="acts foot">
+          <button type="button" class="button" onClick={freely}>
+            Look around freely
+          </button>
+          <button type="button" class="button" onClick={leaveDemo}>
+            Leave the demo
+          </button>
+        </p>
+      </div>
+      {close && (
+        <button type="button" class="shut" aria-label="Close" onClick={close}>
+          {ICONS["close"]}
+        </button>
+      )}
+    </section>
+  );
+}
+
 function Looks() {
-  const [now, setNow] = useState(chosen);
-  const set = (to: Partial<typeof chosen>) => {
-    chosen = { ...now, ...to };
-    look(chosen.theme, chosen.motion);
-    setNow(chosen);
-  };
+  const [now, setNow] = useState(choice);
+  const set = (to: Partial<typeof now>) => setNow(dress(to));
   return (
     <div class="pair">
       <label class="field">
@@ -275,19 +655,13 @@ function Looks() {
   );
 }
 
-/** The pushes as ntfy's app lists them. */
+/** The pushes as the phone shows them. */
 function Pushes({ world }: { world: World }) {
-  const at = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    at.current?.showModal();
-    at.current?.scrollTo(0, 0); // (the browser goes to the first button)
-  }, []);
   return (
-    <dialog ref={at} class="pushes">
-      <h2>On your phone</h2>
+    <div class="pushes" role="region" aria-label="On your phone">
       <ul>
-        {world.pushes.map((p) => (
-          <li key={p.title}>
+        {world.pushes.map((p, i) => (
+          <li key={p.title} style={{ "--i": Math.min(i, 8) }}>
             <p class="title">{p.title}</p>
             <p class="push">{p.message}</p>
             <p class="links">
@@ -298,11 +672,6 @@ function Pushes({ world }: { world: World }) {
           </li>
         ))}
       </ul>
-      <div class="acts">
-        <button type="button" class="button" onClick={() => at.current?.close()}>
-          Close
-        </button>
-      </div>
-    </dialog>
+    </div>
   );
 }

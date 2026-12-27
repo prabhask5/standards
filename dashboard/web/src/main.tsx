@@ -1,5 +1,5 @@
 import { render } from "preact";
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { call, listen } from "./api";
 import { Connect, Gate, type Session } from "./pages/gate";
 import { HomePage, useHome } from "./pages/home";
@@ -13,21 +13,12 @@ import { StandardsPage } from "./pages/standards";
 import { TestPage, TestsPage } from "./pages/tests";
 import { ICONS } from "./icons";
 import { BASE, turnedOn } from "./mode";
-import { address, go, Link, usePlace } from "./router";
+import { folds, sinks } from "./motion";
+import { PLACES } from "./places";
+import { address, go, inside, Link, usePlace } from "./router";
 import "./style.css";
-import { Press, Toast } from "./ui";
+import { Back, Empty, Press, Toast } from "./ui";
 import { UnderWay, Waiting } from "./loading";
-
-const PLACES: [string, string][] = [
-  ["/", "Home"],
-  ["/pulls", "Pull requests"],
-  ["/runs", "Runs"],
-  ["/tests", "Tests"],
-  ["/metrics", "Metrics"],
-  ["/repos", "Repositories"],
-  ["/standards", "Standards"],
-  ["/settings", "Settings"],
-];
 
 // On a phone four places are always there, and the others are one tap further.
 const CLOSE = ["/", "/pulls", "/runs", "/tests"];
@@ -64,34 +55,48 @@ function Page({ at, github }: { at: URL; github: boolean }) {
   }
   return (
     <>
-      <h1>There is nothing here</h1>
-      <p style={{ marginTop: "0.5rem" }}>
-        <Link to="/">Go to the start</Link>
-      </p>
+      <header class="head">
+        <h1>There is nothing here</h1>
+      </header>
+      <Empty title="This address leads to no page">
+        A link may be from an older version of the dashboard, or not complete.{" "}
+        <Link to="/" over>
+          Go to the start
+        </Link>
+      </Empty>
     </>
   );
 }
 
 /** The places on a phone: a bar that floats above the page, with what does not fit behind More. */
-function Bar({ here, count }: { here: string; count: Record<string, number> }) {
+const placeOf = (at: URL) => `/${at.pathname.split("/")[1] ?? ""}`;
+
+function Bar({ count }: { count: Record<string, number> }) {
+  const here = placeOf(usePlace(true));
   const [open, setOpen] = useState(false);
   const rest = PLACES.filter(([to]) => !CLOSE.includes(to));
   const among = rest.some(([to]) => to === here);
-  useEffect(() => setOpen(false), [here]);
+  const sheet = useRef<HTMLDivElement>(null);
+  const shade = useRef<HTMLDivElement>(null);
+  const shut = async () => {
+    await sinks(sheet.current, shade.current);
+    setOpen(false);
+  };
+  useLayoutEffect(() => setOpen(false), [here]); // (gone before the page moves)
   useEffect(() => {
     if (!open) return;
-    const on = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const on = (e: KeyboardEvent) => e.key === "Escape" && void shut();
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
   }, [open]);
   return (
     <>
-      {open && <div class="shade" onClick={() => setOpen(false)} />}
+      {open && <div class="shade" ref={shade} onClick={shut} />}
       <nav class="bar" aria-label="Places">
         {open && (
-          <div class="sheet" id="more">
+          <div class="sheet" id="more" ref={sheet}>
             {rest.map(([to, name]) => (
-              <Link key={to} to={to} aria-current={here === to ? "page" : undefined}>
+              <Link key={to} to={to} over aria-current={here === to ? "page" : undefined}>
                 {ICONS[to]}
                 <span>{name}</span>
               </Link>
@@ -109,7 +114,7 @@ function Bar({ here, count }: { here: string; count: Record<string, number> }) {
               e.preventDefault();
               setOpen(false);
               if (here === to && location.pathname === address(to)) window.scrollTo({ top: 0, behavior: "smooth" });
-              go(to);
+              go(to, false, "over");
             }}
           >
             <span class="mark">
@@ -119,7 +124,13 @@ function Bar({ here, count }: { here: string; count: Record<string, number> }) {
             <span>{to === "/pulls" ? "PRs" : name}</span>
           </a>
         ))}
-        <button type="button" aria-expanded={open} aria-controls="more" class={among ? "on" : ""} onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls="more"
+          class={among ? "on" : ""}
+          onClick={() => (open ? void shut() : setOpen(true))}
+        >
           <span class="mark">{ICONS["more"]}</span>
           <span>More</span>
         </button>
@@ -134,7 +145,7 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
   const needs = home.data?.needs.length ?? 0;
   const pulls = home.data?.repos.reduce((n, r) => n + r.open_pulls, 0) ?? 0;
   const count: Record<string, number> = { "/": needs, "/pulls": pulls };
-  const here = `/${at.pathname.split("/")[1] ?? ""}`;
+  const here = placeOf(at);
   useEffect(() => {
     document.title = `${needs ? `(${needs}) ` : ""}${PLACES.find(([p]) => p === here)?.[1] ?? "Standards"} · standards`;
   }, [here, needs]);
@@ -146,15 +157,16 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
           <span>standards</span>
         </p>
         {PLACES.map(([to, name]) => (
-          <Link key={to} to={to} aria-current={here === to ? "page" : undefined}>
+          <Link key={to} to={to} over aria-current={here === to ? "page" : undefined}>
             {ICONS[to]}
             <span class="name">{name}</span>
             {!!count[to] && <span class="count">{count[to]}</span>}
           </Link>
         ))}
       </nav>
-      <Bar here={here} count={count} />
+      <Bar count={count} />
       <main id="main">
+        {inside() && <Back key={at.pathname} />}
         {home.data?.first && here !== "/settings" ? <UnderWay first={home.data.first} /> : <Page at={at} github={session.github} />}
         {here === "/settings" && (
           <p style={{ marginTop: "2.5rem" }}>
@@ -201,6 +213,7 @@ function App() {
   return session.signed_in ? <Frame session={session} left={ask} /> : <Gate session={session} done={ask} />;
 }
 
+folds();
 const root = document.getElementById("app")!;
 if (!BASE) render(<App />, root);
 else {

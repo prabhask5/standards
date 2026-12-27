@@ -101,9 +101,15 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 
 `/demo` is the whole dashboard over a few invented repositories, to show it to somebody or to look at it yourself. Everything can be pressed. It runs in the browser alone: nothing in it reaches your server's data or GitHub, and a reload begins it again.
 
-It is a mode. **Settings, Demo, Open the demo** turns it on (or `/demo` itself, for somebody who is not signed in). While it is on, every other page opens as its twin under `/demo`, in that browser, until you press **Exit** in the bar at the top, or for a day.
+It is a mode. **Settings, Demo, Open the demo** turns it on (or `/demo` itself, for somebody who is not signed in). While it is on, every other page opens as its twin under `/demo`, in that browser, until you press **Exit** at the foot of the screen (or **Leave the demo** in the list of journeys), or for a day.
 
-**Show…** in that bar lists everything the dashboard can look like, about 170 steps, most of which you would hardly ever see: the first start and the first reading of GitHub, each page while it is read, what fails and how, every way a pull request or a run can stand, the charts drawing themselves, a run going by in half a minute, a release, a new version, and how each push looks. Go through them with the arrows. **Again** plays one once more, **Let it arrive** lets go of what is held back, and the list lets you choose light or dark, and motion or none. On a phone, add `/demo` to the Home Screen to see it as an app.
+It opens with eleven **journeys**, each one story from its beginning to its end: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a bad line, looking after it all, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
+
+- The guide at the foot says what there is to see, and what comes next is marked on the page. **Next** does it, with a finger you can see, or you do it yourself: that goes on just the same. Nothing moves on without you. While something runs, **Skip ahead** brings it to its end.
+- The arrow goes one step back, the round one shows a step again, and a tap on the journey's name opens the list, where you can go to any step. A journey is kept where you left it.
+- At the foot of the list you choose light or dark, and motion or none. **Look around freely** leaves the guide away: press what you like.
+
+On a phone, add `/demo` to the Home Screen to see it as an app.
 
 ## Is it right?
 

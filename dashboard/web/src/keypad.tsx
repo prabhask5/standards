@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ICONS } from "./icons";
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
@@ -32,7 +32,8 @@ export function Keypad({
   // Keys can come faster than the page draws: the next one builds on this, not on what was drawn.
   const now = useRef({ code, busy, length, send });
   Object.assign(now.current, { busy, length, send });
-  useEffect(() => {
+  // (before the next key: that one is the first of a new passcode)
+  useLayoutEffect(() => {
     now.current.code = "";
     setCode("");
   }, [tries]);

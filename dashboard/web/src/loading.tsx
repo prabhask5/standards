@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 import "./loading.css";
+import { Empty, Press } from "./ui";
 
 /* What is on the page while something is read: the page's own shape, with a train going over it. The
    shapes follow the pages' own classes, so that nothing moves when the words come.
@@ -447,32 +448,42 @@ const Scene = () => (
   </div>
 );
 
-/** What went wrong, or the shape of what is coming. */
-export function Waiting({ like, error, again }: { like: Shape; error: string; again: () => void }) {
+/** What went wrong, or the shape of what is coming. `gone` is what is not there, when that is the answer. */
+export function Waiting({ like, error, again, gone }: { like: Shape; error: string; again: () => unknown; gone?: string | false }) {
+  if (error && gone)
+    return (
+      <>
+        <header class="head">
+          <h1>{gone}</h1>
+        </header>
+        <Empty title={error}>The link to it may be an old one: what is no longer kept is only on GitHub.</Empty>
+      </>
+    );
   if (error)
     return (
       <div class="note bad">
         <p>{error}</p>
-        <button type="button" class="button" onClick={again} style={{ marginTop: "0.75rem" }}>
+        <Press go={async () => again()} doing="Asking…">
           Try again
-        </button>
+        </Press>
       </div>
     );
   return <Skeleton like={like} />;
 }
 
+const GLANCE = 200;
 export function Skeleton({ like }: { like: Shape }) {
   // What was waited for comes in one row after the other. It is said on the page's own element,
   // before anything of it is painted.
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    const since = Date.now();
+    return () => {
       const page = document.getElementById("main");
-      if (!page) return;
+      if (!page || Date.now() - since < GLANCE) return; // it was hardly seen: the words are simply there
       page.dataset["arrives"] = "";
       window.setTimeout(() => delete page.dataset["arrives"], 1200);
-    },
-    [],
-  );
+    };
+  }, []);
   const Shape = SHAPES[like];
   return (
     <div class="waiting" role="status">
