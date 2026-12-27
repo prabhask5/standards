@@ -36,6 +36,7 @@ RUNS = 20  # of a repository's default branch that are looked at for a green one
 NOTHING = "the run left no record"
 MARK, TITLE = "<!-- standards:canary -->", "The newest version of standards is held back"
 AT_ONCE = 3  # repositories: a plan gives an account so many machines, and a pull request that waits needs some
+OUTDATED = 3  # the exit code of a trial that a newer version made pointless
 CI = """name: CI
 run-name: Standards tries a new version
 on:
@@ -76,6 +77,25 @@ def changed(sha: str) -> bool:
     """Whether what runs in a repository differs from the version they call now."""
     done = subprocess.run(["git", "diff", "--name-only", "v2", sha], capture_output=True, text=True)
     return done.returncode != 0 or any(PIPELINE.match(f) for f in done.stdout.splitlines())
+
+
+def outdated(here: str, sha: str) -> bool:
+    """Whether `main` has a newer version of the pipeline by now: that one is tried next, with this one in it."""
+    try:
+        since = github.get(f"repos/{here}/compare/{sha}...main")
+        return since["status"] == "ahead" and any(PIPELINE.match(f["filename"]) for f in since.get("files", []))
+    except (github.Error, KeyError):
+        return False
+
+
+def stop(name: str, commit: str) -> None:
+    """End a trial's run: taking its branch away does not."""
+    try:
+        for run in github.get(f"repos/{name}/actions/runs", head_sha=commit)["workflow_runs"]:
+            if run["status"] != "completed":
+                github.call("POST", f"repos/{name}/actions/runs/{run['id']}/cancel")
+    except github.Error as e:
+        print(f"A trial's run goes on to its end: {e.status}", flush=True)  # (no name: it may be a private one)
 
 
 def users(here: str) -> list[dict]:
@@ -201,6 +221,12 @@ def main(argv: list[str], sleep=time.sleep) -> int:
                 r = later.pop(0)
                 waiting[r["full_name"]] = Try(r, *start(r["full_name"], r["default_branch"], here, args.sha))
             sleep(60)
+            # Past the half it is brought to its end: with many merges in a day, `v2` would never move.
+            if len(later) + len(waiting) > len(repos) / 2 and outdated(here, args.sha):
+                for name, t in waiting.items():
+                    stop(name, t.commit)
+                print("There is a newer version by now, which is tried instead.")
+                return OUTDATED
             for name, t in list(waiting.items()):
                 hidden, base = t.repo["private"], t.repo["default_branch"]
                 called = "a private repository" if hidden else name

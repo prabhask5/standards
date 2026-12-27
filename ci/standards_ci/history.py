@@ -56,10 +56,11 @@ def update(data: dict, record: dict, said: dict | None = None, merged: dict | No
         if test in data["tests"]:
             _hold(data["tests"][test], now, since)
     for job in record["jobs"]:
-        if job.get("runner_seconds") and all(s["ok"] for s in job["steps"]):  # what a job of the suite took, and how much of it before its tests
+        busy = job.get("took", job.get("runner_seconds"))  # (one that was taken over from the pull request took it there)
+        if busy and all(s["ok"] for s in job["steps"]):  # what a job of the suite took, and how much of it before its tests
             took = data.setdefault("suites", {}).setdefault(job["suite"], {"s": [], "fixed": []})
-            took["s"] = [*took["s"], job["runner_seconds"]][-DURATIONS:]
-            took["fixed"] = [*took["fixed"], round(max(0.0, job["runner_seconds"] - sum(t["seconds"] for t in job["tests"])), 1)][-DURATIONS:]
+            took["s"] = [*took["s"], busy][-DURATIONS:]
+            took["fixed"] = [*took["fixed"], round(max(0.0, busy - sum(t["seconds"] for t in job["tests"])), 1)][-DURATIONS:]
             took["seen"] = now
         for t in job["tests"]:
             if t["verdict"] == "skipped" or not t.get("id"):
@@ -78,10 +79,29 @@ def update(data: dict, record: dict, said: dict | None = None, merged: dict | No
             if h.get("quarantined") and h["clean"] >= CLEAN_RUNS:
                 h.pop("quarantined")
                 h["flakes"] = []
+    for suite, pace in _paces(record["jobs"]).items():
+        took = data["suites"][suite]
+        took["pace"] = [*took.get("pace", []), pace][-DURATIONS:]
     old = _day(now) - timedelta(days=FORGET_DAYS)
     data["tests"] = {k: v for k, v in data["tests"].items() if _day(v.get("seen", now)) >= old}
     data["suites"] = {k: v for k, v in data.get("suites", {}).items() if _day(v["seen"]) >= old}
     return data
+
+
+def _paces(jobs: list[dict]) -> dict[str, float]:
+    """For each suite whose jobs all went well: the seconds its machines were busy, once they were prepared, for
+    each second of its tests."""
+    busy: dict[str, float] = {}
+    tests: dict[str, float] = {}
+    bad = {j["suite"] for j in jobs if not all(s["ok"] for s in j.get("steps", []))}
+    for j in jobs:
+        busy[j["suite"]] = busy.get(j["suite"], 0) + j.get("took", j.get("runner_seconds") or 0) - sum(s["seconds"] for s in j.get("steps", []))
+        tests[j["suite"]] = tests.get(j["suite"], 0) + sum(t.get("seconds", 0) for t in j["tests"])
+    return {s: round(busy[s] / tests[s], 3) for s in busy if s not in bad and tests[s] > 0 and busy[s] > 0}
+
+
+def paces(data: dict) -> dict[str, float]:
+    return {k: percentile(v["pace"], 50) for k, v in data.get("suites", {}).items() if v.get("pace")}
 
 
 def _hold(h: dict, now: str, since: datetime) -> None:
@@ -96,7 +116,12 @@ def seconds(data: dict) -> dict[str, float]:
 
 
 def tests(data: dict) -> dict[str, TestHistory]:
-    return {k: TestHistory(durations=v.get("s", []), failed_recently=bool(v.get("failed")), flaky_recently=bool(v.get("flakes")))
+    last = {k: _day(v["seen"]) for k, v in data.get("suites", {}).items() if v.get("seen")}
+
+    def gone(test: str, seen: str | None) -> bool:
+        suite = test.partition("::")[0]
+        return bool(seen) and suite in last and _day(seen) < last[suite]
+    return {k: TestHistory(durations=v.get("s", []), failed_recently=bool(v.get("failed")), flaky_recently=bool(v.get("flakes")), gone=gone(k, v.get("seen")))
             for k, v in data.get("tests", {}).items()}
 
 

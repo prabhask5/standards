@@ -22,6 +22,7 @@ class TestHistory:
     failed_recently: bool = False   # failed on this branch's last run
     flaky_recently: bool = False    # flaked in the last 14 days
     changed: bool = False           # its file changed in this change
+    gone: bool = False              # the last run of its suite did not have it: renamed, moved or removed
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -109,9 +110,14 @@ def into(units: list[str], history: dict[str, TestHistory], jobs: int) -> list[l
     return [order(p, history) for p in parts]
 
 
-def shards(history: dict[str, TestHistory], target_s: float, max_jobs: int, fixed_s: float = STARTUP_S) -> int:
+def shards(history: dict[str, TestHistory], target_s: float, max_jobs: int, fixed_s: float = STARTUP_S, pace: float = 1.0) -> int:
     """How many jobs a suite needs to end within the target, by what its tests took lately. `fixed_s` is
-    what every one of them costs before its first test."""
-    total = sum(percentile(h.durations, 50) for h in history.values() if h.durations)
+    what every one of them costs before its first test, and `pace` how long a machine is busy for a second of
+    its tests: less than one where it runs several at a time. Never more than can end sooner for it: no part
+    is shorter than the longest test."""
+    each = [percentile(h.durations, 50) for h in history.values() if h.durations and not h.gone]
+    total = sum(each) * min(pace, 1.0)
+    if not total:
+        return 1
     room = max(target_s - fixed_s, MIN_JOB_WORK_S)
-    return max(1, min(max_jobs, math.ceil(total / room), int(total // MIN_JOB_WORK_S) or 1))
+    return max(1, min(max_jobs, math.ceil(total / room), int(total // MIN_JOB_WORK_S), math.ceil(total / max(each))))
