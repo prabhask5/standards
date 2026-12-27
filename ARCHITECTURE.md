@@ -285,7 +285,7 @@ Build output is what fills a development machine. CI builds Rust with line table
 - **Each architecture is built on its own kind of machine**, static, and the program's `--version` is asked before anything is published.
 - **What cannot be undone comes last.** A draft with every file, sums and attestations; then the crates, in the order they need each other, each only if its files changed since it was last published or a crate it needs did; then the draft becomes public. Every step looks first at what is there, so a release that stopped halfway goes on when it is run again, or with the next one of the same number: a draft nobody has seen is made again, of the commit that is released.
 - **Checked from outside**: the public files are downloaded and compared.
-- A release that lacks a file the one before had is refused. Installers and updaters look for files by name, and a name that is gone breaks them silently.
+- A release that lacks a file the one before had is refused. Installers and updaters look for files by name, and a name that is gone breaks them silently. The exception is a file that `[release]` of `tests/ci.toml` declared at the last release's tag and does not any more (`dropped`): somebody took it out on purpose, and the notes name it. One that is still declared and was not built, and one that neither declares, stay refused.
 
 ## Where jobs run
 

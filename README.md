@@ -122,7 +122,7 @@ crates = ["mytool"]
 3. **Builds** the programs for amd64 and arm64, each on a machine of its own architecture, static, and packs them.
 4. **Publishes, what cannot be undone last**: a draft with every file, `SHA256SUMS` and build attestations; the crates that changed, in order; then the draft is made public and its files are downloaded and compared.
 
-A release that lacks a file the last one had is refused, because installers look for files by name. A tag `v1.2.3` you push yourself is released too. Every key: [`[release]`](docs/ci-toml.md#release).
+A release that lacks a file the last one had is refused, because installers look for files by name. One you took out of `[release]` in `tests/ci.toml` is gone on purpose: the release's notes name it. A tag `v1.2.3` you push yourself is released too. Every key: [`[release]`](docs/ci-toml.md#release).
 
 Crates need the secret `CARGO_REGISTRY_TOKEN` (best in an environment named `crates-io`). A release that has a crate to publish and no secret stops before anything is out, and its issue says how to make one.
 
