@@ -75,6 +75,24 @@ class Canary(unittest.TestCase):
         ref = "refs/heads/standards/run-canary-abcdef0123"
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [("POST", "trees"), ("POST", "commits"), ("DELETE", ref), ("POST", "refs"), ("DELETE", ref)])
 
+    def test_a_newer_version_ends_the_trial_unless_it_is_past_the_half(self):
+        class Newer(GitHub):
+            def get(self, path, **q):
+                if "/compare/" in path:
+                    return {"status": "ahead", "files": [{"filename": self.file}]}
+                got = super().get(path, **q)
+                if path.endswith("/actions/runs"):
+                    got["workflow_runs"][0]["status"] = "in_progress" if self.goes_on else "completed"
+                return got
+        gh = Newer(said("canary"), conclusion="success")
+        gh.file, gh.goes_on = "ci/standards.py", True
+        self.assertEqual(self.go(gh), canary.OUTDATED)
+        self.assertTrue(any(p.endswith("/2/cancel") for _, p, _ in gh.sent))
+        self.assertEqual(gh.sent[-1][0], "DELETE")
+        gh = Newer(said("canary"), conclusion="success")
+        gh.file, gh.goes_on = "docs/x.md", False  # nothing of the pipeline: this version is the newest there is
+        self.assertEqual(self.go(gh), 0)
+
     def test_a_few_repositories_at_a_time_so_that_pull_requests_find_a_machine(self):
         """The machines are the account's: ten repositories at once would leave none for a change that waits."""
         now, most = [], 0

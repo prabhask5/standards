@@ -277,6 +277,8 @@ test("a button that takes its time says so from the press on", async ({ page }) 
 
 test("a list that is asked something else shows that it is looking", async ({ page }) => {
   await to(page, "Runs");
+  // There has to be a list first: until then the page waits for its first one, which looks otherwise.
+  await expect(page.locator("section.day").first()).toBeVisible();
   let go = () => {};
   const held = new Promise<void>((r) => (go = r));
   await page.route(/\/runs\?.*state=failed/, async (route) => {

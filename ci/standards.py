@@ -369,7 +369,7 @@ def cmd_plan(args) -> int:
     past = history.load(Path(args.history) if args.history else None)
     p = planner.plan(root, args.mode, history.tests(past), _backends(args.standard), not args.untrusted, changed, history.seconds(past),
                      one=args.suite or None, only=[t for t in (args.tests or "").splitlines() if t.strip()] or None,
-                     before_merge=_ci(args.standard).get("before-merge") is True)
+                     before_merge=_ci(args.standard).get("before-merge") is True, paces=history.paces(past))
     p["tree"] = merged.tree(root)
     if args.out:
         p["quarantined"] = sorted(history.quarantined(past, p["never_quarantine"], history.hold(os.environ.get("STANDARDS_QUARANTINE"))))
@@ -384,6 +384,13 @@ def cmd_plan(args) -> int:
     except release.Refused as e:
         print(f"::error::{e}")
         return 1
+    p["measured"] = sorted({j["suite"] for j in p["jobs"] if j["runner"] in job.MEASURED})
+    if p.get("merged"):
+        said = p["merged"].pop("jobs")
+        if not p["release"]:  # what is released was tested as it is
+            p["jobs"], p["reused"] = merged.reuse(p["jobs"], {**p["merged"], "jobs": said})
+        if p.get("reused"):
+            print(f"Passed on the pull request with this very content, in run {p['merged']['run']}, and not run again: " + ", ".join(r["id"] for r in p["reused"]))
     if p["release"]:
         print(f"Released when everything passes: {p['release']['tag']}, after {p['release']['last'] or 'nothing'}.")
     if args.out:
@@ -501,7 +508,7 @@ def cmd_report(args) -> int:
         report.times(jobs, github.every(f"repos/{about['repository']}/actions/runs/{about['run_id']}/jobs", "jobs"), about["started"])
     except (github.Error, KeyError, ValueError) as e:  # numbers for the dashboard: a report is whole without them
         print(f"How long jobs waited is not known: {e}")
-    run = report.assemble(plan, jobs, about, apart)
+    run = report.assemble(plan, jobs + plan.get("reused", []), about, apart)
     run["quarantine"] = history.held(past, apart)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -509,7 +516,7 @@ def cmd_report(args) -> int:
     (out / "failures.json").write_text(json.dumps(report.failures(run), indent=2))
     if args.new_history:
         Path(args.new_history).write_text(json.dumps(history.update(past, run, said, plan.get("merged"),
-                                                                   {j["suite"] for j in plan["jobs"] if j["runner"] in job.MEASURED})))
+                                                                   set(plan["measured"]) if "measured" in plan else {j["suite"] for j in plan["jobs"] if j["runner"] in job.MEASURED})))
     url = f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{about['repository']}/actions/runs/{about['run_id']}"
     text = report.comment(run, url)
     if env.get("GITHUB_STEP_SUMMARY"):
