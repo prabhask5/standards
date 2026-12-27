@@ -73,6 +73,8 @@ What a suite leaves in the folder `$STANDARDS_KEEP` is kept with the run for 30 
 | `{ systems = ["debian", "fedora"] }` | the first system | the first system | every system |
 | `{ systems = […], first = "main" }` | | the first system | every system |
 
+The owner of a copy of standards can have pull requests run what `main` would, so that nothing fails only after the merge: `before-merge = true` under `[ci]` in `standard.toml`. Then `true` and `first = "main"` no longer keep a suite off a pull request whose change can affect it, and `"only"` still does. This copy has it on.
+
 With `systems`, `{system}` in `run` is replaced by each: `run = "tests/e2e/run.sh {system}"`.
 
 ### Services

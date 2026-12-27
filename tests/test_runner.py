@@ -18,7 +18,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ci"))
-from standards_ci import adapters, builtin, changes, config, coverage, discover, github, history, job, plan as planner, providers, record, report, runner, shell  # noqa: E402
+from standards_ci import adapters, builtin, changes, config, coverage, discover, github, history, job, merged, plan as planner, providers, record, report, runner, shell  # noqa: E402
+import standards  # noqa: E402
 from standards_ci.adapters import bench, checks, cmake, image, javascript  # noqa: E402
 
 TMP = tempfile.TemporaryDirectory(prefix="standards-tests-")
@@ -453,6 +454,138 @@ class History(unittest.TestCase):
         for day in (1, 17):
             history.update(h, self.run_of("flaky", day, 2))
         self.assertEqual(history.quarantined(h), set())
+
+
+    def test_flakes_of_the_merged_pull_request_count_once(self):
+        h = history.load(None)
+        said = {"run": "7", "ended": "2026-12-03T00:00:00Z", "passed": [], "flaky": ["u::a", "bench::p99"]}
+        for _ in range(2):  # a run that is started again reads the same pull request
+            history.update(h, self.run_of("passed", 3), None, said, {"bench"})
+        self.assertEqual(len(h["tests"]["u::a"]["flakes"]), 1)
+        self.assertNotIn("bench::p99", h["tests"])
+        history.update(h, self.run_of("passed", 4), None, {**said, "run": "8", "ended": "2026-12-04T00:00:00Z"})
+        self.assertIn("u::a", history.quarantined(h))
+
+    def test_one_flake_there_and_one_on_main_are_two(self):
+        h = history.load(None)
+        history.update(h, self.run_of("flaky", 3, 2), None, {"run": "7", "ended": "2026-12-03T00:00:00Z", "flaky": ["u::a"]})
+        self.assertEqual(history.quarantined(h), {"u::a"})
+
+    def test_a_flake_from_before_a_test_was_let_out_does_not_count(self):
+        h = history.load(None)
+        out = history.hold('{"release": ["u::a"], "at": {"u::a": "2026-12-03T00:00:00Z"}}')
+        history.update(h, self.run_of("flaky", 4, 2), out, {"run": "7", "ended": "2026-12-02T00:00:00Z", "flaky": ["u::a"]})
+        self.assertEqual(history.quarantined(h, [], out), set())
+
+    def test_a_budget_is_never_quarantined(self):
+        h = history.load(None)
+        for day in (1, 2, 3):
+            history.update(h, self.run_of("flaky", day, 2), measured={"u"})
+        self.assertEqual(history.quarantined(h), set())
+
+
+class Merged(unittest.TestCase):
+    """What the pull request of a commit of main said, from a GitHub that answers from a table."""
+
+    RECORD = {"mode": "pr", "run_id": "5", "ended": "2026-12-03T00:00:00Z", "tree": "t1", "jobs": [{"suite": "u", "tests": [
+        {"id": "a", "verdict": "passed"}, {"id": "b", "verdict": "flaky"}, {"id": "c", "verdict": "failed"}, {"name": "no id", "verdict": "passed"}]}]}
+
+    def ask(self, here="t1", pulls=None, record=None):
+        run = {"id": 5, "path": ".github/workflows/ci.yml", "event": "pull_request", "conclusion": "success", "name": "CI", "display_title": "x"}
+        pulls = [{"merged_at": "x", "merge_commit_sha": "sha", "head": {"sha": "head"}}] if pulls is None else pulls
+        with mock.patch.object(github, "get", side_effect=lambda path, **q: pulls if path.endswith("/pulls") else {"workflow_runs": [{**run, "id": 6, "conclusion": "cancelled"}, run]}), \
+                mock.patch.object(github, "every", return_value=[{"name": "standards-record", "id": 1, "expired": False}]), \
+                mock.patch.object(github, "artifact", return_value={"record.json": json.dumps(record or self.RECORD).encode()}):
+            return merged.ask("o/r", "sha", here)
+
+    def test_what_passed_with_the_same_content(self):
+        self.assertEqual(self.ask(), {"run": "5", "ended": "2026-12-03T00:00:00Z", "passed": ["u::a", "u::b"], "flaky": ["u::b"]})
+
+    def test_with_other_content_only_its_flakes_count(self):
+        for got in (self.ask("t2"), self.ask(""), self.ask("t1", record={k: v for k, v in self.RECORD.items() if k != "tree"})):
+            self.assertEqual((got["passed"], got["flaky"]), ([], ["u::b"]))
+
+    def test_nothing_is_said_without_a_pull_request_or_an_answer(self):
+        self.assertIsNone(self.ask(pulls=[]))
+        self.assertIsNone(self.ask(pulls=[{"merged_at": "x", "merge_commit_sha": "other", "head": {"sha": "h"}}]))
+        with mock.patch.object(github, "get", side_effect=github.Error(403, "no")), contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(merged.ask("o/r", "sha", "t1"))
+
+
+class SecondMachine(unittest.TestCase):
+    """`standards job`, `again` and `report` one after another, as the workflow calls them."""
+
+    PASSES = "    def test_a(self): pass\n"
+    FAILS = "    def test_a(self): self.fail('no')\n"
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+
+    def call(self, *argv):
+        out = self.d / "output"
+        out.write_text("")
+        with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": "", "GITHUB_STEP_SUMMARY": ""}), contextlib.redirect_stdout(io.StringIO()) as said:
+            code = standards.main(["--root", str(self.root), *argv])
+        return code, dict(x.split("=", 1) for x in out.read_text().splitlines()), said.getvalue()
+
+    def goes(self, then, passed=("python-unittest::*",), quarantined=(), more=""):
+        """A test that fails on the first machine and does `then` on the second: how each step ends."""
+        head = "import unittest\nclass A(unittest.TestCase):\n"
+        self.root = repo({"tests/test_a.py": head + self.FAILS + more})
+        plan, first, all_ = self.d / "plan.json", self.d / "one", self.d / "results"
+        self.call("plan", "--mode", "main", "--out", str(plan))
+        p = json.loads(plan.read_text())
+        j = next(j for j in p["jobs"] if j["runner"] == "unittest")
+        p["jobs"], ident = [j], f"{j['suite']}::test_a.A.test_a"
+        p["merged"] = {"run": "5", "ended": "2026-12-03T00:00:00Z", "passed": [ident] if passed else [], "flaky": []}
+        p["quarantined"] = [ident] if quarantined else []
+        plan.write_text(json.dumps(p))
+        code, out, said = self.call("job", j["id"], "--plan", str(plan), "--out", str(first))
+        shutil.copytree(first, all_ / f"standards-job-{j['id']}")
+        _, again, _ = self.call("again", "--plan", str(plan), "--results", str(all_))
+        jobs = json.loads(again["jobs"])
+        if jobs and then:
+            (self.root / "tests/test_a.py").write_text(head + then + more)
+            self.second = self.call("job", j["id"], "--plan", str(plan), "--out", str(self.d / "two"), "--again", jobs[0]["again"])[0]
+            shutil.copytree(self.d / "two", all_ / f"standards-job-{jobs[0]['id']}")
+        gate = self.call("report", "--plan", str(plan), "--results", str(all_), "--out", str(self.d / "report"), "--history", str(self.d / "none"), "--new-history", str(self.d / "history"))[0]
+        return code, out.get("again"), jobs, gate, said
+
+    def test_what_passed_on_the_pull_request_is_tried_on_a_new_machine_and_is_flaky(self):
+        code, again, jobs, gate, said = self.goes(self.PASSES)
+        self.assertEqual((code, again, len(jobs), self.second, gate), (0, "true", 1, 0, 0))
+        self.assertTrue(jobs[0]["id"].startswith("again-"))
+        self.assertNotIn("::error", said)
+        test = json.loads((self.d / "report/record.json").read_text())["jobs"][0]["tests"][0]
+        self.assertEqual((test["verdict"], test["attempts"]), ("flaky", 3))
+        self.assertEqual(len(next(iter(json.loads((self.d / "history").read_text())["tests"].values()))["flakes"]), 1)
+
+    def test_what_fails_there_too_is_red(self):
+        code, again, _, gate, _ = self.goes(self.FAILS)
+        self.assertEqual((code, again, self.second, gate), (0, "true", 1, 1))
+
+    def test_a_new_machine_that_never_answers_clears_nothing(self):
+        self.assertEqual(self.goes(None)[3], 1)
+
+    def test_a_failure_the_pull_request_did_not_disprove_is_red_at_once(self):
+        code, again, jobs, gate, said = self.goes(self.PASSES, passed=())
+        self.assertEqual((code, again, jobs, gate), (1, None, [], 1))
+        self.assertIn("::error", said)
+
+    def test_next_to_a_certain_failure_nothing_is_tried_again(self):
+        code, _, jobs, gate, _ = self.goes(self.PASSES, more="    def test_b(self): self.fail('new')\n")
+        self.assertEqual((code, jobs, gate), (1, [], 1))
+
+    def test_a_quarantined_test_does_not_make_its_job_red(self):
+        code, again, jobs, _, said = self.goes(self.PASSES, passed=(), quarantined=(1,))
+        self.assertEqual((code, again, jobs), (0, None, []))
+        self.assertNotIn("::error", said)
+
+    def test_a_budget_is_measured_on_a_new_machine_on_a_pull_request_too(self):
+        r = {"suite": "b", "tests": [{"id": "p99", "verdict": "failed"}, {"id": "p50", "verdict": "passed"}, {"id": "", "verdict": "failed"}]}
+        self.assertEqual(job.doubt(r, "bench", set()), ["p99"])
+        self.assertEqual(job.doubt(r, "command", set()), [])
+        self.assertEqual(job.state({**r, "tests": r["tests"][:2], "steps": [], "doubt": ["p99"]}), "doubt")
 
 
 class Coverage(unittest.TestCase):

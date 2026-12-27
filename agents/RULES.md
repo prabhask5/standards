@@ -43,7 +43,7 @@ This is a firm rule. It wins over the habit of running "everything once more, to
 
 - **Never run a whole suite by hand** (`cargo test`, `pnpm test`, `scripts/ci.sh`). `standards check` picks what matters; CI runs everything on the push, on more machines than you have.
 - **Run one test, by its full name**, to see the one you just wrote fail and pass, or to reproduce a failure CI reported with the command it gave.
-- **After a fix, that same test once**, then push. No loops, no watch modes, no second run to be safe: CI runs a failed test once more by itself and says when it was flaky.
+- **After a fix, that same test once**, then push. No loops, no watch modes, no second run to be safe: CI runs a failed test once more by itself and says when it was flaky. A failure `standards wait` calls in doubt is on a new machine already: wait for it.
 - **A hook holds this** ([`hooks/tests-stay-in-ci.py`](hooks/tests-stay-in-ci.py)). Don't look for a way around it. When the person you work for asked in this session for a suite to be run here, and only then, start that command with `OWNER_ASKED=1`.
 
 ## CI is standards', not the repository's

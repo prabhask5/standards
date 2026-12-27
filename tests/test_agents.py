@@ -247,6 +247,18 @@ class Follow(Folder):
         self.assertEqual(code, wait.RED)
         self.assertIn("tests/a.py:3", said)
 
+    def test_a_failure_that_may_be_the_machines_waits_for_a_new_one(self):
+        t = {"name": "p99", "id": "p99", "verdict": "failed", "message": "too slow"}
+        first = {"id": "b", "suite": "b", "tests": [t], "steps": [], "doubt": ["p99"]}
+        second = {"id": "b", "suite": "b", "steps": [], "only": ["p99"], "tests": [{**t, "verdict": "passed"}]}
+        kept = [{"name": "standards-plan", "id": 5, "expired": False}]
+        for found, ends, code in (([second, first], "success", wait.GREEN), ([first, {**second, "tests": [t]}], "failure", wait.RED), ([first], "failure", wait.RED)):
+            with mock.patch.object(wait, "records", return_value=found):
+                got, said = self.follow(run={"conclusion": ends}, artifacts=kept)
+            self.assertEqual(got, code, said)
+            self.assertIn("may be the machine's", said)
+            self.assertEqual(said.count("✗ 1. p99"), int(code == wait.RED), said)
+
     def test_a_cancelled_run_is_nobodys_failure(self):
         self.assertEqual(self.follow(run={"conclusion": "cancelled"})[0], wait.STANDARDS)
 

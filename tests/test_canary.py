@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -103,6 +104,18 @@ class Canary(unittest.TestCase):
     def test_what_fails_only_now_holds_the_tag(self):
         self.assertEqual(self.go(GitHub(said("canary", "adds"), said("main"))), 1)
         self.assertEqual(self.go(GitHub(said("canary", broken=["packages"]), said("main"))), 1)
+
+    def test_what_holds_the_tag_is_said_in_an_issue_that_closes_by_itself(self):
+        with tempfile.TemporaryDirectory() as d:
+            found, sent = os.path.join(d, "found.txt"), []
+            self.go(GitHub(said("canary", "adds"), said("main")), "--found", found)
+            with mock.patch.object(github, "upsert_issue", side_effect=lambda *a: sent.append(a)):
+                self.go(GitHub(None), "--tell", found)
+                self.go(GitHub(None), "--tell", os.path.join(d, "none"))
+        self.assertEqual(sent[0][:3], ("o/standards", canary.MARK, canary.TITLE))
+        self.assertTrue(sent[0][3].startswith(canary.MARK) and "a private repository: 1 failed" in sent[0][3])
+        self.assertNotIn("o/app", sent[0][3])
+        self.assertIsNone(sent[1][3])
 
     def test_what_fails_once_and_not_again_holds_nothing(self):
         """A test that now and then fails is not this version's; its suite alone is run a second time."""

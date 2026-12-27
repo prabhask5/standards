@@ -1,6 +1,6 @@
 """What each test did lately, kept as one JSON file per repository (ARCHITECTURE.md § Flaky tests and quarantine).
 
-`main`'s runs write it and every run reads it: it decides how suites are split, in what order tests
+`main`'s runs write it, with what the pull request of each merge saw, and every run reads it: it decides how suites are split, in what order tests
 run and which are quarantined. It is kept small on purpose: 20 durations and 30 days of trouble a test.
 """
 
@@ -17,6 +17,7 @@ FLAKY_DAYS = 14
 FLAKES = 2
 CLEAN_RUNS = 20
 FORGET_DAYS = 60  # a test not seen for this long is gone
+PULLS = 50        # runs of pull requests that were counted: none counts twice
 
 
 def load(path: Path | None) -> dict:
@@ -31,17 +32,29 @@ def _day(when: str) -> datetime:
     return datetime.fromisoformat(when.replace("Z", "+00:00"))
 
 
-def update(data: dict, record: dict, said: dict | None = None) -> dict:
+def update(data: dict, record: dict, said: dict | None = None, merged: dict | None = None, measured: frozenset | set = frozenset()) -> dict:
     """The history with a run in it. Flakes and failures count from every run; durations and clean runs
-    from the ones that passed. A test the owner let out begins anew: what it did before does not count."""
+    from the ones that passed. A test the owner let out begins anew: what it did before does not count.
+    `merged` is what the pull request of this commit saw (merged.py), whose flakes count too. The suites in
+    `measured` have budgets, which are never quarantined: a number that comes and goes is the machine's."""
     now = record["ended"]
+    since = _day(now) - timedelta(days=FLAKY_DAYS)
+    if merged and merged["run"] not in data.get("pulls", []):
+        data["pulls"] = [*data.get("pulls", []), merged["run"]][-PULLS:]
+        for test in merged["flaky"]:
+            if test.partition("::")[0] not in measured:
+                h = data["tests"].setdefault(test, {"s": [], "flakes": [], "clean": 0, "seen": now})
+                h["flakes"] = [*h["flakes"], merged["ended"]]
+                h["clean"] = 0
     for test, out in ((said or {}).get("at") or {}).items():
         h = data["tests"].get(test)
         if h and test in said["release"]:
             h["flakes"] = [f for f in h["flakes"] if _day(f) > _day(out)]
             if h.get("quarantined") and _day(h["quarantined"]) <= _day(out):
                 h.pop("quarantined")
-    since = _day(now) - timedelta(days=FLAKY_DAYS)
+    for test in (merged or {}).get("flaky", []):  # also one that this run did not run
+        if test in data["tests"]:
+            _hold(data["tests"][test], now, since)
     for job in record["jobs"]:
         if job.get("runner_seconds") and all(s["ok"] for s in job["steps"]):  # what a job of the suite took, and how much of it before its tests
             took = data.setdefault("suites", {}).setdefault(job["suite"], {"s": [], "fixed": []})
@@ -53,7 +66,7 @@ def update(data: dict, record: dict, said: dict | None = None) -> dict:
                 continue
             h = data["tests"].setdefault(f"{job['suite']}::{t['id']}", {"s": [], "flakes": [], "clean": 0})
             h["seen"] = now
-            if t["verdict"] == "flaky":
+            if t["verdict"] == "flaky" and job["suite"] not in measured:
                 h["flakes"] = [*h["flakes"], now]
                 h["clean"] = 0
             elif t["verdict"] in ("passed", "quarantined") and t.get("attempts", 1) == 1 and not t.get("failed_quarantined"):
@@ -61,16 +74,20 @@ def update(data: dict, record: dict, said: dict | None = None) -> dict:
             if t["verdict"] == "passed":
                 h["s"] = [*h["s"], round(t["seconds"], 2)][-DURATIONS:]
             h["failed"] = t["verdict"] in ("failed", "timed-out")
-            h["flakes"] = [f for f in h["flakes"] if _day(f) >= since]
-            if len(h["flakes"]) >= FLAKES and not h.get("quarantined"):
-                h["quarantined"], h["clean"] = now, 0
-            elif h.get("quarantined") and h["clean"] >= CLEAN_RUNS:
+            _hold(h, now, since)
+            if h.get("quarantined") and h["clean"] >= CLEAN_RUNS:
                 h.pop("quarantined")
                 h["flakes"] = []
     old = _day(now) - timedelta(days=FORGET_DAYS)
     data["tests"] = {k: v for k, v in data["tests"].items() if _day(v.get("seen", now)) >= old}
     data["suites"] = {k: v for k, v in data.get("suites", {}).items() if _day(v["seen"]) >= old}
     return data
+
+
+def _hold(h: dict, now: str, since: datetime) -> None:
+    h["flakes"] = [f for f in h["flakes"] if _day(f) >= since]
+    if len(h["flakes"]) >= FLAKES and not h.get("quarantined"):
+        h["quarantined"], h["clean"] = now, 0
 
 
 def seconds(data: dict) -> dict[str, float]:

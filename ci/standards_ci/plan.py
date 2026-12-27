@@ -45,10 +45,13 @@ def tier(s: Suite) -> int:
     return 1
 
 
-def runs_in(s: Suite, mode: str) -> bool:
-    """`nightly = true` keeps a suite off pull requests, `nightly = "only"` off main as well."""
+def runs_in(s: Suite, mode: str, before_merge: bool = False) -> bool:
+    """`nightly = true` keeps a suite off pull requests, `nightly = "only"` off main as well. With `before_merge`
+    (standard.toml, [ci]) a pull request runs what main would."""
     if mode == "one":
         return True
+    if mode == "pr" and before_merge:
+        mode = "main"
     if isinstance(s.nightly, dict):
         return mode != "pr" or s.nightly.get("first", "pr") == "pr"
     return mode in ("nightly", "release") or s.nightly != "only" and not (s.nightly is True and mode == "pr")
@@ -118,7 +121,7 @@ def limit(s: Suite, t: int, known: float) -> int:
 
 def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None = None,
          backends: dict | None = None, trusted: bool = True, changed: list[str] | None = None, seconds: dict[str, float] | None = None,
-         one: str | None = None, only: list[str] | None = None) -> dict:
+         one: str | None = None, only: list[str] | None = None, before_merge: bool = False) -> dict:
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
     where = backends_.load(backends)
@@ -143,7 +146,7 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
     skipped: list[str] = []
     for name in sorted(suites):
         s = suites[name]
-        if not runs_in(s, mode):
+        if not runs_in(s, mode, before_merge):
             continue
         if changed is not None and (mode == "pr" or _on_a_mac(s) and mode == "main") and not touched(s, changed, folders, cfg.iphone):
             skipped.append(name)

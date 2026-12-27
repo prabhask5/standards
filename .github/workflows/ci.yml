@@ -158,7 +158,8 @@ jobs:
           python3 ci/neighbours.py "$RUNNER_TEMP/now"
 
   # Their own tests, private repositories' too, each in its own repository from a branch that calls this
-  # commit. What fails there twice and not on their main keeps the tag where it is.
+  # commit. What fails there twice and not on their main keeps the tag where it is. That is said in an issue and
+  # not by a red main: nothing of this repository failed.
   canary:
     needs: [ci, neighbours, machine-try]
     # (The gate's word, not the run's: for GitHub a run failed whose lost job passed on its second machine.)
@@ -167,22 +168,32 @@ jobs:
     timeout-minutes: 350 # GitHub ends every job after 360
     permissions:
       contents: read
+      issues: write # the one issue of a version that is held back
+    outputs:
+      passed: ${{ steps.try.outputs.passed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - env:
+      - id: try
+        env:
           GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
         run: |
-          [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: only the checks above were tried."; exit 0; }
-          python3 ci/canary.py --sha "$GITHUB_SHA"
+          passed() { echo "passed=true" >> "$GITHUB_OUTPUT"; }
+          [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: only the checks above were tried."; passed; exit 0; }
+          python3 ci/canary.py --sha "$GITHUB_SHA" --found "$RUNNER_TEMP/found.txt" && passed && exit 0
+          [ -s "$RUNNER_TEMP/found.txt" ] || exit 1 # it could not try them: that is this repository's
+          echo "::warning title=v2 stays where it is::What this version turns red in other repositories is in the log and in an issue."
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/canary.py --sha "$GITHUB_SHA" --tell "$RUNNER_TEMP/found.txt"
 
   # Repositories call the pipeline at the tag `v2`. It moves to a commit of main once everything above
   # passed on it, and only forward.
   channel:
     needs: [ci, neighbours, canary]
-    if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' && needs.canary.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' && needs.canary.outputs.passed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

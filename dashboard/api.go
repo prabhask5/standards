@@ -915,9 +915,18 @@ func (s *Server) part(ctx context.Context, run Run, artifact int64) *JobRec {
 		return nil
 	}
 	for _, data := range files {
-		var one JobRec
-		if json.Unmarshal(data, &one) == nil && one.ID != "" {
-			j = &one
+		var one struct {
+			JobRec
+			Doubt []string `json:"doubt"` // failures a new machine has to say more of
+			Only  []string `json:"only"`  // … and what it was asked: the run's record has both together
+		}
+		if json.Unmarshal(data, &one) == nil && one.ID != "" && one.Only == nil {
+			for i, t := range one.Tests {
+				if slices.Contains(one.Doubt, t.ID) && (t.Verdict == "failed" || t.Verdict == "timed-out") {
+					one.Tests[i].Verdict = "flaky" // nobody is told of a failure that may be none
+				}
+			}
+			j = &one.JobRec
 		}
 	}
 	s.tested.Lock()

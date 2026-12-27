@@ -262,6 +262,15 @@ class Plan(unittest.TestCase):
         self.assertNotIn("fuzz-long", suites("pr"))
         self.assertIn("fuzz-long", suites("main"))
 
+    def test_what_main_runs_is_run_before_the_merge_where_the_owner_says_so(self):
+        cfg = config.parse('version = 2\n[suite.a]\nrun = "x"\nnightly = true\n[suite.b]\nrun = "x"\nnightly = "only"\n'
+                           '[suite.c]\nrun = "x {system}"\nnightly = { systems = ["a", "b"], first = "main" }\n').suites
+        self.assertEqual([plan.runs_in(cfg[n], "pr", True) for n in "abc"], [True, False, True])
+        self.assertEqual([plan.runs_in(cfg[n], "pr") for n in "abc"], [False, False, False])
+        root = repo({"tests/ci.toml": 'version = 2\n[suite.slow]\nrun = "python3 a.py"\nnightly = true\n', "a.py": ""})
+        self.assertIn("slow", [j["suite"] for j in plan.plan(root, "pr", changed=["a.py"], before_merge=True)["jobs"]])
+        self.assertIn("slow", plan.plan(root, "pr", changed=["README.md"], before_merge=True)["not_touched"])
+
     def test_a_pull_request_runs_only_what_its_files_can_affect(self):
         root = repo({"go.mod": "module x", "Dockerfile": "FROM scratch", "ext/package.json": '{"scripts": {"lint": "x"}, "devDependencies": {"vitest": "5"}}',
                      "ext/package-lock.json": "{}", "Cargo.toml": "", "Cargo.lock": ""})

@@ -18,6 +18,7 @@ from .config import Suite
 
 AGAIN = 10     # more failed tests than this is broken code, not chance: none is run again
 FRAMEWORK = 3  # the exit code of a job that failed for standards' own reason
+MEASURED = ("bench", "iphone-budgets")  # their numbers say as much about the machine as about the program
 
 
 def slug(text: str) -> str:
@@ -173,11 +174,38 @@ def _record(t: adapters.Test) -> dict:
     return {**d, "attempts": 1}
 
 
-def state(record: dict) -> str:
-    """failed (the repository's), broken (standards'), or passed."""
-    if any(t["verdict"] in ("failed", "timed-out") for t in record["tests"]):
-        return "failed"
+def state(record: dict, held: set[str] = frozenset()) -> str:
+    """failed (the repository's), broken (standards'), or passed. `held` is the quarantined tests, which decide
+    nothing. A record whose failures are all in `doubt` is what a new machine has to say first."""
+    failed = [t for t in record["tests"] if t["verdict"] in ("failed", "timed-out") and f"{record['suite']}::{t.get('id')}" not in held]
+    if failed:
+        return "doubt" if all(t.get("id") in record.get("doubt", []) for t in failed) else "failed"
     return "broken" if any(not s["ok"] for s in record["steps"]) else "passed"
+
+
+def doubt(record: dict, runner: str, passed: set[str]) -> list[str]:
+    """The failures that may be the machine's (ARCHITECTURE.md § Whose failure it is): of a test that passed on
+    the pull request with this very code, and of a time or size measured on a machine that others share."""
+    return [t["id"] for t in record["tests"] if t["verdict"] in ("failed", "timed-out") and t.get("id")
+            and (runner == "bench" or f"{record['suite']}::{t['id']}" in passed)]
+
+
+def settle(first: dict, second: dict) -> dict:
+    """The record of a job whose doubtful failures ran again on a new machine: what passed there is flaky, and
+    what that machine could not say stays as it was."""
+    by: dict[str, list[dict]] = {}
+    for t in second["tests"]:
+        by.setdefault(t.get("id") or "", []).append(t)
+    tests = []
+    for t in first["tests"]:
+        new = by.get(t["id"], []) if t["verdict"] in ("failed", "timed-out") and t.get("id") in second["only"] else []
+        bad = next((n for n in new if n["verdict"] in ("failed", "timed-out")), None)
+        if bad:
+            t = {**bad, "attempts": t["attempts"] + bad["attempts"]}
+        elif any(n["verdict"] in ("passed", "flaky") for n in new):
+            t = {**t, "verdict": "flaky", "attempts": t["attempts"] + new[0]["attempts"]}
+        tests.append(t)
+    return {**{k: v for k, v in first.items() if k != "doubt"}, "tests": tests}
 
 
 def scratch() -> Path:

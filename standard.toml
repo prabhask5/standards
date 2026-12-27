@@ -85,6 +85,11 @@ wants = [
   { name = "Stand-ins for outside services, which can fail on request", when = "screens", any = ["*fake*", "*mock*", "*stub*", "*stand-in*"] },
 ]
 
+# What a run of main would run, a pull request runs too, where its change can matter to it: also the suites that
+# `nightly = true` or `first = "main"` keeps for main (docs/ci-toml.md). A merge then finds nothing new.
+[ci]
+before-merge = true
+
 # Where the dashboard is reached. `standards machine` and the machine it starts meet there (docs/machines.md); without
 # one there is no such command, and nothing else changes.
 [dashboard]

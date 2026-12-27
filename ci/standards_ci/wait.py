@@ -98,6 +98,7 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
     """Print every failure of the commit's run as it comes; end when the run does. `now` looks once."""
     repo, sha = github.here(root), sha or head(root)
     started, seen, failed, broke, run = time.monotonic(), set(), 0, [], None
+    doubt: dict[str, dict] = {}  # what a new machine has to say first, by job and test
     while True:
         found = runs(repo, sha)
         if found:
@@ -123,7 +124,20 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
                 fetches = False
         two = two or run["path"] and any(a["name"] == "standards-plan" for a in github.get(f"repos/{repo}/actions/runs/{run['id']}/artifacts")["artifacts"])
         if fetches and two:
-            fresh = [f for j in jobs for f in report.failures({"jobs": [j]})]
+            fresh = []
+            for j in sorted(jobs, key=lambda j: "only" in j):  # a job's first record before its second
+                for f in report.failures({"jobs": [j]}):
+                    if f["id"] in j.get("doubt", []):
+                        doubt[f"{j['id']}::{f['id']}"] = f
+                        out(f"… {f['name']} ({f['suite']}) failed, which may be the machine's: it runs once more on a new one.")
+                    else:
+                        fresh.append(f)
+                said = {t.get("id") for t in j["tests"]}
+                for i in j.get("only", []):
+                    if i in said:
+                        doubt.pop(f"{j['id']}::{i}", None)
+            if done and run["conclusion"] == "failure":  # no other machine cleared them
+                fresh += doubt.values()
         else:
             fresh = noted(repo, sha, checks, new=bool(two))
         for f in fresh:

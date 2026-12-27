@@ -103,7 +103,19 @@ def matrix(root: Path, jobs: list[dict], seconds: dict[str, float] | None = None
                    "minutes": minutes(sum(min(j["limit_s"], 300) for j in pack))}
         if second and len(pack) > 1 or second and on_a_mac(pack[0]):
             one = {**one, "id": "again-" + one["id"]}
-        out.append({**one, "jobs": " ".join(j["id"] for j in pack)})
+        out.append({**one, "jobs": " ".join(j["id"] for j in pack), **({"again": "{}"} if second else {})})
+    return out
+
+
+def doubtful(root: Path, jobs: list[dict], tests: dict[str, list[str]], today: date | None = None) -> list[dict]:
+    """The second round's entries of the jobs whose failures may be the machine's: each on one of its own, which
+    runs only those tests. Its results lie beside the first ones, and the report brings the two together."""
+    macs = [j for j in jobs if on_a_mac(j)]
+    out = []
+    for pack in [[j] for j in jobs if not on_a_mac(j)] + ([macs] if macs else []):
+        one = matrix(root, pack, today=today, second=True)[0]
+        out.append({**one, "id": f"again-{one['id'].removeprefix('again-')}", "cache_of": one["id"].removeprefix("again-"),
+                    "again": json.dumps({j["id"]: tests[j["id"]] for j in pack})})
     return out
 
 
