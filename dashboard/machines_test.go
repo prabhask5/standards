@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,55 @@ func TestAMachineIsNoCI(t *testing.T) {
 	w.ask("GET", "machines", nil, &room)
 	if len(room.Linux.Going) != 0 {
 		t.Errorf("it is over, and still there: %+v", room.Linux)
+	}
+}
+
+// GitHub announces a run by its workflow's name and gives it its own a moment later.
+func TestARunThatTurnsOutToBeAMachineLeavesTheList(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	now := time.Now().UTC()
+	is := func(id int64) bool {
+		return slices.ContainsFunc(w.s.watch.runsOf("alex/atlas"), func(r Run) bool { return r.ID == id })
+	}
+	run := aMachine(99030, "linux", "queued", now)
+	run["display_title"] = "CI"
+	w.webhook("workflow_run", M{"action": "requested", "workflow_run": run})
+	if !is(99030) {
+		t.Fatal("it is a run of CI as far as anybody knows")
+	}
+	w.webhook("workflow_run", M{"action": "in_progress", "workflow_run": aMachine(99030, "linux", "in_progress", now)})
+	if is(99030) {
+		t.Error("a machine is among the runs")
+	}
+}
+
+// The word that a run ended can be lost, and GitHub's last sixty may not have it any more.
+func TestARunNobodyHearsOfAnyMoreIsAskedFor(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	long := time.Now().UTC().Add(-16 * time.Hour)
+	for _, id := range []int64{99040, 99041} {
+		run := aMachine(id, "", "queued", long)
+		run["display_title"], run["event"] = "Something", "push"
+		w.webhook("workflow_run", M{"action": "requested", "workflow_run": run})
+	}
+	ended := aMachine(99040, "", "completed", long)
+	ended["display_title"], ended["event"], ended["conclusion"] = "Something", "push", "cancelled"
+	w.fake.Set(func() { w.fake.Old("alex/atlas", ended) })
+	w.s.gh.reconnect()
+	if err := w.s.watch.runs(t.Context(), "alex/atlas"); err != nil {
+		t.Fatal(err)
+	}
+	state := map[int64]string{}
+	for _, r := range w.s.watch.runsOf("alex/atlas") {
+		state[r.ID] = r.State
+	}
+	if state[99040] != "cancelled" {
+		t.Errorf("it was cancelled, and is %q", state[99040])
+	}
+	if at, there := state[99041]; there {
+		t.Errorf("GitHub has none such, and it is %q", at)
 	}
 }
 

@@ -552,6 +552,21 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 		before[r.ID] = r
 	}
 	w.state.mu.RUnlock()
+	// One that goes on here and is in GitHub's last ones no more is asked for by itself: nothing goes on for ever.
+	for id, r := range before {
+		if !r.Ended.IsZero() || slices.ContainsFunc(got.Runs, func(g ghRun) bool { return g.ID == id }) || asked.Sub(r.Created) < time.Minute {
+			continue
+		}
+		var one ghRun
+		switch err := w.gh.Get(ctx, "repos/"+repo+"/actions/runs/"+itoa(id), &one); {
+		case missing(err):
+			w.dropRuns(repo, id)
+		case err != nil:
+			return err
+		default:
+			got.Runs = append(got.Runs, one)
+		}
+	}
 	next, news, recorded, any := map[int64]Run{}, []Run{}, false, len(before) > 0
 	for _, g := range got.Runs {
 		if w.apart(repo, g) {
