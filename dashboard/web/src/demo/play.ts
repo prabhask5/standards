@@ -214,7 +214,7 @@ export class Hand {
       this.w().through(share);
       await this.until(() => !!targetOf(p), 400);
     }
-    if (!(await this.until(() => !!targetOf(p), soon ? 15_000 : 6000))) return false;
+    if (!(await this.until(() => !!targetOf(p), soon ? 15_000 : this.fast ? 2500 : 1500))) return false;
     let e = targetOf(p)!;
     if ("see" in p) {
       // (the heading of a page is at the very top of it)

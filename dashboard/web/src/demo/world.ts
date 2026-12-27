@@ -391,7 +391,8 @@ export class World {
     const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
     const mine = this.asked;
     await this.pause(method, at.pathname);
-    if (mine !== this.asked) return new Promise<Response>(() => undefined);
+    // (The page itself asks once who is there, as it opens, and that may be the moment somebody presses Next.)
+    if (mine !== this.asked && at.pathname !== "/auth/session") return new Promise<Response>(() => undefined);
     const { how } = this;
     if (how.gone) throw new TypeError("nobody is there");
     try {
