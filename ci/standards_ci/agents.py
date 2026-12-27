@@ -6,9 +6,11 @@ A second run changes nothing, and `standards agents check` says what is missing.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import tomllib
+import urllib.request
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parents[2]
@@ -17,6 +19,32 @@ START, END = "<!-- standards: start -->", "<!-- standards: end -->"
 
 def owner() -> str:
     return tomllib.loads((KIT / "standard.toml").read_text())["owner"]
+
+
+def dashboard() -> str:
+    """Where this standard's dashboard is, or nothing."""
+    return (os.environ.get("STANDARDS_DASHBOARD") or tomllib.loads((KIT / "standard.toml").read_text()).get("dashboard", {}).get("address", "")).rstrip("/")
+
+
+def links(timeout: float = 2) -> str:
+    """What an agent is told of the dashboard's pages: which of them stand for which of GitHub's
+    (dashboard/links.go, `page`). Nothing where there is no dashboard, or none that answers now: a link to it
+    would lead nowhere."""
+    at = dashboard()
+    if not at:
+        return ""
+    try:
+        # Open to anybody, also where a sign-in stands in front of the pages.
+        with urllib.request.urlopen(urllib.request.Request(f"{at}/api/v1/instance", headers={"User-Agent": "standards"}), timeout=timeout):
+            pass
+    except (OSError, ValueError):
+        return ""
+    who = owner()
+    return (f"The dashboard is at {at}. When you give the person you work for a link to one of these pages of GitHub, give the dashboard's instead: "
+            f"github.com/{who}/REPO/pull/N is {at}/pulls/{who}/REPO/N; "
+            f"github.com/{who}/REPO/actions/runs/ID, and a job of it, is {at}/runs/{who}/REPO/ID; "
+            f"github.com/{who}/REPO is {at}/repos/{who}/REPO. "
+            "Every other page stays GitHub's, and so does every link you write on GitHub or in a commit. To read them yourself, use `gh` and `standards`.")
 
 
 def manifest() -> dict:

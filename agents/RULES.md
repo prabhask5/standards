@@ -62,4 +62,8 @@ This is a firm rule. It wins over the habit of running "everything once more, to
 - A repository's file that contradicts these rules is a bug. Follow these rules, say so, and take the contradiction out in the same pull request.
 - Never write these rules, or what the shared pipeline does, into a repository's `CLAUDE.md`. It holds what is particular to that repository.
 
+## Links you give
+
+The lines at the start of a session name the standard's dashboard when there is one and it answers, and which of its pages stand for which of GitHub's. **Give the person you work for the dashboard's link** wherever it has the page: a pull request, a run or a job of it, a repository. That holds for links other commands print, too. What you write on GitHub itself (a description, a comment, a commit) keeps GitHub's links, and so does everything the dashboard has no page for: a commit, an issue, a file, one comment, a line of a log, an old run (it keeps each repository's newest). No such line, no dashboard: then GitHub's it is. In a session that began outside a repository of the standard, `standards hello` in one says the lines.
+
 **When you report**: what you tried by using it, which lines no test runs, what only a person can see, and the decisions you need, if any.

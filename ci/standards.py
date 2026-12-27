@@ -247,8 +247,8 @@ def cmd_iphone(args) -> int:
 
 
 def cmd_hello(args) -> int:
-    """For the start of an agent's session: what this repository tests, and how its branch stands. Says
-    nothing outside a repository of the standard, and never fails a session."""
+    """For the start of an agent's session: what this repository tests, where the dashboard shows
+    it, and how its branch stands. Says nothing outside a repository of the standard, and never fails a session."""
     try:
         root = root_of(args.root)
         stub = root / ".github/workflows/ci.yml"
@@ -256,6 +256,8 @@ def cmd_hello(args) -> int:
             return 0
         print("This repository's tests and CI are standards': `standards check --cover` before a push, `standards review` for a fresh agent, `standards wait` after the push.")
         print("Suites: " + ", ".join(suites_of(root)) + ".")
+        if pages := agents.links():
+            print(pages)
         branch = changes.git(root, "branch", "--show-current").strip()
         if branch and branch not in ("main", "master"):
             github.TRIES = 1

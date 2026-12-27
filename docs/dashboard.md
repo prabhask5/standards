@@ -49,6 +49,8 @@ health: /health
 4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it. Turn it on in Settings, under **Merge anyway**. The reconciler then has every repository's branch rule let the dashboard's App through, on pull requests only, and Settings shows how far it is. Turn it off the same way. Another App needs nothing of you.
 5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
 
+**Agents link to it.** With its address in `standard.toml`, `[dashboard] address`, an agent that has the [agent kit](agent-kit.md) gives you the dashboard's links instead of GitHub's for pull requests, runs and repositories, from its next session on and as long as the dashboard answers. `/api/v1/instance` tells it so: where that path is open, it says that the dashboard is there and nothing else.
+
 For trying it, or where no App can be made, `GITHUB_TOKEN` (a fine-grained token over your repositories) works instead of an App. There are no webhooks then: while a page is open GitHub is asked for changes every 7 seconds instead.
 
 ### An App you have already
