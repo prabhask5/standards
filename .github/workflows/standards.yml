@@ -131,7 +131,9 @@ jobs:
     if: needs.plan.outputs.jobs != '[]'
     strategy:
       fail-fast: false
-      max-parallel: 19 # GitHub gives an account twenty at once: one run alone never has them all
+      # GitHub gives an account twenty at once: one run alone never has them all, and one nobody waits for (a new
+      # version's trial, a night) leaves most of them.
+      max-parallel: ${{ (inputs.mode == 'canary' || inputs.mode == 'nightly') && 8 || 19 }}
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     runs-on: ${{ matrix.job.runs_on }}
