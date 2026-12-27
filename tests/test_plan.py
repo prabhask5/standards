@@ -21,6 +21,8 @@ from standards_ci import plan  # noqa: E402
 from standards_ci import record  # noqa: E402
 import standards  # noqa: E402  (ci/standards.py)
 
+ROOT = Path(__file__).resolve().parents[1]
+
 TMP = tempfile.TemporaryDirectory(prefix="standards-tests-")
 tempfile.tempdir = TMP.name  # what these tests make goes when they end
 
@@ -489,6 +491,27 @@ class Cli(unittest.TestCase):
         self.assertTrue(self.brought(mode="main", before="cancelled"), "GitHub dropped the run of the merge before")
         self.assertTrue(self.brought(mode="main", event="workflow_dispatch"), "started by hand, for all of it")
         self.assertTrue(self.brought(mode="main", release={"tag": "v1.0.0", "last": "", "version": "1.0.0"}), "what is released is tested")
+
+    def test_a_pull_request_is_compared_with_main_as_it_is_now(self):
+        """GitHub names the base the pull request was opened on. What others merged since is not its change."""
+        said = (ROOT / ".github/workflows/standards.yml").read_text()
+        line = next(x.strip() for x in said.splitlines() if "export STANDARDS_BASE=" in x)
+        root = repo({"a": "1", "b": "1"})
+        git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=root, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "first")
+        old = git("rev-parse", "HEAD")
+        git("checkout", "-qb", "change")
+        (root / "a").write_text("2")
+        git("commit", "-qam", "the change")
+        git("checkout", "-q", "main")
+        (root / "b").write_text("2")
+        git("commit", "-qam", "somebody else's")
+        now = git("rev-parse", "HEAD")
+        git("merge", "-q", "--no-ff", "-m", "as GitHub merges it", "change")
+        got = subprocess.run(["bash", "-c", f'{line}\necho "$STANDARDS_BASE"'], cwd=root, env={**os.environ, "BASE": old}, capture_output=True, text=True).stdout.strip()
+        self.assertEqual((got, git("diff", "--name-only", got)), (now, "a"))
 
     def test_plan_annotates_bad_backend_settings(self):
         std = repo({"standard.toml": '[ci.backends]\ndefault = "aws"\n'})
