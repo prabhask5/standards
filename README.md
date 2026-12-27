@@ -177,6 +177,7 @@ What the reconciler does to each repository you own (not forks, not archived), e
 | secrets | copies the secrets that `standard.toml` names |
 | start | a repository without any workflow gets the workflow, the pre-push hook and a LICENSE on its default branch at once, an empty one too |
 | files | a pull request when the workflow or the pre-push hook is out of date, which merges by itself once its checks passed |
+| night | starts the nightly run of a repository that had none, where the webhook below is not set up or did not come through |
 | audit | one issue that lists what the repository lacks (a description, README, ARCHITECTURE.md, …), closed when it is complete |
 
 It changes only what differs. GitHub's Free plan has no rulesets for private repositories; the reconciler says so and goes on. *Actions → New repository* tries all of it with two throwaway repositories, which it deletes again.

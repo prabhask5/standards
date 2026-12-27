@@ -24,7 +24,7 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,7 +32,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # repository running the reconciler, so a fork needs no edit here.
 STANDARDS_REPO = os.environ.get("STANDARDS_REPO") or os.environ.get("GITHUB_REPOSITORY") or "prabhask5/standards"
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
-STEPS = ("settings", "people", "security", "start", "ruleset", "secrets", "files", "leftovers", "audit")
+STEPS = ("settings", "people", "security", "start", "ruleset", "secrets", "files", "leftovers", "night", "audit")
+NIGHT_S = 30 * 3600  # without a night for so long, one is started: a day, and what a late one may be late
 ISSUE_TITLE = "Repository standards"
 BRANCH = "standard/files"
 CHECKLIST = "STANDARD_CHECKLIST"
@@ -87,6 +88,16 @@ class GitHub:
         out, page = [], 1
         while True:
             batch = self.get(f"{path}{sep}per_page=100&page={page}")
+            out += batch
+            if len(batch) < 100:
+                return out
+            page += 1
+
+    def pages_of(self, path, key):
+        """The same of an answer that has its list under a name."""
+        out, page = [], 1
+        while True:
+            batch = (self.get(f"{path}&per_page=100&page={page}", ok404=True) or {}).get(key, [])
             out += batch
             if len(batch) < 100:
                 return out
@@ -592,6 +603,18 @@ def still_there(gh: GitHub, name: str) -> dict | None:
         return None
 
 
+def step_night(gh: GitHub, repo: dict, now: float | None = None) -> None:
+    """The night of a repository that had none: the webhook starts them all, and where there is no webhook, or it
+    did not come through, this does. One night is enough, so it looks before it starts one."""
+    name, base, now = repo["full_name"], repo["default_branch"], now or time.time()
+    if not uses_pipeline(content_of(gh, name, ".github/workflows/ci.yml", base)[0]):
+        return
+    since = datetime.fromtimestamp(now - NIGHT_S, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    runs = gh.pages_of(f"/repos/{name}/actions/workflows/ci.yml/runs?branch={urllib.parse.quote(base)}&created=%3E%3D{since}", "workflow_runs")
+    if not any(r["event"] == "schedule" or r["event"] == "workflow_dispatch" and r["display_title"] == "Nightly" for r in runs):
+        gh.write("POST", f"/repos/{name}/actions/workflows/ci.yml/dispatches", {"ref": base, "inputs": {"mode": "nightly"}}, "night: there was none")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--apply", action="store_true")
@@ -638,6 +661,7 @@ def main(argv: list[str] | None = None) -> int:
                  "secrets": lambda: step_secrets(gh, repo, std),
                  "files": lambda: step_files(gh, repo, std),
                  "leftovers": lambda: step_leftovers(gh, repo),
+                 "night": lambda: step_night(gh, repo),
                  "audit": lambda: step_audit(gh, repo, std)}[step]()
                 if step in NAMES and not any(x["name"] == NAMES[step] for x in gh.said):
                     gh.note(NAMES[step], True)

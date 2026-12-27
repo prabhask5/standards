@@ -98,7 +98,7 @@ name = "requests_per_second"
 min = 5000
 ```
 
-A number over its budget fails only when the commit the change starts from does better **on the same machine**: both are measured again, and the best of each counts. A shared runner is never what fails.
+A number over its budget fails only when the commit the change starts from does better **on the same machine**: both are measured again, and the best of each counts. Where that commit has the same program, it does not fail. A shared runner is never what fails.
 
 ## `[build.<name>]`
 

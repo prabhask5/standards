@@ -1189,8 +1189,19 @@ class Bench(unittest.TestCase):
         self.assertEqual(got["rate"][0], "failed")
 
     def test_outside_a_pull_request_the_commit_before_is_the_base(self):
-        self.assertEqual(self.measure("150 60", "150 60", pull=False)["p99"][0], "passed")
+        self.assertEqual(self.measure("150 60", "151 60", pull=False)["p99"][0], "passed")
         self.assertIn("the base commit has 90", self.measure("90 60", "150 60", pull=False)["p99"][1])
+
+    def test_a_program_is_not_measured_against_itself(self):
+        """Where only the workflow differs, as when standards tries a new version: once is enough to know."""
+        root = repo({"speed": "150", "budgets.toml": "p99_ms = 100\nsize_mb = 10\n", ".github/workflows/ci.yml": "a",
+                     "bench.py": "open('times', 'a').write('x')\nprint('p99_ms', open('speed').read())\nprint('size_mb 30')\n"})
+        (root / ".github/workflows/ci.yml").write_text("b")
+        git(root, "commit", "-qam", "second")
+        with mock.patch.dict(os.environ, {"STANDARDS_BASE": ""}):
+            r = job.run(root, {"id": "speed", "tier": 2}, config.Suite("speed", runner="bench", run="python3 bench.py", budgets="budgets.toml"), Path(tempfile.mkdtemp()), install=False)
+        self.assertEqual([(t["verdict"], t["message"]) for t in r["tests"]], [("passed", f"{n}, over its budget, and the commit before has the same program: this change did not do it") for n in (150, 30)])
+        self.assertEqual((root / "times").read_text(), "x")
 
     def test_a_program_the_base_does_not_have_yet_measures_both(self):
         root = repo({"speed": "90", "budgets.toml": "p99_ms = 100\n"})

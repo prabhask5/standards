@@ -73,7 +73,8 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
     late = [n for n, b in limits.items() if n in head and over(b, head[n])]
     base: dict[str, float] = {}
     worst: dict[str, float] = {}  # of the base: what it can look like on this machine
-    if late:
+    same = bool(late) and _same(ctx)
+    if late and not same:
         place = _base(ctx)
         try:
             for n_round in range(1, MOST + 1):
@@ -101,7 +102,9 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
             t.verdict, t.message = "failed", f"`{command}` measured nothing named {name}"
         elif name in late:
             value = f"{head[name]:,g}{' ' + unit if unit else ''}"
-            if name in base:
+            if same:
+                t.message = f"{value}, over its budget, and the commit before has the same program: this change did not do it"
+            elif name in base:
                 if worse(b, head[name], base[name]) and clearly(b, head[name], worst[name]):
                     t.verdict, t.message = "failed", f"{value}, over its budget; the base commit has {base[name]:,g} on the same machine"
                 elif over(b, base[name]):
@@ -123,14 +126,28 @@ def _best(limits: dict[str, dict], a: dict[str, float], b: dict[str, float]) -> 
     return {n: better(limits[n], *(x[n] for x in (a, b) if n in x)) for n in {**a, **b} if n in limits}
 
 
-def _base(ctx: Context) -> Path | None:
-    """The project at the commit the change starts from (outside a pull request, the one before), in a
-    checkout beside this one."""
+def _start(ctx: Context) -> str | None:
+    """The commit the change starts from, outside a pull request the one before, and it is there to be read."""
     sha = ctx.base or _parent(ctx)
+    if sha and not changes.git(ctx.root, "cat-file", "-t", sha):
+        changes.git(ctx.root, "fetch", "--quiet", "--depth", "1", "origin", sha)
+    return sha
+
+
+def _same(ctx: Context) -> bool:
+    """Whether nothing but workflows differs from that commit: when standards tries a new version of itself, only
+    the version called does. Measuring one program against itself tells nothing, and takes four times as long."""
+    sha = _start(ctx)
+    trees = [changes.git(ctx.root, "ls-tree", "-r", c) for c in (sha, "HEAD")] if sha else []
+    there = [[x for x in t.splitlines() if not x.partition("\t")[2].startswith(".github/")] for t in trees]
+    return bool(there and there[0]) and there[0] == there[1]
+
+
+def _base(ctx: Context) -> Path | None:
+    """The project at the commit the change starts from, in a checkout beside this one."""
+    sha = _start(ctx)
     if not sha:
         return None
-    if not changes.git(ctx.root, "cat-file", "-t", sha):
-        changes.git(ctx.root, "fetch", "--quiet", "--depth", "1", "origin", sha)
     there = Path(tempfile.mkdtemp(prefix="standards-base-", dir=ctx.out)) / "base"
     changes.git(ctx.root, "worktree", "add", "--detach", "--force", str(there), sha)
     place = there / ctx.dir.relative_to(ctx.root)
