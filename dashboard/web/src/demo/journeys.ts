@@ -304,7 +304,7 @@ export const journeys = (): Journey[] => [
       { says: "Runs of one branch go one after the other. It names the one it waits for.", do: [back, open("Is being planned")] },
       { says: "Standards works out what has to run.", do: [back, open("Is being cancelled")] },
       {
-        says: "It is being stopped: what had ended keeps its colour, the rest never begins.",
+        says: "It is being stopped: what had ended keeps its colour, one still runs, and the rest never begins.",
         do: [back, open("Was cancelled before anything ran")],
       },
       { says: "Stopped before anything ran.", do: [back, open("Was cancelled halfway")] },

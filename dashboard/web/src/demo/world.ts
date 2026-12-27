@@ -1283,7 +1283,8 @@ export class World {
   private tick(): void {
     for (const [key, p] of this.playing) {
       if (p.run.stopping || p.stays) continue;
-      if (this.holds && Date.now() > p.from + WAITS + PLANS + RUNS * 0.6) p.from += TICK;
+      // (to the moment, not by a tick: a slow browser has fewer of those, and the run would end all the same)
+      if (this.holds) p.from = Math.max(p.from, Date.now() - WAITS - PLANS - RUNS * 0.6);
       this.frame(p);
       const d = this.details.get(key)!;
       const looks = d.state + d.jobs.map((j) => j.state).join();
