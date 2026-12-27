@@ -51,8 +51,17 @@ func machineOf(g ghRun) (system string, is bool) {
 }
 
 // apart says whether a run is none of the repository's CI: a new version of standards that is tried there, or a
-// machine, which is kept as one.
+// machine, which is kept as one. GitHub tells of a run before it has the name its workflow gives it, so one can be
+// in the list by then: it is taken out, or it would wait there for ever.
 func (w *Watcher) apart(repo string, g ghRun) bool {
+	if !w.another(repo, g) {
+		return false
+	}
+	w.dropRuns(repo, g.ID)
+	return true
+}
+
+func (w *Watcher) another(repo string, g ghRun) bool {
 	if strings.HasPrefix(g.Branch, canaries) {
 		return true
 	}

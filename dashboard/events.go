@@ -392,6 +392,22 @@ func (w *Watcher) putRun(r Run) bool {
 	return true
 }
 
+// dropRuns takes runs out of a repository's list.
+func (w *Watcher) dropRuns(repo string, ids ...int64) {
+	gone := func(r Run) bool { return slices.Contains(ids, r.ID) }
+	w.state.mu.Lock()
+	had := slices.ContainsFunc(w.state.Runs[repo], gone)
+	if had {
+		w.state.Runs[repo] = slices.DeleteFunc(slices.Clone(w.state.Runs[repo]), gone)
+		w.headline(repo)
+	}
+	w.state.mu.Unlock()
+	if had {
+		w.dirty.Store(true)
+		w.show()
+	}
+}
+
 // before says whether what is said of a run is from earlier than what is known: an attempt that has ended
 // does not go on, and an attempt before the one that was just asked for is GitHub being a moment behind.
 // Call it with the state locked.

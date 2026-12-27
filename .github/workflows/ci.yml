@@ -164,7 +164,7 @@ jobs:
     # (The gate's word, not the run's: for GitHub a run failed whose lost job passed on its second machine.)
     if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' && needs.neighbours.result == 'success' && needs.machine-try.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 220
+    timeout-minutes: 350 # GitHub ends every job after 360
     permissions:
       contents: read
     steps:

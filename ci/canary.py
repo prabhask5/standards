@@ -29,7 +29,7 @@ from standards_ci import github, machine  # noqa: E402
 
 BRANCH = "standards/run-canary-"
 PIPELINE = re.compile(r"^(ci/|actions/|\.github/workflows/standards\.yml$)")
-LIMIT = 200 * 60
+LIMIT = 330 * 60  # a day with many pull requests leaves it few machines, and waiting is nobody's fault
 RUNS = 20  # of a repository's default branch that are looked at for a green one
 NOTHING = "the run left no record"
 AT_ONCE = 3  # repositories: a plan gives an account so many machines, and a pull request that waits needs some

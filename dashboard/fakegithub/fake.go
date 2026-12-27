@@ -551,6 +551,9 @@ func (g *GitHub) Began(repo string, run M, jobs ...M) {
 	g.jobs[run["id"].(int64)] = jobs
 }
 
+// Old is a run from before GitHub's last ones: only who asks for it by itself gets it. Call it inside Set.
+func (g *GitHub) Old(repo string, run M) { g.runs[repo] = append(g.runs[repo], run) }
+
 // Open adds a pull request whose CI stands as `ci` says: passed, failed, running, or nothing yet. Call it inside Set.
 func (g *GitHub) Open(repo string, number int, title, author, branch, ci string) {
 	commit := g.sha()
