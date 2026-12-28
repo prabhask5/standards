@@ -1,0 +1,184 @@
+# Apps for one person
+
+What apps of one kind have in common, so that whoever uses several of them learns each thing once. The kind: **self-hosted, for one person, with a demo and an iPhone app**. It is no rule for every repository, and the pipeline does not know of it. A repository follows it by saying so in its own `CLAUDE.md`:
+
+> This app follows [Apps for one person](https://github.com/prabhask5/standards/blob/main/docs/one-person-apps.md).
+
+What an app does otherwise it says there too, with the reason. A rule here is checked by a test of the app, or by somebody who looks; each is short enough for that. Words in *italics* are the words on the screen.
+
+There are two kinds of such apps, and a few rules differ:
+
+- **It keeps things**: what the owner writes, in a database of the owner's.
+- **It runs things**: servers, agents, repositories. What it shows is theirs, and a button acts on them now.
+
+**What an app does not have today it does not get from here.** No menu, no list of shortcuts, no kind of notification is added for the sake of being the same.
+
+## Names
+
+- The app has one name, written the same everywhere, also at the start of a sentence.
+- The browser's tab says the app's name and nothing else: never the page, never a second title. An app that counts what waits for its owner may put the number in front, `(3) name`.
+- The demo's tab and its name on a Home Screen are `<name> demo`.
+
+## The demo
+
+`/demo` is the real app on invented data. It shows the whole design to somebody who only watches.
+
+**What it is**
+
+- Only **journeys**: somebody uses the app, from a beginning to an end, and it plays by itself like a video. No page of examples, no list of states.
+- Together the journeys show **every** screen, state, message, error, animation and transition, on a phone and on a computer. A test fails when the app can show something that no journey shows.
+- A journey has 4 to 8 **parts**, each with a name. A new screen is reached by pressing what is on the page, never by a jump.
+- The page is as in the real app. It never moves, shrinks or makes room; the bar lies over it. No marks, frames or hints on it, only the finger that presses.
+- `/demo` needs nothing outside `/demo`, reaches nothing of the owner's, and works with no signal and from the Home Screen.
+- It lasts until the tab closes or *Exit*. One gets in by *Demo mode* in Settings, or by the address, which is open to anybody.
+
+**The bar**
+
+| | |
+|---|---|
+| Open | 386 px wide on a phone, 420 px in the middle of the top on a computer, 108 px high. First row: what is happening, in one short sentence, then collapse (two arrows that point in) and stop (a door). Second row: journey before, part before, pause or go on, next part, next journey. Below them the line |
+| Collapsed | A circle of 48 px at the top right, where it covers nothing that matters. Its outline is the line, with its parts. A tap opens it. Paused, it has a small play sign inside |
+| Between them | One smooth movement of about half a second: the box shrinks while the line curls up into the ring |
+
+- **The line** is cut into the journey's parts, each as long as the part really takes. It fills smoothly with the time, never in steps. A tap on a part goes there; dragging shows the name of the part under the finger, and letting go goes there.
+- **Back is a music player's**, for parts and for journeys: in the first 3 seconds it goes to the one before, later it starts this one again. *Part before* is gray in the first part, *next part* in the last. *Journey before* is gray in the first 3 seconds of the first journey, *next journey* in the last.
+- **A jump really brings the app there**: the steps before it are played at once, unseen, under a card with the part's name. At a journey's start the card has the journey's name, which one of how many, and one line about it. Under a second is the aim, and it is measured.
+- **A touch on the page holds everything that moves**, and *Touch to go on* shows at the bottom. A second touch goes on. At the end of a journey the next one begins.
+- **Stop** ends the journey and stays in the demo, on the page where it was, which can then be used. A small sign at the top says *Demo · Journeys · Exit*. *Journeys* opens the list: *Play all*, *Go on with* the last one, and every journey with its number, name and one line. *Exit* leaves the demo.
+- With Reduce Motion the bar changes its form at once, and the journeys still play.
+
+## The passcode
+
+- The word is **passcode**, on every screen, in the API and in the documents.
+- 6 to 12 digits, on the app's own keypad or a keyboard. The last digit sends it: there is no button for that anywhere.
+- Choosing one: six digits, *Longer* adds one, up to twelve; then once more to be sure.
+- Wrong: the dots shake, and *Not that one.* stands under them, with clear space before the keys. After five wrong tries it waits 30 seconds, then doubles, up to an hour. It says how long and counts down. A restart does not forget it. Everybody's wrong tries count together; a passkey and a device that is signed in go on working meanwhile.
+- Changing it asks for the one there is.
+- Forgotten: start the container once with `RESET_PASSCODE=1`; an app that is no container has a command for it on its server. Nothing else is lost.
+- **The page has no words**: no name, no welcome, no "your passcode". A moving picture of the app's own, which takes a step with each digit and has an ending when it opens; the dots; the keys; *Use a passkey* under them if there is one for this address. On a computer the picture is on the left and the keys on the right.
+- **The lock** is off until the owner switches it on. It asks at once, or after 1 minute, 5 minutes or 1 hour out of sight, and it opens with no signal.
+- An update never locks the owner out: the code or passkey of the version before lets them in, and only then is a passcode asked for where there is none.
+
+## Passkeys
+
+- Optional, and never the only way in: the passcode always works too. The keypad is what shows first.
+- After choosing a passcode, one page offers to add one, with *Not now*.
+- Settings, Passcode lists them, adds and removes them.
+
+## Settings
+
+- On a phone a list of pages. On a computer the same, in a column of 640 px beside the app's own sidebar. The computer's layout begins at 900 px. A row that is a switch has it in the list.
+- Every such app has these, with these words:
+
+| | |
+|---|---|
+| *Passcode* | Change it, how soon it asks, passkeys |
+| *Devices* | Each with when it was last seen; *Sign out* on each, *Sign out here*, *Sign out everywhere* |
+| *API tokens* | [Below](#api-tokens) |
+| *Connection* | Only with a database of the owner's: where it is, and what goes there |
+| *Demo mode* | With *Open* |
+| *About* | The version, with links to the API's description and the source |
+
+- What an app has of its own keeps its place among them.
+- The `/` key goes to the page's search field, where there is one.
+
+**Asking first.** What cannot be undone asks in a window, from the bottom of a phone and in the middle of a computer: the question, one line about what happens, a red button with the action's own verb, and *Stay*. Signing out another device, signing out everywhere and stopping a token are among it. What can be undone does not ask: it is done, and *Undo* shows.
+
+## Setting it up
+
+For an app with a database of the owner's:
+
+- Three pages: the database; the passcode, with the offer of a passkey; what the app wants to know, all of it optional. Each says which of three it is.
+- A field is checked when one leaves it, and says what is wrong with it in its place. There is a way back on every page after the first.
+- A new device says what it brings in and how far it is, and can be used before that is done where the app allows it.
+
+An app without one asks for the setup key from its log, or opens a link its server printed, then for a passcode.
+
+## API tokens
+
+An iPhone app asks for two things: the public address and a token. From there everything works that the web app shows and does, live and with no signal.
+
+- Settings, API tokens: *What is the new one for?*, *Make a token*. It is shown once, beside the address, both with a copy button. The list has each token's beginning, its name, when it was last used, and *Stop it*.
+- A token begins with letters of the app's own and `_`, does not run out, and is kept as a hash only. A stopped one ends its open streams at once.
+- It goes with every request as `Authorization: Bearer <token>`. It can do what the app does, except sign in and out, change the passcode or passkeys, and make or stop tokens.
+- `/api` and `/demo` work with nothing else open: the owner may have a sign-in in front of the rest. Nothing that `/api` needs is anywhere else, and every route in it checks for itself who asks.
+- A document of the app says, in order, how an iPhone app uses it.
+
+**`GET /api/v1/instance`** needs no token:
+
+```json
+{"name": "example", "version": "2.1.0", "api_version": 1, "configured": true}
+```
+
+`configured` is whether it was set up. An app adds what a client has to know before it has a token, and nothing of the owner's.
+
+**Errors** have one shape. `code` is a word to act on, `message` a sentence to show. A 401 means that the token is no good any more. 429 and 503 have `Retry-After`.
+
+```json
+{"error": {"code": "moved_on", "message": "It has a newer commit by now."}}
+```
+
+**`GET /api/v1/live`** is one stream of server-sent events, for the page and the iPhone app alike:
+
+```
+event: ready
+data: {}
+
+event: change
+data: {"names": ["run:alex/atlas/123"]}
+
+: beat
+```
+
+- `ready` comes at once. `change` comes for whatever changed, and says what in the app's own words. `: beat` comes every 20 seconds; whoever hears nothing for 45 connects again.
+- What was told while nobody listened is not told again: after `ready` a client reads once what it shows, or asks for what is newer than it has.
+
+**`GET /api/v1/openapi.json`** describes all of it. A test fails for a route that is not in it. It only grows.
+
+## Messages
+
+- One build: a solid box above the bar at the bottom, as wide as the page less its margins, 420 px on a computer; a button at the right if there is something to do.
+- 4 seconds; 6 with *Undo*, and a thin line that runs out. One that has something to do stays until it is done or put away. One at a time: the next waits.
+
+| When | What it says | Button |
+|---|---|---|
+| Something was done that can be undone | What, in a few words | *Undo* |
+| Something was done | What, in a few words | |
+| A new version | *A new version is ready.* | *Reload* |
+| The signal goes | *No signal.* It keeps things: that they are here and sent later. It runs things: *You see it as it was a minute ago.* | |
+| The signal is back | *Back online.* How many were sent, or *Everything is new again.* | |
+| There is signal, and the server does not answer | *Your server isn’t answering.* *Nothing is lost. It keeps trying.* | *Try now* |
+| The server refuses something | It keeps things: what was not taken, *It is kept here.* It runs things: *That was not done.* *Nothing was changed.* | *Look*, or *Try again* |
+| The session ended | *You are signed out.* | *Sign in* |
+| More from another device, while one reads or writes | What, and how much | *Show* |
+| The same words changed on two devices | *Changed on two devices.* *Both are kept.* | *Look* |
+| Once, in Safari on an iPhone | *Keep `<name>` as an app.* *Share, then Add to Home Screen.* | |
+
+## No signal, and other devices
+
+| | It keeps things | It runs things |
+|---|---|---|
+| With no signal it opens | With all it has, to read and to write | With the last state it had, in gray, and how old that is |
+| What one does then | Is kept, counted, and sent later | Cannot be done: the buttons are gray. **Nothing is ever sent later**: a restart or a merge an hour late would be wrong |
+| Something the server refuses | Is kept, and it says so | Is put back, and it says so |
+| The same thing changed on two devices | Words: both are kept, and it says so. Ticks and switches: the later one. A place in a text or a recording: the furthest | The server's word |
+| When the session ends | The device stays readable, and signing in sends the rest | What is on the device is deleted: it is about the owner's servers |
+
+For both:
+
+- **Trying again**: at once when the signal is back or the app is opened; else after 1 second, doubling up to 30. As a safety net the open app also asks every 30 seconds.
+- **Out of sight** the stream is let go after 30 seconds. Back, the app catches up.
+- **A change from another device** happens in its place, with a short glow. What one reads or writes never moves: then a message says that there is more.
+- **Signing out with no signal** clears the device at once, and the server is told when there is signal.
+- **A new version** says so and never loads by itself while the app is open.
+
+## Opening, loading, and when a page isn't there
+
+- **Opening**: a film of the app's own, about 2.6 seconds, drawn from the time alone. Only when the app is started, not when a tab or a link comes back to it. A tap or a key skips it; with Reduce Motion there is none. The page behind it is ready as early as without it, and never waits for it.
+- **Loading has two steps.** While the whole app is not ready, after the opening: a wide animation in the middle. Then the shape of the page that comes, with no spinner.
+- **A wrong address** and **a page that breaks** each have a picture of the app's own, one line about it, and a way out: to the first page; *Try again* and *Reload*. What breaks takes only its own page with it: the rest of the app goes on.
+- These pictures are fetched when they are needed. The first page is no heavier for them.
+
+## What stays each app's own
+
+Its look: colours, type, icon, the pictures and the films above. Its pages, and the words on them. How a page looks while it loads and when it is empty. Its menus, its shortcuts and its notifications, or that it has none. Its journeys and their stories. What its live stream names, and the words of its errors.
