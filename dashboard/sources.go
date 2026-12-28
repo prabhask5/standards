@@ -155,6 +155,12 @@ func (x *Sources) account(name string) *account {
 	return nil
 }
 
+func (x *Sources) tries(name string) bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.trying[name]
+}
+
 func (x *Sources) service(name string) service {
 	if a := x.account(name); a != nil && offered(name) != nil {
 		return x.open(name, a.Key)
@@ -246,7 +252,7 @@ func (s *Server) sourceList(connected bool) []Source {
 				}
 			}
 		}
-		if x.Why = a.closed(o); x.Why == "" && s.lines.fullAway(o) {
+		if x.Why = a.closed(o); x.Why == "" && s.lines.fullAway(o, trying[o.name]) {
 			x.Why = "as many as there may be at once are there"
 		}
 		x.Room = x.Why == ""
@@ -277,8 +283,12 @@ func (s *Server) sourceChange(_ http.ResponseWriter, r *http.Request) ([]Source,
 	case in.Key == "" && had == nil:
 		return nil, errNotThere
 	}
-	if had := s.sources.account(o.name); had != nil && in.Key != "" && in.Key != had.Key {
-		s.leaves(o, func(*line) bool { return true }, "it has another key now")
+	had := s.sources.account(o.name)
+	other := had != nil && in.Key != "" && in.Key != had.Key
+	if in.Key != "" && had != nil && !other {
+		if err := s.free(o); err != nil {
+			return nil, err
+		}
 	}
 	err := s.sources.change(o.name, func(a *account) {
 		if in.Key != "" {
@@ -288,6 +298,9 @@ func (s *Server) sourceChange(_ http.ResponseWriter, r *http.Request) ([]Source,
 			a.Private = *in.Private
 		}
 	})
+	if other {
+		s.leaves(o, func(*line) bool { return true }, "it has another key now")
+	}
 	if in.Private != nil && !*in.Private {
 		s.leaves(o, func(l *line) bool { r, err := s.known(l.repo); return err != nil || r.Private }, "private repositories do not go there any more")
 	}
@@ -306,16 +319,29 @@ func (s *Server) sourceChange(_ http.ResponseWriter, r *http.Request) ([]Source,
 	return s.sourceList(false), nil
 }
 
+// free says no where a service has no place for the machine it is checked with. None is taken from anybody for that.
+func (s *Server) free(o *offer) error {
+	s.lines.mu.Lock()
+	defer s.lines.mu.Unlock()
+	n := 0
+	for _, l := range s.lines.of(o.name) {
+		if l.ended.IsZero() || l.vm != "" {
+			n++
+		}
+	}
+	if n >= o.most {
+		return say{status: 409, text: "All its machines are taken. Check it once one of them has ended."}
+	}
+	return nil
+}
+
 func (s *Server) sourceCheck(_ http.ResponseWriter, r *http.Request) ([]Source, error) {
 	o := offered(r.PathValue("source"))
 	if o == nil || s.sources.account(o.name) == nil {
 		return nil, errNotThere
 	}
-	s.lines.mu.Lock()
-	full := s.lines.fullAway(o)
-	s.lines.mu.Unlock()
-	if full {
-		return nil, say{status: 409, text: "All its machines are at work. Check it once a job has ended."}
+	if err := s.free(o); err != nil {
+		return nil, err
 	}
 	s.done(r, "check a service", o.title, nil)
 	s.tries(o)
@@ -328,11 +354,11 @@ func (s *Server) sourceDrop(_ http.ResponseWriter, r *http.Request) ([]Source, e
 	if o == nil || s.sources.account(o.name) == nil {
 		return nil, errNotThere
 	}
-	s.leaves(o, func(*line) bool { return true }, "it is not connected any more")
 	err := s.sources.change(o.name, func(a *account) {
 		a.uses("")
 		a.Private = false
 	})
+	s.leaves(o, func(*line) bool { return true }, "it is not connected any more")
 	s.done(r, "disconnect a service", o.title, err)
 	if err != nil {
 		return nil, err
@@ -387,23 +413,26 @@ func (ls *Lines) of(name string) (out []*line) {
 
 // knows says whether a machine there is somebody's: of a line that goes on or whose end is seen to, or the one it is
 // tried with.
-func (s *Server) knows(o *offer, name string) bool {
+//
+// With a key that is put away (old) one whose line has ended is nobody's: what sees to its end has another key now.
+func (s *Server) knows(o *offer, name string, old bool) bool {
 	name = strings.TrimPrefix(name, s.namedAs())
 	if a := s.sources.account(o.name); a != nil && a.Check == name && time.Since(a.Since) < tryLasts+time.Minute {
 		return true
 	}
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
-	return slices.ContainsFunc(s.lines.of(o.name), func(l *line) bool { return l.called() == name && (l.ended.IsZero() || l.vm != "") })
+	return slices.ContainsFunc(s.lines.of(o.name), func(l *line) bool { return l.called() == name && (l.ended.IsZero() || l.vm != "" && !old) })
 }
 
 // sweep removes what is there and nobody here knows of: what was made when this program ended without a word. Whether
 // somebody does is asked of each at the last moment, for one may have been made since the list came.
-func (s *Server) sweep(ctx context.Context, o *offer, svc service) (left int, err error) {
+func (s *Server) sweep(ctx context.Context, o *offer, svc service, old bool) error {
+	ctx, stop := context.WithTimeout(ctx, awayStarts)
+	defer stop()
 	all, err := svc.named(ctx, s.namedAs())
 	for name, id := range all {
-		if s.knows(o, name) {
-			left++
+		if s.knows(o, name, old) {
 			continue
 		}
 		slog.Info("a machine nobody knows of is removed", "service", o.name)
@@ -412,7 +441,7 @@ func (s *Server) sweep(ctx context.Context, o *offer, svc service) (left int, er
 	if err != nil {
 		slog.Warn("a service may have machines nobody knows of", "service", o.name, "error", err)
 	}
-	return left, err
+	return err
 }
 
 // sweeps looks at each service once in a while, and often where a key is put away: that one is forgotten once nothing
@@ -435,10 +464,10 @@ func (s *Server) sweeps(ctx context.Context, now time.Time) {
 	for _, o := range due {
 		a := all[o.name]
 		if a.Key != "" {
-			_, _ = s.sweep(ctx, o, x.open(o.name, a.Key))
+			_ = s.sweep(ctx, o, x.open(o.name, a.Key), false)
 		}
 		for _, k := range a.Left {
-			_, err := s.sweep(ctx, o, x.open(o.name, k.Key))
+			err := s.sweep(ctx, o, x.open(o.name, k.Key), true)
 			var no *notDone
 			if over := errors.As(err, &no) && no.status == 401; err != nil && !over || !over && now.Sub(k.At) < leftForSure {
 				continue // (one that is not accepted any more can do nothing)
@@ -599,8 +628,8 @@ func (s *Server) roomFor(ctx context.Context, o *offer, svc service, check bool)
 	if err := until(ctx, func() (bool, error) {
 		s.lines.mu.Lock()
 		defer s.lines.mu.Unlock()
-		most := o.most
-		if check { // (whoever asks for a machine is counted already)
+		most, tried := o.most, s.sources.tries(o.name)
+		if check || tried { // (whoever asks for a machine is counted already, and what a service is checked with is not)
 			most--
 		}
 		var asleep *line
@@ -620,6 +649,9 @@ func (s *Server) roomFor(ctx context.Context, o *offer, svc service, check bool)
 		case there <= most:
 			return true, nil
 		case going: // one is on its way out
+		case tried && !check: // the check ends soon
+		case check:
+			return false, errors.New("all its machines are taken")
 		case asleep != nil:
 			asleep.over("idle", "another job needed its place at "+o.title)
 			s.lines.write(asleep)
@@ -631,13 +663,16 @@ func (s *Server) roomFor(ctx context.Context, o *offer, svc service, check bool)
 	}); err != nil {
 		return fmt.Errorf("there is no place for another: %w", err)
 	}
-	_, _ = s.sweep(ctx, o, svc)
+	_ = s.sweep(ctx, o, svc, false)
 	return nil
 }
 
 // fullAway says whether a service has no place for another, also not one that only sleeps in it. It holds the lock.
-func (ls *Lines) fullAway(o *offer) bool {
+func (ls *Lines) fullAway(o *offer, tried bool) bool {
 	n := 0
+	if tried { // the machine it is checked with has a place too
+		n = 1
+	}
 	for _, l := range ls.of(o.name) {
 		if l.ended.IsZero() && (!l.asleep || l.works()) {
 			n++

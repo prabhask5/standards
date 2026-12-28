@@ -220,6 +220,10 @@ func (f *fakeServices) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out, bad, code := f.runs(vm, string(script))
 		answer(200, M{"stdout": out, "stderr": bad, "statusCode": code})
 	case "POST vms/pause":
+		if vm.state == "paused" {
+			no(409, "NOT_RUNNING", "it is paused")
+			return
+		}
 		f.sets(vm, "paused")
 		answer(200, about(path[1]))
 	case "POST vms/start":
@@ -789,8 +793,8 @@ func TestNobodysMachineIsSweptAwayWithAnothers(t *testing.T) {
 	w.s.lines.mu.Lock()
 	delete(w.s.lines.all, oneLine)
 	w.s.lines.mu.Unlock()
-	if left, err := w.s.sweep(context.Background(), offered("freestyle"), w.s.sources.service("freestyle")); left != 1 || err != nil || f.all("") != 2 {
-		t.Errorf("%d are known, %d are there, %v", left, f.all(""), err)
+	if err := w.s.sweep(context.Background(), offered("freestyle"), w.s.sources.service("freestyle"), false); err != nil || f.all("") != 2 {
+		t.Errorf("%d are there, %v", f.all(""), err)
 	}
 }
 
@@ -879,7 +883,10 @@ func TestAPlaceIsWaitedFor(t *testing.T) {
 	w.s.lines.write(l)
 	w.s.lines.mu.Unlock()
 	if code, text := w.ask("POST", "sources/instabox/check", M{}, nil); code != 409 || !w.source("instabox").Ready {
-		t.Errorf("checked while its only machine works: %d %s", code, text)
+		t.Errorf("checked while its only machine is taken: %d %s", code, text)
+	}
+	if code, _ := w.ask("POST", "sources/instabox", M{"key": "FAKE-key"}, nil); code != 409 || !w.source("instabox").Ready {
+		t.Errorf("the same key once more is a check too: %d", code)
 	}
 	f.aRepository(w)
 	w.tended()
@@ -891,5 +898,56 @@ func TestAPlaceIsWaitedFor(t *testing.T) {
 	w.eventually("the next has run", func() bool { m := w.machineAt(next); return m.State == "ended" || m.All[0].State == "passed" })
 	if m := w.machineAt(next); m.State == "ended" {
 		t.Errorf("it did not come: %s", m.Why)
+	}
+}
+
+func TestAWrongKeyInItsPlaceLeavesNothingBehind(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("freestyle")
+	w.tended()
+	f.aLine(w, oneLine)
+	w.ask("POST", "sources/freestyle", M{"key": "FAKE-wrong"}, nil)
+	w.eventually("the key before removes it", func() bool { return f.all("") == 0 })
+}
+
+func TestWhatTheVersionBeforeWasDoingUndoesNothing(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("freestyle")
+	l, at := f.aLine(w, oneLine)
+	was, goes, done := w.s, make(chan struct{}), make(chan struct{})
+	was.lines.mu.Lock()
+	was.acts(l, func(context.Context, service, string) error { <-goes; return nil }, func(*line, error) { close(done) })
+	was.lines.mu.Unlock()
+	w.replaced()
+	w.ask("POST", "machines/alex/atlas/"+itoa(at.Run)+"/stop", M{}, nil)
+	close(goes)
+	<-done
+	was.lines.mu.Lock() // (it has written it down by then)
+	was.lines.mu.Unlock()
+	w.replaced()
+	if m := w.machineAt(at); m.State != "ended" {
+		t.Errorf("it was ended, and is %s", m.State)
+	}
+}
+
+func TestOneThatSleepsAlreadyIsNotCounted(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("freestyle")
+	l, at := f.aLine(w, oneLine)
+	f.mu.Lock()
+	for _, vm := range f.vms { // the answer to its pause was lost
+		f.sets(vm, "paused")
+	}
+	f.mu.Unlock()
+	w.s.lines.mu.Lock()
+	l.last = l.last.Add(-dozeAfter)
+	w.s.lines.mu.Unlock()
+	w.s.tendsAway(time.Now())
+	w.eventually("that is seen", func() bool { w.s.lines.mu.Lock(); defer w.s.lines.mu.Unlock(); return l.slept && !l.acts })
+	if m := w.machineAt(at); m.State != "asleep" {
+		t.Errorf("it is %s", m.State)
 	}
 }

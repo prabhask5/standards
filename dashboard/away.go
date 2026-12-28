@@ -93,7 +93,7 @@ func (s *Server) closedTo(o *offer, x wanted) string {
 	}
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
-	if s.lines.fullAway(o) {
+	if s.lines.fullAway(o, s.sources.tries(o.name)) {
 		return "as many as there may be at once are there"
 	}
 	return ""
@@ -151,6 +151,7 @@ func (s *Server) bringsUp(o *offer, l *line, key string, repo Repo, branch strin
 		}
 		vm, err := svc.start(ctx, s.namedAs()+l.called(), max(most, time.Hour))
 		s.lines.mu.Lock()
+		s.lines.get(l.id) // (another version of this program may have heard of its end meanwhile, here and below)
 		over := !l.ended.IsZero() || err != nil
 		if !over {
 			l.vm, l.counted, l.looked = vm, time.Now(), time.Now()
@@ -176,6 +177,7 @@ func (s *Server) bringsUp(o *offer, l *line, key string, repo Repo, branch strin
 	slog.Warn("a machine did not come up", "service", o.name, "error", err)
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
+	s.lines.get(l.id)
 	if l.ended.IsZero() {
 		l.over("failed", o.title+": "+err.Error())
 	}
@@ -203,6 +205,7 @@ func (s *Server) brings(ctx context.Context, l *line, branch, fallback string) e
 	}
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
+	s.lines.get(l.id)
 	l.files["in"] = f.Name()
 	s.lines.write(l)
 	return nil
@@ -304,25 +307,14 @@ func (s *Server) tendsAway(now time.Time) {
 				return svc.wake(ctx, vm)
 			}, s.woken)
 		case l.asleep && !l.slept: // the version of this program before this one may have ended before it was so
-			on := false
-			s.acts(l, func(ctx context.Context, svc service, vm string) (err error) {
-				if on, err = svc.awake(ctx, vm, false); on {
-					err = svc.sleep(ctx, vm)
-				}
-				return err
-			}, func(l *line, err error) {
-				if on {
-					s.counts(l, time.Now())
-				}
-				s.slept(l, err)
-			})
+			s.dozes(l)
 		case !l.asleep && !busy:
 			s.counts(l, now)
 			l.asleep, l.slept = true, false // from now on it is given nothing: it might not read it any more
 			l.tell()
 			s.lines.write(l)
 			s.lineShows(l)
-			s.acts(l, func(ctx context.Context, svc service, vm string) error { return svc.sleep(ctx, vm) }, s.slept)
+			s.dozes(l)
 		case !l.asleep && now.Sub(l.looked) > awayLooks:
 			l.looked = now
 			works, on := l.works(), false
@@ -347,11 +339,28 @@ func (s *Server) acts(l *line, do func(ctx context.Context, svc service, vm stri
 		}
 		s.lines.mu.Lock()
 		defer s.lines.mu.Unlock()
+		s.lines.get(l.id)
 		l.acts = false
 		went(l, err)
 		s.lines.write(l)
 		s.lineShows(l)
 	}()
+}
+
+// dozes puts one to sleep that is to be, unless it is: an answer may have been lost, or this program replaced.
+func (s *Server) dozes(l *line) {
+	on := false
+	s.acts(l, func(ctx context.Context, svc service, vm string) (err error) {
+		if on, err = svc.awake(ctx, vm, false); on {
+			err = svc.sleep(ctx, vm)
+		}
+		return err
+	}, func(l *line, err error) {
+		if on {
+			s.counts(l, time.Now())
+		}
+		s.slept(l, err)
+	})
 }
 
 func (s *Server) counts(l *line, now time.Time) {
@@ -489,7 +498,7 @@ func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
 	had := s.lines.get(id)
 	s.lines.mu.Unlock()
 	if had != nil {
-		if had.secret != said.Session { // (the same one again: its answer was lost)
+		if had.secret != said.Session || had.away == "" { // (the same one again: its answer was lost)
 			plain(w, 409, "this machine is there already")
 			return
 		}
@@ -515,16 +524,11 @@ func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
 		plain(w, 403, "whoever asks has not shown that they may write to the repository")
 		return
 	}
-	go func() {
-		ctx, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		for n := range 4 {
-			time.Sleep(time.Duration(n*n) * 2 * time.Second)
-			if err := s.gh.Send(ctx, http.MethodDelete, "repos/"+repo.Name+"/git/refs/"+name, nil, nil); err == nil || missing(err) {
-				return
-			}
+	again := false // whoever asks is to ask once more, and shows the same name then
+	defer func() {
+		if !again {
+			go s.unnames(repo.Name, name)
 		}
-		slog.Warn("a machine's name is still in the repository", "repository", repo.Name)
 	}()
 	s.hiring.Lock()
 	defer s.hiring.Unlock()
@@ -534,6 +538,7 @@ func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case err != nil:
+		again = true
 		plain(w, 503, "GitHub cannot be asked now")
 		return
 	case why != "":
@@ -543,4 +548,17 @@ func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
 	o := offered(on)
 	s.goesAway(o, repo, said.Branch, said.System, id, said.Session, false, nil)
 	sent(w, map[string]string{"on": o.name, "title": o.title})
+}
+
+// unnames takes a machine's name out of a repository again.
+func (s *Server) unnames(repo, name string) {
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	for n := range 4 {
+		time.Sleep(time.Duration(n*n) * 2 * time.Second)
+		if err := s.gh.Send(ctx, http.MethodDelete, "repos/"+repo+"/git/refs/"+name, nil, nil); err == nil || missing(err) {
+			return
+		}
+	}
+	slog.Warn("a machine's name is still in the repository", "repository", repo)
 }

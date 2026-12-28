@@ -204,8 +204,15 @@ def _away(one: One, say, on: str, long: bool, about: dict) -> None:
     except remote.Refused as e:
         raise Refused(f"a machine of another service needs the right to push to {repo}, and the push was refused ({e})") from None
     branch = subprocess.run(["git", "branch", "--show-current"], cwd=one.root, capture_output=True, text=True).stdout.strip()
+    had = one.before.read_bytes() if one.before.exists() else None
     one.keep(dashboard=at, id=id_, secret=secret, repo=repo, run=None, sent=[], on=on, called=True)  # (first: whoever is interrupted now has it all the same)
-    got = ask("POST", f"{at}/hooks/machines/{id_}/away", data=json.dumps({"repository": repo, "session": session, "system": one.system, "on": on, "long": long, "branch": branch}).encode())
+    try:
+        got = ask("POST", f"{at}/hooks/machines/{id_}/away", data=json.dumps({"repository": repo, "session": session, "system": one.system, "on": on, "long": long, "branch": branch}).encode())
+    except Refused:
+        one.forget()
+        if had:  # what the machine before it said can still be asked for
+            one.before.write_bytes(had)
+        raise
     one.keep(on=got["on"], title=got["title"])
     say(f"A machine of {got['title']}'s is asked for ({one.system}). It sleeps between two commands, and is yours for days")
 
