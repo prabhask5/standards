@@ -1024,7 +1024,7 @@ func (s *Server) standards(_ http.ResponseWriter, r *http.Request) (Standing, er
 	}
 	broke := []Run{}
 	for _, x := range s.allRuns() {
-		if len(x.Incidents) > 0 && len(broke) < 50 {
+		if x.heldUp() && len(broke) < 50 {
 			broke = append(broke, x)
 		}
 	}

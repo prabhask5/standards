@@ -146,7 +146,7 @@ It compares every answer with [the description](../dashboard/openapi.json) and, 
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let one or all decide again |
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
 | Repositories | Each repository: main, nightly, latest release, suites, what the standard asks of it that is not so yet, and its iPhone app: the version, what each iPhone has, until when it opens | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings; of an iPhone app go back to an earlier version, withdraw the newest, release what is in none, turn its pushes off |
-| Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
+| Standards | The runs standards held up (those in which nothing of the repository failed; the metrics count the same), and which commit every repository runs | Have every repository run another commit |
 | Settings | A list, with a page behind each row: notifications, the lock of this device, the passcode and passkeys, devices, API tokens, GitHub, whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
 
 ### A nightly that failed
@@ -156,6 +156,8 @@ It is under **Needs you** until you merge a fix. From then on it goes by itself,
 1. Main's own run ends. What passed there, or on the pull request, is proved already.
 2. **Checking the fix**: only what is left runs again, in a run named after it ("Nightly fix: browser, restore@fedora"). The nightly is no longer under Needs you. The repository's Nightly row leads to that run, and the two runs to each other.
 3. **Nightly fixed**, with a link to the run that proved each suite. A push says so, and the issue on GitHub closes. Or something still fails: then the nightly is back under Needs you with only what is left, and a push names the first tests.
+
+**A night can fail because of standards itself**: its newest version passed here with some suites left out, and one of those is red now. A few hours after the night it is known, since what failed was run once more with the version of the last green night. Then it is not under Needs you, the Nightly row says *standards has to mend it*, and it counts as held up by standards. It is checked again by itself when that is done.
 
 The nightly run itself stays failed among the runs and in the numbers. The next night's result takes the place of all this.
 

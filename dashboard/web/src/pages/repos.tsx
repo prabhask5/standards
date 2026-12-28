@@ -60,6 +60,7 @@ export function ReposPage() {
 function Night({ repo: r, says = "" }: { repo: Repo; says?: string }) {
   if (r.after?.state === "checking") return <Status of="running" text="Checking the fix" />;
   if (r.after?.state === "fixed") return <Status of="passed" text="Nightly fixed" />;
+  if (r.after?.state === "standards") return <Status of="standards" text="Nightly: standards has to mend it" />;
   return <Status of={r.nightly!} text={says && `${says}${r.nightly === "passed" ? "passed" : "failed"}`} />;
 }
 

@@ -250,3 +250,44 @@ func TestAStateThatWasKeptIsReadAsItWas(t *testing.T) {
 		t.Error("what is neither is taken")
 	}
 }
+
+// A night that fails because of a newer standards, as ci/blame.py found and wrote into its issue.
+func TestANightThatIsStandardsOwnIsNotTheRepositorys(t *testing.T) {
+	n := failedNight(t, 8*time.Minute)
+	about := func(who string, ours M) {
+		n.fake.Issues("alex/atlas", M{"number": 9, "title": "The nightly CI run fails", "user": M{"type": who}, "html_url": "https://github.com/alex/atlas/issues/9", "created_at": time.Now(),
+			"body": "<!-- standards:issue nightly -->\n### Still to pass\n\n<!-- standards:night " + string(must(json.Marshal(M{"run": "90001", "left": M{"browser": M{}, "restore@fedora": M{}}, "ours": ours}))) + " -->"})
+		if err := n.s.watch.about(context.Background(), "alex/atlas"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole := M{"whole": true, "old": "a", "new": "b"}
+
+	about("User", M{"browser": whole, "restore@fedora": whole}) // anybody may open an issue that looks like it
+	n.stands("somebody's own words", "failed", 0, "browser", "restore@fedora")
+
+	about("Bot", M{"browser": whole, "restore@fedora": M{"whole": false}})
+	a := n.stands("one of them is standards'", "failed", 0, "browser", "restore@fedora")
+	if got := n.needs(); !slices.Equal(a.Ours, []string{"browser"}) || !strings.HasPrefix(got, "Still to pass: restore@fedora.") {
+		t.Errorf("of %v it needs %q", a.Ours, got)
+	}
+
+	about("Bot", M{"browser": whole, "restore@fedora": whole})
+	n.stands("both are", "standards", 0, "browser", "restore@fedora")
+	if n.needs() != "" {
+		t.Error("it needs somebody")
+	}
+	if r := n.theRun(90001); !r.Ours || !r.heldUp() || r.State != "failed" {
+		t.Errorf("the night is %+v", r)
+	}
+	n.must(409, "POST", "repos/alex/atlas/fix", nil, "standards' own")
+	for range 100 {
+		if len(n.told()) > 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := n.told(); len(got) != 2 || got[1] != "caution atlas: its nightly fails because of standards|browser, restore@fedora passes with the version of the last green night. Nothing of atlas has to be mended." {
+		t.Errorf("the pushes are %q", got)
+	}
+}

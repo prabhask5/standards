@@ -16,6 +16,9 @@ interface Standards {
   repository: string;
 }
 
+/** How many of them began in the seven days the metrics compare with those before. */
+const week = (runs: Run[]) => runs.filter((r) => Date.now() - +new Date(r.created) < 7 * 86_400_000).length || "None";
+
 export function StandardsPage() {
   const { data, error, again } = useData<Standards>("standards");
   if (!data) return <Waiting like="standards" error={error} again={again} />;
@@ -41,11 +44,14 @@ export function StandardsPage() {
             A run counts here when it ended for a reason its repository could not fix: a download, a machine, GitHub itself.
           </Empty>
         ) : (
-          <Entries>
-            {data.incidents.map((r) => (
-              <RunRow run={r} key={r.id} />
-            ))}
-          </Entries>
+          <>
+            <p class="quiet lead">{`${week(data.incidents)} in the last seven days. A run counts here, and in the metrics, when nothing of its repository failed.`}</p>
+            <Entries>
+              {data.incidents.map((r) => (
+                <RunRow run={r} key={r.id} />
+              ))}
+            </Entries>
+          </>
         )}
       </section>
       {!c && (

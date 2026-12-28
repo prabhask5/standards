@@ -64,13 +64,66 @@ func orNone(x []string) []string { return append([]string{}, x...) }
 
 // After is how a night that failed stands now.
 type After struct {
-	State string   `json:"state" one:"failed,checking,fixed"`
-	Run   int64    `json:"run,omitempty"` // the check that goes on (or the run that asks for one), else the run that said this
-	Left  []string `json:"left"`          // the suites that have not passed since, as `name` or `name@system`
+	State string   `json:"state" one:"failed,checking,fixed,standards"` // standards: all that is left is
+	Run   int64    `json:"run,omitempty"`                               // the check that goes on (or the run that asks for one), else the run that said this
+	Left  []string `json:"left"`                                        // the suites that have not passed since, as `name` or `name@system`
+	Ours  []string `json:"ours,omitempty"`                              // those of them that fail because of a newer version of standards
 	Fixed []Proof  `json:"fixed"`
 	Gone  []string `json:"gone"`
 	Held  bool     `json:"held,omitempty"` // standards could not finish the last check: nothing new failed
 	Off   string   `json:"off,omitempty"`  // why what is left cannot be checked now
+}
+
+// Judged is what was found of a failed night: which of its suites fail because standards has a newer version, and pass on
+// the same commit with the one of the last green night. ci/blame.py writes it into the night's issue.
+type Judged struct {
+	Of   int64
+	Ours []string
+}
+
+var nightLine = regexp.MustCompile(`<!-- standards:night (\{.*\}) -->`)
+
+func judged(body string) *Judged {
+	var in struct {
+		Run  string
+		Ours map[string]struct{ Whole bool }
+	}
+	m := nightLine.FindStringSubmatch(body)
+	if m == nil || json.Unmarshal([]byte(m[1]), &in) != nil {
+		return nil
+	}
+	of, err := strconv.ParseInt(in.Run, 10, 64)
+	out := &Judged{Of: of}
+	for suite, x := range in.Ours {
+		if x.Whole { // (else something of its own fails in it as well)
+			out.Ours = append(out.Ours, suite)
+		}
+	}
+	slices.Sort(out.Ours)
+	if err != nil || len(out.Ours) == 0 {
+		return nil
+	}
+	return out
+}
+
+// judge puts to how a night stands what was found of it.
+func (a *After) judge(night int64, j *Judged) {
+	if a == nil || j == nil || j.Of != night {
+		return
+	}
+	for _, suite := range a.Left {
+		if slices.Contains(j.Ours, suite) {
+			a.Ours = append(a.Ours, suite)
+		}
+	}
+	if a.State == "failed" && len(a.Ours) > 0 && len(a.Ours) == len(a.Left) {
+		a.State, a.Off = "standards", "standards has it checked again as soon as it is mended there."
+	}
+}
+
+// own is what is left to the repository.
+func (a *After) own() []string {
+	return slices.DeleteFunc(slices.Clone(a.Left), func(s string) bool { return slices.Contains(a.Ours, s) })
 }
 
 // ofParts is the end of a job's id where its suite is split.
@@ -154,8 +207,8 @@ func (a *After) about() string {
 	switch {
 	case a.Held:
 		return "Nothing new failed, but standards could not finish the check of " + strings.Join(a.Left, ", ") + "."
-	case a.Run != 0 && len(a.Left) > 0:
-		return "Still to pass: " + strings.Join(a.Left, ", ") + "."
+	case (a.Run != 0 || len(a.Ours) > 0) && len(a.Left) > 0:
+		return "Still to pass: " + strings.Join(a.own(), ", ") + "."
 	}
 	return "Everything, on every system, once a night."
 }
@@ -174,6 +227,13 @@ func (n *Notifier) settled(r Run, night *After) {
 		x.Mood, x.Title, x.Text = "bad", short(r.Repo)+": the nightly still fails", n.why(r)
 		n.say("run "+itoa(r.ID)+"."+itoa(int64(r.Attempt)), x)
 	}
+}
+
+// ours tells the owner once that a night is not the repository's failure.
+func (n *Notifier) ours(repo string, night Run, a After) {
+	n.say("night of standards "+repo+itoa(night.ID), Notice{Kind: "system", What: "nightly", Mood: "caution", Title: short(repo) + ": its nightly fails because of standards",
+		Text: strings.Join(a.Ours, ", ") + " passes with the version of the last green night. Nothing of " + short(repo) + " has to be mended.",
+		Link: "/runs/" + repo + "/" + itoa(night.ID), URL: night.URL, Repo: repo, Run: night.ID})
 }
 
 // waited looks again at the nights whose check was to begin and has not: with no event, only time tells.
@@ -195,6 +255,8 @@ func (s *Server) checkNight(ctx context.Context, repo Repo) error {
 		return errors.New("no nightly run is left that failed")
 	case a.State == "checking":
 		return errors.New("it is being checked already")
+	case a.State == "standards":
+		return errors.New("its failure is standards' own, which has it checked again as soon as it is mended there")
 	case a.Off != "":
 		return errors.New(a.Off)
 	default:

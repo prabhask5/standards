@@ -118,8 +118,10 @@ function AfterNight({ repo, night, after: a, done }: { repo: string; night: numb
           <Status of="passed" text="Nightly fixed" />
         ) : a.state === "checking" ? (
           <Status of="running" text="Checking the fix" />
+        ) : a.state === "standards" ? (
+          <Status of="standards" text="standards has to mend it" />
         ) : (
-          <Status of={a.held ? "standards" : "failed"} text={`Still to pass: ${a.left.join(", ")}`} />
+          <Status of={a.held ? "standards" : "failed"} text={`Still to pass: ${a.left.filter((x) => !a.ours?.includes(x)).join(", ")}`} />
         )}
         <p class="under">
           {a.state === "fixed" && "Everything that failed has passed on newer code. "}
@@ -133,6 +135,12 @@ function AfterNight({ repo, night, after: a, done }: { repo: string; night: numb
             a.run !== night &&
             run(a.run, a.state === "checking" ? "Watch the check" : "See the last check")}
         </p>
+        {!!a.ours?.length && (
+          <p class="under">
+            {`${a.ours.join(", ")} ${a.ours.length > 1 ? "pass" : "passes"} with the version of standards from the last green night, on the same commit.`}{" "}
+            So it is not this repository's failure, and it is checked again by itself once standards has mended it.
+          </p>
+        )}
         {a.fixed.map((x) => (
           <p class="under" key={x.suite}>
             {x.suite} has passed since: {run(x.run, "the run that proved it")}
