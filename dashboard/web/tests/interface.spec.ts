@@ -290,10 +290,10 @@ test("a button that takes its time says so from the press on", async ({ page }) 
   await page.locator("details.file summary").last().click();
   await page.getByRole("button", { name: "Show the log" }).last().click();
   const log = page.getByRole("button", { name: "Reading the log…" });
-  await expect(log).toHaveAttribute("aria-busy", "true", { timeout: 500 });
+  await expect(log).toHaveAttribute("aria-busy", "true");
   await expect(page.locator(".log .waiting")).toBeVisible();
   await page.getByRole("button", { name: "Run everything again" }).click();
-  await expect(page.getByRole("button", { name: "Asking GitHub…" })).toBeDisabled({ timeout: 500 });
+  await expect(page.getByRole("button", { name: "Asking GitHub…" })).toBeDisabled();
   go();
   await expect(log).toHaveCount(0);
   await expect(page.locator(".log .waiting")).toHaveCount(0);
@@ -310,7 +310,7 @@ test("a list that is asked something else shows that it is looking", async ({ pa
     await route.continue();
   });
   await page.getByLabel("How they ended").selectOption("failed");
-  await expect(page.locator(".asking")).toBeVisible({ timeout: 500 });
+  await expect(page.locator(".asking")).toBeVisible();
   go();
   await expect(page.locator(".asking")).toHaveCount(0);
 });

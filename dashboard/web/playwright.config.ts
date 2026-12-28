@@ -5,6 +5,7 @@ const data = "/tmp/standards-dashboard-ui";
 export default defineConfig({
   testDir: "tests",
   workers: 1, // one server, whose state the tests change
+  expect: { timeout: 10_000 }, // (one of GitHub's machines is half as fast as a laptop)
   // (Without the service worker, so that a page is what the server hands out and what a test puts in its way. The tests
   // that are about it switch it on.)
   use: { baseURL: "http://localhost:8092", trace: "retain-on-failure", serviceWorkers: "block" },

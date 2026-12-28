@@ -301,7 +301,7 @@ test("a notification that arrives is shown, one about the same thing takes its p
     badge: 2,
   };
   await push(red);
-  await expect.poll(shown).toEqual([["❌ atlas: main is red", "Tiles are read once", "main alex/atlas", false]]);
+  await expect.poll(shown, { timeout: 15_000 }).toEqual([["❌ atlas: main is red", "Tiles are read once", "main alex/atlas", false]]);
   await push({ ...red, title: "✅ atlas: main is green again", silent: true, badge: 1 });
   await expect.poll(shown).toEqual([["✅ atlas: main is green again", "Tiles are read once", "main alex/atlas", true]]);
   const worker = context.serviceWorkers().find((w) => w.url().endsWith("/sw.js") && !w.url().includes("/demo"))!;

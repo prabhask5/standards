@@ -98,8 +98,15 @@ async function watch(page: Page) {
           document.getAnimations().flatMap((a) => (a instanceof CSSAnimation ? [a.animationName] : [])),
         );
       }
-      window.setTimeout(look, 25);
     };
+    // (Whatever is on the page, however shortly: a busy machine may not get to a clock in time.)
+    new MutationObserver(look).observe(document, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributeFilter: ["class", "aria-label"],
+    });
+    window.setInterval(look, 25);
     look();
   }, SAYS);
 }
