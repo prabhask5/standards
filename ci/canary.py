@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Every repository's own tests under this version of the pipeline, before the tag they call moves to it
-(ARCHITECTURE.md § The workflow file and the pre-push hook).
+(ARCHITECTURE.md § The canary).
 
+    canary.py --newest COMMIT                     which commit is to be tried: the newest of main that passed here
     canary.py --sha COMMIT [--found FILE] [repository…]
     canary.py --sha COMMIT --tell FILE            what was found, in this repository's one issue for it
 
-Each repository that calls the pipeline gets a branch for an hour: its default branch, with a ci.yml that
+What a repository runs is worked out from everything that changed since the version it calls now (affects.py): the
+suites that can feel it, or one part of every suite where all can. What is left out, and why, is in the run's summary.
+
+Each repository that has something to run gets a branch for an hour: its default branch, with a ci.yml that
 calls this commit. GitHub runs it there as it would any push, with that repository's own settings and
 secrets. What fails there, fails again in a second run of its suites, and does not fail on its default
 branch is this version's fault, and the tag stays where it is. The branches are taken away whatever happens.
@@ -19,27 +23,30 @@ import argparse
 import base64
 import json
 import os
-import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from standards_ci import github, machine  # noqa: E402
+import affects  # noqa: E402
+from standards_ci import github, machine, uses  # noqa: E402
 
 BRANCH = "standards/run-canary-"
-PIPELINE = re.compile(r"^(ci/(?!(canary|neighbours|supply)\.py$)|actions/|\.github/workflows/standards\.yml$)")
 LIMIT = 330 * 60  # a day with many pull requests leaves it few machines, and waiting is nobody's fault
 RUNS = 20  # of a repository's default branch that are looked at for a green one
 NOTHING = "the run left no record"
+STARTS = "canary"  # the job of ci.yml that starts a trial, once a commit passed
+HERE = Path(__file__).resolve().parent
 MARK, TITLE = "<!-- standards:canary -->", "The newest version of standards is held back"
 AT_ONCE = 3  # repositories, whatever the machines: more only while none of their jobs waits for one
 GIVES_WAY = 60 * 60  # with nothing of its own running it lets others go first for so long, and then begins one all the same
-OUTDATED = 3  # the exit code of a trial that a newer version made pointless
+LOOKED = 12  # runs of a repository that are asked what its suites use
 CI = """name: CI
 run-name: Standards tries a new version
 on:
@@ -61,6 +68,7 @@ jobs:
     with:
       mode: canary
       suite: "{suites}"
+      part: "{part}"
       standards-ref: {sha}
 """
 
@@ -77,29 +85,117 @@ class Try:
     waits: bool = True  # a job of it waits for a machine, or it is too new to tell
 
 
-def changed(sha: str) -> bool:
-    """Whether what runs in a repository differs from the version they call now."""
-    done = subprocess.run(["git", "diff", "--name-only", "v2", sha], capture_output=True, text=True)
-    return done.returncode != 0 or any(PIPELINE.match(f) for f in done.stdout.splitlines())
+@dataclass
+class Choice:
+    """What of one repository is run, and why."""
+
+    run: dict[str, str] = field(default_factory=dict)  # suite: why
+    left: list[str] = field(default_factory=list)  # the suites the change cannot matter to
+    all: str = ""  # why every suite is run, one part of each
+
+    @property
+    def suites(self) -> str:
+        return "" if self.all else ",".join(sorted(self.run))
 
 
-def outdated(here: str, sha: str) -> bool:
-    """Whether `main` has a newer version of the pipeline by now: that one is tried next, with this one in it."""
+def newest(here: str, sha: str) -> str:
+    """The newest commit of main that passed here, or `sha` where none is newer: one trial then covers every merge until
+    now. That a commit passed is what the job that starts trials says (ci.yml)."""
     try:
         since = github.get(f"repos/{here}/compare/{sha}...main")
-        return since["status"] == "ahead" and any(PIPELINE.match(f["filename"]) for f in since.get("files", []))
-    except (github.Error, KeyError):
-        return False
+        for c in reversed(since["commits"] if since["status"] == "ahead" else []):
+            if any(r["conclusion"] == "success" for r in github.get(f"repos/{here}/commits/{c['sha']}/check-runs", check_name=STARTS, filter="latest")["check_runs"]):
+                return c["sha"]
+    except (github.Error, KeyError) as e:
+        print(f"Whether main has a newer one is not known: {e}", file=sys.stderr)
+    return sha
 
 
-def stop(name: str, commit: str) -> None:
-    """End a trial's run: taking its branch away does not."""
+def merges(old: str, sha: str) -> list[tuple[str, str]]:
+    """The merges since the version that is called now which changed what runs in a repository, the newest first."""
+    log = subprocess.run(["git", "log", "--first-parent", "--format=%H%x00%s", f"{old}..{sha}"], capture_output=True, text=True).stdout
+    out = []
+    for line in log.splitlines():
+        commit, _, title = line.partition("\0")
+        files = subprocess.run(["git", "diff", "--name-only", f"{commit}^", commit], capture_output=True, text=True).stdout
+        if any(affects.PIPELINE.match(f) for f in files.splitlines()):
+            out.append((commit, title))
+    return out
+
+
+def lately(name: str, base: str) -> affects.Seen:
+    """What its suites ran of standards, by the records of its last runs: of its default branch, and of trials."""
+    records = []
     try:
-        for run in github.get(f"repos/{name}/actions/runs", head_sha=commit)["workflow_runs"]:
-            if run["status"] != "completed":
-                github.call("POST", f"repos/{name}/actions/runs/{run['id']}/cancel")
-    except github.Error as e:
-        print(f"A trial's run goes on to its end: {e.status}", flush=True)  # (no name: it may be a private one)
+        for run in github.get(f"repos/{name}/actions/workflows/ci.yml/runs", status="completed", per_page=100)["workflow_runs"]:
+            branch = str(run.get("head_branch") or "")
+            if (branch == base and run.get("event") != "pull_request" or branch.startswith(BRANCH)) and run["conclusion"] in ("success", "failure") and not machine.is_one(run):
+                said = record(name, run)
+                records += [uses.unfold(said)] if said else []
+                if len(records) == LOOKED:
+                    break
+    except (github.Error, KeyError, ValueError):
+        pass  # what is not known is run
+    return affects.seen(records)
+
+
+def planned(repo: dict) -> dict[str, dict] | None:
+    """The suites of a repository as this version plans them, each with a job of it; None where it makes no plan. This is
+    done for every repository each time, also for one of which nothing is run."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, out = Path(tmp) / "repo", Path(tmp) / "plan.json"
+        secret = base64.b64encode(f"x-access-token:{github.token()}".encode()).decode()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("STANDARDS_") and k not in ("GITHUB_OUTPUT", "GH_TOKEN", "GITHUB_TOKEN", "GITHUB_REPOSITORY")}
+        with_key = {**env, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"http.{github.WEB}/.extraheader", "GIT_CONFIG_VALUE_0": f"Authorization: Basic {secret}"}
+        for _ in range(3):
+            if not subprocess.run(["git", "clone", "-q", "--depth", "1", f"{github.WEB}/{repo['full_name']}", str(root)], env=with_key, capture_output=True).returncode:
+                break
+        else:
+            return None
+        made = subprocess.run([sys.executable, str(HERE / "standards.py"), "plan", "--mode", "canary", "--standard", str(HERE.parent / "standard.toml"), "--out", str(out)], cwd=root, env=env, capture_output=True)
+        return {j["suite"]: j for j in json.loads(out.read_text())["jobs"]} if made.returncode == 0 else None
+
+
+def choose(root: Path, old: str, sha: str, repos: list[dict]) -> tuple[dict[str, Choice], dict[str, affects.Seen]]:
+    with ThreadPoolExecutor(6) as pool:
+        plans = dict(zip([r["full_name"] for r in repos], pool.map(planned, repos)))
+        known = dict(zip(plans, pool.map(lambda r: lately(r["full_name"], r["default_branch"]), repos)))
+    trial = affects.Trial(root, old, sha, list(known.values()))
+    out = {}
+    for name, plan in plans.items():
+        if plan is None:
+            out[name] = Choice(all="this version could not plan it here")
+            continue
+        run, all_ = trial.suites(plan, known[name])
+        out[name] = Choice(run, sorted(set(plan) - set(run)), all_)
+    return out, known
+
+
+def summary(repos: list[dict], choices: dict[str, Choice], covered: list[tuple[str, str]]) -> str:
+    """For the run's page on GitHub. (A private repository is not named; what its suites are called is its own, too.)"""
+    lines = ["### What is tried", "", f"{len(covered)} merge{'' if len(covered) == 1 else 's'} since the version that is called now: " + "; ".join(t for _, t in covered), "", "| | Runs | Left out: nothing of what changed is used there |", "|---|---|---|"]
+    for r in repos:
+        c = choices[r["full_name"]]
+        if c.all:
+            ran, left = f"every suite, one part of each: {c.all}", ""
+        elif r["private"]:
+            ran, left = f"{len(c.run)} suites", f"{len(c.left)} suites"
+        else:
+            ran, left = "<br>".join(f"`{n}`: {w}" for n, w in sorted(c.run.items())) or "nothing", ", ".join(c.left)
+        lines.append(f"| {'a private repository' if r['private'] else r['full_name']} | {ran} | {left} |")
+    return "\n".join(lines) + "\n"
+
+
+def likely(root: Path, covered: list[tuple[str, str]], known: dict[str, affects.Seen], failed: list[tuple[str, str]]) -> list[str]:
+    """Which of the merges can be what a failed suite feels, where that is not all of them. `failed`: (repository, suite)."""
+    if len(covered) < 2 or not failed:
+        return []
+    out = []
+    for commit, _ in covered:
+        one = affects.Trial(root, f"{commit}^", commit, list(known.values()))
+        if any(one.change(one.old).everything or suite not in known[name].uses or one.change(one.old).reach(one.steady, one.used)[0] & known[name].uses[suite] for name, suite in failed):
+            out.append(commit)
+    return out if len(out) < len(covered) else []
 
 
 def takes(repo: dict) -> float:
@@ -150,13 +246,14 @@ def users(here: str) -> list[dict]:
     return found
 
 
-def start(name: str, base: str, here: str, sha: str, suites: str = "") -> tuple[str, str]:
-    """The branch, whose push starts the run: of every suite, or of those named. Returns the commit it is at,
+def start(name: str, base: str, here: str, sha: str, suites: str = "", part: str = "") -> tuple[str, str]:
+    """The branch, whose push starts the run: of every suite, or of those named. With a `part` a suite that is split has only that
+    one. Returns the commit it is at,
     and the one it was made from."""
     branch, at = f"{BRANCH}{sha[:10]}", f"repos/{name}/git"
     head = github.get(f"{at}/ref/heads/{base}")["object"]["sha"]
     tree = github.call("POST", f"{at}/trees", {"base_tree": github.get(f"{at}/commits/{head}")["tree"]["sha"], "tree": [
-        {"path": ".github/workflows/ci.yml", "mode": "100644", "type": "blob", "content": CI.format(branch=branch, here=here, sha=sha, suites=suites)}]})["sha"]
+        {"path": ".github/workflows/ci.yml", "mode": "100644", "type": "blob", "content": CI.format(branch=branch, here=here, sha=sha, suites=suites, part=part)}]})["sha"]
     commit = github.call("POST", f"{at}/commits", {"message": "Standards tries a new version of itself", "tree": tree, "parents": [head]})["sha"]
     end(name, sha)
     github.call("POST", f"{at}/refs", {"ref": f"refs/heads/{branch}", "sha": commit})
@@ -225,37 +322,60 @@ def suites(found: dict[str, str]) -> str:
     return "" if NOTHING in found else ",".join(sorted({k.partition(":")[0] for k in found}))
 
 
-def tell(here: str, sha: str, found: str) -> None:
+def tell(here: str, sha: str, found: dict) -> None:
     """Holding a version back is no failure of this repository's `main`, so it is said in an issue, which closes
     when a version passes."""
-    url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{here}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
-    github.upsert_issue(here, MARK, TITLE, found and f"{MARK}\n`{sha[:7]}` fails tests of repositories that pass with the version they call now. "
-                        f"The tag stays where it is, and nothing changes for them.\n\n```\n{found[:50_000]}\n```\n\n[The run]({url}). <sub>Closed by itself when a version passes.</sub>" or None)
+    if not found:
+        return github.upsert_issue(here, MARK, TITLE, None)
+    web = f"{github.WEB}/{here}"
+    perhaps = found.get("likely", [])
+    tried = "\n".join(f"- {t} ([`{c[:7]}`]({web}/commit/{c}))" + (" **It may be this one**: what failed uses what it changed." if [c] == perhaps else " May be this one: what failed uses what it changed." if c in perhaps else "") for c, t in found["merges"])
+    said = "\n".join(found["found"])[:50_000]
+    github.upsert_issue(here, MARK, TITLE, f"{MARK}\n`{sha[:7]}` was not found to be as good as the version the repositories call now. "
+                        f"The tag stays where it is, and nothing changes for them. The next merge is tried together with these.\n\n```\n{said}\n```\n\nTried together, the newest first:\n\n{tried}\n\n"
+                        f"[The run]({web}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}). <sub>Closed by itself when a version passes.</sub>")
 
 
 def main(argv: list[str], sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--sha", required=True)
-    ap.add_argument("--always", action="store_true", help="also when the pipeline did not change")
+    ap.add_argument("--sha", default="")
+    ap.add_argument("--newest", metavar="COMMIT", help="say which commit is to be tried: this one, or a newer one of main that passed")
+    ap.add_argument("--always", action="store_true", help="every suite, one part of each, whatever changed")
     ap.add_argument("--found", metavar="FILE", help="where what holds the version back is written")
     ap.add_argument("--tell", metavar="FILE", help="say what that file has, or that there is nothing, in the issue")
+    ap.add_argument("--broke", action="store_true", help="with --tell: the trial itself failed")
     ap.add_argument("only", nargs="*")
     args = ap.parse_args(argv)
     here = os.environ["GITHUB_REPOSITORY"]
-    if args.tell:
-        tell(here, args.sha, Path(args.tell).read_text().strip() if os.path.isfile(args.tell) else "")
+    if args.newest:
+        print(newest(here, args.newest))
         return 0
-    if not args.always and not changed(args.sha):
+    if args.tell:
+        found = json.loads(Path(args.tell).read_text()) if os.path.isfile(args.tell) else {}
+        tell(here, args.sha, found or args.broke and {"found": ["It could not be tried: the run says why. It is tried again with the next merge, and at night."], "merges": merges("v2", args.sha)} or {})
+        return 0
+    root = Path.cwd()
+    if not args.always and not affects.Change(root, "v2", args.sha).any:
         print("The pipeline is as it was: there is nothing to try.")
         return 0
     repos = [r for r in users(here) if not args.only or r["full_name"] in args.only]
+    choices, known = ({r["full_name"]: Choice(all="asked for") for r in repos}, {}) if args.always else choose(root, "v2", args.sha, repos)
+    covered = merges("v2", args.sha)
+    text = summary(repos, choices, covered)
+    print(text, flush=True)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write(text)
+    part = str(int(args.sha[:8], 16))  # another part of a split suite for each version
+    tried = [r for r in repos if choices[r["full_name"]].all or choices[r["full_name"]].run]
+    failed: list[tuple[str, str]] = []
     # The one that takes longest begins first, so that nothing is left to wait for alone at the end.
-    later, broken, began = sorted(repos, key=takes, reverse=True), [], time.monotonic()
+    later, broken, began = sorted(tried, key=takes, reverse=True), [], time.monotonic()
     waiting: dict[str, Try] = {}
     everywhere = [here, *(r["full_name"] for r in repos)]
     idle = began  # since when nothing of the trial runs
     try:
-        print(f"{len(repos)} repositories, {AT_ONCE} at a time and more while there are machines", flush=True)
+        print(f"{len(tried)} repositories, {AT_ONCE} at a time and more while there are machines", flush=True)
         while (waiting or later) and time.monotonic() - began < LIMIT:
             # Nobody waits for a trial: whoever has a job without a machine goes first.
             if waiting:
@@ -265,14 +385,9 @@ def main(argv: list[str], sleep=time.sleep) -> int:
                 now = int(not waiting and time.monotonic() - idle > GIVES_WAY)
             for r in later[:now]:
                 later.remove(r)
-                waiting[r["full_name"]] = Try(r, *start(r["full_name"], r["default_branch"], here, args.sha))
+                c = choices[r["full_name"]]
+                waiting[r["full_name"]] = Try(r, *start(r["full_name"], r["default_branch"], here, args.sha, c.suites, part if c.all else ""))
             sleep(60)
-            # Past the half it is brought to its end: with many merges in a day, `v2` would never move.
-            if len(later) + len(waiting) > len(repos) / 2 and outdated(here, args.sha):
-                for name, t in waiting.items():
-                    stop(name, t.commit)
-                print("There is a newer version by now, which is tried instead.")
-                return OUTDATED
             for name, t in list(waiting.items()):
                 hidden, base = t.repo["private"], t.repo["default_branch"]
                 called = "a private repository" if hidden else name
@@ -287,7 +402,7 @@ def main(argv: list[str], sleep=time.sleep) -> int:
                     if found and t.first is None:
                         # A test that now and then fails must not look like this version's fault: only its suites, once more.
                         print(f"{called}: {len(found)} failed; run once more" + ("" if hidden else ": " + "; ".join(found)), flush=True)
-                        waiting[name] = Try(t.repo, *start(name, base, here, args.sha, suites(found)), first=found)
+                        waiting[name] = Try(t.repo, *start(name, base, here, args.sha, suites(found) or choices[name].suites, part if choices[name].all else ""), first=found)
                         continue
                     if found and t.first and NOTHING not in t.first and NOTHING not in found:
                         found = {k: v for k, v in found.items() if k in t.first}
@@ -300,6 +415,7 @@ def main(argv: list[str], sleep=time.sleep) -> int:
                 print(f"{called}: " + (f"fails, and was not green in its last {RUNS} runs either: not compared" if found is None else "fails" if said
                                        else "as before: nothing failed twice" if t.first else "as before"), flush=True)
                 broken += said
+                failed += [(name, k.partition(":")[0]) for k in found or {} if k != NOTHING]
                 end(name, args.sha)
                 del waiting[name]
         broken += [f"{'a private repository' if r['private'] else r['full_name']}: not done after {LIMIT // 60} minutes" for r in [t.repo for t in waiting.values()] + later]
@@ -307,8 +423,8 @@ def main(argv: list[str], sleep=time.sleep) -> int:
         for name in waiting:
             end(name, args.sha)
     if args.found and broken:
-        Path(args.found).write_text("\n".join(broken))
-    print("\n".join(broken) or f"The tests of {len(repos)} repositories say the same of this version as of the one they call.")
+        Path(args.found).write_text(json.dumps({"found": broken, "merges": covered, "likely": likely(root, covered, known, failed)}))
+    print("\n".join(broken) or f"The tests of {len(tried)} repositories say the same of this version as of the one they call.")
     return 1 if broken else 0
 
 

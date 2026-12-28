@@ -20,6 +20,8 @@ TEST = {"name": str, "seconds": (int, float), "verdict": str, "attempts": int}
 STEP = {"name": str, "owner": str, "seconds": (int, float), "ok": bool}
 OPTIONAL_JOB = {"cache_hits": int, "cache_misses": int, "gateway_misses": list, "changed_lines": dict,
                 "runner": str, "ended_seconds": (int, float), "images": list,
+                "uses": list,  # which of standards' own functions it ran, as numbers of the run's `functions` (uses.py)
+                "standards": str,  # and which version of it
                 "reused": str, "took": (int, float)}  # the run of the pull request it was taken over from, and what it took there
 OPTIONAL_TEST = {"file": str, "line": int, "message": str, "output": str, "command": str}
 OPTIONAL_STEP = {"attempts": int, "error": str}

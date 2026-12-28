@@ -33,7 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import adapters, agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, night, phones, providers, release, remote, report, review, runner, signing, tidy, wait, worker  # noqa: E402
+from standards_ci import adapters, agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, night, phones, providers, release, remote, report, review, runner, signing, tidy, uses, wait, worker  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 from standards_ci.adapters import iphone as iphone_suites  # noqa: E402
 
@@ -426,6 +426,8 @@ def cmd_plan(args) -> int:
                             one=args.suite or None, only=[t for t in (args.tests or "").splitlines() if t.strip()] or None,
                             before_merge=_ci(args.standard).get("before-merge") is True, works=history.works(past), nothing=nothing)
     p = planned(brought)
+    if args.part:  # a new version that is tried: every suite, and of one in several parts this one
+        p["jobs"] = [j for j in p["jobs"] if j["shard"][0] == int(args.part) % j["shard"][1] + 1]
     p["tree"] = merged.tree(root)
     if args.night:
         p["night"] = args.night
@@ -459,10 +461,12 @@ def cmd_plan(args) -> int:
     if p["release"]:
         print(f"Released when everything passes: {p['release']['tag']}, after {p['release']['last'] or 'nothing'}.")
     if args.out:
+        matrix = runner.matrix(root, p["jobs"], history.seconds(past))
+        p["uses"] = sorted(uses.so_far())
         Path(args.out).write_text(json.dumps(p))
         live.begin(Path(args.out).parent / "live.json")
         with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
-            f.write(f"jobs={json.dumps(runner.matrix(root, p['jobs'], history.seconds(past)))}\n")
+            f.write(f"jobs={json.dumps(matrix)}\n")
             f.write(f"release={json.dumps(p['release']) if p['release'] else ''}\n")
             f.write(f"release_tools={','.join(runner.PACKAGERS[k] for k in cfg.get('packages', []))}\n")
             f.write(f"release_crates={'crates-io' if cfg.get('crates') and not p['release'].get('pre') else ''}\n")
@@ -495,7 +499,9 @@ def cmd_job(args) -> int:
         if len(args.ids) > 1:
             print(f"::group::{id_}", flush=True)
         only = (second or {}).get(id_)
-        r = job.run(root, j, suite, Path(args.out), only=only or j.get("only"), history=own, changed=lines, files=plan.get("changed"), plan_file=Path(args.plan))
+        with uses.Job() as used:
+            r = job.run(root, j, suite, Path(args.out), only=only or j.get("only"), history=own, changed=lines, files=plan.get("changed"), plan_file=Path(args.plan))
+        r["uses"], r["standards"] = sorted(used.names), uses.version()
         unsure = [] if second is not None else job.doubt(r, suite.runner or "", set((plan.get("merged") or {}).get("passed", [])))
         if only or unsure:
             r.update({"only": only} if only else {"doubt": unsure})
@@ -507,6 +513,9 @@ def cmd_job(args) -> int:
         _say(r, r["runner_seconds"])
         records.append(r)
     _finish(records)
+    for r in records:  # what this program did beside its jobs is as much theirs
+        r["uses"] = sorted({*r.get("uses", ()), *uses.so_far()})
+        (Path(args.out) / f"{job.slug(r['id'])}.json").write_text(json.dumps(r))
     states = {job.state(r, held) for r in records}
     if "doubt" in states and "failed" not in states:
         print("What failed may be this machine's: it runs once more on a new one, which decides.")
@@ -580,7 +589,8 @@ def cmd_night(args) -> int:
         print("No night to settle.")
         return 0
     run["night"] = got
-    at.write_text(json.dumps(run))
+    run = uses.unfold(run)
+    at.write_text(json.dumps(uses.fold({**run, "uses": sorted({*run.get("uses", ()), *uses.so_far()})})))
     print(f"Of the night {got['of']}: left {', '.join(got['left']) or 'nothing'}; checked next: {', '.join(got['next']) or 'nothing'}")
     if got["next"]:
         with open(env.get("GITHUB_OUTPUT", os.devnull), "a") as f:
@@ -638,36 +648,35 @@ def cmd_report(args) -> int:
     for line in report.annotations(run["jobs"])[:10]:
         print(line)
     print(text if not args.pull else f"{run['outcome']}: {len(report.failures(run))} failed")
+    (out / "record.json").write_text(json.dumps(uses.fold({**run, "uses": sorted({*plan.get("uses", ()), *uses.so_far()}), "standards": uses.version()})))
     return {"passed": 0, "failed": 1, "pending": job.FRAMEWORK}[run["outcome"]]
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="standards", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--root", default=".", help=argparse.SUPPRESS)
-    sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
-
-    def add(name, work, help_=argparse.SUPPRESS):
-        p = sub.add_parser(name, help=help_)
-        p.set_defaults(work=work)
-        return p
-
-    c = add("check", cmd_check, "before a push: format, lint and the affected tests")
+def _options_check(c) -> None:
     c.add_argument("--all", action="store_true", help="everything of the first tier, not only what the change affects")
     c.add_argument("--cover", action="store_true", help="also say which lines of the change no test runs")
     c.add_argument("--limit", type=int, default=CHECK_LIMIT, help="seconds a suite may take")
-    w = add("wait", cmd_wait, "after a push: every failure of its CI run, as each job ends")
+
+
+def _options_wait(w) -> None:
     w.add_argument("sha", nargs="?")
     w.add_argument("--now", action="store_true", help="say what is known now and end")
-    y = add("why", cmd_why, "the failures of any run")
+
+
+def _options_why(y) -> None:
     y.add_argument("run")
-    r = add("run", cmd_run, "one suite as CI runs it")
+
+
+def _options_run(r) -> None:
     r.add_argument("suite")
     r.add_argument("tests", nargs="*")
     r.add_argument("--install", action="store_true", help="install what it needs, as CI does")
     r.add_argument("--limit", type=int)
     r.add_argument("--on", choices=("ci",), help="on GitHub's machines, from what is in the checkout now")
     r.add_argument("--system", help="with --on ci: which of the suite's systems")
-    z = add("machine", cmd_machine, "a machine of GitHub's that stays and runs what you tell it, with this checkout")
+
+
+def _options_machine(z) -> None:
     kind = z.add_subparsers(dest="what", required=True, metavar="WHAT")
 
     def one(name, help_):
@@ -692,11 +701,13 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--to", default=".", help="a folder here (this one)")
     kind.add_parser("list", help="this checkout's machines")
     kind.add_parser("stop", help="ends them; without it one ends after ten minutes without work")
-    v = add("review", cmd_review, "what to give a fresh agent that reviews the change")
+
+
+def _options_review(v) -> None:
     v.add_argument("--check", action="store_true", help="only say what is still due: the review, the pictures")
-    add("suites", cmd_suites, "the repository's suites")
-    add("hello", cmd_hello)
-    o = add("iphone", cmd_iphone, "an iPhone app of this repository, installed without the App Store")
+
+
+def _options_iphone(o) -> None:
     phone = o.add_subparsers(dest="what", required=True, metavar="WHAT")
     n = phone.add_parser("new", help="a small app that already works, in ios/, and [iphone] in tests/ci.toml", description="A small app that already works, in ios/, and [iphone] in tests/ci.toml. Asks what it is not told.")
     n.add_argument("--name", default="", help="what stands under its icon")
@@ -723,20 +734,28 @@ def main(argv: list[str] | None = None) -> int:
     version.add_argument("--kind", choices=["minor", "patch"], default="minor")
     phone.add_parser("look", help=argparse.SUPPRESS).add_argument("--wanted", default="")
     phone.add_parser("sign", help=argparse.SUPPRESS)
-    t = add("tidy", cmd_tidy, "remove build output nobody uses, below a folder")
+
+
+def _options_tidy(t) -> None:
     t.add_argument("dir", nargs="?", default=".")
     t.add_argument("--dry-run", action="store_true")
-    a = add("agents", cmd_agents, "tell the agents of this computer how standards works")
+
+
+def _options_agents(a) -> None:
     a.add_argument("what", choices=("setup", "check"), help="put it there, or say what is missing")
     a.add_argument("--dotfiles", metavar="DIR", help="a devbox dotfiles repository to add it to instead")
     a.add_argument("--home", help=argparse.SUPPRESS)
-    e = add("release", cmd_release, "release what is on the default branch, once every check passes")
+
+
+def _options_release(e) -> None:
     e.add_argument("what", choices=(*release.KINDS, "rehearse", "build", "collect", "publish"), metavar="{patch,minor,major,pre}")
     e.add_argument("--about", default="{}", help=argparse.SUPPRESS)
     e.add_argument("--arch", default=release.host_arch(), help=argparse.SUPPRESS)
     e.add_argument("--out", default="dist", help=argparse.SUPPRESS)
     e.add_argument("--repo", default="", help=argparse.SUPPRESS)
-    p = add("plan", cmd_plan)
+
+
+def _options_plan(p) -> None:
     p.add_argument("--mode", required=True, choices=planner.MODES)
     for flag in ("--history", "--standard", "--out", "--release"):
         p.add_argument(flag)
@@ -744,32 +763,82 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--suite", default="")
     p.add_argument("--tests", default="")
     p.add_argument("--night", default="", help="the failed nightly run these suites are of")
+    p.add_argument("--part", default="", help="a number: of a suite in several parts only one, chosen by it")
     p.add_argument("--untrusted", action="store_true")
-    j = add("job", cmd_job)
+
+
+def _options_job(j) -> None:
     j.add_argument("ids", nargs="+")
     j.add_argument("--plan", required=True)
     j.add_argument("--out", required=True)
     j.add_argument("--history")
     j.add_argument("--again", help="on a second machine: the tests to run of each job, as JSON; of a job that is not in it, all")
-    m = add("on-machine", cmd_on_machine)
+
+
+def _options_on_machine(m) -> None:
     m.add_argument("what", choices=("hello", "run", "work", "close", "up"))
     m.add_argument("suite", nargs="?", default="")
     m.add_argument("--system", default="")
     m.add_argument("--address", default="")
     m.add_argument("--session", default="")
-    g = add("again", cmd_again)
+
+
+def _options_again(g) -> None:
     g.add_argument("--plan", required=True)
     g.add_argument("--results", required=True)
-    n = add("night", cmd_night)
+
+
+def _options_night(n) -> None:
     n.add_argument("--record", required=True)
     n.add_argument("--of", default="")
-    q = add("report", cmd_report)
+
+
+def _options_report(q) -> None:
     for flag in ("--plan", "--results", "--out"):
         q.add_argument(flag, required=True)
     for flag in ("--history", "--new-history", "--commit", "--started"):
         q.add_argument(flag)
     q.add_argument("--pull", type=int)
     q.add_argument("--issues", action="store_true", help="open, change or close the issue of a run no pull request shows")
+
+
+# What the workflow asks for, and what people do. They are apart, and only the options of the one that was asked for are
+# read: a new command for people is then no change of what every job runs (affects.py).
+STAGES = [
+    ("plan", cmd_plan, _options_plan, argparse.SUPPRESS),
+    ("job", cmd_job, _options_job, argparse.SUPPRESS),
+    ("again", cmd_again, _options_again, argparse.SUPPRESS),
+    ("night", cmd_night, _options_night, argparse.SUPPRESS),
+    ("report", cmd_report, _options_report, argparse.SUPPRESS),
+]
+COMMANDS = [
+    ("check", cmd_check, _options_check, "before a push: format, lint and the affected tests"),
+    ("wait", cmd_wait, _options_wait, "after a push: every failure of its CI run, as each job ends"),
+    ("why", cmd_why, _options_why, "the failures of any run"),
+    ("run", cmd_run, _options_run, "one suite as CI runs it"),
+    ("machine", cmd_machine, _options_machine, "a machine of GitHub's that stays and runs what you tell it, with this checkout"),
+    ("review", cmd_review, _options_review, "what to give a fresh agent that reviews the change"),
+    ("suites", cmd_suites, None, "the repository's suites"),
+    ("hello", cmd_hello, None, argparse.SUPPRESS),
+    ("iphone", cmd_iphone, _options_iphone, "an iPhone app of this repository, installed without the App Store"),
+    ("tidy", cmd_tidy, _options_tidy, "remove build output nobody uses, below a folder"),
+    ("agents", cmd_agents, _options_agents, "tell the agents of this computer how standards works"),
+    ("release", cmd_release, _options_release, "release what is on the default branch, once every check passes"),
+    ("on-machine", cmd_on_machine, _options_on_machine, argparse.SUPPRESS),
+]
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    ap = argparse.ArgumentParser(prog="standards", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--root", default=".", help=argparse.SUPPRESS)
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+    asked = next((a for a in argv if not a.startswith("-")), "") if argv[:1] != ["--root"] else (argv[2:3] or [""])[0]
+    for name, work, options, help_ in STAGES if any(asked == s[0] for s in STAGES) else COMMANDS:
+        p = sub.add_parser(name, help=help_)
+        p.set_defaults(work=work)
+        if options and (asked == name or asked not in {c[0] for c in COMMANDS}):
+            options(p)
     args = ap.parse_args(argv)
     try:
         return args.work(args)
@@ -783,4 +852,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if os.environ.get("GITHUB_ACTIONS") or os.environ.get(uses.FOLDER):
+        uses.watch()
     sys.exit(main())

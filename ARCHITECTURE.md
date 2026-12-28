@@ -30,6 +30,7 @@ What shaped them:
 - [The reconciler](#the-reconciler)
 - [The webhook](#the-webhook)
 - [The workflow file and the pre-push hook](#the-workflow-file-and-the-pre-push-hook)
+- [The canary](#the-canary)
 - [The agent kit](#the-agent-kit)
 - [The dashboard](#the-dashboard)
 - [Security model](#security-model)
@@ -80,7 +81,7 @@ Everything that decides something is Python in `ci/` (3.11 or newer, the standar
 - **required** reads every result, writes the report and is the one check a ruleset asks for. It ends green only when everything of the plan passed. *One check instead of many, so that suites can come and go without a change of settings.* Where [the dashboard](#the-gate-without-a-machine) says it first, nobody waits for this job.
 - **publish** makes the release, when there is one. It reads the results itself and does not wait for `required`: a machine less to wait for.
 
-`actions/job` is a composite action, because a reusable workflow has no other way to keep one list of steps for two jobs. Each step that fetches something is there twice, the second time only if the first failed. Before anything else it takes away what a hosted machine brings that has failed jobs before: apt sources of Microsoft's, apt's endless wait for a stalled mirror; it lets conntrack keep late packets, and gives Docker a mirror of Docker Hub.
+`actions/job` is a composite action, because a reusable workflow has no other way to keep one list of steps for two jobs. Each step that fetches something is there twice, the second time only if the first failed. Before anything else it takes away what a hosted machine brings that has failed jobs before: apt sources of Microsoft's, apt's endless wait for a stalled mirror, and its giving up at once where another apt still holds the lock (one of a try that ran out of time); it lets conntrack keep late packets, and gives Docker a mirror of Docker Hub.
 
 **Caches** hold packages and build output, keyed by lockfile, system and suite, so the parts of a split suite share one. They are read everywhere and written from the default branch only, so a pull request starts from `main`'s and leaves nothing behind. A cache never fails a job.
 
@@ -245,7 +246,7 @@ A run's report comes when a job ends. Until then a job tells the dashboard, and 
 
 ### The run record
 
-`record.json` in the artifact `standards-record`, kept 90 days: every job, test and step with its time and verdict, and the git tree that was tried. Its schema (`record.py`) only grows. The dashboard and `standards why` read it. A run that is started again leaves one for each attempt, and GitHub keeps them all: the newest is the run's, and one from before the attempt began says nothing of it.
+`record.json` in the artifact `standards-record`, kept 90 days: every job, test and step with its time and verdict, the git tree that was tried, and which functions of which version of standards each job used ([what for](#the-canary)). Its schema (`record.py`) only grows. The dashboard and `standards why` read it. A run that is started again leaves one for each attempt, and GitHub keeps them all: the newest is the run's, and one from before the attempt began says nothing of it.
 
 ### Waiting for a run
 
@@ -469,14 +470,35 @@ A personal account has no webhook of its own that fires when a repository is cre
 
 **`templates/ci.yml`** is identical in every repository, which is what lets the reconciler manage it: pull requests, pushes to `main`, tags, and *Run workflow* with a mode, which is also how the night is started. It calls the workflow at the tag `v2` with `secrets: inherit`, and grants the most any job of it may ask for, because GitHub refuses a nested job that asks for more than its caller has. A newer push replaces the run of a pull request; runs of `main` and of tags always finish.
 
-**The tag `v2`** is moved by the `channel` job of this repository's own CI, forward only, once everything passed on a commit of `main` and two looks at the repositories that call it found nothing worse:
+**The tag `v2`** is moved by the `channel` job of `canary.yml`, forward only, once everything passed on a commit of `main` and two looks at the repositories that call it found nothing worse:
 
 - **`ci/neighbours.py`**, on a pull request here too: each public one is cloned, planned and given the checks every repository gets, by the version it calls now and by the new one. What passes with the old and fails with the new holds the tag back.
-- **`ci/canary.py`**, on `main`, when what runs in a repository changed: every repository, private ones too, gets a branch `standards/run-canary-…` with a `ci.yml` that calls this commit, and GitHub runs there what a push to its `main` would run (`mode: canary`: no release, no issue, no history). The one whose `main` takes longest begins first. Three repositories run at a time, and each minute one more while no job of a trial waits for a machine. None is begun while a job of anybody else's waits for one, in any of the repositories, for an hour at most. A trial's run and a night's have eight machines at most. *The machines are the account's, and nobody waits for a trial: one pull request of 14 minutes took three and a half hours behind trials and nights.* *In the order of their names and never more than three, the hour of the longest began when the others were through.* What fails there and not on its `main` is run once more, only the suites it is in, and what fails again holds the tag back. That is said in one issue here, which closes when a version passes, and `main` stays green. *Nothing of this repository failed, and a red `main` that means something else is one nobody looks at.* When the canary could not try them at all, its job is red. When `main` gets a newer version of the pipeline before half of the repositories are through, the trial ends, its runs are cancelled and the newer one is tried, with this one in it. *Past the half it goes on: with many merges in a day the tag would never move.* *A test that fails now and then, or a script, which a job does not try again by itself, would otherwise keep every repository at the old version.* A repository whose `main` was not green in any of its last 20 runs is not compared: one that is only being set up would keep a new version from all the others. *The repository's own run, rather than one here with its code: it has its own secrets, services and artifacts there, and no code of a repository meets this repository's token.* Private repositories are not named in the log, which is public.
+- **`ci/canary.py`**, after `main` passed: their own tests, in [the canary](#the-canary).
 
 *A tag instead of `main`: a mistake here would otherwise stop every repository the moment it is merged.*
 
 **`templates/pre-push`** runs `standards check`. It lets a push through that only deletes, and does nothing on a machine without the command. The reconciler keeps its executable bit (`mode_of()`), which is why files are committed through git's data API.
+
+## The canary
+
+Before `v2` moves, the repositories that call it run their own tests with the new version. Every repository, private ones too, that has something to run gets a branch `standards/run-canary-…` with a `ci.yml` that calls the commit, and GitHub runs there what a push to its `main` would run (`mode: canary`: no release, no issue, no history). *The repository's own run, rather than one here with its code: it has its own secrets, services and artifacts there, and no code of a repository meets this repository's token.*
+
+**One runs, one waits** (`canary.yml`, `concurrency: canary`). The job `canary` of this repository's CI starts a trial for each commit of `main` that passed, and once more at night. GitHub lets the one that runs finish, keeps one waiting, and puts a newer one in its place. When the waiting one begins it asks for the newest commit of `main` that passed here (`newest`), so it has every merge since `v2` in it. Its `channel` job moves the tag to exactly the commit it tried. *A trial that runs is never ended for a newer version, so however often something is merged, the tag moves as often as a trial takes. (A rule before this one ended it when it was not half through; on a busy day trials were thrown away for hours.) `main`'s own run does not wait for it, and so neither does the next merge's.* *At night too: what held a version back may have been mended where it was, and nothing was merged here since.*
+
+**What it runs** is worked out from everything that changed between `v2` and the commit (`ci/affects.py`), and from what each suite really used:
+
+- While a job runs, each function of standards that is called is told of once (`uses.py`, Python's `sys.monitoring`; it costs nothing that can be measured), also in another program of standards that it starts. The names go into [the record](#the-run-record) with the version of standards, for each job, and apart for the plan and the report. So whatever a suite uses is known by itself: its runner, its services, its cache, its way to split. No repository says anything, and neither does a list here.
+- Two versions are compared function by function, without their words of explanation. A changed constant is a change of the functions that name it.
+- A changed function that a suite runs each time is felt by the suites that run it. One that ran only now and then, or never (a second try after a failure), is also felt by whoever could have called it, up to the first function on the way that a suite runs each time.
+- **Everything runs** when what changed is part of every run (the plan, the report, what every suite uses), is no Python (`standards.yml`, `action.yml`), is a new file, or is anything no run and no caller tells of (`ci/gateway.py`, a program of its own). *In doubt it is run: a new file is unknown until a run has used it.* What only people start (`COMMANDS` in `ci/standards.py`), and the jobs of a release, is in no suite and starts none. What is put into virtual machines (`ci/machine/`) is felt by the suites that have some.
+- A suite whose use no record shows runs. One that was not seen with the version `v2` names is also compared with the version it was last seen with. The records are those of the last 12 runs of each repository's `main` and of its trials.
+- Where everything runs, a suite that is split runs **one part**, another one for each version. Where only some suites do, they run whole. *A change of the core shows in any part; a change of one runner may not. Two suites were 60% of all minutes.*
+
+Every repository is planned with the new version each time, also one of which nothing runs; one that cannot be planned runs whole. What runs, what is left out, and why, is in the summary of the canary's run.
+
+**How it runs.** The repository whose `main` takes longest begins first. Three run at a time, and each minute one more while no job of a trial waits for a machine. None is begun while a job of anybody else's waits for one, in any of the repositories, for an hour at most. A trial's run and a night's have eight machines at most. *The machines are the account's, and nobody waits for a trial: one pull request of 14 minutes took three and a half hours behind trials and nights.*
+
+**What it finds.** What fails there and not on its `main` is run once more, only the suites it is in, and what fails again holds the tag back. *A test that fails now and then, or a script, which a job does not try again by itself, would otherwise keep every repository at the old version.* That is said in one issue here: what failed, every merge that was tried, and which of them it may be, by the same comparison for each merge alone. It closes when a version passes, and `main` stays green. *Nothing of this repository failed, and a red `main` that means something else is one nobody looks at.* A repository whose `main` was not green in any of its last 20 runs is not compared: one that is only being set up would keep a new version from all the others. Private repositories are not named in the log, the summary or the issue, which are public.
 
 ## The agent kit
 
@@ -649,7 +671,7 @@ The job `required` takes seconds, but it is a job: while all of the account's ma
 | `tests/test_release.py` | versions, stamping, files, the order of publishing and going on after a stop, against stand-ins for GitHub and crates.io |
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |
 | `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, "Merge anyway" on, off, for another App, for an App that is not installed and where nothing can be read, whose check the rule asks for, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
-| `tests/test_canary.py` | their own tests under a new version: what is new, what failed before, and that a private one is not named |
+| `tests/test_canary.py`, `tests/test_affects.py` | their own tests under a new version: what is new, what failed before, that a private one is not named, how trials follow each other on a busy day; which suites a change can matter to, and how it is known what they use |
 | `tests/test_live.py` | how each test program says that a test ended, and that a dashboard which is away changes nothing |
 | `tests/test_supply.py` | what the supply keeps, a machine started from last night's or prepared anew |
 | `tests/test_neighbours.py` | what of a new version would turn other repositories red, and what was red before |
@@ -659,7 +681,7 @@ The job `required` takes seconds, but it is a job: while all of the account's ma
 | `tests/webhook-setup.test.mjs` | `setup.mjs` end to end against stand-ins (GitHub's and Cloudflare's APIs, the Worker's status, `wrangler`, `gh`, a browser): an App that lacks something replaced (with the old one's page to delete it), one that has everything kept; deploy with the account and both `--var`s, the manifest and its forged-state refusal, the App's secrets (key as PKCS#8), waiting for the installation with the App's JWT, the checked Cloudflare token stored with `gh`; remote parsing, account ids, the token page |
 | `dashboard/dashboard_test.go`, `dashboard/web/tests/` | the dashboard against an invented GitHub with twelve weeks of runs; a client that reads only what the stream names; its interface and every journey of the demo on a desktop and a phone; `qa.py` against it |
 
-This repository's CI is the pipeline **from the commit under test** (`uses: ./.github/workflows/standards.yml`), so a change to it is exercised by itself before it merges. What only other repositories can show is looked for by `ci/neighbours.py` and `ci/canary.py` before the tag moves, and the tag can be moved back. It is moved with `STANDARDS_TOKEN`: *with the job's own token GitHub refuses a commit whose workflow files differ from main's by then, and a version that had passed after six hours stayed where it was, because something had been merged meanwhile.*
+This repository's CI is the pipeline **from the commit under test** (`uses: ./.github/workflows/standards.yml`), so a change to it is exercised by itself before it merges. What only other repositories can show is looked for by `ci/neighbours.py` and [the canary](#the-canary) before the tag moves, and the tag can be moved back. It is moved with `STANDARDS_TOKEN`: *with the job's own token GitHub refuses a commit whose workflow files differ from main's by then, and a version that had passed after six hours stayed where it was, because something had been merged meanwhile.*
 
 ## Limits
 

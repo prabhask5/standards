@@ -28,7 +28,7 @@ runs:
         owner=$(sed -n 's/^owner = "\(.*\)"$/\1/p' "$RUNNER_TEMP/standards/standard.toml" | head -n 1)
         export STANDARDS_GATEWAY="$RUNNER_TEMP/gateway" STANDARDS_STORE="ghcr.io/${owner,,}/standards-supply"
         printf '%s\n' "STANDARDS_GATEWAY=$STANDARDS_GATEWAY" "STANDARDS_STORE=$STANDARDS_STORE" >> "$GITHUB_ENV"
-        printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/99-standards >/dev/null
+        printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99-standards >/dev/null
         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
         # A machine's or a container's download is not reset when a packet comes late (nf_conntrack).
         sudo modprobe nf_conntrack 2>/dev/null; sudo sysctl -qw net.netfilter.nf_conntrack_tcp_be_liberal=1 2>/dev/null || true

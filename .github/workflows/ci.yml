@@ -183,65 +183,26 @@ jobs:
           git archive v2 2>/dev/null | tar -x -C "$RUNNER_TEMP/now" || echo "No tag yet: there is nothing to compare with."
           python3 ci/neighbours.py "$RUNNER_TEMP/now"
 
-  # Their own tests, private repositories' too, each in its own repository from a branch that calls this
-  # commit. What fails there twice and not on their main keeps the tag where it is. That is said in an issue and
-  # not by a red main: nothing of this repository failed.
+  # Their own tests come after this run, in one that tries every merge since `v2` together (canary.yml): `main` waits
+  # for none of it. At night too, for a version that is still held back: what stopped it may be mended where it was.
+  # That this job passed is the word that the commit may be tried (canary.py, `newest`).
   canary:
     needs: [ci, neighbours, machine-try]
     # (The gate's word, not the run's: for GitHub a run failed whose lost job passed on its second machine.)
-    if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' && needs.neighbours.result == 'success' && needs.machine-try.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350 # GitHub ends every job after 360
-    permissions:
-      contents: read
-      issues: write # the one issue of a version that is held back
-    outputs:
-      passed: ${{ steps.try.outputs.passed }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - id: try
-        env:
-          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
-        run: |
-          passed() { echo "passed=true" >> "$GITHUB_OUTPUT"; }
-          [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: only the checks above were tried."; passed; exit 0; }
-          python3 ci/canary.py --sha "$GITHUB_SHA" --found "$RUNNER_TEMP/found.txt" && passed && exit 0
-          [ $? != 3 ] || { echo "outdated=true" >> "$GITHUB_OUTPUT"; exit 0; } # a newer version is tried instead: the tag waits for it
-          [ -s "$RUNNER_TEMP/found.txt" ] || exit 1 # it could not try them: that is this repository's
-          echo "::warning title=v2 stays where it is::What this version turns red in other repositories is in the log and in an issue."
-      - if: steps.try.outputs.outdated != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 ci/canary.py --sha "$GITHUB_SHA" --tell "$RUNNER_TEMP/found.txt"
-
-  # Repositories call the pipeline at the tag `v2`. It moves to a commit of main once everything above
-  # passed on it, and only forward.
-  channel:
-    needs: [ci, neighbours, canary]
-    if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' && needs.canary.outputs.passed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' && needs.machine-try.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' && needs.neighbours.result == 'success' || inputs.mode == 'nightly' && !inputs.suite) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: write
-      actions: write # to start the reconciler
+      actions: write
     steps:
       - env:
-          # GitHub refuses the job's own token a commit whose workflows are not those of main any more, and a trial
-          # takes hours: something may have been merged since.
-          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN || github.token }}
-          STARTS: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          ref="repos/$GITHUB_REPOSITORY/git/refs"
-          # (gh prints the answer's body when there is no such tag.)
-          if ! now=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v2" --jq .object.sha 2>/dev/null); then gh api "$ref" -f ref=refs/tags/v2 -f sha="$GITHUB_SHA" --jq .ref; exit; fi
-          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq .status)
-          [ "$ahead" = ahead ] || { echo "v2 is at $now, which is not behind this commit ($ahead): left there"; exit 0; }
-          gh api -X PATCH "$ref/tags/v2" -f sha="$GITHUB_SHA" -F force=true --jq .ref
-          # The files every repository has come from the tag, and a night that failed may have failed for what is mended here.
-          GH_TOKEN="$STARTS" gh workflow run reconcile.yml -R "$GITHUB_REPOSITORY" --ref main
+          for try in 1 2 3; do
+            gh workflow run canary.yml -R "$GITHUB_REPOSITORY" --ref main -f sha="$GITHUB_SHA" && exit 0
+            sleep $((try * 20))
+          done
+          exit 1
 
   # The webhook Worker (webhook/), with the Cloudflare token `node webhook/setup.mjs` stored. Without
   # one the webhook is not set up in this copy, and there is nothing to deploy.

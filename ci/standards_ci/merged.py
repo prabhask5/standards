@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import changes, github, history, machine
+from . import changes, github, history, machine, uses
 
 # What says something else on main: the checks of the change itself, which read its commits or its files alone.
 OF_THE_CHANGE = ("hygiene", "secrets", "sync", "cmake-lint")
@@ -28,7 +28,7 @@ def _record(repo: str, run: dict) -> dict | None:
     if not run["path"].split("@")[0].endswith("/ci.yml") or machine.is_one(run) or run["conclusion"] == "cancelled":
         return None
     kept = [a for a in github.every(f"repos/{repo}/actions/runs/{run['id']}/artifacts", "artifacts") if a["name"] == "standards-record" and not a["expired"]]
-    return json.loads(github.artifact(repo, max(kept, key=lambda a: a.get("created_at", ""))["id"])["record.json"]) if kept else None
+    return uses.unfold(json.loads(github.artifact(repo, max(kept, key=lambda a: a.get("created_at", ""))["id"])["record.json"])) if kept else None
 
 
 def released(repo: str, sha: str, here: str) -> dict | None:
