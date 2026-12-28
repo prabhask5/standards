@@ -379,7 +379,7 @@ def cmd_release(args) -> int:
         else:
             release.can_publish(root, cfg, about["version"])
             files = sorted(p for p in out.iterdir() if p.is_file())
-            release.draft(args.repo, about, files)
+            release.draft(root, cfg, args.repo, about, files)
             print(release.publish_crates(root, cfg, about["version"]))
             release.publish(args.repo, about, files)
             print(f"{about['tag']} is out: https://github.com/{args.repo}/releases/tag/{about['tag']}")

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -298,11 +299,21 @@ class Publishing(unittest.TestCase):
             release.publish("alex/tool", self.ABOUT, self.files)
         self.assertIn("--latest=false", self.did("edit")[0])
 
+    def draft(self, before=None, now=None):
+        """With the tests/ci.toml of the last release, and today's."""
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "tests").mkdir()
+        (root / "tests/ci.toml").write_text(before if before is not None else "version = 2\n")
+        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=alex", "-c", "user.email=alex@example.com", "commit", "-qm", "x"], ["tag", "v1.0.0"]):
+            subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+        release.draft(root, tomllib.loads(now or before or "").get("release", {}), "alex/tool", self.ABOUT, self.files)
+
     def did(self, word):
         return [c for c in self.calls if c[1] == word]
 
     def test_a_draft_first_and_public_last(self):
-        release.draft("alex/tool", self.ABOUT, self.files)
+        self.draft()
         self.assertIn("--draft", self.did("create")[0])
         self.assertEqual(self.did("edit"), [])
         release.publish("alex/tool", self.ABOUT, self.files)
@@ -311,16 +322,56 @@ class Publishing(unittest.TestCase):
     def test_a_file_the_last_release_had_is_never_left_out(self):
         self.assets.append("tool-1.0.0-arm.tar.gz")
         with self.assertRaisesRegex(release.Refused, "tool-1.0.0-arm.tar.gz"):
-            release.draft("alex/tool", self.ABOUT, self.files)
+            self.draft()
         self.assertEqual(self.did("create"), [])
+
+    FILES = 'version = 2\n[release]\nbinaries = ["tool", "extra"]\n[release.files]\n"tool-{version}-x86.tar.gz" = "tool"\n'
+
+    def test_a_file_that_was_taken_out_of_ci_toml_is_gone_on_purpose_and_the_notes_say_so(self):
+        self.assets += ["extra-linux-amd64", "extra-linux-arm64"]
+        self.draft(self.FILES + '"extra-linux-{arch}" = "extra"\n', self.FILES)
+        made = self.did("create")[0]
+        self.assertIn("--generate-notes", made)
+        said = made[made.index("--notes") + 1]
+        self.assertIn("since v1.0.0: `extra-linux-amd64`, `extra-linux-arm64`.", said)
+        self.assertNotIn("tool-1.0.0", said)
+
+    def test_a_file_that_is_still_declared_and_was_not_built_is_refused(self):
+        self.assets += ["extra-linux-amd64", "old-linux-amd64"]
+        both = self.FILES + '"extra-linux-{arch}" = "extra"\n'
+        with self.assertRaisesRegex(release.Refused, "look for them: extra-linux-amd64$"):  # and the other is not blamed
+            self.draft(both + '"old-linux-{arch}" = "tool"\n', both)
+        with self.assertRaisesRegex(release.Refused, "old-linux-amd64$"):  # nobody ever declared it
+            self.draft(both, self.FILES)
+        self.assertEqual(self.did("create"), [])
+
+    def test_a_file_that_was_renamed_is_the_old_name_gone(self):
+        self.assets.append("extra-linux-amd64")
+        (self.out / "more-linux-amd64").write_text("x")
+        self.files = sorted(self.out.iterdir())
+        self.draft(self.FILES + '"extra-linux-{arch}" = "extra"\n', self.FILES + '"more-linux-{arch}" = "extra"\n')
+        self.assertIn("`extra-linux-amd64`.", " ".join(self.did("create")[0]))
+        self.assertNotIn("more-linux", " ".join(self.did("create")[0]))
+
+    def test_what_each_word_of_release_declares(self):
+        every = {"binaries": ["tool"], "mac": ["tool"], "packages": ["deb"], "installer": "scripts/install.sh"}
+        for name, without in (("tool-1.0.0-x86_64-unknown-linux-musl.tar.gz", "binaries"), ("tool-darwin-arm64", "mac"), ("tool_1.0.0-1_amd64.deb", "packages"), ("install.sh", "installer")):
+            self.assertTrue(release.declared(every, "1.0.0", name), name)
+            self.assertFalse(release.declared({k: v for k, v in every.items() if k != without}, "1.0.0", name), name)
+        self.assertFalse(release.declared(every, "1.0.0", "tool-1.0.0-1.x86_64.rpm"))
+
+    def test_where_the_last_ci_toml_cannot_be_read_nothing_is_let_go(self):
+        self.assets.append("extra-linux-amd64")
+        with self.assertRaisesRegex(release.Refused, "extra-linux-amd64"):
+            self.draft("not toml", self.FILES)
 
     def test_a_release_that_stopped_goes_on_and_one_that_is_out_is_left(self):
         self.state = True
-        release.draft("alex/tool", self.ABOUT, self.files)
+        self.draft()
         self.assertEqual([c[1] for c in self.calls][-3:], ["delete", "create", "upload"], "of this commit, whatever the draft was of")
         self.state = False
         with self.assertRaisesRegex(release.Refused, "released already"):
-            release.draft("alex/tool", self.ABOUT, self.files)
+            self.draft()
 
     def test_what_a_stranger_downloads_is_what_was_built(self):
         with mock.patch.object(release, "digest", side_effect=lambda p: str(p)):

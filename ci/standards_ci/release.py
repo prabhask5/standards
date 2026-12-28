@@ -318,6 +318,27 @@ def missing(files: list[Path], version: str, before: list[str], last_version: st
     return sorted(n for n in before if like(n, last_version) not in have)
 
 
+def declared(release: dict, version: str, name: str) -> bool:
+    """Whether `[release]` says a release of this version has a file of this name. A package's name is its crate's,
+    so of packages the kind is what is said."""
+    names = {"SHA256SUMS", Path(release.get("installer") or "").name}
+    if release.get("binaries"):
+        for arch, target in TARGETS.items():
+            names |= {k.format(arch=arch, target=target, version=version) for k in release.get("files", {})} or {f"{b}-{version}-{target}.tar.gz" for b in release["binaries"]}
+        names |= {f"{n}-darwin-arm64" for n in release.get("mac", [])}
+    return name in names or name.rpartition(".")[2] in release.get("packages", [])
+
+
+def dropped(root: Path, release: dict, last_version: str, gone: list[str]) -> list[str]:
+    """Those of the files `gone` that are gone on purpose: tests/ci.toml said of them at the last release, and does
+    not any more."""
+    try:
+        before = tomllib.loads(_git(root, "show", f"v{last_version}:tests/ci.toml")).get("release", {})
+        return [n for n in gone if declared(before, last_version, n) and not declared(release, last_version, n)]
+    except (tomllib.TOMLDecodeError, AttributeError, KeyError, IndexError, ValueError, TypeError):
+        return []  # written for another standards: nothing is known of what it said
+
+
 # ---- crates.io ------------------------------------------------------------------------------------
 
 INDEX = "https://index.crates.io"
@@ -436,21 +457,25 @@ def _gh(*args: str, ok: bool = True) -> str:
     return ""
 
 
-def draft(repo: str, about: dict, files: list[Path]) -> None:
+def draft(root: Path, release: dict, repo: str, about: dict, files: list[Path]) -> None:
     """The release with its files, not public yet. One that stopped here before is made again: it may
     have been another commit's, and nobody has seen it."""
-    tag = about["tag"]
+    tag, notes = about["tag"], []
     if about.get("last"):
         before = json.loads(_gh("release", "view", f"v{about['last']}", "-R", repo, "--json", "assets", ok=False) or '{"assets": []}')
         gone = missing(files, about["version"], [a["name"] for a in before["assets"]], about["last"])
-        if gone:
-            raise Refused(f"v{about['last']} had files this release lacks, and installers may look for them: {', '.join(gone)}")
+        meant = dropped(root, release, about["last"], gone)
+        if set(gone) - set(meant):
+            raise Refused(f"v{about['last']} had files this release lacks, and installers may look for them: {', '.join(n for n in gone if n not in meant)}")
+        if meant:
+            print(f"No longer in [release] of tests/ci.toml, so gone on purpose: {', '.join(meant)}")
+            notes = ["--notes", f"**No longer part of a release**, since v{about['last']}: {', '.join(f'`{n}`' for n in meant)}."]
     is_draft = json.loads(_gh("release", "view", tag, "-R", repo, "--json", "isDraft", ok=False) or "{}").get("isDraft")
     if is_draft is False:
         raise Refused(f"{tag} is released already")
     if is_draft:
         _gh("release", "delete", tag, "-R", repo, "--yes")
-    _gh("release", "create", tag, "-R", repo, "--draft", "--target", about["commit"], "--title", tag, "--generate-notes",
+    _gh("release", "create", tag, "-R", repo, "--draft", "--target", about["commit"], "--title", tag, "--generate-notes", *notes,  # (these stand before the generated ones)
         *(["--notes-start-tag", f"v{about['last']}"] if about.get("last") else []), *(["--prerelease"] if about["pre"] else []))
     _gh("release", "upload", tag, "-R", repo, "--clobber", *map(str, files))
 
