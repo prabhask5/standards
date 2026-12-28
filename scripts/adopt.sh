@@ -23,7 +23,7 @@ from_owner="prabhask5"
 # A copy's installer is read from the copy itself: get.prabhas.io only serves the original's.
 from_get="https://get.prabhas.io/standards/install.sh"
 files=(install.sh .github/workflows/standards.yml templates/ci.yml templates/pre-push .githooks/pre-push standard.toml
-       README.md CONTRIBUTING.md SECURITY.md docs/development.md docs/dashboard.md dashboard/compose.yml)
+       README.md CONTRIBUTING.md SECURITY.md docs/development.md docs/dashboard.md docs/one-person-apps.md dashboard/compose.yml)
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue
   # Repository first (it contains the owner), then the owner in the standard.

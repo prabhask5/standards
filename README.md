@@ -154,6 +154,8 @@ With [devbox](https://github.com/prabhask5/devbox), it is one line of your dotfi
 
 An optional page of your own: what waits for you, every pull request with its conversation, changes and CI, live runs, flaky tests and quarantine, how fast CI answers, releases, and pushes to your phone. One small container, with Docker Compose or on a platform such as Dokploy: [docs/dashboard.md](docs/dashboard.md). CI never depends on it.
 
+It is one of a kind: self-hosted, for one person, with a demo and an iPhone app. What apps of that kind have in common is written down in [docs/one-person-apps.md](docs/one-person-apps.md), and a repository follows it by saying so in its `CLAUDE.md`. It is no part of the standard.
+
 ## Run your own copy
 
 To hold all *your* repositories to your own standard:

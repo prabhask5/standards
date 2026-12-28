@@ -60,6 +60,7 @@ This is a firm rule. It wins over the habit of running "everything once more, to
 
 ## A repository's own agent files
 
+- **An app for one person**: where a repository's `CLAUDE.md` says that it follows [Apps for one person](../docs/one-person-apps.md), that document holds for its demo, passcode, Settings, API, messages, signal and opening. Nothing of it holds anywhere else.
 - A repository's file that contradicts these rules is a bug. Follow these rules, say so, and take the contradiction out in the same pull request.
 - Never write these rules, or what the shared pipeline does, into a repository's `CLAUDE.md`. It holds what is particular to that repository.
 
