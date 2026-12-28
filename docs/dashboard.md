@@ -108,7 +108,7 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 
 It is a mode. **Settings, Demo, Open the demo** turns it on (or `/demo` itself, for somebody who is not signed in). While it is on, every other page opens as its twin under `/demo`, in that browser, until you press **Exit** at the foot of the screen (or **Leave the demo** in the list of journeys), or for a day.
 
-It opens with thirteen **journeys**, each one story from its beginning to its end: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a bad line, machines for agents, looking after it all, what follows a failed night, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
+It opens with fourteen **journeys**, each one story from its beginning to its end: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a bad line, machines for agents, a job of your own, looking after it all, what follows a failed night, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
 
 - The guide at the foot says what there is to see, and what comes next is marked on the page. **Next** does it, with a finger you can see, or you do it yourself: that goes on just the same. Nothing moves on without you. While something runs, **Skip ahead** brings it to its end.
 - The arrow goes one step back, the round one shows a step again, and a tap on the journey's name opens the list, where you can go to any step. A journey is kept where you left it.
@@ -137,6 +137,7 @@ It prints an address that you open once to let it in, compares every answer with
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let one or all decide again |
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
 | Repositories | Each repository: main, nightly, latest release, suites, what the standard asks of it that is not so yet, and its iPhone app: the version, what each iPhone has, until when it opens | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings; of an iPhone app go back to an earlier version, withdraw the newest, release what is in none, turn its pushes off |
+| Machines | The [machines that stay](machines.md): yours and your agents'. One of them: each command and what it prints, the ports of its servers, the pictures an agent fetched, and the files a command was to keep, for a week also after the machine has ended | Run a command, on the machine that is there for the branch or a new one, and be told when it ends; run it again, stop it, download what it left, end a machine |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
 | Settings | GitHub, pushes, the apps you let in, whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
 
@@ -185,7 +186,7 @@ A program no browser can come back to (a script, a server) has two ways. It open
 | `iphone` | The iPhone apps, their versions, icons and signatures, and what a pull request makes of one (`pulls/owner/name/7/iphone`); home |
 | `notice` | The notices |
 | `settings`, `devices`, `log`, `standards` | The settings; the apps that were let in; `audit`; which commit of standards is in use |
-| `machines` | GitHub's machines that agents have: whose each is and what it does, whether there is room for one more, and what is left of the free minutes ([docs/machines.md](machines.md)) |
+| `machines` | GitHub's machines that stay: whose each is and what it does, whether there is room for one more, and what is left of the free minutes ([docs/machines.md](machines.md)) |
 | `github` | How GitHub is read: home's `synced` and `deaf`, and `settings/hooks`. At most once a minute |
 | `first` | How far the first reading of GitHub is (home) |
 | `all` | Everything: too much changed at once, or you did not keep up |

@@ -17,6 +17,8 @@ from pathlib import Path
 
 WAIT = 20            # seconds a question for work may stay open
 PATIENCE = 5 * 60    # seconds the host may not answer before this gives up
+AT_WORK = 60 * 60    # the same while a command runs: hours of work are not thrown away because the host is being replaced
+NO_HOST = "404 page not found"  # what a proxy says while the program behind it is replaced
 PIECE = 512 * 1024   # of output in one letter
 OURS = "refs/standards/machine"  # the checkout as it was sent
 
@@ -30,10 +32,11 @@ class Host:
 
     def __init__(self, address: str, key: str):
         self.address, self.key = address.rstrip("/"), key
+        self.busy = lambda: False  # whether something runs here; it keeps the machine alive too
 
     def call(self, method: str, path: str, data=None, timeout: float = 60, to: Path | None = None) -> dict:
         """One letter, sent again while there is no answer. The body is bytes, or a file."""
-        until, pause = time.monotonic() + PATIENCE, 1.0
+        began, pause = time.monotonic(), 1.0
         while True:
             body = data.open("rb") if isinstance(data, Path) else data
             head = {"Authorization": f"Bearer {self.key}", "User-Agent": "standards-machine", "Content-Type": "application/octet-stream"}
@@ -48,16 +51,17 @@ class Host:
                         return {}
                     return json.loads(r.read() or b"{}")
             except urllib.error.HTTPError as e:
-                if e.code in (401, 404, 410):
+                away = e.code == 404 and e.read(100).decode("utf-8", "replace").strip() == NO_HOST
+                if e.code in (401, 404, 410) and not away:
                     raise Gone(str(e.code)) from None
-                if e.code < 500:
+                if e.code < 500 and not away:
                     raise
             except (OSError, ValueError):
                 pass
             finally:
                 if isinstance(data, Path):
                     body.close()
-            if time.monotonic() > until:
+            if time.monotonic() - began > (AT_WORK if self.busy() else PATIENCE):
                 raise Gone("it does not answer")
             time.sleep(pause)
             pause = min(pause * 2, 15)
@@ -67,15 +71,25 @@ class Worker:
     def __init__(self, host: Host, folder: Path, alive: Path, env: dict[str, str]):
         self.host, self.folder, self.alive, self.env = host, folder, alive, env
         self.running: dict[int, subprocess.Popen] = {}
+        self.servers: set[int] = set()  # those of them that stay: they alone keep no machine up
+        host.busy = self.busy
         self.files = threading.Lock()  # one change of the checkout at a time
+
+    def busy(self) -> bool:
+        """Whether a command runs. The machine ends ten minutes after the last time this was so."""
+        if any(p.poll() is None for n, p in list(self.running.items()) if n not in self.servers):
+            self.alive.touch()
+            return True
+        return False
 
     def run(self) -> None:
         """Until the host has no use for it: work comes one after another, and commands run beside each other."""
         while True:
-            for p in list(self.running.values()):
-                if p.poll() is None:
-                    self.alive.touch()
-            x = self.host.call("POST", f"/next?wait={WAIT}", b"{}", timeout=WAIT + 30).get("work")
+            self.busy()
+            said = self.host.call("POST", f"/next?wait={WAIT}", b"{}", timeout=WAIT + 30)
+            if said.get("stay"):  # somebody holds it
+                self.alive.touch()
+            x = said.get("work")
             if not x:
                 continue
             self.alive.touch()
@@ -104,6 +118,8 @@ class Worker:
         """Runs it and sends what it prints as it comes."""
         where = (self.folder / x.get("folder", "")).resolve()
         p = subprocess.Popen(["bash", "-c", x["run"]], cwd=where, env=self.env, stdin=subprocess.PIPE if x.get("input") else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        if x.get("serve"):
+            self.servers.add(x["n"])
         self.running[x["n"]] = p
         if x.get("input"):
             threading.Thread(target=self.feed, args=(p, base64.b64decode(x["input"])), daemon=True).start()
@@ -111,7 +127,8 @@ class Worker:
         try:
             while said := p.stdout.read1(PIECE):
                 time.sleep(0.05)  # a little more may have come: fewer letters
-                self.alive.touch()
+                if x["n"] not in self.servers:
+                    self.alive.touch()
                 self.host.call("POST", f"/said/{x['n']}?at={at}", said)
                 at += len(said)
             code = p.wait()
@@ -165,7 +182,7 @@ class Worker:
         with self.files, tempfile.TemporaryDirectory() as d:
             packed = Path(d) / "files.tgz"
             subprocess.run(["tar", "-czf", str(packed), "--", *x["paths"]], cwd=self.folder, env={**self.env, "COPYFILE_DISABLE": "1"}, check=True, capture_output=True, text=True)
-            self.host.call("PUT", "/files", packed, timeout=300)
+            self.host.call("PUT", f"/files?n={x['n']}", packed, timeout=300)
         return 0
 
 

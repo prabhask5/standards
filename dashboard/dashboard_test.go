@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,34 @@ type world struct {
 	s    *Server
 	web  *httptest.Server
 	c    *http.Client
+
+	answers *atomic.Pointer[http.Handler]
+}
+
+func (w *world) serves() {
+	h := w.s.routes()
+	w.answers.Store(&h)
+}
+
+// replaced puts the next version of the program in the place of this one, as a deployment does: over the same data,
+// and with a moment in which a proxy says that nobody is there.
+func (w *world) replaced() {
+	w.t.Helper()
+	nobody := http.Handler(http.NotFoundHandler())
+	w.answers.Store(&nobody)
+	w.s.lines.outputs()
+	was := w.s
+	next, err := newServer(was.store.dir, was.address, was.gh.api, "FAKE", "")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if !next.watch.everything(context.Background()) {
+		w.t.Fatal("the fake could not be read")
+	}
+	next.appsKey = was.appsKey
+	time.Sleep(300 * time.Millisecond)
+	w.s = next
+	w.serves()
 }
 
 // start is a dashboard that has read the fake once, with nobody signed in.
@@ -49,10 +78,12 @@ func start(t *testing.T) *world {
 	if !s.watch.everything(context.Background()) {
 		t.Fatal("the fake could not be read")
 	}
-	web := httptest.NewServer(s.routes())
+	answers := &atomic.Pointer[http.Handler]{}
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*answers.Load()).ServeHTTP(w, r) }))
 	t.Cleanup(web.Close)
 	jar, _ := cookiejar.New(nil)
-	w := &world{t, fake, s, web, &http.Client{Jar: jar}}
+	w := &world{t, fake, s, web, &http.Client{Jar: jar}, answers}
+	w.serves()
 	s.appsKey.by(fakegithub.AppsPage).keys["k1"] = fakegithub.Key()
 	w.board(nil)
 	return w

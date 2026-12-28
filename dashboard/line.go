@@ -23,7 +23,8 @@ import (
 
 // A line between an agent and a machine of GitHub's (docs/machines.md). Neither can be called, so both call here:
 // the machine asks for work and says what came of it, the agent leaves work and reads that. Whatever passes
-// is theirs; it is kept in memory, or in a file until the other has it, and is gone with the machine.
+// is theirs; a file lies here until the other has it. All of it is on the disk too (remember.go), so that a new
+// version of this program ends nobody's work.
 //
 // Nobody is let in by this program's own sign-in. The agent makes a secret and starts the machine with that secret's
 // fingerprint, which GitHub lets only somebody do who may write to the repository; GitHub signs for the machine which
@@ -31,7 +32,6 @@ import (
 
 const (
 	linesAtOnce  = 40
-	keptAfter    = time.Hour        // a machine that ended can still be asked what became of it
 	outputKept   = 4 << 20          // of each piece of work, the newest
 	largestFile  = 90 << 20         // Cloudflare takes no more than 100 MB
 	outputsKept  = 60               // pieces of work that have ended and can still be read again
@@ -39,6 +39,7 @@ const (
 	waitsAtMost  = 25 * time.Second // for something to say: under what a proxy allows
 	idleWhenFull = time.Minute      // a machine without work goes when CI waits for a runner (patience)
 	patienceMost = 10 * time.Minute
+	longestHold  = time.Hour
 	lineAlive    = 390 * time.Minute // GitHub ends a job after six hours; what is said to go on for longer ended unheard
 )
 
@@ -54,6 +55,12 @@ type Work struct {
 	Of     int      `json:"of,omitempty"`    // which work to stop
 	Input  []byte   `json:"input,omitempty"` // what a command reads
 
+	Serve int      `json:"serve,omitempty"` // it is a server at this port: it stays, and alone is no reason to keep the machine
+	Hold  int      `json:"hold,omitempty"`  // with do = hold: how many seconds after its last work nobody takes the machine
+	Keep  []string `json:"keep,omitempty"`  // what lies here once the command has ended, for whoever comes later
+	Tell  bool     `json:"tell,omitempty"`  // the owner wants to know when it has ended
+	For   int      `json:"for,omitempty"`   // a give this program asked for: the command whose files they are
+
 	// For the owner's page (machines.go): on which branch it is done, and what it is called where its command says little.
 	Branch string `json:"branch,omitempty"`
 	Name   string `json:"name,omitempty"`
@@ -68,11 +75,15 @@ type Came struct {
 
 type work struct {
 	Work
-	taken  bool
-	left   time.Time // when it was left here
-	output []byte
-	from   int // where output begins: what came before was let go
-	came   *Came
+	taken   bool
+	stopped bool // the owner ended it
+	unsaid  bool // the disk has not all of its output
+	gap     bool // this program began anew meanwhile: what the disk has of its output may not be all of it
+	ended   time.Time
+	left    time.Time // when it was left here
+	output  []byte
+	from    int // where output begins: what came before was let go
+	came    *Came
 }
 
 // Stands is how a machine stands, as it said itself.
@@ -88,7 +99,17 @@ type Stands struct {
 }
 
 type line struct {
-	secret, key  string // fingerprints
+	id           string
+	secret, key  string                 // fingerprints
+	here         bool                   // asked for since this program began
+	from         time.Time              // when what was read of it was written
+	unsaved      bool                   // the disk has not all of it
+	matters      bool                   // it must be there before anybody is answered
+	told         func(l *line, x *work) // as Lines.say, for the commands that end with the machine
+	own          bool                   // the owner had it started, on the page
+	hold         time.Duration
+	kept         []Kept
+	pictures     []MachineShot
 	repo, system string
 	run          string
 	attempt      int
@@ -108,6 +129,7 @@ type Lines struct {
 	mu  sync.Mutex
 	dir string
 	all map[string]*line
+	say func(l *line, x *work) // a command the owner waits for has ended
 }
 
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
@@ -118,6 +140,7 @@ func (l *line) tell() {
 }
 
 func (l *line) over(why, says string) {
+	l.unsaved = true
 	if l.stands.State != "ended" {
 		l.stands = Stands{State: "ended", Why: why, Says: says}
 	}
@@ -126,9 +149,13 @@ func (l *line) over(why, says string) {
 	}
 	for _, x := range l.all {
 		if x.came == nil {
-			x.came = &Came{Code: -1, Says: "the machine is gone: " + cmp.Or(l.stands.Says, l.stands.Why)}
+			x.came, x.ended = &Came{Code: -1, Says: "the machine is gone: " + cmp.Or(l.stands.Says, l.stands.Why)}, l.ended
+			if x.Tell && l.told != nil {
+				l.told(l, x)
+			}
 		}
 	}
+	l.hold = 0
 	l.drop()
 	l.tell()
 }
@@ -152,7 +179,12 @@ func (l *line) patience() time.Duration {
 			most = max(most, time.Duration(x.came.Seconds*float64(time.Second)))
 		}
 	}
-	return min(most, patienceMost)
+	return max(min(most, patienceMost), l.hold)
+}
+
+// held says whether nobody may take it now, though CI waits: whoever tries an app on it thinks between two commands.
+func (l *line) held(now time.Time) bool {
+	return l.hold > 0 && l.ended.IsZero() && (l.works() || now.Sub(l.last) < l.hold)
 }
 
 // does is what it does now, for the owner's page: its state, what of, and since when.
@@ -161,7 +193,7 @@ func (l *line) does() (state, what string, since time.Time) {
 		return "preparing", l.stands.Doing, l.began
 	}
 	for _, x := range slices.Backward(l.all) {
-		if x.Do != "run" {
+		if x.Do != "run" || x.Serve > 0 {
 			continue
 		}
 		what = cmp.Or(x.Name, firstLine(x.Run))
@@ -184,9 +216,10 @@ func firstLine(command string) string {
 	return first
 }
 
+// works says whether anything but a server goes on there.
 func (l *line) works() bool {
 	for _, x := range l.all {
-		if x.came == nil {
+		if x.came == nil && x.Serve == 0 {
 			return true
 		}
 	}
@@ -199,8 +232,9 @@ func (ls *Lines) tidy(now time.Time) {
 		if l.ended.IsZero() && now.Sub(l.began) > lineAlive {
 			l.over("limit", "")
 		}
-		if !l.ended.IsZero() && now.Sub(l.ended) > keptAfter {
+		if !l.ended.IsZero() && now.Sub(l.ended) > l.keptFor() {
 			delete(ls.all, id)
+			ls.forget(l)
 		}
 	}
 }
@@ -297,7 +331,7 @@ func (s *Server) lineHello(w http.ResponseWriter, r *http.Request) {
 	case repo == nil, c.Event != "workflow_dispatch", s.watch.whose() != "" && !strings.HasPrefix(c.Workflow, s.watch.whose()+"/.github/workflows/machine.yml@"):
 		plain(w, 403, "not a machine of standards in a repository that is watched")
 		return
-	case err != nil || len(secret) != sha256.Size || len(id) < 16 || len(id) > 64 || counts[said.System] == 0:
+	case err != nil || len(secret) != sha256.Size || !lineID.MatchString(id) || counts[said.System] == 0:
 		plain(w, 400, "its session is no fingerprint of a secret")
 		return
 	}
@@ -309,18 +343,30 @@ func (s *Server) lineHello(w http.ResponseWriter, r *http.Request) {
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
 	s.lines.tidy(now)
-	if had := s.lines.all[id]; had != nil && (had.run != c.Run || had.attempt >= said.Attempt) {
+	if had := s.lines.get(id); had != nil && (had.run != c.Run || had.attempt >= said.Attempt) {
 		plain(w, 409, "this machine is there already")
 		return
 	}
-	if len(s.lines.all) >= linesAtOnce {
+	if s.lines.going() >= linesAtOnce {
 		plain(w, 503, "too many machines")
 		return
 	}
-	l := &line{secret: strings.ToLower(said.Session), key: fingerprint(key), repo: c.Repository, system: said.System, run: c.Run, attempt: said.Attempt,
-		stands: Stands{State: "preparing"}, files: map[string]string{}, last: now, began: now, changed: make(chan struct{})}
-	s.lines.all[id] = l
-	defer s.lineShows(l)
+	l := s.lines.all[id]
+	switch {
+	case l == nil || l.stands.State != "asked":
+		if l != nil {
+			s.lines.forget(l)
+		}
+		l = &line{id: id, secret: strings.ToLower(said.Session), repo: c.Repository, system: said.System, run: c.Run, files: map[string]string{}, changed: make(chan struct{})}
+		s.lines.all[id] = l
+	case !same(l.secret, strings.ToLower(said.Session)) || l.repo != c.Repository || l.system != said.System:
+		plain(w, 403, "not the machine that was asked for here")
+		return
+	}
+	// (one the page asked for has its work already)
+	l.key, l.attempt, l.stands, l.last, l.began = fingerprint(key), said.Attempt, Stands{State: "preparing"}, now, now
+	l.here, l.told = true, s.lines.say
+	defer func() { s.lines.write(l); s.lineShows(l) }()
 	if why != "" {
 		l.over("full", why)
 		plain(w, 410, why)
@@ -341,7 +387,7 @@ func (s *Server) lined(agent bool, h func(http.ResponseWriter, *http.Request, *l
 		s.lines.mu.Lock()
 		defer s.lines.mu.Unlock()
 		s.lines.tidy(time.Now())
-		l := s.lines.all[r.PathValue("id")]
+		l := s.lines.get(r.PathValue("id"))
 		if l == nil {
 			plain(w, 404, "there is no such machine, or not any more")
 			return
@@ -359,6 +405,7 @@ func (s *Server) lined(agent bool, h func(http.ResponseWriter, *http.Request, *l
 			return
 		}
 		h(w, r, l)
+		s.lines.remember(l)
 		s.lineShows(l)
 	}
 }
@@ -366,7 +413,13 @@ func (s *Server) lined(agent bool, h func(http.ResponseWriter, *http.Request, *l
 // lineShows tells the owner's page when something it shows of this machine is not as it was. It holds the lock.
 func (s *Server) lineShows(l *line) {
 	state, what, _ := l.does()
-	if now := strings.Join([]string{state, what, l.branch, strconv.FormatBool(l.ended.IsZero())}, "\n"); now != l.shown {
+	ended := 0
+	for _, x := range l.all {
+		if x.came != nil {
+			ended++
+		}
+	}
+	if now := strings.Join([]string{state, what, l.branch, strconv.FormatBool(l.ended.IsZero()), l.hold.String(), strconv.Itoa(len(l.all)), strconv.Itoa(ended), strconv.Itoa(len(l.kept)), strconv.Itoa(len(l.pictures))}, "\n"); now != l.shown {
 		l.shown = now
 		s.hub.tell("machines")
 	}
@@ -400,6 +453,7 @@ func (s *Server) lineState(w http.ResponseWriter, r *http.Request, l *line) {
 	if !lettered(w, r, &said) {
 		return
 	}
+	l.matters = said.State != l.stands.State
 	if said.State == "ended" {
 		l.stands = said
 		l.over(said.Why, said.Says)
@@ -428,19 +482,22 @@ func (s *Server) lineNext(w http.ResponseWriter, r *http.Request, l *line) {
 		l.over("full", "a pull request waits for a runner, and this machine had no work")
 	}
 	if !l.ended.IsZero() {
+		l.matters = true
 		plain(w, 410, "nobody needs this machine any more")
 		return
 	}
-	x := next()
+	// (the machine ends by itself after ten minutes without work: `stay` says that this is not yet that)
+	x, stay := next(), l.held(time.Now())
 	if x == nil {
-		sent(w, map[string]any{})
+		sent(w, map[string]any{"stay": stay})
 		return
 	}
 	x.taken = true
+	l.matters = l.matters || !x.passes()
 	if x.Do == "stop" { // it has no end of its own
 		x.came = &Came{}
 	}
-	sent(w, map[string]any{"work": x.Work})
+	sent(w, map[string]any{"work": x.Work, "stay": stay})
 }
 
 func (l *line) at(r *http.Request) *work {
@@ -461,15 +518,20 @@ func (s *Server) lineSaid(w http.ResponseWriter, r *http.Request, l *line) {
 	}
 	said, _ := io.ReadAll(r.Body)
 	have := x.from + len(x.output)
-	if at < 0 || at > have {
+	if at < 0 || at > have && !x.gap {
 		plain(w, 400, "something is missing before this")
 		return
 	}
+	if at > have { // it was said to this program before it ended without a word: it is lost, and what comes now is not
+		x.output, x.from, have = nil, at, at
+	}
+	x.gap = false
 	if new := min(have-at, len(said)); new < len(said) {
 		x.output = append(x.output, said[new:]...)
 		if more := len(x.output) - outputKept; more > 0 {
 			x.output, x.from = append([]byte{}, x.output[more:]...), x.from+more
 		}
+		x.unsaid = true
 		l.tell()
 	}
 	l.last = time.Now()
@@ -486,8 +548,19 @@ func (s *Server) lineCame(w http.ResponseWriter, r *http.Request, l *line) {
 	if !lettered(w, r, &came) {
 		return
 	}
+	l.matters = l.matters || !x.passes()
 	if x.came == nil {
-		x.came, l.last = &came, time.Now()
+		l.last = time.Now()
+		x.came, x.ended = &came, l.last
+		if len(x.Keep) > 0 {
+			l.all = append(l.all, &work{Work: Work{N: len(l.all) + 1, Do: "give", Paths: x.Keep, For: x.N}, left: l.last})
+		}
+		if x.For > 0 && came.Code != 0 {
+			l.kept = append(l.kept, Kept{Of: x.For, Paths: x.Paths, At: l.last, Says: "there was nothing to keep"})
+		}
+		if x.Tell {
+			s.lines.say(l, x)
+		}
 		l.tell()
 	}
 	sent(w, map[string]bool{})
@@ -508,6 +581,7 @@ func (s *Server) lineStands(w http.ResponseWriter, r *http.Request, l *line) {
 }
 
 func (s *Server) lineEnd(w http.ResponseWriter, _ *http.Request, l *line) {
+	l.matters = true
 	l.over("exit", "")
 	sent(w, map[string]bool{})
 }
@@ -517,7 +591,7 @@ func (s *Server) lineWork(w http.ResponseWriter, r *http.Request, l *line) {
 	if !lettered(w, r, &x) {
 		return
 	}
-	ok := map[string]bool{"run": x.Run != "", "take": x.Commit != "" && l.files["in"] != "", "give": len(x.Paths) > 0, "stop": x.Of > 0 && x.Of <= len(l.all)}
+	ok := map[string]bool{"run": x.Run != "", "take": x.Commit != "" && l.files["in"] != "", "give": len(x.Paths) > 0, "stop": x.Of > 0 && x.Of <= len(l.all), "hold": x.Hold >= 0}
 	if !l.ended.IsZero() {
 		plain(w, 410, "the machine is gone: "+cmp.Or(l.stands.Says, l.stands.Why))
 		return
@@ -532,20 +606,53 @@ func (s *Server) lineWork(w http.ResponseWriter, r *http.Request, l *line) {
 			return
 		}
 	}
-	x.N = len(l.all) + 1
+	if x.Do == "hold" {
+		s.lineHold(w, l, time.Duration(x.Hold)*time.Second)
+		return
+	}
+	x.N, x.For = len(l.all)+1, 0
 	l.last = time.Now()
-	l.all = append(l.all, &work{Work: x, left: l.last})
+	new := &work{Work: x, left: l.last}
+	l.all = append(l.all, new)
 	if x.Branch != "" {
 		l.branch = x.Branch
 	}
-	// (each request to a port of it is one: what they answered is not kept for as long as the machine is there)
-	if n := len(l.all) - 1 - outputsKept; n >= 0 {
-		if old := l.all[n]; old.came != nil {
-			old.from, old.output, old.Input = old.from+len(old.output), nil, nil
+	l.matters = l.matters || !new.passes()
+	// (each request to a port of it is one: what they answered is not kept for as long as the machine is there, and
+	// takes no place from what commands said)
+	of := 0
+	for _, old := range slices.Backward(l.all) {
+		if old.passes() != new.passes() {
+			continue
+		}
+		if of++; of > outputsKept && old.came != nil {
+			if old.output == nil && old.Input == nil {
+				break // and so are all before it
+			}
+			old.from, old.output, old.Input, old.unsaid = old.from+len(old.output), nil, nil, true
+			if old.passes() {
+				old.Run = ""
+			}
 		}
 	}
 	l.tell()
 	sent(w, map[string]int{"n": x.N})
+}
+
+// lineHold keeps the machine for whoever has it, or lets it go again. One at a time: a held one is a runner that CI
+// does not get.
+func (s *Server) lineHold(w http.ResponseWriter, l *line, long time.Duration) {
+	now := time.Now()
+	for _, x := range s.lines.all {
+		if long > 0 && x != l && x.held(now) {
+			plain(w, 409, "another machine is held, of "+x.repo+", and there is one at a time")
+			return
+		}
+	}
+	l.matters = true
+	l.hold, l.last = min(long, longestHold), now
+	l.tell()
+	sent(w, map[string]int{"hold": int(l.hold.Seconds())})
 }
 
 // lineRead: what a piece of work printed from a place on, once there is more or it has ended.
@@ -571,7 +678,7 @@ func (s *Server) lineRead(w http.ResponseWriter, r *http.Request, l *line) {
 // lineFiles: a file on its way from one to the other. It lies here until the other has it, or the next takes its place.
 func (s *Server) lineFiles(w http.ResponseWriter, r *http.Request) {
 	s.lines.mu.Lock()
-	l := s.lines.all[r.PathValue("id")]
+	l := s.lines.get(r.PathValue("id"))
 	var mine, theirs string
 	switch has := fingerprint(bearer(r)); {
 	case l == nil || !l.ended.IsZero():
@@ -599,7 +706,7 @@ func (s *Server) lineFiles(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(w, f)
 		return
 	}
-	f, err := os.CreateTemp(s.lines.dir, "line-")
+	f, err := os.CreateTemp(s.lines.dir, l.id+"-file-")
 	if err != nil {
 		slog.Error("a file for a machine cannot be kept", "error", err)
 		plain(w, 507, "there is no room for it here")
@@ -607,6 +714,10 @@ func (s *Server) lineFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err = io.Copy(f, http.MaxBytesReader(w, r.Body, largestFile))
 	err = errors.Join(err, f.Close())
+	var found scanned
+	if err == nil && mine == "out" { // what an agent fetches to look at, the owner may look at too
+		found = s.lines.looks(l.id, f.Name())
+	}
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
 	if err != nil || !l.ended.IsZero() {
@@ -617,6 +728,15 @@ func (s *Server) lineFiles(w http.ResponseWriter, r *http.Request) {
 	if old := l.files[mine]; old != "" {
 		_ = os.Remove(old)
 	}
-	l.files[mine], l.last = f.Name(), time.Now()
+	l.last = time.Now()
+	s.lines.shows(l, found.pictures)
+	n, _ := strconv.Atoi(r.URL.Query().Get("n"))
+	if mine == "out" && n > 0 && n <= len(l.all) && l.all[n-1].For > 0 {
+		s.lines.keep(l, l.all[n-1], f.Name(), found.files)
+	} else {
+		l.files[mine] = f.Name()
+	}
+	s.lines.remember(l)
+	s.lineShows(l)
 	sent(w, map[string]bool{})
 }

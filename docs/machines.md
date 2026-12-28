@@ -7,11 +7,15 @@ standards machine run -- cargo build --release      # Linux: Docker, KVM, Androi
 standards machine run --mac -- xcodebuild …         # a Mac: Xcode, an iPhone that is on, AXe that taps it
 ```
 
-The first command of a checkout starts a machine and takes a minute or more; the next ones begin at once. The machine has the repository's toolchains, packages and browsers, as its CI has them. It needs nothing but the sign-in of [`gh`](https://cli.github.com) and a repository of the standard: no agent, editor or server in particular.
+The command is what you ask for; the machine comes with it. The first command of a checkout starts one and takes a minute or more; the next ones go to the same machine and begin at once, also beside each other. The machine has the repository's toolchains, packages and browsers, as its CI has them. It needs nothing but the sign-in of [`gh`](https://cli.github.com) and a repository of the standard: no agent, editor or server in particular.
 
 | Command | |
 |---|---|
 | `standards machine run [--mac] [--no-files] -- COMMAND` | Sends the checkout as it is, committed or not, and runs the command in the same folder there. Its output comes as it is printed, and its exit code is the command's. Several can run beside each other |
+| `… run --serve PORT -- COMMAND` | It is a server: once it answers, its port is open here as with `open`, until this is stopped, and the server with it |
+| `… run --detach -- COMMAND` | Does not wait for its end. `standards machine follow [NUMBER]` shows what it prints and gives back its exit code, also from another shell and hours later |
+| `… run --keep PATH …` | The files stay on the dashboard for a week once the command has ended, also when the machine is gone |
+| `… run --hold TIME` | The machine stays this long after each command, at most an hour (`30m`), also when CI waits for a runner. `0m` lets it go |
 | `standards machine start [--mac]` | Starts it and waits until it is ready, to have it later without a wait |
 | `standards machine open [--mac] PORT` | A port of it at `http://127.0.0.1:PORT` here, until it is stopped: the page or the API of what runs there. `--at` takes another port here, and `--host NAME` asks by a name where a program answers to its own alone |
 | `standards machine up SUITE [--system NAME]` | Makes the [virtual machines](ci-toml.md#scenarios) of a suite there, goes through its steps and leaves them up. A step that fails ends it, and they stand as they were then |
@@ -21,11 +25,13 @@ The first command of a checkout starts a machine and takes a minute or more; the
 `run` and `open` take `--in NAME`: the virtual machine `up` left under that name. A command runs in it as root.
 
 - **What git ignores is not sent**, so no secret in an `.env` leaves this computer. Over there it stays between commands: the second build is quick. What a command changes in files of the repository is there until the next command brings the checkout again; `get` fetches it.
-- **It ends** ten minutes after its last command, after 5 hours 50 at the latest, and at once with `stop`.
+- **It ends** ten minutes after its last command (a server that runs is none, a request to it is), after 5 hours 50 at the latest, and at once with `stop`.
 - **A pull request comes first.** While CI waits for a runner no machine is started, and one that has had no work for a minute goes; one that took longer to get ready is left for as long as that took, ten minutes at most. The command says so and ends with 3: run it here, or later.
+- **A new version of the dashboard ends nothing.** What runs goes on, and what it prints meanwhile comes afterwards.
+- **To try an app** on it, `--hold 30m` with the first command: you look at a picture or think, and the machine with everything that runs there is still yours. One machine can be held at a time, because it is a runner CI does not get.
 - **Nothing costs money.** A public repository's machines are free. A private one's use the 2,000 free minutes a month, a Mac's ten times as fast; with none left, none is started.
 - **It works for its own repository alone**, as GitHub's terms ask, and it has no secret of it.
-- **Only the owner sees what runs there**, on the dashboard's page *Machines*: whose it is, by repository and branch, its command, and a button that ends it. The run's log, which anybody can read where the repository is public, says only that there was a machine. So a secret does not belong in a command.
+- **Only the owner sees what runs there**, on the dashboard's page *Machines*: whose it is, by repository and branch, each command and what it printed, the pictures that were fetched from it, and buttons that end a command or the machine. The owner can run commands there too, or on a machine of their own ([docs/dashboard.md](dashboard.md)). The run's log, which anybody can read where the repository is public, says only that there was a machine. So a secret does not belong in a command.
 
 ## When to use one
 
@@ -71,7 +77,7 @@ sequenceDiagram
 
 **Who may use a machine**: the agent makes a secret and starts the run with that secret's SHA-256 as `session`. GitHub lets only somebody start it who may write to the repository, and signs for the machine which run it is. The dashboard then lets in whoever shows the secret. Nobody signs in anywhere else, and nothing in the inputs is secret.
 
-The dashboard keeps what passes in memory, and a file on its way until it is fetched. When it starts anew, it forgets its machines: they end, and the next command starts another.
+The dashboard keeps what passes in its data directory, and a file on its way until it is fetched, so a machine goes on when the dashboard is replaced. An hour after a machine has ended all of it is gone; a week after, where it left files or pictures or the owner started it.
 
 # A host of your own
 
@@ -83,8 +89,8 @@ First ask the dashboard whether there is room. `GET /api/v1/machines` says it to
 
 ```json
 {"minutes": {"used": 128, "included": 2000, "left": 1872, "again": "2027-01-01T00:00:00Z", "mac_is": 10, "counted": "2026-12-26T06:40:00Z"},
- "linux": {"going": [{"repo": "alex/atlas", "run": 123, "system": "linux", "created": "…", "state": "works", "branch": "faster-import", "what": "cargo build", "since": "…", "url": "…"}], "most": 5, "waits": 0, "room": true},
- "macos": {"going": [], "most": 2, "waits": 1, "room": false, "why": "CI waits for a runner"}}
+ "linux": {"going": [{"repo": "alex/atlas", "run": 123, "system": "linux", "created": "…", "state": "works", "branch": "faster-import", "what": "cargo build", "since": "…", "url": "…"}], "most": 10, "waits": 0, "room": true},
+ "macos": {"going": [], "most": 3, "waits": 1, "room": false, "why": "CI waits for a runner"}}
 ```
 
 - **`room`** false: do not start one now. The event `machines` of the dashboard's stream says when to look again.
@@ -160,14 +166,16 @@ What does the work is a program on the machine. There are two kinds.
 
 | It sends | The host answers |
 |---|---|
-| `POST <address>/next?wait=20` | `{"work": {…}}`, or `{}` when there was none for `wait` seconds. 410: no more, end |
+| `POST <address>/next?wait=20` | `{"work": {…}}`, or `{}` when there was none for `wait` seconds. With `"stay": true` the machine does not count itself idle. 410: no more, end |
 | `POST <address>/said/<n>?at=<offset>`, with bytes that work `n` printed, from that offset on | Any 2xx. One that is sent again has the same offset |
 | `POST <address>/came/<n>` `{"code": 0, "seconds": 1.2, "says": ""}` | Any 2xx. Work `n` has ended; `says` is why it could not be done |
-| `GET <address>/files`, `PUT <address>/files` | The file that lies there for the machine; the one the machine brings. At most 90 MB |
+| `GET <address>/files`, `PUT <address>/files?n=<n>` | The file that lies there for the machine; the one the machine brings, for work `n`. At most 90 MB |
+
+It gives up when the host does not answer for five minutes, or for an hour while a command runs.
 
 | `do` | With | |
 |---|---|---|
-| `run` | `n`, `run` (for `bash -c`), `folder` (below the repository), `input` (what it reads, base64) | Commands run beside each other |
+| `run` | `n`, `run` (for `bash -c`), `folder` (below the repository), `input` (what it reads, base64), `serve` (it is a server at this port: it alone keeps no machine up) | Commands run beside each other |
 | `take` | `n`, `commit` | The checkout becomes the one in `files`: a git bundle with a commit whose parent is the `HEAD` to have, and whose files are the checkout's. What git ignores stays |
 | `give` | `n`, `paths` | Packs them (`.tar.gz`) and brings that to `files` |
 | `stop` | `of` | Ends the command with that number, and all it started |

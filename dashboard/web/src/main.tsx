@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preac
 import { call, listen } from "./api";
 import { Connect, Gate, type Session } from "./pages/gate";
 import { HomePage, useHome } from "./pages/home";
-import { MachinesPage } from "./pages/machines";
+import { MachinesPage, MachineView, RunCommand } from "./pages/machines";
 import { MetricsPage } from "./pages/metrics";
 import { PairPage } from "./pages/pair";
 import { PullPageView, PullsPage } from "./pages/pulls";
@@ -50,7 +50,7 @@ function Page({ at, github }: { at: URL; github: boolean }) {
     case "repos":
       return name ? <RepoPage key={at.pathname} repo={repo} /> : <ReposPage />;
     case "machines":
-      return <MachinesPage />;
+      return id ? <MachineView key={at.pathname} repo={repo} run={id} /> : owner === "new" ? <RunCommand at={at} /> : <MachinesPage />;
     case "standards":
       return <StandardsPage />;
     case "settings":
@@ -75,7 +75,8 @@ function Page({ at, github }: { at: URL; github: boolean }) {
 const placeOf = (at: URL) => `/${at.pathname.split("/")[1] ?? ""}`;
 
 function Bar({ count }: { count: Record<string, number> }) {
-  const here = placeOf(usePlace(true));
+  const at = usePlace(true);
+  const here = placeOf(at);
   const [open, setOpen] = useState(false);
   const rest = PLACES.filter(([to]) => !CLOSE.includes(to));
   const among = rest.some(([to]) => to === here);
@@ -85,7 +86,7 @@ function Bar({ count }: { count: Record<string, number> }) {
     await sinks(sheet.current, shade.current);
     setOpen(false);
   };
-  useLayoutEffect(() => setOpen(false), [here]); // (gone before the page moves)
+  useLayoutEffect(() => setOpen(false), [at.pathname]); // (gone before the page moves)
   useEffect(() => {
     if (!open) return;
     const on = (e: KeyboardEvent) => e.key === "Escape" && void shut();

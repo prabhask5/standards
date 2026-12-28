@@ -155,6 +155,10 @@ func everyPush(t *testing.T) []json.RawMessage {
 	next(func() {
 		n.released("alex/atlas", Release{Tag: "v1.5.0", URL: "https://github.com/alex/atlas/releases/tag/v1.5.0"})
 	})
+	next(func() {
+		l := &line{id: "0123456789abcdef", repo: "alex/atlas", run: "8", stands: Stands{State: "ready"}}
+		n.say("command", (&work{Work: Work{N: 1, Do: "run", Run: "make fuzz"}, taken: true, came: &Came{Code: 2, Seconds: 12_300}}).notice(l))
+	})
 	board := func(change func(*phoneBoard)) *phoneBoard {
 		b, raw := &phoneBoard{}, must(json.Marshal(fakegithub.Board(time.Now())))
 		if err := json.Unmarshal(raw, b); err != nil {
@@ -272,6 +276,7 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		{"❌", "atlas: the night failed", "✗ unit: restore on ubuntu\nand 2 more", 3},
 		{"❌", "atlas: a release failed", "Release (minor)", 4},
 		{"✅", "atlas v1.5.0 is out", "it is published", 3},
+		{"❌", "atlas: make fuzz", "It failed after 3.4 h, with exit code 2.", 4},
 		{"✅", "Lantern 1.6.0 is ready", "Tap a day in the calendar to write into it, and 2 more.", 3},
 		{"✅", "Your iPhone is added", "Both apps are signed for it.", 3},
 		{"⚠️", "Harbor opens until " + time.Now().UTC().AddDate(0, 0, 24).Format("2 January"), "A new signature is ready", 3},
@@ -291,7 +296,7 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		if m.Title != x.sign+" "+x.title || !strings.Contains(m.Message, x.says) || m.Priority != x.loud {
 			t.Errorf("push %d is %s", i, got[i])
 		}
-		if i >= 8 && i < 13 { // it is done elsewhere: there first, and here second
+		if i >= 9 && i < 14 { // it is done elsewhere: there first, and here second
 			if len(m.Actions) != 2 || m.Actions[0].URL != m.Click || strings.HasPrefix(m.Click, "https://ci.example.com/") || !strings.HasPrefix(m.Actions[1].URL, "https://ci.example.com/") {
 				t.Errorf("push %d leads to %+v", i, m.Actions)
 			}
@@ -300,7 +305,7 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		if len(m.Actions) == 0 || m.Actions[0].URL != m.Click || !strings.HasPrefix(m.Click, "https://ci.example.com/") {
 			t.Errorf("push %d leads to %+v", i, m.Actions)
 		}
-		if i < 8 && (len(m.Actions) != 2 || !strings.HasPrefix(m.Actions[1].URL, "https://github.com/alex/")) {
+		if i < 9 && (len(m.Actions) != 2 || !strings.HasPrefix(m.Actions[1].URL, "https://github.com/alex/")) {
 			t.Errorf("push %d does not lead to GitHub: %+v", i, m.Actions)
 		}
 	}

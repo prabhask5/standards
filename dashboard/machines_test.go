@@ -125,13 +125,13 @@ func TestAPullRequestComesFirst(t *testing.T) {
 	if !room.MacOS.Room {
 		t.Errorf("nothing waits any more: %+v", room.MacOS)
 	}
-	for id := range int64(2) {
+	for id := range int64(machinesAtOnce["macos"]) {
 		w.webhook("workflow_run", M{"action": "requested", "workflow_run": aMachine(99020+id, "macos", "queued", now)})
 	}
 	room = Room{}
 	w.ask("GET", "machines", nil, &room)
-	if room.MacOS.Room || len(room.MacOS.Going) != 2 {
-		t.Errorf("two Macs are there: %+v", room.MacOS)
+	if room.MacOS.Room || len(room.MacOS.Going) != machinesAtOnce["macos"] {
+		t.Errorf("as many Macs as there may be are there: %+v", room.MacOS)
 	}
 }
 

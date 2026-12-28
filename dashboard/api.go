@@ -136,6 +136,13 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "POST /api/v1/standards/channel", about{id: "moveChannel", says: "Has every repository run another commit of standards.", takes: ChannelDo{}}, s.channelDo)
 	serve(s, m, mine, "GET /api/v1/machines", about{id: "machines", says: "What whoever starts a machine (docs/machines.md) has to know before: whether a runner is to spare, and what is left of the free minutes a private repository's would use. And which are there: who has each, and what it does."}, s.machines)
 	serve(s, m, mine, "POST /api/v1/machines/{owner}/{name}/{run}/stop", about{id: "stopMachine", says: "Ends one, and answers how it stands from then on. A run of CI is none: that is stopped with `actOnRun`."}, s.stopMachine)
+	serve(s, m, mine, "POST /api/v1/machines", about{id: "runCommand", says: "Runs a command on a machine: the one that is there for the repository, the branch and the system, or a new one. It goes on without whoever asked.", takes: CommandIn{}}, s.runCommand)
+	serve(s, m, mine, "GET /api/v1/machines/{owner}/{name}/{run}", about{id: "machine", says: "One machine: its commands, the newest first, the ports of its servers, and the pictures and files that came from it. Also for a while after it has ended."}, s.machine)
+	serve(s, m, mine, "GET /api/v1/machines/{owner}/{name}/{run}/commands/{number}", about{id: "commandOutput", says: "What a command printed, its end where that is long."}, s.commandOutput)
+	serve(s, m, mine, "POST /api/v1/machines/{owner}/{name}/{run}/commands/{number}/{action}", about{id: "actOnCommand", says: "Ends a command, or runs it again on the same machine, and answers how the machine is from then on.",
+		path: []param{{name: "action", one: []string{"stop", "again"}}}}, s.commandDo)
+	m.HandleFunc("GET /api/v1/machines/{owner}/{name}/{run}/files/{number}", s.keptFile)
+	m.HandleFunc("GET /api/v1/machines/{owner}/{name}/{run}/pictures/{number}", s.keptPicture)
 	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows. The ntfy token is only ever said to be there."}, s.settings)
 	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on.", takes: Prefs{}}, s.changeSettings)
 	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })

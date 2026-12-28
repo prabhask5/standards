@@ -291,9 +291,42 @@ const SHAPES = {
       </Part>
     </>
   ),
-  machines: () => (
+  machine: () => (
+    <>
+      <Head acts={2} />
+      <div class="plate facts">
+        {some(3).map((i) => (
+          <div key={i}>
+            <p>
+              <Bone w={6} />
+            </p>
+            <p>
+              <Bone w={8} />
+            </p>
+          </div>
+        ))}
+      </div>
+      <Part>
+        <Rows n={3} act />
+      </Part>
+    </>
+  ),
+  hire: () => (
     <>
       <Head />
+      <div class="stack form">
+        {some(5).map((i) => (
+          <div class="field" key={i}>
+            <Bone w={6} />
+            <Pressed w="100%" />
+          </div>
+        ))}
+      </div>
+    </>
+  ),
+  machines: () => (
+    <>
+      <Head acts={1} />
       <Part>
         <Rows n={2} act from={0} />
       </Part>

@@ -17,7 +17,11 @@ import {
   type PullPage,
   type PullPhone,
   type Repo,
+  type Command,
+  type CommandAt,
   type Machine,
+  type MachinePage,
+  type Printed,
   type Places,
   type Room,
   type Run,
@@ -185,6 +189,9 @@ export class World {
   readonly previews = new Map<string, PullPhone>();
   /** Those agents have, the jobs of CI that wait for one, and the minutes that are left. */
   readonly machines: Machine[] = [];
+  readonly endedMachines: Machine[] = [];
+  /** What was done on each, by its run. */
+  readonly done = new Map<number, Pick<MachinePage, "all" | "kept" | "pictures" | "hold_for"> & { said: Map<number, Printed> }>();
   readonly waits = { linux: 0, macos: 0 };
   minutes = 1872;
   private readonly specimens = { runs: new Map<string, Detail>(), pulls: new Map<string, PullPage>() };
@@ -448,7 +455,9 @@ export class World {
         case "metrics":
           return this.metrics(q("repo"), Number(q("days")) || 30);
         case "machines":
-          return this.room();
+          if (!id) return this.room();
+          if (more[0] === "commands") return this.done.get(Number(id))?.said.get(Number(more[1])) ?? { text: "", lost: false };
+          return this.machinePage(repo, Number(id));
         case "standards":
           return how.empty ? { channel: null, incidents: [], repos: {}, repository: "" } : { ...this.standards, ...how.standards };
         case "iphone":
@@ -461,6 +470,8 @@ export class World {
           return how.empty ? [] : this.audit;
       }
     else {
+      if (kind === "machines" && more[0] === "commands") return this.onCommand(repo, Number(id), Number(more[1]), more[2] ?? "");
+      if (kind === "machines" && !id) return this.runsCommand(body);
       const done = this.act(method, kind, owner, repo, id, more[0] ?? "", body);
       if (done !== undefined) return done;
     }
@@ -1496,9 +1507,67 @@ export class World {
         left: this.minutes,
         again: new Date(now.getFullYear(), now.getMonth() + 1, 1, 12).toISOString(),
       },
-      linux: places("linux", 5),
-      macos: places("macos", 2),
+      linux: places("linux", 10),
+      macos: places("macos", 3),
+      ended: this.endedMachines,
     };
+  }
+  private machinePage(repo: string, run: number): MachinePage {
+    const m = [...this.machines, ...this.endedMachines].find((x) => x.repo === repo && x.run === run);
+    if (!m) throw new No(404, "It is not there, or this dashboard may not see it.");
+    const { said: _, ...did } = this.did(m);
+    const began = new Date(m.created).getTime();
+    return { ...m, ...did, began: m.created, ends: new Date(began + 350 * 60_000).toISOString() };
+  }
+  private did(m: Machine) {
+    const had = this.done.get(m.run) ?? { all: [], kept: [], pictures: [], said: new Map<number, Printed>() };
+    this.done.set(m.run, had);
+    return had;
+  }
+  /** A command on a machine, and what it has printed. */
+  commands(m: Machine, run: string, more: Partial<Command> = {}, text = "", lost = false): Command {
+    const { all, said } = this.did(m);
+    const c: Command = { number: all.length + 1, run, state: "runs", code: 0, began: ago(0), seconds: 0, again: true, ...more };
+    all.unshift(c);
+    said.set(c.number, { text, lost });
+    this.counts(m);
+    return c;
+  }
+  /** How it goes on, and what it says by then. */
+  commanded(m: Machine, c: Command, how: Partial<Command>, text?: string): void {
+    Object.assign(c, how);
+    if (text !== undefined) this.did(m).said.set(c.number, { text, lost: false });
+    this.counts(m);
+  }
+  private counts(m: Machine): void {
+    const going = this.did(m).all.filter((c) => c.state === "runs");
+    const work = going.filter((c) => !c.port);
+    m.commands = work.length;
+    m.ports = going.flatMap((c) => c.port ?? []);
+    if (m.state === "works" || m.state === "idle") m.state = work.length ? "works" : "idle";
+    if (work.length) Object.assign(m, { what: work[0]!.run, since: work[0]!.began, held: undefined });
+    this.tell("machines");
+  }
+  private onCommand(repo: string, run: number, number: number, what: string): MachinePage {
+    const m = this.machines.find((x) => x.repo === repo && x.run === run);
+    const c = m && this.did(m).all.find((x) => x.number === number);
+    if (!m || !c) throw new No(404, "It is not there any more.");
+    if (what === "again") this.commands(m, c.run, { port: c.port });
+    else this.commanded(m, c, { state: "stopped", seconds: (Date.now() - new Date(c.began).getTime()) / 1000 });
+    return this.machinePage(repo, run);
+  }
+  private runsCommand(body: Record<string, unknown>): CommandAt {
+    const [repo, branch, system, run] = ["repo", "branch", "system", "command"].map((k) => String(body[k])) as [
+      string,
+      string,
+      "linux",
+      string,
+    ];
+    let m = this.machines.find((x) => x.page && x.repo === repo && x.branch === branch && x.system === system);
+    const fresh = !m || !!body["new"];
+    if (fresh) m = this.hires(repo, system, { branch, page: true });
+    const c = this.commands(m!, run, fresh ? { state: "waits" } : {});
+    return { repo, run: m!.run, number: c.number, new: fresh };
   }
   /** An agent asks for a machine. */
   hires(repo: string, system: Machine["system"], more: Partial<Machine> = {}): Machine {
@@ -1524,6 +1593,18 @@ export class World {
   }
   ended(m: Machine): void {
     if (this.machines.includes(m)) this.machines.splice(this.machines.indexOf(m), 1);
+    if (this.did(m).kept.length) {
+      for (const c of this.did(m).all) if (c.state === "runs") Object.assign(c, { state: "stopped", says: "the machine is gone: exit" });
+      Object.assign(m, {
+        state: "ended",
+        since: ago(0),
+        until: new Date(Date.now() + 7 * DAY).toISOString(),
+        commands: 0,
+        ports: [],
+        held: undefined,
+      });
+      this.endedMachines.unshift(m);
+    }
     this.tell("machines");
   }
 
@@ -1592,7 +1673,7 @@ const encoded = (s: string) =>
     .replace(/!/g, "%21")
     .replace(/\*/g, "%2A");
 
-const drawn = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
+export const drawn = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
 /** What the invented apps have for an icon. */
 const icon = (name: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><rect width="90" height="90" fill="${name === "Harbor" ? "#0f4c5c" : "#f2b544"}"/>${
