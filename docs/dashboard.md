@@ -108,7 +108,7 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 
 It is a mode. **Settings, Demo, Open the demo** turns it on (or `/demo` itself, for somebody who is not signed in). While it is on, every other page opens as its twin under `/demo`, in that browser, until you press **Exit** at the foot of the screen (or **Leave the demo** in the list of journeys), or for a day.
 
-It opens with twelve **journeys**, each one story from its beginning to its end: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a bad line, machines for agents, looking after it all, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
+It opens with thirteen **journeys**, each one story from its beginning to its end: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a bad line, machines for agents, looking after it all, what follows a failed night, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
 
 - The guide at the foot says what there is to see, and what comes next is marked on the page. **Next** does it, with a finger you can see, or you do it yourself: that goes on just the same. Nothing moves on without you. While something runs, **Skip ahead** brings it to its end.
 - The arrow goes one step back, the round one shows a step again, and a tap on the journey's name opens the list, where you can go to any step. A journey is kept where you left it.
@@ -131,14 +131,26 @@ It prints an address that you open once to let it in, compares every answer with
 
 | Page | What it shows | What you can do there |
 |---|---|---|
-| Home | What waits for you: ready pull requests, a red main, a failed nightly or release, what standards held up, an iPhone app that can be installed or runs out, what Apple wants | Merge |
+| Home | What waits for you: ready pull requests, a red main, a failed nightly (until its fix is being checked) or release, what standards held up, an iPhone app that can be installed or runs out, what Apple wants | Merge |
 | Pull requests | Every open one, in every repository. In a tab of their own the merged and closed ones, the one that ended last first, of all repositories or of one. One of them: its description as GitHub shows it (links to what the dashboard has a page for open that page, the others GitHub; pictures show in a private repository too), its conversation with the agent's review among it, its CI, its changes with the code coloured, and where it changes an [iPhone app](iphone.md) the app: what looks different, before and now | Merge, merge anyway, update the branch, run failed jobs again, close, reopen, revert, delete the branch, try the app on your iPhone |
-| Runs | Every run, live. One of them: its jobs over time, each test as it ends, each failure with its place and the command that runs it alone, logs | Run again, cancel |
+| Runs | Every run, live. One of them: its jobs over time, each test as it ends, each failure with its place and the command that runs it alone, logs. Of a nightly that failed also [what is left of it](#a-nightly-that-failed) | Run again, cancel, check the fix of a nightly |
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let one or all decide again |
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
 | Repositories | Each repository: main, nightly, latest release, suites, what the standard asks of it that is not so yet, and its iPhone app: the version, what each iPhone has, until when it opens | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings; of an iPhone app go back to an earlier version, withdraw the newest, release what is in none, turn its pushes off |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
 | Settings | GitHub, pushes, the apps you let in, whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
+
+### A nightly that failed
+
+It is under **Needs you** until you merge a fix. From then on it goes by itself, with or without the dashboard ([how](../ARCHITECTURE.md#after-a-failed-night)); here you can watch it:
+
+1. Main's own run ends. What passed there, or on the pull request, is proved already.
+2. **Checking the fix**: only what is left runs again, in a run named after it ("Nightly fix: browser, restore@fedora"). The nightly is no longer under Needs you. The repository's Nightly row leads to that run, and the two runs to each other.
+3. **Nightly fixed**, with a link to the run that proved each suite. A push says so, and the issue on GitHub closes. Or something still fails: then the nightly is back under Needs you with only what is left, and a push names the first tests.
+
+The nightly run itself stays failed among the runs and in the numbers. The next night's result takes the place of all this.
+
+On the failed nightly's page, **Check the fix** starts the same check now: for a merge standards does not connect with the suite, or after you cancelled one. It is greyed while nothing was merged since.
 
 ## For other programs
 

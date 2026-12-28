@@ -27,6 +27,10 @@ on:
         description: With `suite`, its tests to run, one a line
         type: string
         default: ""
+      night:
+        description: With `suite`, the id of the failed nightly run whose suites these are (a check of its fix)
+        type: string
+        default: ""
       standards-ref:
         description: Ref of prabhask5/standards whose code to use (keep equal to the @ref the caller uses)
         type: string
@@ -39,6 +43,12 @@ on:
       passed:
         description: "'true' when the gate passed, also where a job was lost and passed on another machine"
         value: ${{ jobs.required.outputs.passed }}
+      check:
+        description: What of a failed night is to be checked now, for the input `suite` of a run of its own; nothing if nothing
+        value: ${{ jobs.required.outputs.check }}
+      check-of:
+        description: The id of that nightly run, for the input `night`
+        value: ${{ jobs.required.outputs.of }}
 
 permissions:
   contents: read
@@ -107,6 +117,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
           SUITE: ${{ inputs.suite }}
           TESTS: ${{ inputs.tests }}
+          NIGHT: ${{ inputs.night }}
           REF: ${{ github.ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           STANDARDS_QUARANTINE: ${{ vars.STANDARDS_QUARANTINE }} # written by the dashboard
@@ -118,7 +129,7 @@ jobs:
           [ -z "$BASE" ] || export STANDARDS_BASE=$(git rev-parse -q --verify "HEAD^2" >/dev/null && git rev-parse "HEAD^1" || git merge-base "$BASE" HEAD || echo "$BASE")
           echo "${STANDARDS_BASE:-}" > "$RUNNER_TEMP/plan/base"
           python3 "$RUNNER_TEMP/standards/ci/standards.py" plan --mode "$MODE" --history "$RUNNER_TEMP/plan/history.json" \
-            --standard "$RUNNER_TEMP/standards/standard.toml" --out "$RUNNER_TEMP/plan/plan.json" --release "$RELEASE" --ref "$REF" --suite "$SUITE" --tests "$TESTS" $([ "$TRUSTED" = true ] || echo --untrusted)
+            --standard "$RUNNER_TEMP/standards/standard.toml" --out "$RUNNER_TEMP/plan/plan.json" --release "$RELEASE" --ref "$REF" --suite "$SUITE" --tests "$TESTS" --night "$NIGHT" $([ "$TRUSTED" = true ] || echo --untrusted)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: standards-plan
@@ -235,17 +246,20 @@ jobs:
       - run: echo "A newer push replaced this run, or somebody stopped it."
 
   required:
-    name: ${{ inputs.suite && 'one suite' || 'required' }} # one suite never stands for all of them
+    name: ${{ inputs.night && 'nightly fix' || inputs.suite && 'one suite' || 'required' }} # some suites never stand for all of them
     needs: [plan, run, collect, again, app, cancelled]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read # what passed on the default branch since a night that failed
       pull-requests: write # its one comment
       issues: write # the one issue of a failure on main, at night or in a release
     outputs:
       passed: ${{ steps.passed.outputs.passed }}
+      check: ${{ steps.night.outputs.check }}
+      of: ${{ steps.night.outputs.of }}
     env:
       CANCELLED: ${{ needs.cancelled.result == 'success' }}
     steps:
@@ -277,11 +291,32 @@ jobs:
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           STARTED: ${{ needs.plan.outputs.started }}
           ISSUES: ${{ !inputs.repository && '--issues' || '' }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          STANDARDS_SHA: ${{ needs.plan.outputs.standards }}
           STANDARDS_QUARANTINE: ${{ vars.STANDARDS_QUARANTINE }} # written by the dashboard
         run: |
           mkdir -p "$RUNNER_TEMP/results"
           python3 ci/standards.py report --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results" --out "$RUNNER_TEMP/report" \
             --history "$RUNNER_TEMP/plan/history.json" --new-history history.json --commit "$COMMIT" --started "$STARTED" ${PULL:+--pull "$PULL"} $ISSUES
+      # A night has failed: what this run proved of its fix, and what is to be checked now (ARCHITECTURE.md § After a
+      # failed night). The default branch's files are read for it, and nothing of them runs.
+      - if: always() && steps.report.outputs.night == 'true'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          filter: blob:none
+          path: .repository
+      - id: night
+        if: always() && steps.report.outputs.night == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          STANDARDS_SHA: ${{ needs.plan.outputs.standards }}
+          NIGHT: ${{ inputs.night }}
+        run: python3 ci/standards.py --root .repository night --record "$RUNNER_TEMP/report/record.json" --of "$NIGHT"
       - if: always() && steps.report.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

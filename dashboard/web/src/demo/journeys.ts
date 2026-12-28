@@ -1105,6 +1105,86 @@ export const journeys = (): Journey[] => [
     ],
   },
   {
+    id: "fix",
+    name: "After a failed night",
+    says: "Last night's run failed. The fix is merged, and only what failed runs again, by itself.",
+    first: (w) => void w.badNight(),
+    steps: [
+      {
+        says: "The nightly run failed, so it needs you.",
+        do: { tap: () => having(".entry", "The nightly run failed")()?.querySelector("a") },
+      },
+      {
+        says: "Two suites failed, one of them on fedora alone. Nothing was merged since, so there is nothing to check yet.",
+        next: "The fix is merged",
+        do: [{ then: (w) => w.onMain(REPO, "Wait for the disk after a restart") }, HOME],
+      },
+      {
+        says: "Main runs what it always does. What passes there counts as proof, and need not run again.",
+        plays: true,
+        do: { then: (w) => void w.checks(w.repo(REPO)) },
+      },
+      {
+        says: "What is left is checked by itself, and the night no longer needs you: only the check runs, here among the runs that go on.",
+        do: [...more("Repositories"), see(having(".entry", "Checking the fix"))],
+      },
+      { says: "The repository says so, too.", do: open("atlas") },
+      { says: "Its nightly row leads to the check.", do: { tap: "Checking the fix" } },
+      {
+        says: "A run like any other: its suites, their steps and tests as they end, its logs, and Cancel. The night it is of is linked.",
+        plays: true,
+      },
+      { says: "Both have passed.", do: { tap: "the nightly that failed" } },
+      {
+        says: "Nightly fixed, with the run that proved each. The night itself stays the failed run it was, and its issue is closed.",
+        do: HOME,
+      },
+      {
+        says: "Nothing is left under Needs you. A push says that it is fixed.",
+        next: "Another night",
+        do: { then: (w) => void (w.badNight(), w.tell("all")) },
+      },
+      {
+        says: "The other way it can go. The same two suites fail, and a fix is merged that mends one of them.",
+        next: "It is merged",
+        do: [{ then: (w) => w.onMain(REPO, "The map waits for its tiles") }, RUNS],
+      },
+      { says: "Main runs.", plays: true, do: { then: (w) => void w.checks(w.repo(REPO), ["restore@fedora"]) } },
+      {
+        says: "And then the check, in the list like the others.",
+        do: { tap: () => having(".entry", "Nightly fix: browser")()?.querySelector("a") },
+      },
+      { says: "One passes, one fails again.", plays: true },
+      { says: "What failed is here with its place and its command, as in every run.", do: HOME },
+      {
+        says: "It is back, with only what still has to pass. It leads to the check, which has the newest failure.",
+        do: [{ tap: () => having(".entry", "Still to pass: restore@fedora")()?.querySelector("a") }, { tap: "the nightly that failed" }],
+      },
+      {
+        says: "What passed stays passed. A merge that can matter has the rest checked. Where standards cannot tell, there is the button.",
+        do: { tap: "Check the fix" },
+      },
+      { says: "It checks main as it is now, and only what is left.", plays: true },
+      {
+        says: "It passed.",
+        next: "No machine",
+        do: {
+          then: (w) => {
+            const r = w.badNight();
+            r.after = { state: "failed", left: ["restore@fedora"], fixed: [], gone: ["browser"], held: true };
+            w.tell("all");
+            go(`/runs/${REPO}/${r.night_run!}`, false, "over");
+          },
+        },
+      },
+      {
+        says: "Two rare ones. A suite the fix took away has nothing left to prove. And a check that could not be finished is no failure: it was tried for a day.",
+        do: HOME,
+      },
+      { says: "It says so here as well." },
+    ],
+  },
+  {
     id: "night",
     name: "A busy day, and night",
     says: "A quiet day gets busy, everything that can need you does, and then it is dark.",

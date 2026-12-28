@@ -541,7 +541,7 @@ class Night(unittest.TestCase):
     RUNS = "/repos/prabhask5/x/actions/workflows/ci.yml/runs"
 
     def look(self, *runs, ci=None):
-        gh = FakeGitHub({**(self.CI if ci is None else ci), self.RUNS: {"workflow_runs": [{"event": e, "display_title": t} for e, t in runs]}})
+        gh = FakeGitHub({**(self.CI if ci is None else ci), self.RUNS: {"workflow_runs": [{"event": e, "display_title": t} for e, t in runs]}, "/repos/prabhask5/x/issues": []})
         reconcile.step_night(gh, repo(), now=1797897600)
         return gh.sent
 
@@ -555,6 +555,37 @@ class Night(unittest.TestCase):
 
     def test_one_that_does_not_call_the_pipeline_has_none(self):
         self.assertEqual(self.look(ci={}), [])
+
+    LEFT = {"run": "5", "commit": "c", "standards": "old", "ended": "2026-12-21T02:00:00Z", "left": {"unit": {}, "restore@fedora": {}}, "fixed": {}, "gone": []}
+
+    def again(self, *checks, state=None, tag="new", by="Bot", moved="2026-12-21T03:00:00Z", refuses=False):
+        """What is started where a night failed: `checks` are (status, conclusion, begun, ended)."""
+        state = {**self.LEFT, **(state or {})}
+        runs = [{"event": "workflow_dispatch", "display_title": "Nightly fix: unit", "status": s, "conclusion": c, "created_at": a, "updated_at": b} for s, c, a, b in checks]
+        runs.append({"event": "workflow_dispatch", "display_title": "Nightly", "status": "completed", "conclusion": "failure", "created_at": "2026-12-21T00:00:00Z", "updated_at": "2026-12-21T02:00:00Z"})
+        gh = FakeGitHub({**self.CI, self.RUNS: {"workflow_runs": runs}, f"/repos/{reconcile.STANDARDS_REPO}/commits/v2": {"sha": tag, "commit": {"committer": {"date": moved}}},
+                         "/repos/prabhask5/x/issues": [{"body": reconcile.night.MARK + reconcile.night.note(state), "user": {"type": by}, "number": 3}]})
+        if refuses:
+            gh.write = mock.Mock(side_effect=reconcile.GitHubError(422, "Unexpected inputs provided"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            reconcile.step_night(gh, repo(), now=1797897600)
+        return [b["inputs"] for _, _, b in gh.sent]
+
+    def test_a_failed_night_is_checked_again_with_a_newer_standards(self):
+        all_ = [{"suite": "unit, restore@fedora", "night": "5"}]
+        self.assertEqual(self.again(), all_)
+        self.assertEqual(self.again(tag="old"), [])
+        self.assertEqual(self.again(by="User"), [], "a stranger's")
+        self.assertEqual(self.again(state={"left": {}}), [])
+        self.assertEqual(self.again(("in_progress", None, "2026-12-21T04:00:00Z", "x")), [])
+        self.assertEqual(self.again(("completed", "cancelled", "2026-12-21T04:00:00Z", "2026-12-21T04:10:00Z")), [], "somebody stopped it")
+        self.assertEqual(self.again(("completed", "cancelled", "2026-12-21T02:30:00Z", "2026-12-21T02:40:00Z")), all_, "that was the version before")
+        self.assertEqual(self.again(refuses=True), [], "a ci.yml from before is no failure")
+
+    def test_a_check_that_could_not_be_finished_is_tried_again(self):
+        def at(ended, **state):
+            return len(self.again(("completed", "failure", "2026-12-21T04:00:00Z", ended), tag="old", state={"held": "9", **state}))
+        self.assertEqual((at("2026-12-21T04:30:00Z"), at("2026-12-21T04:30:00Z", held=""), at("2026-12-22T11:50:00Z")), (1, 0, 0))
 
     def test_github_starts_no_second_one_by_its_own_clock(self):
         for file in ("templates/ci.yml", ".github/workflows/ci.yml"):

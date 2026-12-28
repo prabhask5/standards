@@ -1,6 +1,60 @@
 {
   "components": {
     "schemas": {
+      "After": {
+        "properties": {
+          "fixed": {
+            "items": {
+              "$ref": "#/components/schemas/Proof"
+            },
+            "type": "array"
+          },
+          "gone": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "left": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "off": {
+            "type": "string"
+          },
+          "run": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "failed",
+                  "checking",
+                  "fixed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "left",
+          "fixed",
+          "gone"
+        ],
+        "type": "object"
+      },
       "AppVersion": {
         "properties": {
           "ends": {
@@ -157,6 +211,9 @@
       },
       "Detail": {
         "properties": {
+          "after": {
+            "$ref": "#/components/schemas/After"
+          },
           "again": {
             "type": "boolean"
           },
@@ -171,6 +228,10 @@
               "$ref": "#/components/schemas/Step"
             },
             "type": "array"
+          },
+          "checks": {
+            "format": "int64",
+            "type": "integer"
           },
           "commit": {
             "type": "string"
@@ -260,6 +321,9 @@
           },
           "repo": {
             "type": "string"
+          },
+          "settled": {
+            "$ref": "#/components/schemas/Settled"
           },
           "started": {
             "format": "date-time",
@@ -1655,6 +1719,22 @@
         ],
         "type": "object"
       },
+      "Proof": {
+        "properties": {
+          "run": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "suite": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "suite",
+          "run"
+        ],
+        "type": "object"
+      },
       "Pull": {
         "properties": {
           "added": {
@@ -1950,6 +2030,9 @@
       },
       "Repo": {
         "properties": {
+          "after": {
+            "$ref": "#/components/schemas/After"
+          },
           "default": {
             "type": "string"
           },
@@ -2122,6 +2205,10 @@
           "branch": {
             "type": "string"
           },
+          "checks": {
+            "format": "int64",
+            "type": "integer"
+          },
           "commit": {
             "type": "string"
           },
@@ -2186,6 +2273,9 @@
           },
           "repo": {
             "type": "string"
+          },
+          "settled": {
+            "$ref": "#/components/schemas/Settled"
           },
           "started": {
             "format": "date-time",
@@ -2331,6 +2421,45 @@
           "name",
           "verdict",
           "seconds"
+        ],
+        "type": "object"
+      },
+      "Settled": {
+        "properties": {
+          "fixed": {
+            "items": {
+              "$ref": "#/components/schemas/Proof"
+            },
+            "type": "array"
+          },
+          "gone": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "left": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "next": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "of": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "of",
+          "left",
+          "fixed",
+          "gone"
         ],
         "type": "object"
       },
@@ -3880,6 +4009,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "fix",
                 "nightly",
                 "reconcile",
                 "release",

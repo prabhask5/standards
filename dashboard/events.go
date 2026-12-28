@@ -439,16 +439,25 @@ func (w *Watcher) headline(repo string) {
 	if r == nil {
 		return
 	}
-	r.Main, r.MainRun, r.Nightly, r.NightRun, r.MakingRun = "", 0, "", 0, 0
+	r.Main, r.MainRun, r.Nightly, r.NightRun, r.MakingRun, r.After = "", 0, "", 0, 0, nil
+	nights(w.state.Runs[repo])
+	newest := ""
 	for _, x := range w.state.Runs[repo] {
 		if x.State == "cancelled" {
 			continue
+		}
+		if newest == "" && x.Event == "push" && x.Branch == r.Default {
+			newest = x.Commit
 		}
 		if x.Mode == "main" && r.Main == "" {
 			r.Main, r.MainRun = x.State, x.ID
 		}
 		if x.Mode == "nightly" && r.Nightly == "" {
 			r.Nightly, r.NightRun = x.State, x.ID
+			r.After = after(w.state.Runs[repo], x, time.Now())
+			if r.After != nil && r.After.State == "failed" && (newest == "" || newest == x.Commit) {
+				r.After.Off = "Nothing was merged since. The same code passing now would be a flaky test, not a fix."
+			}
 		}
 		if x.Mode == "release" || x.Mode == "main" && r.OnMerge {
 			if x.Ended.IsZero() {

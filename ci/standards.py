@@ -33,7 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import adapters, agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, phones, providers, release, remote, report, review, runner, signing, tidy, wait, worker  # noqa: E402
+from standards_ci import adapters, agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, night, phones, providers, release, remote, report, review, runner, signing, tidy, wait, worker  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 from standards_ci.adapters import iphone as iphone_suites  # noqa: E402
 
@@ -416,6 +416,9 @@ def cmd_plan(args) -> int:
     base = changes.base(root) if args.mode == "pr" else None
     changed = changes.files(root, base) if base else iphone.changed(root) if args.mode == "main" else None
     past = history.load(Path(args.history) if args.history else None)
+    if args.night:  # (a suite the fix took away has nothing left to prove)
+        have = night.exists(root)
+        args.suite = ",".join(n for n in (x.strip() for x in args.suite.split(",")) if n in have) or "hygiene"
     brought = not args.suite and _brought(root, args.standard, args.mode, base, changed)
 
     def planned(nothing: bool) -> dict:
@@ -424,6 +427,8 @@ def cmd_plan(args) -> int:
                             before_merge=_ci(args.standard).get("before-merge") is True, works=history.works(past), nothing=nothing)
     p = planned(brought)
     p["tree"] = merged.tree(root)
+    if args.night:
+        p["night"] = args.night
     if args.out:
         p["quarantined"] = sorted(history.quarantined(past, p["never_quarantine"], history.hold(os.environ.get("STANDARDS_QUARANTINE"))))
         if args.mode == "main" and os.environ.get("GITHUB_REPOSITORY"):
@@ -485,7 +490,7 @@ def cmd_job(args) -> int:
             continue
         j = next(x for x in plan["jobs"] if x["id"] == id_)
         suite = known[j["suite"]]
-        suite.whole_history = plan["mode"] in ("nightly", "release")
+        suite.whole_history = plan["mode"] in ("nightly", "release") or bool(plan.get("night"))
         own = {k.removeprefix(f"{suite.name}::"): v for k, v in past.items() if k.startswith(f"{suite.name}::")}
         if len(args.ids) > 1:
             print(f"::group::{id_}", flush=True)
@@ -558,6 +563,31 @@ def cmd_on_machine(args) -> int:
     return 0
 
 
+def cmd_night(args) -> int:
+    """As a run of the default branch or a check of a night ends: what that night's issue says is brought up to date,
+    and what is to be checked now is said. Nothing in it can turn a run red."""
+    env, at = os.environ, Path(args.record)
+    repo = env.get("GITHUB_REPOSITORY", "")
+    try:
+        run, of = json.loads(at.read_text()), args.of or ""
+        url = f"{github.WEB}/{repo}/actions/runs/{run['run_id']}"
+        detail = report.comment(run, url).removeprefix(report.MARK).strip() if of and run["outcome"] == "failed" else ""
+        got = night.settle(repo, run, env.get("STANDARDS_SHA", ""), Path(args.root), env.get("DEFAULT_BRANCH", "main"), of, detail)
+    except (github.Error, config.ConfigError, OSError, KeyError, ValueError, TypeError) as e:
+        print(f"::warning title=A failed night::What is left of it is not known: {type(e).__name__}: {e}")
+        return 0
+    if not got:
+        print("No night to settle.")
+        return 0
+    run["night"] = got
+    at.write_text(json.dumps(run))
+    print(f"Of the night {got['of']}: left {', '.join(got['left']) or 'nothing'}; checked next: {', '.join(got['next']) or 'nothing'}")
+    if got["next"]:
+        with open(env.get("GITHUB_OUTPUT", os.devnull), "a") as f:
+            f.write(f"check={', '.join(got['next'])}\nof={got['of']}\n")
+    return 0
+
+
 def cmd_report(args) -> int:
     plan = json.loads(Path(args.plan).read_text())
     past = history.load(Path(args.history) if args.history else None)
@@ -591,11 +621,20 @@ def cmd_report(args) -> int:
         except github.Error as e:  # a fork's token cannot write; the summary and the annotations still say it
             print(f"The pull request's comment was not written: {e}")
     said = report.issue(run, url) if args.issues else None
+    if said and run["mode"] == "nightly" and said[2]:
+        said = (*said[:2], said[2] + night.note(night.begin(run, env.get("STANDARDS_SHA", ""))))
     if said:
         try:
             github.upsert_issue(about["repository"], *said)
         except github.Error as e:
             print(f"The issue was not written: {e}")
+    if args.issues and env.get("DEFAULT_BRANCH") and about["ref"] == f"refs/heads/{env['DEFAULT_BRANCH']}" and (run["mode"] in ("main", "nightly") or plan.get("night")):
+        try:  # a failed night whose list this run can shorten: `night` does, with the default branch's files at hand
+            if run["mode"] == "nightly" and run["outcome"] == "failed" or run["mode"] != "nightly" and night.find(about["repository"])[0]:
+                with open(env.get("GITHUB_OUTPUT", os.devnull), "a") as f:
+                    f.write("night=true\n")
+        except github.Error as e:
+            print(f"Whether a night has failed is not known: {e}")
     for line in report.annotations(run["jobs"])[:10]:
         print(line)
     print(text if not args.pull else f"{run['outcome']}: {len(report.failures(run))} failed")
@@ -704,6 +743,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ref", default="")
     p.add_argument("--suite", default="")
     p.add_argument("--tests", default="")
+    p.add_argument("--night", default="", help="the failed nightly run these suites are of")
     p.add_argument("--untrusted", action="store_true")
     j = add("job", cmd_job)
     j.add_argument("ids", nargs="+")
@@ -720,6 +760,9 @@ def main(argv: list[str] | None = None) -> int:
     g = add("again", cmd_again)
     g.add_argument("--plan", required=True)
     g.add_argument("--results", required=True)
+    n = add("night", cmd_night)
+    n.add_argument("--record", required=True)
+    n.add_argument("--of", default="")
     q = add("report", cmd_report)
     for flag in ("--plan", "--results", "--out"):
         q.add_argument(flag, required=True)

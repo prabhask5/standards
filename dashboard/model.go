@@ -14,6 +14,7 @@ type Record struct {
 	Ended      time.Time `json:"ended"`
 	Jobs       []JobRec  `json:"jobs"`
 	Quarantine []Held    `json:"quarantine,omitempty"`
+	Night      *Settled  `json:"night,omitempty"` // what it said of a night that failed
 }
 
 type JobRec struct {
@@ -84,6 +85,8 @@ type Run struct {
 	Stopping bool      `json:"stopping,omitempty"` // it was asked to stop, and still goes on
 	Held     bool      `json:"held,omitempty"`     // it waits for another run of the same branch, not for a machine
 	Again    bool      `json:"again,omitempty"`    // nothing failed, something is missing: it is started again by itself
+	Checks   int64     `json:"checks,omitempty"`   // the failed nightly run whose suites it runs again, on newer code
+	Settled  *Settled  `json:"settled,omitempty"`  // what it said of a failed night, as it ended
 	// From the record: what the lists and the numbers need, without opening it.
 	Tests     int      `json:"tests,omitempty"`
 	Failed    int      `json:"failed,omitempty"`
@@ -162,6 +165,7 @@ type Repo struct {
 	MainRun   int64     `json:"main_run,omitempty"`
 	Nightly   string    `json:"nightly,omitempty"`
 	NightRun  int64     `json:"night_run,omitempty"`
+	After     *After    `json:"after,omitempty"` // how that night stands since, where it failed
 	Release   *Release  `json:"release,omitempty"`
 	Since     int       `json:"since"` // commits on the default branch after the release
 	Issues    []Issue   `json:"issues"`

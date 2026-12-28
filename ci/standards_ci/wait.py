@@ -10,7 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import changes, github, machine, report, review
+from . import changes, github, machine, night, report, review
 
 GATE = "standards / required"  # the dashboard's check (dashboard/gate.go): green when all but the last job has passed
 GREEN, RED, USAGE, STANDARDS, REVIEW = 0, 1, 2, 3, 4
@@ -37,7 +37,7 @@ def say(f: dict, n: int | None = None) -> str:
 
 def runs(repo: str, sha: str) -> list[dict]:
     return [r for r in github.get(f"repos/{repo}/actions/runs", head_sha=sha, per_page=50)["workflow_runs"]
-            if r["path"].split("@")[0].endswith("/ci.yml") and not machine.is_one(r) and r["event"] in ("pull_request", "push", "workflow_dispatch", "schedule")]
+            if r["path"].split("@")[0].endswith("/ci.yml") and not machine.is_one(r) and not (r.get("display_title") or "").startswith(night.TITLE) and r["event"] in ("pull_request", "push", "workflow_dispatch", "schedule")]
 
 
 def records(repo: str, run_id: int, seen: set[int]) -> list[dict]:
@@ -69,7 +69,7 @@ def noted(repo: str, sha: str, seen: set[int], new: bool = False) -> list[dict]:
     be fetched, and of another pipeline's runs."""
     out = []
     for c in github.every(f"repos/{repo}/commits/{sha}/check-runs", "check_runs"):
-        if c["id"] in seen or c["status"] != "completed" or c["conclusion"] not in ("failure", "timed_out") or c["name"].endswith(("/ required", "/ one suite")):
+        if c["id"] in seen or c["status"] != "completed" or c["conclusion"] not in ("failure", "timed_out") or c["name"].endswith(("/ required", "/ one suite", "/ nightly fix")):
             continue
         seen.add(c["id"])
         for a in github.every(f"repos/{repo}/check-runs/{c['id']}/annotations"):

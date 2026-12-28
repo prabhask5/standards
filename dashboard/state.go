@@ -636,6 +636,13 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 			continue
 		}
 		w.notify.run(r)
+		w.state.mu.RLock()
+		var now *After
+		if x := w.state.Repos[repo]; x != nil && r.Settled != nil && x.NightRun == r.Settled.Of {
+			now = x.After
+		}
+		w.state.mu.RUnlock()
+		w.notify.settled(r, now)
 	}
 	w.state.mu.RLock()
 	last, was := lastOf(w.state.Runs[repo], "main")
@@ -696,7 +703,7 @@ func (w *Watcher) suites(name string, all []Run) []Suite {
 func runOf(repo, branch string, g ghRun) Run {
 	r := Run{Repo: repo, ID: g.ID, Attempt: g.Attempt, Title: g.Title, Branch: g.Branch, Commit: g.Commit, Event: g.Event, Created: g.Created, Started: g.Started, URL: g.URL}
 	switch {
-	case strings.HasPrefix(g.Title, "One suite, ") || strings.HasPrefix(g.Branch, "standards/run-"):
+	case strings.HasPrefix(g.Title, "One suite, ") || strings.HasPrefix(g.Title, checkTitle) || strings.HasPrefix(g.Branch, "standards/run-"):
 		r.Mode = "one"
 	case g.Event == "pull_request":
 		r.Mode = "pr"
@@ -745,7 +752,7 @@ func stateOf(status, conclusion string) string {
 func withRecord(r, was Run) Run {
 	state := r.State
 	r.Recorded, r.Tests, r.Failed, r.Flaky, r.Minutes, r.Incidents, r.FirstFail, r.State = true, was.Tests, was.Failed, was.Flaky, was.Minutes, was.Incidents, was.FirstFail, was.State
-	r.Mode, r.Sums, r.Again = was.Mode, was.Sums, was.Again
+	r.Mode, r.Sums, r.Again, r.Checks, r.Settled = was.Mode, was.Sums, was.Again, was.Checks, was.Settled
 	if state == "running" || state == "queued" {
 		r.State = state
 	}
@@ -828,6 +835,13 @@ func (w *Watcher) record(ctx context.Context, r Run) Run {
 	}
 	if rec.Mode != "" { // a nightly started by hand looks like main to GitHub
 		r.Mode = rec.Mode
+	}
+	r.Settled = rec.Night
+	switch {
+	case r.Mode == "nightly" && rec.Outcome == "failed" && r.Settled == nil: // one that nothing was merged after yet
+		r.Settled = &Settled{Of: r.ID, Left: failedUnits(rec), Fixed: []Proof{}, Gone: []string{}}
+	case r.checksNight() && r.Settled != nil:
+		r.Checks = r.Settled.Of
 	}
 	if r.Mode == "pr" && rec.Outcome == "failed" {
 		r.FirstFail = w.firstFailure(ctx, r)

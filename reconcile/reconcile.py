@@ -28,6 +28,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "ci"))
+from standards_ci import night  # noqa: E402  (what a failed night's issue says is read as a run reads it)
+
 # This repository (owner/name): where the pipeline and the standard live. In Actions it is the
 # repository running the reconciler, so a fork needs no edit here.
 STANDARDS_REPO = os.environ.get("STANDARDS_REPO") or os.environ.get("GITHUB_REPOSITORY") or "prabhask5/standards"
@@ -643,6 +646,46 @@ def step_night(gh: GitHub, repo: dict, now: float | None = None) -> None:
     runs = gh.pages_of(f"/repos/{name}/actions/workflows/ci.yml/runs?branch={urllib.parse.quote(base)}&created=%3E%3D{since}", "workflow_runs")
     if not any(r["event"] == "schedule" or r["event"] == "workflow_dispatch" and r["display_title"] == "Nightly" for r in runs):
         gh.write("POST", f"/repos/{name}/actions/workflows/ci.yml/dispatches", {"ref": base, "inputs": {"mode": "nightly"}}, "night: there was none")
+        return
+    check_night(gh, repo, now)
+
+
+AGAIN_S = 30 * 60  # a check that standards could not finish is left to the dashboard for so long, which is sooner
+
+
+def check_night(gh: GitHub, repo: dict, now: float) -> None:
+    """A night that failed is checked again, without a merge, when standards itself has a newer version: the failure may
+    have been its own. And when the last check could not be finished. What a merge fixes is checked by the
+    repository's own run (ARCHITECTURE.md § After a failed night)."""
+    name, base = repo["full_name"], repo["default_branch"]
+    issue = None if repo.get("has_issues") is False else next((i for i in gh.pages(f"/repos/{name}/issues?state=open") if "pull_request" not in i
+                  and (i.get("body") or "").startswith(night.MARK) and (i.get("user") or {}).get("type") == "Bot"), None)
+    state = night.read(issue["body"]) if issue else None
+    if not state or not state["left"]:
+        return
+    runs = gh.call("GET", f"/repos/{name}/actions/workflows/ci.yml/runs?event=workflow_dispatch&per_page=50")["workflow_runs"]
+    of_nights = [r for r in runs if r["display_title"] == "Nightly" or r["display_title"].startswith(night.TITLE)]
+    if any(r["status"] != "completed" for r in of_nights):
+        return
+    last = next((r for r in of_nights if r["display_title"].startswith(night.TITLE) and r["created_at"] > state["ended"]), None)
+
+    def at(text: str) -> float:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    tag = gh.call("GET", f"/repos/{STANDARDS_REPO}/commits/v2", ok404=True) if name != STANDARDS_REPO else None
+    newer = bool(tag and state.get("standards")) and tag["sha"] != state["standards"]
+    if newer and last and last["conclusion"] == "cancelled":  # somebody did not want it
+        newer = at(tag["commit"]["committer"]["date"]) > at(last["created_at"])
+    held = bool(state.get("held")) and last and last["conclusion"] != "cancelled" and now - at(last["updated_at"]) > AGAIN_S
+    if not newer and not held:
+        return
+    what = ", ".join(state["left"])
+    try:
+        gh.write("POST", f"/repos/{name}/actions/workflows/ci.yml/dispatches", {"ref": base, "inputs": {"suite": what, "night": str(state["run"])}},
+                 f"night: checked again, {'with a newer standards' if newer else 'since the last check could not be finished'}: {what}")
+    except GitHubError as e:
+        if e.status != 422:
+            raise
+        print("    night: its ci.yml cannot check one yet, and the newest is on its way")  # (step files)
 
 
 def main(argv: list[str] | None = None) -> int:

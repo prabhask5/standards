@@ -21,6 +21,7 @@ What shaped them:
 - [Adapters](#adapters)
 - [Whose failure it is](#whose-failure-it-is)
 - [Flaky tests and quarantine](#flaky-tests-and-quarantine)
+- [After a failed night](#after-a-failed-night)
 - [The report](#the-report)
 - [On a computer](#on-a-computer)
 - [Releases](#releases)
@@ -201,13 +202,38 @@ A run in which nothing of the repository's failed and something of standards' di
 
 *Chose the cache over a branch or a store because it needs no permission and no upkeep, at the cost that a repository quiet for a week starts without one: its next run is planned like a new repository's.*
 
+## After a failed night
+
+A night runs what no pull request and no merge does, so it is where a suite fails that nobody saw fail. The merge that mends it does not run that suite either, and the next night is a day away. *Until this was here the night stayed "failed" over a mended repository, and the only way to know was the whole night once more, every suite on every system for one of them.* So what failed runs again by itself, alone (`night.py`).
+
+**What is left** stands in the night's issue, below what a person reads, as a line only programs see: the night's run, commit and standards' version, each suite that failed or could not be finished (with its system, as `restore@fedora`), what has passed since and in which run, and the check that was asked for last. *It is there and not in the dashboard, a cache or a branch, because an issue needs GitHub alone, is changed by every run that has a say, and goes when the night is over.* Only an issue a run wrote is read: anybody may open one that looks like it.
+
+**A run of `main` settles it as it ends**, and so does a check (the job `required`, step `night`, with a checkout of the default branch as it is now):
+
+1. **What passed is taken off**, with the run that proved it. A pass counts on a commit that has the night's in its history. It is `main`'s own, or its pull request's where [`main` took that over](#what-main-does-not-run-again), for the same suite on the same system with all its parts. A pass on the night's own commit is a flake and proves nothing, unless standards has a newer version since. What does more at night than on `main` (the secret scan, clang-tidy, fuzzing) is proved by a check only.
+2. **What is no suite any more** has nothing left to prove, and is said so.
+3. **Is nothing left, the issue closes** with a link to each proof. No run starts for that.
+4. **Else what a merge can matter to is checked.** `touched`, the plan's own rule for pull requests, is asked for what changed since each suite was last tried, not for the last merge alone; so several fixes add up, and what failed on this very code is not tried again.
+
+A night that ends after a fix was merged does the same with what `main` ran since. While a run of `main` still goes on, the word is left to that one.
+
+**The check** is a run of `ci.yml` of its own: "Nightly fix: browser, restore@fedora", with the inputs `suite` and `night`. The caller's job `nightly-fix` starts it, which exists only while there is something to check. *A called workflow may not ask for more rights than its caller gives, and a job that asks for the right to start runs would keep every repository with an older `ci.yml` from starting at all.* It runs the suites as the night does (`whole_history`), has the mode `one`, so it is in no number and turns neither `main` nor a gate, and its closing job is called `nightly fix`. There is one at a time: a newer one takes the place of one that runs (`concurrency`), on the newer commit and with all that one still had to prove, and only where something was merged that can matter.
+
+- **It fails**: the issue then names what still fails, with this run's report. What passed stays passed.
+- **It was cancelled**: nothing changed. The next merge that can matter starts it again.
+- **It could not be finished**: that is no failure. The dashboard starts it again as [any such run](#what-it-starts-and-ends-by-itself); without one the reconciler does, at its next round.
+
+**The reconciler** (step `night`) starts a check without a merge where standards itself has moved on: the night may have failed for something that was mended here. It runs whenever the tag moves, and has everything that is left checked.
+
+**The dashboard** only shows all this. Each run's record says what it said of the night (`night`), so Home, the repository's row and the night's page need nothing else (`night.go`), and the button *Check the fix* starts the same run. `nightly` in the API stays `failed`, as the run did; how it stands since is in the new field `after`.
+
 ## The report
 
 `required` writes, from the jobs' records (`report.py`):
 
 - **One comment** on the pull request, changed in place: each failure with its place, message, output and command (the message says what was compared or waited for, not only that it differed: a test that flaked has nothing else left to look at), then flaky and quarantined tests, what standards could not finish, and the lines of the change no test runs.
 - **Annotations**, which are all there is for a reader who cannot fetch artifacts.
-- **An issue**, for runs no pull request shows: one for `main`, one for the nights, one for releases, closed when that kind of run passes again.
+- **An issue**, for runs no pull request shows: one for `main`, one for the nights, one for releases, closed when that kind of run passes again. The one of a night closes sooner, once [what failed has passed on newer code](#after-a-failed-night).
 
 ### Live results
 
@@ -269,7 +295,7 @@ In this repository `machine-try` runs a machine that is its own host (`tests/fak
 
 `standards run <suite> --on ci` (`remote.py`) runs one suite on GitHub's machines from the checkout as it is. It makes a commit of the working tree with an index of its own, so branch, index and files stay as they are, pushes that as `standards/run-<random>`, starts `ci.yml` there with the inputs `suite` and `tests`, follows it as `wait` does, and removes the branch. The reconciler removes one that was left behind after a day. The dashboard starts the same run on any branch.
 
-Such a run has the mode `one`: the suite runs whatever its `nightly` says, on its first system or the one named. *Its gate is called `one suite` and never `required`: a run of one suite would otherwise turn the required check of that commit green.* It writes no history and opens no issue.
+Such a run has the mode `one`: the suite runs whatever its `nightly` says, on its first system or the one named. *Its gate is called `one suite` and never `required`: a run of one suite would otherwise turn the required check of that commit green.* It writes no history and opens no issue. Several suites have commas between them, each with its system where it needs one; [the check of a failed night](#after-a-failed-night) is such a run.
 
 ### Small builds
 
@@ -379,7 +405,7 @@ Runs queue per repository (`concurrency: reconcile-<repo>`, and `reconcile-all` 
 | `secrets` | the variable `STANDARD_SECRETS` | seal each value with the repository's public key (libsodium sealed box, PyNaCl) and `PUT` it; then record a 16-hex SHA-256 of the values in the variable. Secrets can't be read back, so the digest is how "unchanged" is known without rewriting them every hour |
 | `files` | each managed file on the default branch, content and mode | one commit on branch `standard/files` through git's data API (a tree with each file's content and mode, a commit, the ref), then a pull request: "Use the shared pipeline" when the stub is among the files, else "Keep the standard's files up to date"; once the default branch matches (through that PR or another), close the PR and delete the branch. At a later run the PR is merged when its check passed and it holds nothing but managed files: what it brings was tried on every repository before the tag moved |
 | `leftovers` | the branches `standards/run-…` and `standards/pictures-…` | delete those of a run after a day, and a pull request's pictures two weeks after it ended |
-| `night` | the nightly runs of the last 30 hours, where `ci.yml` calls the pipeline | start one where there was none |
+| `night` | the nightly runs of the last 30 hours, where `ci.yml` calls the pipeline; the issue of a night that failed | start one where there was none; [check what is left](#after-a-failed-night) of a failed one where standards has a newer version, or could not finish the last check |
 | `audit` | the default branch's tree, `LICENSE` | open, update or close one "Repository standards" issue with a checklist of missing items (`a | b` means either; LICENSE must name the right kind and holder), and of what keeps an agent from checking everything by itself (`[audit.checkable]`: asked only of a repository with screens, as far as the names of its files tell) |
 
 **The ruleset:**
@@ -618,6 +644,7 @@ The job `required` takes seconds, but it is a job: while all of the account's ma
 | `tests/test_gateway.py` | the gateway between a client and upstreams that fail |
 | `tests/test_agents.py` | `wait`, `why`, the review and the pictures against a stand-in for GitHub; `agents setup`; `tidy` |
 | `tests/agents/start.py` | Claude Code, Codex and OpenCode, started for real at night: each is told the start lines, once |
+| `tests/test_night.py` | after a failed night: every rule of what proves a fix and of what is checked when, with a repository of a few files and GitHub as a table; the dashboard's side is in `dashboard/night_test.go` |
 | `tests/test_machine.py` | a machine's own side, from its first word to its last, with the smallest host there can be; the command and the dashboard with it are in `dashboard/line_test.go` |
 | `tests/test_release.py` | versions, stamping, files, the order of publishing and going on after a stop, against stand-ins for GitHub and crates.io |
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |
@@ -651,6 +678,7 @@ This repository's CI is the pipeline **from the commit under test** (`uses: ./.g
 - **Tier**: how soon a suite's answer is expected, by what it needs.
 - **Gate**: the job `required`; its check, `ci / required`, is what rulesets ask for, or the dashboard's, `standards / required`, which says the same sooner.
 - **Flaky**: failed, then passed when it ran again alone.
+- **Check of a night**: a run of only what failed in it, on newer code.
 - **Quarantined**: runs and is reported, but does not decide.
 - **Record**: what a run leaves for machines to read.
 - **Agent kit**: rules, skills, commands and hooks that a loader gives to coding agents.
