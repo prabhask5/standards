@@ -143,6 +143,7 @@ func (w *Watcher) tend(ctx context.Context) {
 		w.gates(ctx)
 		w.replaced(ctx, time.Now())
 		w.unfinished(ctx, time.Now())
+		w.waited()
 	}
 }
 
@@ -209,7 +210,7 @@ func (w *Watcher) goesAgain(r Run, now time.Time) bool {
 	}
 	// A newer one of its kind says the same, and more.
 	return r.Mode == "release" || !slices.ContainsFunc(w.state.Runs[r.Repo], func(x Run) bool {
-		return x.Mode == r.Mode && x.Created.After(r.Created) && x.State != "cancelled" && (r.Mode != "one" || x.Title == r.Title && x.Branch == r.Branch)
+		return x.Mode == r.Mode && x.Created.After(r.Created) && x.State != "cancelled" && (r.Mode != "one" || r.checksNight() && x.checksNight() || x.Title == r.Title && x.Branch == r.Branch)
 	})
 }
 

@@ -1,5 +1,6 @@
 name: CI
-run-name: ${{ inputs.system && format('Machine ({0})', inputs.system) || inputs.suite && format('One suite, {0}', inputs.suite) || inputs.mode == 'nightly' && 'Nightly' || '' }}
+run-name: >-
+  ${{ inputs.system && format('Machine ({0})', inputs.system) || inputs.night && format('Nightly fix: {0}', inputs.suite) || inputs.suite && format('One suite, {0}', inputs.suite) || inputs.mode == 'nightly' && 'Nightly' || '' }}
 
 # This repository tests the pipeline with the pipeline, from the commit under test.
 on:
@@ -19,6 +20,9 @@ on:
       tests:
         description: "With a suite: only these of its tests, one a line"
         type: string
+      night:
+        description: "With a suite: the id of the failed nightly run it is of, to check its fix"
+        type: string
       system:
         description: "Not a check but a machine that stays and takes commands: linux or macos"
         type: string
@@ -30,8 +34,8 @@ on:
         type: string
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.system && github.run_id || inputs.suite || (inputs.mode == 'nightly' && 'nightly' || 'run') }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}-${{ inputs.system && github.run_id || inputs.night && 'nightly-fix' || inputs.suite || (inputs.mode == 'nightly' && 'nightly' || 'run') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.night != '' }}
 
 # The most a job of standards may ask for; each asks for its own.
 permissions:
@@ -84,7 +88,31 @@ jobs:
       mode: ${{ inputs.mode || 'auto' }}
       suite: ${{ inputs.suite || '' }}
       tests: ${{ inputs.tests || '' }}
+      night: ${{ inputs.night || '' }}
       standards-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  # What failed at night and may be fixed now is checked at once, in a run of its own. Only while there is
+  # something to check, and never what makes this run red.
+  nightly-fix:
+    needs: ci
+    if: ${{ !cancelled() && needs.ci.outputs.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SUITES: ${{ needs.ci.outputs.check }}
+          NIGHT: ${{ needs.ci.outputs.check-of }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          for try in 1 2 3; do
+            gh workflow run ci.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH" -f suite="$SUITES" -f night="$NIGHT" && exit 0
+            sleep $((try * 20))
+          done
+          exit 1
 
   # What tests download, kept every night in a store of our own (ARCHITECTURE.md, The supply).
   supply-images:
@@ -212,10 +240,8 @@ jobs:
           ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq .status)
           [ "$ahead" = ahead ] || { echo "v2 is at $now, which is not behind this commit ($ahead): left there"; exit 0; }
           gh api -X PATCH "$ref/tags/v2" -f sha="$GITHUB_SHA" -F force=true --jq .ref
-          # The files every repository has come from the tag: when they changed, bring them now.
-          if gh api "repos/$GITHUB_REPOSITORY/compare/$now...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("templates/"))] | length > 0' | grep true >/dev/null; then
-            GH_TOKEN="$STARTS" gh workflow run reconcile.yml -R "$GITHUB_REPOSITORY" --ref main
-          fi
+          # The files every repository has come from the tag, and a night that failed may have failed for what is mended here.
+          GH_TOKEN="$STARTS" gh workflow run reconcile.yml -R "$GITHUB_REPOSITORY" --ref main
 
   # The webhook Worker (webhook/), with the Cloudflare token `node webhook/setup.mjs` stored. Without
   # one the webhook is not set up in this copy, and there is nothing to deploy.

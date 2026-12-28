@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { goes, type Detail, type Repo, type Run, useData } from "../api";
+import { type After, goes, type Detail, type Repo, type Run, useData } from "../api";
 import { Link, useAsked } from "../router";
 import { Act, Asking, Empty, Entries, lasted, More, Named, RunBody, short, Status, Time, took } from "../ui";
 import { MODES, RunRow, standing } from "./home";
@@ -108,6 +108,58 @@ export function RunsPage() {
   );
 }
 
+/** What became of a night that failed: its suites have to pass on newer code. */
+function AfterNight({ repo, night, after: a, done }: { repo: string; night: number; after: After; done: () => void }) {
+  const run = (id: number, says: string) => <Link to={`/runs/${repo}/${id}`}>{says}</Link>;
+  return (
+    <div class="deck">
+      <div>
+        {a.state === "fixed" ? (
+          <Status of="passed" text="Nightly fixed" />
+        ) : a.state === "checking" ? (
+          <Status of="running" text="Checking the fix" />
+        ) : (
+          <Status of={a.held ? "standards" : "failed"} text={`Still to pass: ${a.left.join(", ")}`} />
+        )}
+        <p class="under">
+          {a.state === "fixed" && "Everything that failed has passed on newer code. "}
+          {a.state === "checking" && <>What is left of it runs again on main: {a.left.join(", ")}. </>}
+          {a.state === "failed" &&
+            (a.held
+              ? "Nothing new failed, but standards could not finish the check. "
+              : a.off || "A merge that can matter to it has it checked by itself. ")}
+          {a.state !== "fixed" &&
+            !!a.run &&
+            a.run !== night &&
+            run(a.run, a.state === "checking" ? "Watch the check" : "See the last check")}
+        </p>
+        {a.fixed.map((x) => (
+          <p class="under" key={x.suite}>
+            {x.suite} has passed since: {run(x.run, "the run that proved it")}
+          </p>
+        ))}
+        {a.gone.map((x) => (
+          <p class="under" key={x}>
+            {x} is no longer a suite of this repository, so there is nothing left to prove for it.
+          </p>
+        ))}
+      </div>
+      {a.state === "failed" && (
+        <Act
+          path={`repos/${repo}/fix`}
+          doing="Starting…"
+          done="The check starts. It is among the runs in a moment."
+          off={a.off}
+          after={done}
+          kind="main"
+        >
+          Check the fix
+        </Act>
+      )}
+    </div>
+  );
+}
+
 export function RunPage({ repo, id }: { repo: string; id: string }) {
   const { data: r, error, gone, again, put } = useData<Detail>(`runs/${repo}/${id}`, (w) => w === `run:${repo}/${id}`, { going: goes });
   if (!r) return <Waiting like="run" error={error} again={again} gone={gone && "This run is gone"} />;
@@ -125,7 +177,13 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
             <Named repo={repo} text={r.title} pulls={r.pulls} />
           </h1>
           <p class="small">
-            <a href={r.url}>{`${short(repo)}, ${MODES[r.mode]!.toLowerCase()}`}</a>
+            <a href={r.url}>{`${short(repo)}, ${r.checks ? "the check" : MODES[r.mode]!.toLowerCase()}`}</a>
+            {r.checks && (
+              <>
+                {" of "}
+                <Link to={`/runs/${repo}/${r.checks}`}>the nightly that failed</Link>
+              </>
+            )}
             {r.pull && (
               <>
                 {" for "}
@@ -166,7 +224,13 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
                   Run everything again
                 </Act>
                 {r.state !== "passed" && r.jobs.length > 0 && (
-                  <Act path={`${at}/rerun-failed`} doing="Asking GitHub…" done="The failed jobs run again." after={acted} kind="main">
+                  <Act
+                    path={`${at}/rerun-failed`}
+                    doing="Asking GitHub…"
+                    done="The failed jobs run again."
+                    after={acted}
+                    kind={r.after ? undefined : "main"}
+                  >
                     Run failed jobs again
                   </Act>
                 )}
@@ -174,6 +238,7 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
             )}
           </div>
         </div>
+        {r.after && <AfterNight repo={repo} night={r.id} after={r.after} done={again} />}
       </div>
       <RunBody run={r} />
     </>

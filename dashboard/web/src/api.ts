@@ -3,6 +3,19 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
 export type State = "queued" | "running" | "passed" | "failed" | "standards" | "cancelled" | "none";
 
+/** What became of a night that failed: its suites are `name`, or `name@system`. */
+export interface After {
+  state: "failed" | "checking" | "fixed";
+  /** The check that goes on, else the run that said this. */
+  run?: number;
+  left: string[];
+  fixed: { suite: string; run: number }[];
+  gone: string[];
+  held?: boolean;
+  /** Why what is left cannot be checked now. */
+  off?: string;
+}
+
 export interface Run {
   repo: string;
   id: number;
@@ -25,6 +38,8 @@ export interface Run {
   held?: boolean;
   /** Nothing in it failed, something is missing, and it is started again by itself. */
   again?: boolean;
+  /** The failed nightly run whose suites it runs again, on newer code. */
+  checks?: number;
   tests?: number;
   failed?: number;
   flaky?: number;
@@ -86,6 +101,8 @@ export interface Failure extends Test {
   suite: string;
 }
 export interface Detail extends Run {
+  /** Of a nightly that failed: how it stands since. */
+  after?: After;
   /** The pull requests its title names that are here too. */
   pulls?: number[];
   jobs: Job[];
@@ -160,6 +177,8 @@ export interface Repo {
   main_run?: number;
   nightly?: State;
   night_run?: number;
+  /** How that night stands since, where it failed. */
+  after?: After;
   release?: Release;
   since: number;
   issues: { repo: string; number: number; title: string; url: string; created: string }[];

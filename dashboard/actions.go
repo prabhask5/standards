@@ -137,7 +137,7 @@ func (s *Server) dispatch(ctx context.Context, repo, workflow, branch string, in
 	return s.gh.Send(ctx, http.MethodPost, "repos/"+repo+"/actions/workflows/"+workflow+"/dispatches", map[string]any{"ref": branch, "inputs": inputs}, nil)
 }
 
-var repoActions = []string{"nightly", "reconcile", "release", "suite", "withdraw"}
+var repoActions = []string{"fix", "nightly", "reconcile", "release", "suite", "withdraw"}
 
 var releaseKinds = []string{"patch", "minor", "major", "pre"}
 
@@ -145,6 +145,8 @@ func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args Re
 	switch what {
 	case "nightly":
 		return s.dispatch(ctx, repo.Name, "ci.yml", repo.Default, map[string]string{"mode": "nightly"})
+	case "fix":
+		return s.checkNight(ctx, repo)
 	case "suite":
 		return s.oneSuite(ctx, repo, args.Suite, args.System, args.Ref)
 	case "reconcile":

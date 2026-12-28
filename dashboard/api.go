@@ -618,8 +618,12 @@ func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (Home, error) {
 		if r.Main == "failed" {
 			needs = append(needs, Need{Kind: "red", Repo: r.Name, Title: "Main is red", Text: "The last run on the default branch failed.", Link: fmt.Sprintf("/runs/%s/%d", r.Name, r.MainRun), At: when[r.MainRun]})
 		}
-		if r.Nightly == "failed" {
-			needs = append(needs, Need{Kind: "nightly", Repo: r.Name, Title: "The nightly run failed", Text: "Everything, on every system, once a night.", Link: fmt.Sprintf("/runs/%s/%d", r.Name, r.NightRun), At: when[r.NightRun]})
+		if a := r.After; r.Nightly == "failed" && (a == nil || a.State == "failed") { // what is being checked, or was fixed, needs nobody
+			at, says := r.NightRun, "Everything, on every system, once a night."
+			if a != nil {
+				at, says = cmp.Or(a.Run, at), a.about()
+			}
+			needs = append(needs, Need{Kind: "nightly", Repo: r.Name, Title: "The nightly run failed", Text: says, Link: fmt.Sprintf("/runs/%s/%d", r.Name, at), At: cmp.Or(when[at], when[r.NightRun])})
 		}
 	}
 	for _, r := range runs {
@@ -803,6 +807,7 @@ type Detail struct {
 	Failures []Failure `json:"failures"`
 	Flakes   []Failure `json:"flakes"`
 	Broken   []Step    `json:"broken"`
+	After    *After    `json:"after,omitempty"` // of a nightly that failed: how it stands since
 }
 
 func (s *Server) detail(ctx context.Context, run Run) (*Detail, error) {
@@ -823,6 +828,11 @@ func (s *Server) detail(ctx context.Context, run Run) (*Detail, error) {
 		return nil, err
 	}
 	d := &Detail{Run: run, Pulls: s.watch.named(run.Repo, run.Title), Jobs: jobs, Failures: []Failure{}, Flakes: []Failure{}, Broken: []Step{}}
+	if r, err := s.known(run.Repo); err == nil && r.NightRun == run.ID {
+		d.After = r.After
+	} else if d.After = after(s.watch.runsOf(run.Repo), run, time.Now()); d.After != nil && d.After.State == "failed" {
+		d.After.Off = "A newer nightly has run since." // it says how things are
+	}
 	ids := []string{}
 	for id := range parts {
 		ids = append(ids, id)

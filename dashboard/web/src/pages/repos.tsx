@@ -40,7 +40,7 @@ export function ReposPage() {
             state={
               <>
                 <Status of={r.main || "none"} />
-                {r.nightly && <Status of={r.nightly} text={r.nightly === "passed" ? "Nightly passed" : "Nightly failed"} />}
+                {r.nightly && <Night repo={r} says="Nightly " />}
               </>
             }
           />
@@ -54,6 +54,13 @@ export function ReposPage() {
       )}
     </>
   );
+}
+
+/** How a repository's night stands: as it ended, or how its fix goes. */
+function Night({ repo: r, says = "" }: { repo: Repo; says?: string }) {
+  if (r.after?.state === "checking") return <Status of="running" text="Checking the fix" />;
+  if (r.after?.state === "fixed") return <Status of="passed" text="Nightly fixed" />;
+  return <Status of={r.nightly!} text={says && `${says}${r.nightly === "passed" ? "passed" : "failed"}`} />;
 }
 
 const TIERS = ["At once", "On every pull request", "On every pull request", "On main and at night", "At night"];
@@ -113,11 +120,11 @@ export function RepoPage({ repo }: { repo: string }) {
           <div class="row">
             <p class="title">Nightly</p>
             {r.night_run ? (
-              <Link to={`/runs/${repo}/${r.night_run}`} class="plain">
-                <Status of={r.nightly} />
+              <Link to={`/runs/${repo}/${r.after?.state === "checking" ? r.after.run : r.night_run}`} class="plain">
+                <Night repo={r} />
               </Link>
             ) : (
-              <Status of={r.nightly} />
+              <Night repo={r} />
             )}
           </div>
         )}

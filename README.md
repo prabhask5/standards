@@ -102,6 +102,8 @@ Each failure has the place, what it said and the command that runs it alone:
 
 If `ci / required` stays yellow, nothing of yours failed: standards is waiting for something outside to come back and goes on by itself. With [the dashboard](docs/dashboard.md) a run that had to give up is started again too, for a day.
 
+**A nightly run that failed** needs nothing of you but the fix. When it is merged, only the suites that failed run again, on the systems they failed on, in a run called "Nightly fix: …". When all of them have passed on newer code, in that run, on `main` or on a pull request, the nightly's issue closes with a link to the proof. If something still fails, the issue names only that, and the next fix checks only what is left. For a fix standards does not connect with the suite: *Check the fix* in [the dashboard](docs/dashboard.md), or *Actions → CI → Run workflow* with the suites and the nightly run's id.
+
 **Quarantine by hand**: the repository variable `STANDARDS_QUARANTINE`, `{"add": ["suite::test"], "release": []}`, or the dashboard.
 
 ## Releases
@@ -177,7 +179,7 @@ What the reconciler does to each repository you own (not forks, not archived), e
 | secrets | copies the secrets that `standard.toml` names |
 | start | a repository without any workflow gets the workflow, the pre-push hook and a LICENSE on its default branch at once, an empty one too |
 | files | a pull request when the workflow or the pre-push hook is out of date, which merges by itself once its checks passed |
-| night | starts the nightly run of a repository that had none, where the webhook below is not set up or did not come through |
+| night | starts the nightly run of a repository that had none, where the webhook below is not set up or did not come through; has what is left of a failed one checked again when standards has a newer version |
 | audit | one issue that lists what the repository lacks (a description, README, ARCHITECTURE.md, …), closed when it is complete |
 
 It changes only what differs. GitHub's Free plan has no rulesets for private repositories; the reconciler says so and goes on. *Actions → New repository* tries all of it with two throwaway repositories, which it deletes again.

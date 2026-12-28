@@ -14,6 +14,7 @@ import urllib.request
 import zipfile
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+WEB = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
 TRIES = 4
 
 
@@ -107,17 +108,27 @@ def here(root) -> str:
     return m.group(1)
 
 
+def marked(repo: str, mark: str) -> dict | None:
+    """The open issue with this mark that a run wrote. Anybody may open one that looks like it in a public repository."""
+    return next((i for i in every(f"repos/{repo}/issues", state="open")
+                 if "pull_request" not in i and (i.get("body") or "").startswith(mark) and (i.get("user") or {}).get("type", "Bot") == "Bot"), None)
+
+
 def upsert_issue(repo: str, mark: str, title: str, body: str | None) -> None:
     """The one open issue with this mark: made, changed in place, or closed when `body` is None."""
-    mine = next((i for i in every(f"repos/{repo}/issues", state="open") if "pull_request" not in i and (i.get("body") or "").startswith(mark)), None)
+    mine = marked(repo, mark)
     if body is None:
         if mine:
-            call("POST", f"repos/{repo}/issues/{mine['number']}/comments", {"body": "It passes again."})
-            call("PATCH", f"repos/{repo}/issues/{mine['number']}", {"state": "closed"})
+            close_issue(repo, mine["number"], "It passes again.")
     elif mine:
         call("PATCH", f"repos/{repo}/issues/{mine['number']}", {"body": body})
     else:
         call("POST", f"repos/{repo}/issues", {"title": title, "body": body})
+
+
+def close_issue(repo: str, number: int, why: str) -> None:
+    call("POST", f"repos/{repo}/issues/{number}/comments", {"body": why})
+    call("PATCH", f"repos/{repo}/issues/{number}", {"state": "closed"})
 
 
 def upsert_comment(repo: str, number: int, mark: str, body: str) -> None:

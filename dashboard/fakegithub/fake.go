@@ -50,6 +50,7 @@ type GitHub struct {
 	commits     []M
 	Channel     string
 	Refuse      int                 // so many merges are refused for the moment
+	OldFlow     bool                // every ci.yml is from before a nightly could be checked
 	Calls       []string            // every change that was asked for: "PUT repos/…/merge"
 	Asked       []string            // everything that was read: "GET repos/…/pulls/7"
 	Before      func(path string)   // runs before something is read, as if it happened meanwhile
@@ -188,11 +189,18 @@ func (g *GitHub) routes() {
 		if r.PathValue("file") == "iphone.yml" {
 			g.Wanted = append(g.Wanted, in.Inputs["wanted"])
 		}
+		if g.OldFlow && in.Inputs["night"] != "" {
+			answer(w, 422, M{"message": "Unexpected inputs provided: [\"night\"]"})
+			return
+		}
 		var started M
 		if name := repo(r); r.PathValue("file") == "ci.yml" {
 			id, title := g.id()+7000, "CI"
 			if s := in.Inputs["suite"]; s != "" {
 				title = "One suite, " + s
+				if in.Inputs["night"] != "" {
+					title = "Nightly fix: " + s
+				}
 			}
 			if s := in.Inputs["system"]; s != "" {
 				title = "Machine (" + s + ")"
@@ -522,6 +530,9 @@ func (g *GitHub) Run(repo string, id int64) M {
 	}
 	return nil
 }
+
+// Newest is a repository's run that began last. Call it inside Set.
+func (g *GitHub) Newest(repo string) M { return g.runs[repo][0] }
 
 // Again ends a run that failed as one that passed when it was started again: it has two records then.
 func (g *GitHub) Again(repo string, id int64) {

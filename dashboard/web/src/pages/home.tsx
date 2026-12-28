@@ -190,7 +190,7 @@ export function RunRow({ run }: { run: Run }) {
       lines={[
         <Dotted>
           {short(run.repo)}
-          {run.mode === "pr" && run.pull ? `Pull request #${run.pull}` : MODES[run.mode]}
+          {run.mode === "pr" && run.pull ? `Pull request #${run.pull}` : run.checks ? "Check of a nightly" : MODES[run.mode]}
         </Dotted>,
         run.state === "queued" ? (
           <>

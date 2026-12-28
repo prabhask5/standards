@@ -129,18 +129,16 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
     history = history or {}
     suites = discover.suites(root, cfg)
     folders = {s.dir for s in suites.values()}
-    asked, _, on = (one or "").partition("@")  # a suite, and the system it is wanted on
-    if one and "," in one:
-        missing = [n for n in one.split(",") if n not in suites]
-        if missing:
-            raise config.ConfigError([f"no suite is named {missing[0]}; there are {', '.join(sorted(suites))}"])
-        suites = {n: s for n, s in suites.items() if n in one.split(",")}
-    elif one:
+    wanted: dict[str, list[str]] = {}  # the suites asked for, each with the systems it is wanted on (none: its first)
+    for each in filter(None, (x.strip() for x in (one or "").split(","))):
+        asked, _, on = each.partition("@")
         if asked not in suites:
             raise config.ConfigError([f"no suite is named {asked}; there are {', '.join(sorted(suites))}"])
-        if on and on not in ((suites[asked].nightly or {}).get("systems", []) if isinstance(suites[asked].nightly, dict) else []):
+        if on and on not in (systems(suites[asked], "nightly") if suites[asked].runner != "image" else platforms(root, suites[asked], "nightly")):
             raise config.ConfigError([f"{asked} does not run on {on}"])
-        suites = {asked: suites[asked]}
+        wanted.setdefault(asked, []).extend([on] if on else [])
+    if wanted:
+        suites = {n: s for n, s in suites.items() if n in wanted}
     seconds = seconds or {}  # what a job of each suite took lately, its build with it
     jobs: list[dict] = []
     skipped: list[str] = []
@@ -162,7 +160,7 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
             n = first_guess(root, s)
         if only:
             n = 1
-        for system in [on] if on else systems(s, mode) if s.runner != "image" else platforms(root, s, mode):
+        for system in wanted.get(name) or (systems(s, mode) if s.runner != "image" else platforms(root, s, mode)):
             for i in range(1, n + 1):
                 job = {
                     "id": name + (f"-{system}" if system else "") + (f"-{i}of{n}" if n > 1 else ""),

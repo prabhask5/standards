@@ -571,13 +571,18 @@ export class World {
           link: `/runs/${r.name}/${run.id}`,
           at: run.created,
         });
-      const night = this.runs.find((x) => x.id === r.night_run);
-      if (r.nightly === "failed" && night)
+      const a = r.after;
+      const night = this.runs.find((x) => x.id === (a?.run ?? r.night_run));
+      if (r.nightly === "failed" && night && (!a || a.state === "failed"))
         needs.push({
           kind: "nightly",
           repo: r.name,
           title: "The nightly run failed",
-          text: "Everything, on every system, once a night.",
+          text: a?.held
+            ? `Nothing new failed, but standards could not finish the check of ${a.left.join(", ")}.`
+            : a?.run
+              ? `Still to pass: ${a.left.join(", ")}.`
+              : "Everything, on every system, once a night.",
           link: `/runs/${r.name}/${night.id}`,
           at: night.created,
         });
@@ -676,7 +681,8 @@ export class World {
       const name = j?.name.split(" / ").at(-1) ?? "unit";
       return { text: logOf(name, j?.suites?.flatMap((s) => s.tests) ?? [], j?.state === "failed"), cut: true };
     }
-    return run;
+    const r = this.repos.find((x) => x.name === repo);
+    return r?.after && r.night_run === run.id ? { ...run, after: r.after } : run;
   }
 
   /** What the tests of the jobs that run have said by now. */
@@ -947,6 +953,10 @@ export class World {
       case "nightly":
         soon(() => this.start(repo, "nightly", "Nightly", r.default));
         break;
+      case "fix":
+        if (!r.after || r.after.state !== "failed") throw new No(409, "no nightly run is left that failed");
+        soon(() => this.checks(r));
+        break;
       case "suite":
         soon(() => this.start(repo, "one", `One suite, ${String(body["suite"])}`, String(body["ref"] || r.default)));
         break;
@@ -1126,6 +1136,94 @@ export class World {
     }
     this.tell("iphone");
     return a;
+  }
+
+  // ---- a night that failed ---------------------------------------------------------------------------
+
+  /** Last night two suites of atlas failed, one of them on fedora alone. Nothing was merged since. */
+  badNight(): Repo {
+    const r = this.repo("alex/atlas");
+    const was = this.like(r.name, "nightly", "passed");
+    const good = moved(was, Date.now() - 5 * HOUR - Date.parse(was.created));
+    const id = ++this.next;
+    const jobs = [...good.jobs.slice(0, 3), ...["browser", "restore@fedora"].map((s, i) => this.jobOf(good, s, 900 + i, true))];
+    const night: Detail = { ...good, id, title: "Nightly", state: "failed", failed: 2, jobs, failures: failuresOf(jobs), flakes: [] };
+    this.details.set(at(night), night);
+    this.runs.unshift(this.lineOf(night));
+    this.runs.sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
+    r.nightly = "failed";
+    r.night_run = id;
+    r.after = {
+      state: "failed",
+      left: ["browser", "restore@fedora"],
+      fixed: [],
+      gone: [],
+      off: "Nothing was merged since. The same code passing now would be a flaky test, not a fix.",
+    };
+    return r;
+  }
+  /** What is left of the night runs again, alone. `fails` are the suites that fail once more; `held` is one GitHub has no
+   *  machine for; `lost` one that is no suite any more. */
+  checks(r: Repo, fails: string[] = [], held = false): Run {
+    const a = r.after!;
+    const like = this.like(r.name, "nightly", "passed");
+    const jobs = a.left.map((s, i) => this.jobOf(like, s, 950 + i, fails.includes(s), i));
+    const state = fails.length ? "failed" : held ? "standards" : "passed";
+    const title = `Nightly fix: ${a.left.join(", ")}`;
+    const run = this.start(
+      r.name,
+      "one",
+      title,
+      r.default,
+      undefined,
+      () => {
+        if (r.after?.run !== run.id) return;
+        const { off: _, ...was } = r.after;
+        const passed = held ? [] : was.left.filter((s) => !fails.includes(s));
+        r.after = {
+          ...was,
+          state: held || fails.length ? "failed" : "fixed",
+          left: was.left.filter((s) => !passed.includes(s)),
+          fixed: [...was.fixed, ...passed.map((suite) => ({ suite, run: run.id }))],
+          ...(held ? { held } : {}),
+        };
+        this.tell(`run:${r.name}/${r.night_run!}`);
+      },
+      { ...like, state, failed: fails.length, jobs, failures: failuresOf(jobs), flakes: [], broken: [], minutes: 2 },
+    );
+    run.checks = r.night_run!;
+    const { off: _, held: __, ...rest } = a;
+    r.after = { ...rest, state: "checking", run: run.id };
+    this.tell(`repo:${r.name}`);
+    this.tell(`run:${r.name}/${r.night_run!}`);
+    return run;
+  }
+  /** A job for one suite, from one that was recorded. */
+  private jobOf(d: Detail, suite: string, id: number, fails: boolean, late = 0): Job {
+    const like = structuredClone(d.jobs.find((j) => (j.suites?.[0]?.tests.length ?? 0) > 2) ?? d.jobs.at(-1)!);
+    const [name = "", on] = suite.split("@");
+    const said = SAYS[name] ?? ["It works"];
+    const tests = said.map((text, i) => ({
+      ...like.suites![0]!.tests[0]!,
+      id: `${name}-${i}`,
+      name: text,
+      seconds: 4 + i * 3,
+      verdict: (fails && i === said.length - 1 ? "failed" : "passed") as "failed" | "passed",
+      ...(fails && i === said.length - 1
+        ? { message: "expected 200, received 503", file: `tests/${name}.rs`, line: 41, command: `standards run ${name}` }
+        : {}),
+    }));
+    const suites = [{ ...like.suites![0]!, id: on ? `${name}-${on}` : name, suite: name, tests }];
+    const back = (t: string | undefined) => new Date(Date.parse(t!) + late * 30_000).toISOString();
+    return {
+      ...like,
+      id,
+      name: `ci / ${on ? `${name}-${on}` : name}`,
+      state: fails ? "failed" : "passed",
+      started: back(like.started),
+      ended: back(like.ended),
+      suites,
+    };
   }
 
   // ---- runs that go by -----------------------------------------------------------------------------
@@ -1473,6 +1571,14 @@ export class World {
   }
 }
 
+const SAYS: Record<string, string[]> = {
+  browser: ["The map opens at the last place", "A search moves it there", "It works offline"],
+  restore: ["A server is made again from its backup", "It answers after a restart"],
+};
+const failuresOf = (jobs: Job[]): Detail["failures"] =>
+  jobs.flatMap((j) =>
+    (j.suites ?? []).flatMap((s) => s.tests.filter((t) => t.verdict === "failed").map((t) => ({ ...t, suite: s.suite }))),
+  );
 const at = (r: { repo: string; id: number }) => `${r.repo}/${r.id}`;
 const answered = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
