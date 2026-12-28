@@ -12,6 +12,7 @@ import json
 import os
 import secrets
 import shlex
+import signal
 import subprocess
 import sys
 import tarfile
@@ -103,9 +104,27 @@ class One:
         self.file.touch(0o600)
         self.file.write_text(json.dumps(self.is_))
 
-    def forget(self) -> None:
+    @property
+    def before(self) -> Path:
+        """The machine that was here and has ended: what its commands said can still be asked for."""
+        return self.file.with_suffix(".was")
+
+    def forget(self, ended: bool = False) -> None:
         self.is_ = {}
+        if ended and self.file.exists():
+            self.file.replace(self.before)
         self.file.unlink(missing_ok=True)
+        if not ended:
+            self.before.unlink(missing_ok=True)
+
+    def was(self) -> "One | None":
+        """That one, to ask it."""
+        try:
+            one = One(self.root, self.system)
+            one.is_ = json.loads(self.before.read_text())
+            return one
+        except (OSError, ValueError):
+            return None
 
     def ask(self, method: str, path: str = "", data=None, **kw):
         return ask(method, self.at + path, self.is_["secret"], data, **kw)
@@ -132,7 +151,7 @@ class One:
         except Lost:  # before its first word nobody but GitHub knows of it: whoever asked may have had to go meanwhile
             now = {"is": "", "going": [], "stands": {"state": "asked" if not self.is_.get("called") and self.comes() else "ended"}}
         if now["stands"]["state"] == "ended":
-            self.forget()
+            self.forget(ended=True)
             return None
         return now
 
@@ -278,18 +297,25 @@ def run(one: One, command: list[str], files: bool = True, name: str = "", within
     kept = [os.path.normpath(os.path.join(folder, p)) for p in keep or []]
     n = one.work(do="run", run=line, folder=folder, **({"name": name} if name else {}), **({"serve": serve} if serve else {}), **({"keep": kept} if kept else {}))
     if serve:
-        answers(one, n, serve, within)
+        before = signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))  # as ctrl-c: the server ends too
+        stays = False
+        try:
+            answers(one, n, serve, within)
+            stays = detach
+            if not detach:
+                return door.open_(one, serve, within)
+        except KeyboardInterrupt:
+            return 130
+        finally:
+            signal.signal(signal.SIGTERM, before)
+            if not stays:
+                try:
+                    one.work(do="stop", of=n)
+                except (Lost, Refused):
+                    pass
     if detach:
         print(f"command {n} runs on the machine: `standards machine follow {n}` shows what it prints, and waits for its end")
         return 0
-    if serve:
-        try:
-            return door.open_(one, serve, within)
-        finally:
-            try:
-                one.work(do="stop", of=n)
-            except (Lost, Refused):
-                pass
     return follow(one, n)
 
 
@@ -334,6 +360,7 @@ def up(one: One, suite: str, system: str) -> int:
 
 def stop(one: One) -> None:
     if not one.is_:
+        one.forget()
         return
     try:
         one.ask("DELETE", tries=2)
@@ -372,12 +399,16 @@ def command(root: Path, args) -> int:
             return door.open_(one, args.port, args.within, args.host, args.at)
         if args.what == "follow":
             now = one.stands()
-            if not now:
-                raise Refused("this checkout has no machine")
-            n = args.number or max(now["going"], default=0)
-            if not n:
+            n = args.number or max(now.get("commands", now["going"]) if now else [], default=0)
+            if now and not n:
                 raise Refused("nothing runs on it")
-            return follow(one, n, stops=False)
+            asked = one if now else one.was()
+            if not asked or not n:
+                raise Refused("this checkout has no machine" + (": say the number of the command, to hear what it said" if asked else ""))
+            try:
+                return follow(asked, n, stops=False)
+            except Lost:
+                raise Refused(f"what command {n} said is not kept any more: that is an hour after the machine has ended") from None
         if args.what == "start":
             now = start(one)
             if args.hold is not None:

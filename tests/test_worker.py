@@ -59,7 +59,17 @@ class Hosted(unittest.TestCase):
                 return now[0]
             with mock.patch.object(worker.time, "monotonic", later), self.assertRaises(worker.Gone):
                 self.host.call("POST", "/next", b"{}")
-            self.assertTrue(most <= now[0] <= most + 180, f"{busy}: {now[0]}")
+            self.assertTrue(most <= now[0] <= most + 300, f"{busy}: {now[0]}")
+
+    def test_a_command_that_ends_while_the_host_is_away_is_not_forgotten(self):
+        now, self.answers = [0.0], [(502, "Bad Gateway")] * 11 + [(200, "{}")]
+
+        def later():
+            now[0] += 60
+            return now[0]
+        self.host.busy = lambda: now[0] < 540
+        with mock.patch.object(worker.time, "monotonic", later):
+            self.assertEqual(self.host.call("POST", "/came/1", b"{}"), {})
 
 
 class Alive(unittest.TestCase):
@@ -77,6 +87,34 @@ class Alive(unittest.TestCase):
             w.servers.clear()
             self.assertTrue(w.host.busy())
             self.assertTrue(alive.exists())
+
+
+class Gives(unittest.TestCase):
+    """What a command was to keep: what there is of it, and never more than passes."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = Path(d.name)
+        (self.root / "dist").mkdir()
+        (self.root / "dist/a").write_text("a")
+        self.sent = []
+        host = worker.Host("http://127.0.0.1:1", "FAKE")
+        host.call = lambda method, path, data=None, **_kw: self.sent.append((method, path)) or {}
+        self.worker = worker.Worker(host, self.root, self.root / "alive", dict(worker.os.environ))
+
+    def test_one_that_is_missing_takes_nothing_with_it(self):
+        self.assertEqual(self.worker.give({"n": 4, "paths": ["dist", "report"], "for": 3}), "report was not there")
+        self.assertEqual(self.sent, [("PUT", "/files?n=4")])
+        with self.assertRaisesRegex(OSError, "nothing to keep"):
+            self.worker.give({"n": 5, "paths": ["report"], "for": 3})
+        with self.assertRaises(subprocess.CalledProcessError):  # whoever fetches hears of it
+            self.worker.give({"n": 6, "paths": ["dist", "report"]})
+
+    def test_what_is_too_large_is_said_and_not_sent(self):
+        with mock.patch.object(worker, "MOST", 10), self.assertRaisesRegex(OSError, "90 MB are the most"):
+            self.worker.give({"n": 4, "paths": ["dist"], "for": 3})
+        self.assertEqual(self.sent, [])
 
 
 class Times(unittest.TestCase):

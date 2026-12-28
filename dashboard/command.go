@@ -243,19 +243,23 @@ func (s *Server) commandDo(_ http.ResponseWriter, r *http.Request) (MachinePage,
 	return s.pageOf(l), nil
 }
 
-// adds leaves work for the machine; its number. It holds the lock.
-func (l *line) adds(x Work) int {
-	x.N, l.last = len(l.all)+1, time.Now()
-	l.all = append(l.all, &work{Work: x, left: l.last})
-	l.tell()
-	return x.N
-}
-
-// fromBranch is a command on a machine the page asked for: the newest of the branch first. An agent's checkout is its
-// own, so there a command runs in it as it is.
-func fromBranch(branch, command string) string {
-	b := "refs/remotes/origin/" + branch
-	return fmt.Sprintf("git fetch -q --no-tags origin '+refs/heads/%s:%s' 2>/dev/null\ngit checkout -q --force --detach '%s' || exit\n%s", branch, b, b, command)
+// onBranch is a command on a machine the page asked for, as the machine is given it: on the newest commit of its branch.
+// The files are moved only while no other command runs on them; those that begin beside each other move them once,
+// whichever comes first. A private repository's machine has no right to fetch, so there it is the newest commit from when
+// the machine started, and the command's output says so. It holds the lock.
+func (l *line) onBranch(x *work) string {
+	alone := !slices.ContainsFunc(l.all, func(o *work) bool { return o != x && o.taken && o.came == nil && o.Do == "run" && !o.passes() })
+	if alone || l.moved == 0 {
+		l.moved = x.N
+	}
+	return fmt.Sprintf(`at="$(git rev-parse --absolute-git-dir)/standards-page"
+until mkdir "$at.lock" 2>/dev/null; do sleep 0.2; done
+if [ "$(cat "$at" 2>/dev/null)" != %[1]d ]; then
+git fetch -q --no-tags origin '+refs/heads/%[2]s:refs/remotes/origin/%[2]s' 2>/dev/null || echo "standards: %[2]s could not be fetched: this is how it was when the machine started" >&2
+git checkout -q --force --detach 'refs/remotes/origin/%[2]s' && echo %[1]d >"$at" || { rmdir "$at.lock"; exit 1; }
+fi
+rmdir "$at.lock"
+%[3]s`, l.moved, x.From, x.Run)
 }
 
 func (s *Server) runCommand(_ http.ResponseWriter, r *http.Request) (CommandAt, error) {
@@ -284,6 +288,8 @@ func (s *Server) runCommand(_ http.ResponseWriter, r *http.Request) (CommandAt, 
 	if portAsked.MatchString(x.Name) {
 		x.Name = "" // (it is no request of a door)
 	}
+	s.hiring.Lock() // two at the same moment get one machine
+	defer s.hiring.Unlock()
 	if at := s.runOnOne(in, x); at.Run > 0 && !in.New {
 		s.done(r, "run a command", fmt.Sprintf("%s run %d: %s", in.Repo, at.Run, firstLine(in.Command)), nil)
 		return at, nil
@@ -319,8 +325,8 @@ func (s *Server) runOnOne(in CommandIn, x Work) CommandAt {
 	if on == nil {
 		return CommandAt{}
 	}
-	if on.own && !on.works() { // (never under the feet of what goes on there)
-		x.Run = fromBranch(in.Branch, x.Run)
+	if on.own { // (an agent's checkout is its own, and there may be work in it: there a command runs in it as it is)
+		x.From = in.Branch
 	}
 	n := on.adds(x)
 	s.lines.write(on)
@@ -346,11 +352,11 @@ func (s *Server) hire(ctx context.Context, in CommandIn, x Work) (CommandAt, err
 	if began.Run == 0 {
 		return CommandAt{}, say{status: 502, text: "GitHub did not say which run becomes the machine."}
 	}
-	x.Run = fromBranch(in.Branch, x.Run)
+	x.From = in.Branch
 	now := time.Now()
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
-	l := &line{id: id, own: true, here: true, told: s.lines.say, secret: secret, repo: in.Repo, system: in.System, branch: in.Branch, run: itoa(began.Run), stands: Stands{State: "asked"}, files: map[string]string{}, last: now, began: now, changed: make(chan struct{})}
+	l := &line{id: id, own: true, told: s.lines.say, secret: secret, repo: in.Repo, system: in.System, branch: in.Branch, run: itoa(began.Run), stands: Stands{State: "asked"}, files: map[string]string{}, last: now, began: now, changed: make(chan struct{})}
 	n := l.adds(x)
 	s.lines.all[id] = l
 	s.lines.write(l)

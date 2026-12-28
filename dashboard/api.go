@@ -38,6 +38,7 @@ type Server struct {
 	started  time.Time
 	asked    Questions
 	lines    Lines
+	hiring   sync.Mutex    // the page asks for one machine at a time
 	api      []route       // everything routes() serves as JSON
 	looks    time.Duration // between two looks at a run that goes on (follow); as often as at everything else unless a test says
 

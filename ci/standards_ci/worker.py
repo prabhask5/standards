@@ -18,6 +18,7 @@ from pathlib import Path
 WAIT = 20            # seconds a question for work may stay open
 PATIENCE = 5 * 60    # seconds the host may not answer before this gives up
 AT_WORK = 60 * 60    # the same while a command runs: hours of work are not thrown away because the host is being replaced
+MOST = 90_000_000    # of files in one go: more passes through no proxy
 NO_HOST = "404 page not found"  # what a proxy says while the program behind it is replaced
 PIECE = 512 * 1024   # of output in one letter
 OURS = "refs/standards/machine"  # the checkout as it was sent
@@ -36,7 +37,8 @@ class Host:
 
     def call(self, method: str, path: str, data=None, timeout: float = 60, to: Path | None = None) -> dict:
         """One letter, sent again while there is no answer. The body is bytes, or a file."""
-        began, pause = time.monotonic(), 1.0
+        began = idle = time.monotonic()  # idle: since when nothing runs that would be lost
+        pause = 1.0
         while True:
             body = data.open("rb") if isinstance(data, Path) else data
             head = {"Authorization": f"Bearer {self.key}", "User-Agent": "standards-machine", "Content-Type": "application/octet-stream"}
@@ -61,7 +63,10 @@ class Host:
             finally:
                 if isinstance(data, Path):
                     body.close()
-            if time.monotonic() - began > (AT_WORK if self.busy() else PATIENCE):
+            now = time.monotonic()
+            if self.busy():
+                idle = now
+            if now - idle > PATIENCE or now - began > AT_WORK:
                 raise Gone("it does not answer")
             time.sleep(pause)
             pause = min(pause * 2, 15)
@@ -104,6 +109,8 @@ class Worker:
         began = time.monotonic()
         try:
             code, says = do(x), ""
+            if isinstance(code, str):  # it went well, and there is something to say
+                code, says = 0, code
         except Gone:
             return
         except (OSError, subprocess.SubprocessError, urllib.error.HTTPError) as e:
@@ -177,13 +184,23 @@ class Worker:
             self.git("reset", "-q", "--mixed", f"{x['commit']}^")
         return 0
 
-    def give(self, x: dict) -> int:
-        """Files and folders of the machine, packed, to whoever asked."""
+    def give(self, x: dict) -> int | str:
+        """Files and folders of the machine, packed, to whoever asked. Of what a command was to keep, what there is."""
+        paths, gone = x["paths"], []
+        if x.get("for"):
+            gone = [p for p in paths if not (self.folder / p).exists()]
+            paths = [p for p in paths if p not in gone]
+            if not paths:
+                raise OSError("there was nothing to keep")
         with self.files, tempfile.TemporaryDirectory() as d:
             packed = Path(d) / "files.tgz"
-            subprocess.run(["tar", "-czf", str(packed), "--", *x["paths"]], cwd=self.folder, env={**self.env, "COPYFILE_DISABLE": "1"}, check=True, capture_output=True, text=True)
+            done = subprocess.run(["tar", "-czf", str(packed), "--", *paths], cwd=self.folder, env={**self.env, "COPYFILE_DISABLE": "1"}, capture_output=True, text=True)
+            if done.returncode > 1:  # (1: a file changed while it was read, beside a command that goes on)
+                done.check_returncode()
+            if packed.stat().st_size > MOST:
+                raise OSError(f"it is {packed.stat().st_size // 1_000_000} MB packed, and 90 MB are the most")
             self.host.call("PUT", f"/files?n={x['n']}", packed, timeout=300)
-        return 0
+        return f"{', '.join(gone)} was not there" if gone else 0
 
 
 def main() -> int:

@@ -27,7 +27,9 @@ const (
 	keptAfter    = time.Hour // a machine that ended can still be asked what became of it
 	leftFor      = 7 * 24 * time.Hour
 	keptInAll    = 2 << 30 // of files and pictures, all machines together: the oldest go first
-	picturesKept = 60      // of a machine
+	keptOfOne    = 512 << 20
+	saidLater    = 64 << 10
+	picturesKept = 60 // of a machine
 	largestShot  = 8 << 20
 	savedEvery   = time.Second
 )
@@ -66,6 +68,7 @@ type savedLine struct {
 	Attempt                                int
 	Own                                    bool
 	Hold                                   time.Duration
+	Moved                                  int
 	Stands                                 Stands
 	Ready, Last, Began, Ended              time.Time
 	Files                                  map[string]string
@@ -85,6 +88,7 @@ type savedShot struct {
 type savedWork struct {
 	Work
 	Taken       bool
+	Stopped     bool
 	Left, Ended time.Time
 	Came        *Came
 }
@@ -100,6 +104,18 @@ func remembered(dir string) (*Lines, error) {
 		id := strings.TrimSuffix(filepath.Base(f), ".json")
 		if l := ls.read(id); l != nil {
 			ls.all[id] = l
+		}
+	}
+	// What belongs to none of them was on its way when a version before this one ended. (What is new may be of a machine
+	// that this moment begins at that one.)
+	left, _ := os.ReadDir(dir)
+	for _, f := range left {
+		id, _, _ := strings.Cut(f.Name(), ".")
+		for ls.all[id] == nil && strings.Contains(id, "-") {
+			id = id[:strings.LastIndex(id, "-")]
+		}
+		if info, err := f.Info(); err == nil && (ls.all[id] == nil || strings.HasSuffix(f.Name(), ".new")) && time.Since(info.ModTime()) > time.Hour {
+			_ = os.Remove(ls.at(f.Name()))
 		}
 	}
 	return ls, err
@@ -121,7 +137,7 @@ func (ls *Lines) read(id string) *line {
 		slog.Warn("a machine that was here is not known any more", "error", err)
 		return nil
 	}
-	l := &line{id: id, secret: v.Secret, key: v.Key, repo: v.Repo, system: v.System, run: v.Run, branch: v.Branch, attempt: v.Attempt, own: v.Own, hold: v.Hold, stands: v.Stands,
+	l := &line{id: id, secret: v.Secret, key: v.Key, repo: v.Repo, system: v.System, run: v.Run, branch: v.Branch, attempt: v.Attempt, own: v.Own, hold: v.Hold, moved: v.Moved, stands: v.Stands,
 		ready: v.Ready, last: v.Last, began: v.Began, ended: v.Ended, files: map[string]string{}, changed: make(chan struct{}), from: info.ModTime()}
 	for side, name := range v.Files {
 		l.files[side] = ls.at(name)
@@ -135,7 +151,7 @@ func (ls *Lines) read(id string) *line {
 		l.pictures = append(l.pictures, x.MachineShot)
 	}
 	for _, s := range v.All {
-		x := &work{Work: s.Work, taken: s.Taken, left: s.Left, ended: s.Ended, came: s.Came, gap: s.Came == nil}
+		x := &work{Work: s.Work, taken: s.Taken, stopped: s.Stopped, left: s.Left, ended: s.Ended, came: s.Came, gap: s.Came == nil}
 		if said, err := os.ReadFile(ls.at(saidName(id, x.N))); err == nil && len(said) >= 8 {
 			x.from, x.output = int(binary.BigEndian.Uint64(said)), said[8:]
 		}
@@ -144,23 +160,42 @@ func (ls *Lines) read(id string) *line {
 	return l
 }
 
-// get is one by its id. For some seconds a new version of this program and the one before may both answer, so the
-// first time it is asked for, what the disk says since counts.
+// get is one by its id. For some seconds a new version of this program and the one before may both answer, so what the
+// disk has counts where the other one wrote it.
 func (ls *Lines) get(id string) *line {
-	l := ls.all[id]
-	if l != nil && l.here || !lineID.MatchString(id) {
-		return l
+	if !lineID.MatchString(id) {
+		return nil
 	}
+	l := ls.all[id]
 	if info, err := os.Stat(ls.at(id + ".json")); err == nil && (l == nil || !info.ModTime().Equal(l.from)) {
 		if newer := ls.read(id); newer != nil {
-			l = newer
-			ls.all[id] = l
+			if l == nil {
+				l = newer
+				ls.all[id] = l
+			} else {
+				l.becomes(newer)
+			}
 		}
 	}
 	if l != nil {
-		l.here, l.told = true, ls.say
+		l.told = ls.say
 	}
 	return l
+}
+
+// becomes has a line know what another has of it. It stays the same one, and so do its commands: somebody may wait.
+func (l *line) becomes(newer *line) {
+	all, changed := l.all, l.changed
+	for i, x := range newer.all {
+		if i < len(all) {
+			*all[i] = *x
+		} else {
+			all = append(all, x)
+		}
+	}
+	*l = *newer
+	l.all, l.changed = all, changed
+	l.tell()
 }
 
 func saidName(id string, n int) string { return id + "-said-" + itoa(int64(n)) }
@@ -174,7 +209,7 @@ func (ls *Lines) remember(l *line) {
 }
 
 func (ls *Lines) write(l *line) {
-	v := savedLine{Secret: l.secret, Key: l.key, Repo: l.repo, System: l.system, Run: l.run, Branch: l.branch, Attempt: l.attempt, Own: l.own, Hold: l.hold, Stands: l.stands,
+	v := savedLine{Secret: l.secret, Key: l.key, Repo: l.repo, System: l.system, Run: l.run, Branch: l.branch, Attempt: l.attempt, Own: l.own, Hold: l.hold, Moved: l.moved, Stands: l.stands,
 		Ready: l.ready, Last: l.last, Began: l.began, Ended: l.ended, Files: map[string]string{}}
 	for side, f := range l.files {
 		v.Files[side] = filepath.Base(f)
@@ -186,11 +221,14 @@ func (ls *Lines) write(l *line) {
 		v.Pictures = append(v.Pictures, savedShot{x, x.Name, x.Size})
 	}
 	for _, x := range l.all {
-		v.All = append(v.All, savedWork{x.Work, x.taken, x.left, x.ended, x.came})
+		v.All = append(v.All, savedWork{x.Work, x.taken, x.stopped, x.left, x.ended, x.came})
 	}
 	data, err := json.Marshal(v)
 	if err == nil {
 		err = whole(ls.at(l.id+".json"), data)
+	}
+	if info, err := os.Stat(ls.at(l.id + ".json")); err == nil {
+		l.from = info.ModTime()
 	}
 	if err != nil {
 		slog.Error("a machine is not written down: it ends when this program does", "error", err)
@@ -330,42 +368,88 @@ func (ls *Lines) shows(l *line, all []MachineShot) {
 	ls.fits(l)
 }
 
-// keep has what a command left stay here. The same command's files from before go.
+// keep has what a command left stay here. The same files sent again, because the answer was lost, take their own place.
 func (ls *Lines) keep(l *line, x *work, file string, files int) {
 	size := int64(0)
 	if info, err := os.Stat(file); err == nil {
 		size = info.Size()
 	}
+	ls.unkeep(l, x)
 	l.kept = append(l.kept, Kept{Of: x.For, Paths: x.Paths, Files: files, Size: size, At: time.Now().UTC(), Name: filepath.Base(file)})
 	ls.fits(l)
 }
 
-// fits lets the files of the machines that ended longest ago go where all of them are too many. Never this one's.
-func (ls *Lines) fits(but *line) {
-	size := func(l *line) (n int64) {
-		for _, x := range l.kept {
-			n += x.Size
+func (ls *Lines) unkeep(l *line, x *work) {
+	l.kept = slices.DeleteFunc(l.kept, func(k Kept) bool {
+		if k.Of == x.For && k.Name != "" {
+			_ = os.Remove(ls.at(k.Name))
 		}
-		for _, x := range l.pictures {
-			n += x.Size
+		return k.Of == x.For
+	})
+}
+
+// kept is how the packing ended: what is not here, and why.
+func (ls *Lines) kept(l *line, x *work, came Came) {
+	at := slices.IndexFunc(l.kept, func(k Kept) bool { return k.Of == x.For })
+	if at < 0 {
+		l.kept, at = append(l.kept, Kept{Of: x.For, Paths: x.Paths, At: time.Now().UTC()}), len(l.kept)
+	}
+	l.kept[at].Says = strings.TrimSpace(came.Says)
+	if l.kept[at].Name == "" && l.kept[at].Says == "" {
+		l.kept[at].Says = "there was nothing to keep"
+	}
+}
+
+// size is what there is of a machine on the disk, without what is on its way.
+func (l *line) size() (n int64) {
+	for _, x := range l.kept {
+		n += x.Size
+	}
+	for _, x := range l.pictures {
+		n += x.Size
+	}
+	for _, x := range l.all {
+		n += int64(len(x.output))
+	}
+	return n
+}
+
+// fits lets files go where there are too many: of one machine its oldest, and of all of them those of the machines that
+// ended longest ago.
+func (ls *Lines) fits(l *line) {
+	for i := range l.kept {
+		if l.size() <= keptOfOne || i == len(l.kept)-1 {
+			break
 		}
-		return n
+		if k := &l.kept[i]; k.Name != "" {
+			_ = os.Remove(ls.at(k.Name))
+			k.Name, k.Size, k.Says = "", 0, "newer files took its place"
+		}
 	}
 	sum, old := int64(0), []*line{}
-	for _, l := range ls.all {
-		sum += size(l)
-		if l != but && !l.ended.IsZero() {
-			old = append(old, l)
+	for _, x := range ls.all {
+		n := x.size()
+		if sum += n; x != l && !x.ended.IsZero() && n > 0 {
+			old = append(old, x)
 		}
 	}
 	slices.SortFunc(old, func(a, b *line) int { return a.ended.Compare(b.ended) })
-	for _, l := range old {
+	for _, x := range old {
 		if sum <= keptInAll {
 			return
 		}
-		sum -= size(l)
-		delete(ls.all, l.id)
-		ls.forget(l)
+		sum -= x.size()
+		delete(ls.all, x.id)
+		ls.forget(x)
+	}
+}
+
+// shortened keeps the end of what each command of a machine printed, once it has ended a while ago.
+func (l *line) shortened() {
+	for _, x := range l.all {
+		if more := len(x.output) - saidLater; more > 0 {
+			x.output, x.from, x.unsaid, l.unsaved = append([]byte{}, x.output[more:]...), x.from+more, true, true
+		}
 	}
 }
 

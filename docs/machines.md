@@ -13,8 +13,8 @@ The command is what you ask for; the machine comes with it. The first command of
 |---|---|
 | `standards machine run [--mac] [--no-files] -- COMMAND` | Sends the checkout as it is, committed or not, and runs the command in the same folder there. Its output comes as it is printed, and its exit code is the command's. Several can run beside each other |
 | `… run --serve PORT -- COMMAND` | It is a server: once it answers, its port is open here as with `open`, until this is stopped, and the server with it |
-| `… run --detach -- COMMAND` | Does not wait for its end. `standards machine follow [NUMBER]` shows what it prints and gives back its exit code, also from another shell and hours later |
-| `… run --keep PATH …` | The files stay on the dashboard for a week once the command has ended, also when the machine is gone |
+| `… run --detach -- COMMAND` | Does not wait for its end. `standards machine follow [NUMBER]` shows what it prints and gives back its exit code, also from another shell and hours later; once the machine has ended by itself, for another hour |
+| `… run --keep PATH …` | The files, packed at most 90 MB, stay on the dashboard for a week once the command has ended, also when the machine is gone. The command ends here once they are there |
 | `… run --hold TIME` | The machine stays this long after each command, at most an hour (`30m`), also when CI waits for a runner. `0m` lets it go |
 | `standards machine start [--mac]` | Starts it and waits until it is ready, to have it later without a wait |
 | `standards machine open [--mac] PORT` | A port of it at `http://127.0.0.1:PORT` here, until it is stopped: the page or the API of what runs there. `--at` takes another port here, and `--host NAME` asks by a name where a program answers to its own alone |
@@ -177,7 +177,7 @@ It gives up when the host does not answer for five minutes, or for an hour while
 |---|---|---|
 | `run` | `n`, `run` (for `bash -c`), `folder` (below the repository), `input` (what it reads, base64), `serve` (it is a server at this port: it alone keeps no machine up) | Commands run beside each other |
 | `take` | `n`, `commit` | The checkout becomes the one in `files`: a git bundle with a commit whose parent is the `HEAD` to have, and whose files are the checkout's. What git ignores stays |
-| `give` | `n`, `paths` | Packs them (`.tar.gz`) and brings that to `files` |
+| `give` | `n`, `paths`, `for` (they are what that command was to keep: those that are there) | Packs them (`.tar.gz`) and brings that to `files` |
 | `stop` | `of` | Ends the command with that number, and all it started |
 
 **A program of the host's**, when the answer to the hello names one:

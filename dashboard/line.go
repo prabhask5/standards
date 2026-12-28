@@ -60,6 +60,7 @@ type Work struct {
 	Keep  []string `json:"keep,omitempty"`  // what lies here once the command has ended, for whoever comes later
 	Tell  bool     `json:"tell,omitempty"`  // the owner wants to know when it has ended
 	For   int      `json:"for,omitempty"`   // a give this program asked for: the command whose files they are
+	From  string   `json:"from,omitempty"`  // the branch whose files it runs on, on a machine the page asked for (command.go)
 
 	// For the owner's page (machines.go): on which branch it is done, and what it is called where its command says little.
 	Branch string `json:"branch,omitempty"`
@@ -101,13 +102,13 @@ type Stands struct {
 type line struct {
 	id           string
 	secret, key  string                 // fingerprints
-	here         bool                   // asked for since this program began
 	from         time.Time              // when what was read of it was written
 	unsaved      bool                   // the disk has not all of it
 	matters      bool                   // it must be there before anybody is answered
 	told         func(l *line, x *work) // as Lines.say, for the commands that end with the machine
 	own          bool                   // the owner had it started, on the page
 	hold         time.Duration
+	moved        int // the command that last brought the branch's newest commit (command.go)
 	kept         []Kept
 	pictures     []MachineShot
 	repo, system string
@@ -149,6 +150,9 @@ func (l *line) over(why, says string) {
 	}
 	for _, x := range l.all {
 		if x.came == nil {
+			if x.For > 0 {
+				l.kept = append(l.kept, Kept{Of: x.For, Paths: x.Paths, At: l.ended, Says: "the machine ended before they were here"})
+			}
 			x.came, x.ended = &Came{Code: -1, Says: "the machine is gone: " + cmp.Or(l.stands.Says, l.stands.Why)}, l.ended
 			if x.Tell && l.told != nil {
 				l.told(l, x)
@@ -231,6 +235,9 @@ func (ls *Lines) tidy(now time.Time) {
 	for id, l := range ls.all {
 		if l.ended.IsZero() && now.Sub(l.began) > lineAlive {
 			l.over("limit", "")
+		}
+		if !l.ended.IsZero() && now.Sub(l.ended) > keptAfter {
+			l.shortened()
 		}
 		if !l.ended.IsZero() && now.Sub(l.ended) > l.keptFor() {
 			delete(ls.all, id)
@@ -365,7 +372,7 @@ func (s *Server) lineHello(w http.ResponseWriter, r *http.Request) {
 	}
 	// (one the page asked for has its work already)
 	l.key, l.attempt, l.stands, l.last, l.began = fingerprint(key), said.Attempt, Stands{State: "preparing"}, now, now
-	l.here, l.told = true, s.lines.say
+	l.told = s.lines.say
 	defer func() { s.lines.write(l); s.lineShows(l) }()
 	if why != "" {
 		l.over("full", why)
@@ -493,11 +500,15 @@ func (s *Server) lineNext(w http.ResponseWriter, r *http.Request, l *line) {
 		return
 	}
 	x.taken = true
+	give := x.Work
+	if x.From != "" {
+		give.Run = l.onBranch(x)
+	}
 	l.matters = l.matters || !x.passes()
 	if x.Do == "stop" { // it has no end of its own
 		x.came = &Came{}
 	}
-	sent(w, map[string]any{"work": x.Work, "stay": stay})
+	sent(w, map[string]any{"work": give, "stay": stay})
 }
 
 func (l *line) at(r *http.Request) *work {
@@ -534,7 +545,9 @@ func (s *Server) lineSaid(w http.ResponseWriter, r *http.Request, l *line) {
 		x.unsaid = true
 		l.tell()
 	}
-	l.last = time.Now()
+	if x.Serve == 0 { // (what a server prints is no work, as the server is none)
+		l.last = time.Now()
+	}
 	sent(w, map[string]int{"have": x.from + len(x.output)})
 }
 
@@ -555,8 +568,8 @@ func (s *Server) lineCame(w http.ResponseWriter, r *http.Request, l *line) {
 		if len(x.Keep) > 0 {
 			l.all = append(l.all, &work{Work: Work{N: len(l.all) + 1, Do: "give", Paths: x.Keep, For: x.N}, left: l.last})
 		}
-		if x.For > 0 && came.Code != 0 {
-			l.kept = append(l.kept, Kept{Of: x.For, Paths: x.Paths, At: l.last, Says: "there was nothing to keep"})
+		if x.For > 0 {
+			s.lines.kept(l, x, came)
 		}
 		if x.Tell {
 			s.lines.say(l, x)
@@ -571,13 +584,16 @@ func (s *Server) lineStands(w http.ResponseWriter, r *http.Request, l *line) {
 	was := r.URL.Query().Get("was")
 	now := func() string { return l.stands.State + " " + l.stands.Doing }
 	s.until(r, l, func() bool { return now() != was })
-	going := []int{}
+	going, commands := []int{}, []int{}
 	for _, x := range l.all {
 		if x.came == nil {
 			going = append(going, x.N)
+			if x.Do == "run" && x.Serve == 0 && !x.passes() {
+				commands = append(commands, x.N)
+			}
 		}
 	}
-	sent(w, map[string]any{"stands": l.stands, "is": now(), "repository": l.repo, "system": l.system, "run": l.run, "began": l.began, "going": going})
+	sent(w, map[string]any{"stands": l.stands, "is": now(), "repository": l.repo, "system": l.system, "run": l.run, "began": l.began, "going": going, "commands": commands})
 }
 
 func (s *Server) lineEnd(w http.ResponseWriter, _ *http.Request, l *line) {
@@ -610,14 +626,20 @@ func (s *Server) lineWork(w http.ResponseWriter, r *http.Request, l *line) {
 		s.lineHold(w, l, time.Duration(x.Hold)*time.Second)
 		return
 	}
-	x.N, x.For = len(l.all)+1, 0
-	l.last = time.Now()
-	new := &work{Work: x, left: l.last}
-	l.all = append(l.all, new)
+	x.For, x.From = 0, ""
+	n := l.adds(x)
 	if x.Branch != "" {
 		l.branch = x.Branch
 	}
-	l.matters = l.matters || !new.passes()
+	l.matters = l.matters || !l.all[n-1].passes()
+	sent(w, map[string]int{"n": n})
+}
+
+// adds leaves work for the machine; its number. It holds the lock.
+func (l *line) adds(x Work) int {
+	x.N, l.last = len(l.all)+1, time.Now()
+	new := &work{Work: x, left: l.last}
+	l.all = append(l.all, new)
 	// (each request to a port of it is one: what they answered is not kept for as long as the machine is there, and
 	// takes no place from what commands said)
 	of := 0
@@ -625,10 +647,7 @@ func (s *Server) lineWork(w http.ResponseWriter, r *http.Request, l *line) {
 		if old.passes() != new.passes() {
 			continue
 		}
-		if of++; of > outputsKept && old.came != nil {
-			if old.output == nil && old.Input == nil {
-				break // and so are all before it
-			}
+		if of++; of > outputsKept && old.came != nil && (old.output != nil || old.Input != nil) {
 			old.from, old.output, old.Input, old.unsaid = old.from+len(old.output), nil, nil, true
 			if old.passes() {
 				old.Run = ""
@@ -636,7 +655,12 @@ func (s *Server) lineWork(w http.ResponseWriter, r *http.Request, l *line) {
 		}
 	}
 	l.tell()
-	sent(w, map[string]int{"n": x.N})
+	return x.N
+}
+
+// packs says whether what a command was to keep is still on its way.
+func (l *line) packs(x *work) bool {
+	return len(x.Keep) > 0 && x.came != nil && slices.ContainsFunc(l.all[x.N:], func(g *work) bool { return g.For == x.N && g.came == nil })
 }
 
 // lineHold keeps the machine for whoever has it, or lets it go again. One at a time: a held one is a runner that CI
@@ -663,13 +687,14 @@ func (s *Server) lineRead(w http.ResponseWriter, r *http.Request, l *line) {
 		plain(w, 404, "no such work")
 		return
 	}
-	s.until(r, l, func() bool { return x.came != nil || x.from+len(x.output) > from })
+	// (it has ended once what it was to keep is here: whoever hears of the end may end the machine)
+	s.until(r, l, func() bool { return x.came != nil && !l.packs(x) || x.from+len(x.output) > from })
 	lost := max(0, x.from-from)
 	from = min(max(from, x.from), x.from+len(x.output))
 	part := x.output[from-x.from:]
 	part = part[:min(len(part), 1<<20)]
 	came := x.came
-	if from+len(part) < x.from+len(x.output) {
+	if l.packs(x) || from+len(part) < x.from+len(x.output) {
 		came = nil // the rest of it first
 	}
 	sent(w, map[string]any{"output": part, "next": from + len(part), "lost": lost, "came": came})

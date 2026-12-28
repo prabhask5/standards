@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -85,7 +87,7 @@ func TestTheOwnerRunsACommand(t *testing.T) {
 
 	var next struct{ Work *Work }
 	w.line("POST", path+"/next", key, M{}, &next)
-	if next.Work == nil || !strings.Contains(next.Work.Run, "'refs/remotes/origin/faster-import' || exit\nmake fuzz\nmake report") {
+	if next.Work == nil || !strings.Contains(next.Work.Run, "--detach 'refs/remotes/origin/faster-import'") || !strings.HasSuffix(next.Work.Run, "\nmake fuzz\nmake report") {
 		t.Fatalf("it is given %+v", next.Work)
 	}
 	w.line("POST", path+"/said/1?at=0", key, []byte("\x1b[32mok\x1b[0m\r\n 10%\r 90%\rdone\nn\xff"), nil)
@@ -103,7 +105,7 @@ func TestTheOwnerRunsACommand(t *testing.T) {
 	if second.New || second.Run != at.Run || second.Number != 2 || len(w.fake.Machines) != 1 {
 		t.Errorf("the second: %+v", second)
 	}
-	if w.line("POST", path+"/next", key, M{}, &next); next.Work.Run != "sleep 9" {
+	if w.line("POST", path+"/next", key, M{}, &next); !strings.HasSuffix(next.Work.Run, "\nsleep 9") || !strings.Contains(next.Work.Run, "!= 1 ]") {
 		t.Errorf("it is given %q", next.Work.Run)
 	}
 	var m MachinePage
@@ -185,6 +187,201 @@ func TestTheOwnerRunsACommand(t *testing.T) {
 	}
 }
 
+// What a command on a machine of the page's does first, with a real git.
+func TestACommandRunsOnItsBranch(t *testing.T) {
+	dir := t.TempDir()
+	sh := func(in, script string) string {
+		t.Helper()
+		c := exec.Command("bash", "-c", script)
+		c.Dir, c.Env = in, append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "HOME="+dir, "GIT_AUTHOR_NAME=alex", "GIT_AUTHOR_EMAIL=alex@example.com", "GIT_COMMITTER_NAME=alex", "GIT_COMMITTER_EMAIL=alex@example.com")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			return string(out) + err.Error()
+		}
+		return string(out)
+	}
+	sh(dir, `git init -qb main origin && cd origin && echo main >what && git add . && git commit -qm main && git checkout -qb rows && echo one >what && git commit -qam one && git checkout -q main && git clone -q . ../there`)
+	there := dir + "/there"
+	l := &line{}
+	next := func(run string) *work {
+		x := &work{Work: Work{N: len(l.all) + 1, Do: "run", Run: run, From: "rows"}, taken: true}
+		l.all = append(l.all, x)
+		return x
+	}
+	ended := func() {
+		for _, x := range l.all {
+			x.came = &Came{}
+		}
+	}
+	// Two that are taken at once, the second first: both are on the branch, and the files are moved once.
+	a := next("cat what")
+	first := l.onBranch(a)
+	second := l.onBranch(next("cat what; echo mine >made; cat made"))
+	if got := sh(there, second); got != "one\nmine\n" {
+		t.Errorf("the second says %q", got)
+	}
+	sh(there, "echo changed >what")
+	if got := sh(there, first); got != "changed\n" {
+		t.Errorf("the first moved the files under it: %q", got)
+	}
+	// Beside one that runs, a newer commit waits. After it, it comes.
+	sh(dir+"/origin", "git checkout -q rows && echo two >what && git commit -qam two && git checkout -q main")
+	if got := sh(there, l.onBranch(next("cat what"))); got != "changed\n" {
+		t.Errorf("beside another: %q", got)
+	}
+	ended()
+	if got := sh(there, l.onBranch(next("cat what"))); got != "two\n" {
+		t.Errorf("alone: %q", got)
+	}
+	ended()
+	sh(there, "git remote set-url origin /nowhere")
+	if got := sh(there, l.onBranch(next("cat what"))); !strings.HasPrefix(got, "standards: rows could not be fetched") || !strings.HasSuffix(got, "two\n") {
+		t.Errorf("without the right to fetch: %q", got)
+	}
+	ended()
+	gone := next("echo never")
+	gone.From = "nobodys"
+	if got := sh(there, l.onBranch(gone)); strings.Contains(got, "never\n") || !strings.Contains(got, "exit status 1") {
+		t.Errorf("a branch that is not there: %q", got)
+	}
+	if got := sh(there, "ls .git/standards-page.lock"); !strings.Contains(got, "No such file") {
+		t.Errorf("the next one waits for ever: %q", got)
+	}
+}
+
+func TestACommandHasEndedOnceItsFilesAreHere(t *testing.T) {
+	w := signedIn(t)
+	key := w.begins(1)
+	w.line("POST", aLine+"/state", key, Stands{State: "ready"}, nil)
+	do := func(keep ...string) string {
+		var left struct{ N int }
+		w.line("POST", aLine+"/work", "FAKE-secret", M{"do": "run", "run": "make", "keep": keep}, &left)
+		w.line("POST", aLine+"/next", key, M{}, nil)
+		w.line("POST", aLine+"/came/"+itoa(int64(left.N)), key, Came{}, nil)
+		return itoa(int64(left.N))
+	}
+	ended := func(n string) bool {
+		var got heardOf
+		w.line("GET", aLine+"/work/"+n, "FAKE-secret", nil, &got)
+		return got.Came != nil
+	}
+	see := func() (m MachinePage) {
+		w.ask("GET", "machines/alex/atlas/99001", nil, &m)
+		return m
+	}
+	n := do("dist", "missing")
+	if ended(n) {
+		t.Error("it has ended, and its files are not here: whoever hears that may end the machine")
+	}
+	var next struct{ Work *Work }
+	w.line("POST", aLine+"/next", key, M{}, &next)
+	give := itoa(int64(next.Work.N))
+	for range 2 { // the first answer was lost
+		w.line("PUT", aLine+"/files?n="+give, key, packed(map[string]string{"dist/a": "a"}), nil)
+	}
+	w.line("POST", aLine+"/came/"+give, key, Came{Says: "missing was not there"}, nil)
+	if !ended(n) {
+		t.Error("its files are here, and it goes on")
+	}
+	if m := see(); len(m.Kept) != 1 || m.Kept[0].Files != 1 || m.Kept[0].Says != "missing was not there" {
+		t.Errorf("it left %+v", m.Kept)
+	}
+	// The machine ends while the next one's are packed: that is said.
+	n = do("dist")
+	w.line("POST", aLine+"/next", key, M{}, nil)
+	w.line("DELETE", aLine, "FAKE-secret", nil, nil)
+	if m := see(); !ended(n) || len(m.Kept) != 2 || m.Kept[1].Size != 0 || !strings.Contains(m.Kept[1].Says, "ended before") {
+		t.Errorf("it left %+v", m.Kept)
+	}
+	if left, _ := filepath.Glob(filepath.Join(w.s.lines.dir, "*-file-*")); len(left) != 1 {
+		t.Errorf("%d files lie there", len(left))
+	}
+}
+
+func TestThePagesMachineIsAskedForOnceAndOutlivesThisProgram(t *testing.T) {
+	w := signedIn(t)
+	at := make(chan CommandAt, 4)
+	for range 4 {
+		go func() {
+			var a CommandAt
+			w.ask("POST", "machines", CommandIn{Repo: "alex/atlas", System: "linux", Branch: "rows", Command: "make"}, &a)
+			at <- a
+		}()
+	}
+	run := int64(0)
+	for range 4 {
+		a := <-at
+		if run != 0 && a.Run != run {
+			t.Errorf("machines %d and %d", run, a.Run)
+		}
+		run = a.Run
+	}
+	w.replaced()
+	path, key := w.comes(run)
+	var next struct{ Work *Work }
+	if w.line("POST", path+"/next", key, M{}, &next); next.Work == nil || !strings.HasSuffix(next.Work.Run, "\nmake") {
+		t.Fatalf("it is given %+v", next.Work)
+	}
+	page := "machines/alex/atlas/" + itoa(run)
+	w.ask("POST", page+"/commands/1/stop", M{}, nil)
+	w.replaced()
+	w.line("POST", path+"/came/1", key, Came{Code: 143}, nil)
+	var m MachinePage
+	if w.ask("GET", page, nil, &m); m.All[3].State != "stopped" {
+		t.Errorf("it was stopped before the restart, and is %+v", m.All[3])
+	}
+}
+
+func TestOldOutputsAndFilesGo(t *testing.T) {
+	w := start(t)
+	w.begins(1)
+	w.s.lines.mu.Lock()
+	l := w.s.lines.get(aLine[len("/hooks/machines/"):])
+	for range outputsKept + 20 {
+		l.adds(Work{Do: "take"})
+		x := l.all[l.adds(Work{Do: "run", Run: "make"})-1]
+		x.output, x.came = make([]byte, 2*saidLater), &Came{}
+	}
+	had := 0
+	for _, x := range l.all {
+		if x.output != nil {
+			had++
+		}
+	}
+	if had > outputsKept {
+		t.Errorf("%d outputs are kept", had)
+	}
+	for i := range 9 {
+		name := l.id + "-file-" + itoa(int64(i))
+		_ = os.WriteFile(w.s.lines.at(name), nil, 0o600)
+		l.kept = append(l.kept, Kept{Of: i, Name: name, Size: 80 << 20})
+	}
+	w.s.lines.fits(l)
+	if n := l.size(); n > keptOfOne || l.kept[8].Name == "" || l.kept[0].Name != "" {
+		t.Errorf("%d MB of one machine: %+v", n>>20, l.kept)
+	}
+	l.kept = nil
+	l.over("exit", "")
+	l.pictures = []MachineShot{{Path: "a.png"}}
+	l.ended = time.Now().Add(-2 * keptAfter)
+	w.s.lines.tidy(time.Now())
+	if n := l.size(); n > outputsKept*saidLater {
+		t.Errorf("%d bytes of output are kept for a week", n)
+	}
+	w.s.lines.mu.Unlock()
+	// What a version before this one left on its way goes; what is new may be somebody's.
+	for name, age := range map[string]time.Duration{"line-123": 2 * time.Hour, "fedcba9876543210-file-1": 2 * time.Hour, "fedcba9876543210-file-2": 0, "x.json.new": 2 * time.Hour} {
+		_ = os.WriteFile(w.s.lines.at(name), nil, 0o600)
+		_ = os.Chtimes(w.s.lines.at(name), time.Now(), time.Now().Add(-age))
+	}
+	w.replaced()
+	for name, there := range map[string]bool{"line-123": false, "fedcba9876543210-file-1": false, "fedcba9876543210-file-2": true, "x.json.new": false} {
+		if _, err := os.Stat(w.s.lines.at(name)); (err == nil) != there {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // A machine that had only an agent's commands runs what the owner asks for in the agent's checkout as it is.
 func TestTheOwnersCommandLeavesAnAgentsFilesAlone(t *testing.T) {
 	w := signedIn(t)
@@ -259,6 +456,24 @@ func TestAMachineOutlivesThisProgram(t *testing.T) {
 	if w.line("GET", aLine+"/work/1", "FAKE-secret", nil, &got); got.Came == nil || got.Came.Code != 6 {
 		t.Errorf("it ended while two were there, and %+v", got.Came)
 	}
+	// And also once the next one has been asked already, while somebody waits there.
+	heard := make(chan heardOf, 1)
+	w.line("POST", aLine+"/work", "FAKE-secret", M{"do": "run", "run": "two"}, nil)
+	go func() {
+		var got heardOf
+		w.line("GET", aLine+"/work/2?wait=9", "FAKE-secret", nil, &got)
+		heard <- got
+	}()
+	time.Sleep(200 * time.Millisecond)
+	was.lines.mu.Lock()
+	x := was.lines.get(aLine[len("/hooks/machines/"):])
+	x.all[1].came = &Came{Code: 7}
+	was.lines.write(x)
+	was.lines.mu.Unlock()
+	w.line("GET", aLine, "FAKE-secret", nil, nil)
+	if got := <-heard; got.Came == nil || got.Came.Code != 7 {
+		t.Errorf("the one before was told, and whoever waits hears %+v", got.Came)
+	}
 }
 
 func TestAHeldMachineIsNotTakenAndThereIsOneAtATime(t *testing.T) {
@@ -309,6 +524,7 @@ func TestAHeldMachineIsNotTakenAndThereIsOneAtATime(t *testing.T) {
 		t.Errorf("the page does not say that it is held: %+v", room.Linux.Going[0])
 	}
 	idle(31 * time.Minute)
+	w.line("POST", aLine+"/said/1?at=0", key, []byte("GET / 200\n"), nil) // (what the server prints changes nothing)
 	if code, _ := w.line("POST", aLine+"/next", key, M{}, nil); code != 410 {
 		t.Errorf("after half an hour it is CI's: %d", code)
 	}

@@ -1119,7 +1119,7 @@ export const journeys = (): Journey[] => [
               .get(m.run)!
               .kept.push(
                 { of: 1, paths: ["found"], files: 3, size: 48_000, at: ago(0) },
-                { of: 1, paths: ["report"], files: 0, size: 0, at: ago(0), says: "nothing" },
+                { of: 1, paths: ["report"], files: 0, size: 0, at: ago(0), says: "there was nothing to keep" },
               );
             w.tell("machines");
           },

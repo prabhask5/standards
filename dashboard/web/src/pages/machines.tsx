@@ -332,13 +332,13 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
                   <p class="title">{k.paths.join(", ")}</p>
                   <p class="under">
                     <span>
-                      {k.says
-                        ? "It was not there when the command ended"
-                        : `${k.files} ${k.files === 1 ? "file" : "files"}, ${bytes(k.size)}`}
+                      {!k.size
+                        ? `Not here: ${k.says}`
+                        : `${k.files} ${k.files === 1 ? "file" : "files"}, ${bytes(k.size)}${k.says ? `. ${k.says}` : ""}`}
                     </span>
                   </p>
                 </div>
-                {!k.says && (
+                {k.size > 0 && (
                   <a class="button" href={`/api/v1/${at}/files/${k.of}`} download>
                     Download
                   </a>

@@ -534,6 +534,14 @@ func TestACommandRunsOnAMachine(t *testing.T) {
 	if _, bad, code = run(here, "up", "nothing"); code != 3 || !strings.Contains(bad, "no suite with virtual machines") {
 		t.Errorf("up: %d %s", code, bad)
 	}
+	// It ends by itself, and what a command said can still be asked for; not once its owner ended it.
+	w.s.machineGone("alex/atlas", "99001")
+	if out, bad, code = run(here, "follow", number); code != 4 || out != "begins\nends\n" {
+		t.Errorf("after its end: code %d: %q %s", code, out, bad)
+	}
+	if _, bad, code = run(here, "follow"); code != 3 || !strings.Contains(bad, "say the number") {
+		t.Errorf("follow without a number: %d %s", code, bad)
+	}
 	if out, bad, code = run(here, "stop"); code != 0 {
 		t.Errorf("stop: %s%s", out, bad)
 	}
