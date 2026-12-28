@@ -73,7 +73,7 @@ const LAMP: Record<SourceState, string> = {
 };
 /** What each check is called, and where it says something else: when it went another way. */
 const CHECK: Record<Source["checks"][number]["name"], [name: string, without?: string]> = {
-  key: ["The key works, and the plan is free"],
+  key: ["The key works"],
   start: ["A machine starts"],
   reach: ["It reaches this dashboard"],
   tools: ["It has what a build needs"],
@@ -131,7 +131,14 @@ function Checks({ of: x }: { of: Source }) {
           const [name, without] = CHECK[c.name];
           return (
             <li key={c.name}>
-              <Status of={LAMP[c.state]} text={(c.state === "without" && without) || name} />
+              <Status
+                of={LAMP[c.state]}
+                text={
+                  c.name === "key" && x.name === "instabox"
+                    ? "The key works, and the plan is free"
+                    : (c.state === "without" && without) || name
+                }
+              />
               {c.says && <p class="under">{c.says}</p>}
             </li>
           );
@@ -256,7 +263,7 @@ export function SourcePage({ name }: { name: Source["name"] }) {
               doing="Disconnecting…"
               done={`${x.title} is not used any more.`}
               after={now}
-              ask={`Its machines end now, with what runs on them, and the key is forgotten here. Delete it at ${x.title} too.`}
+              ask={`Its machines end now, with what runs on them, and then the key is forgotten here. Delete it at ${x.title} after that.`}
             >
               Disconnect
             </Act>

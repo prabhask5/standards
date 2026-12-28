@@ -25,7 +25,9 @@ const (
 	awaySilent   = 20 * time.Minute // while it is made ready, which says each of its steps
 	awayLooks    = time.Minute
 	awayAgain    = time.Minute // after something was not done
-	wakesTried   = 5
+	awayLater    = 10 * time.Minute
+	wakesTried   = 5              // then it is tried less often
+	wakesAtMost  = 12 * time.Hour // a service may be down for hours, and there are days of work on it
 	largestCode  = 90 << 20
 )
 
@@ -42,6 +44,8 @@ type wanted struct {
 func (s *Server) where(ctx context.Context, x wanted) (on, why string, err error) {
 	if x.on == "" || x.on == "github" {
 		switch {
+		case x.long && x.on == "" && x.system != "linux":
+			return "", "a Mac comes from GitHub alone, and ends after 5 hours 50", nil
 		case x.long && x.on == "":
 			why = "GitHub's machines end after 5 hours 50"
 		default:
@@ -131,22 +135,36 @@ func (s *Server) bringsUp(o *offer, l *line, key string, repo Repo, branch strin
 			s.sources.counted(o.name, h)
 		}
 		if repo.Private {
-			if err := s.brings(ctx, l, branch); err != nil {
+			if err := s.brings(ctx, l, branch, repo.Default); err != nil {
 				return err
 			}
 		}
-		s.roomFor(ctx, o, svc, false)
-		most := 24 * time.Hour
-		if h := s.sources.account(o.name).hours(o); h != nil {
+		if err := s.roomFor(ctx, o, svc, false); err != nil {
+			return err
+		}
+		a, most := s.sources.account(o.name), 24*time.Hour
+		if a == nil {
+			return errors.New("it is not connected any more")
+		}
+		if h := a.hours(o); h != nil {
 			most = time.Duration((h.Of - h.Used) * float64(time.Hour))
 		}
 		vm, err := svc.start(ctx, s.namedAs()+l.called(), max(most, time.Hour))
 		s.lines.mu.Lock()
-		l.vm, l.counted, l.looked = vm, time.Now(), time.Now()
-		over := !l.ended.IsZero()
-		s.lines.write(l)
+		over := !l.ended.IsZero() || err != nil
+		if !over {
+			l.vm, l.counted, l.looked = vm, time.Now(), time.Now()
+			s.lines.write(l)
+		}
 		s.lines.mu.Unlock()
-		if err != nil || over { // (over: it is removed when all of them are looked after)
+		if over { // (with the key it was made with: there may be another by now, or none)
+			if vm != "" {
+				ctx, stop := context.WithTimeout(context.Background(), awayStarts)
+				defer stop()
+				if err := svc.remove(ctx, vm); err != nil {
+					slog.Warn("a machine was not removed", "service", o.name, "error", err)
+				}
+			}
 			return err
 		}
 		_, err = svc.tell(ctx, vm, s.begins(l, key, repo, branch))
@@ -166,8 +184,11 @@ func (s *Server) bringsUp(o *offer, l *line, key string, repo Repo, branch strin
 }
 
 // brings has a private repository's files lie here for its machine, which has no right to fetch them itself.
-func (s *Server) brings(ctx context.Context, l *line, branch string) error {
+func (s *Server) brings(ctx context.Context, l *line, branch, fallback string) error {
 	code, err := s.gh.Raw(ctx, "repos/"+l.repo+"/tarball/"+branch, largestCode)
+	if missing(err) && !l.own { // (a branch only the agent has: its checkout comes afterwards, and this is what it builds on)
+		code, err = s.gh.Raw(ctx, "repos/"+l.repo+"/tarball/"+fallback, largestCode)
+	}
 	if err != nil {
 		return fmt.Errorf("%s of %s could not be read: %w", branch, l.repo, err)
 	}
@@ -188,7 +209,7 @@ func (s *Server) brings(ctx context.Context, l *line, branch string) error {
 }
 
 // begins is what the new machine is told: to fetch the repository and standards, and to go on as one of GitHub's does.
-// Its key comes with the script and not in a command, which anybody on the machine could read.
+// Its key comes with the script and in no command.
 func (s *Server) begins(l *line, key string, repo Repo, branch string) string {
 	vars := []string{}
 	for _, x := range [][2]string{{"MACHINE_ADDRESS", s.address + "/hooks/machines/" + l.id}, {"MACHINE_KEY", key}, {"MACHINE_SYSTEM", l.system}, {"MACHINE_REPOSITORY", repo.Name}, {"MACHINE_BRANCH", branch},
@@ -203,15 +224,16 @@ d="$HOME/standards"
 rm -rf "$d"
 mkdir -p "$d/temp"
 cd "$d"
+(umask 077; printf 'Authorization: Bearer %s\n' "$MACHINE_KEY" >key)
 cat >begin.sh <<'END'
 again() { for n in 1 2 3 4; do "$@" && return 0; sleep $((n * 5)); done; return 1; }
-say() { curl -fsS -m 20 --retry 5 --retry-all-errors -A standards-machine -H "Authorization: Bearer $MACHINE_KEY" -H 'Content-Type: application/json' -d "$1" "$MACHINE_ADDRESS/state" >/dev/null || true; }
+say() { curl -fsS -m 20 --retry 5 --retry-all-errors -A standards-machine -H @key -H 'Content-Type: application/json' -d "$1" "$MACHINE_ADDRESS/state" >/dev/null || true; }
 fails() { say "{\"state\": \"ended\", \"why\": \"failed\", \"says\": \"$1\"}"; exit 1; }
 say '{"state": "preparing", "doing": "the repository"}'
 again git clone -q --depth 1 --branch v2 "https://github.com/$MACHINE_STANDARDS" kit || fails "standards could not be fetched from GitHub"
 if [ "$MACHINE_PRIVATE" = true ]; then
   mkdir work
-  curl -fsS --retry 5 --retry-all-errors -A standards-machine -H "Authorization: Bearer $MACHINE_KEY" -o code.tar.gz "$MACHINE_ADDRESS/files" && tar -xzf code.tar.gz -C work --strip-components=1 || fails "the repository's files did not come"
+  curl -fsS --retry 5 --retry-all-errors -A standards-machine -H @key -o code.tar.gz "$MACHINE_ADDRESS/files" && tar -xzf code.tar.gz -C work --strip-components=1 || fails "the repository's files did not come"
   rm code.tar.gz
   git -C work init -q -b "$MACHINE_BRANCH" && git -C work add -A -f && git -C work -c user.name=standards -c user.email=standards@example.com commit -q --allow-empty --no-verify -m "The files of $MACHINE_BRANCH" || fails "the repository's files could not be put in place"
   git -C work update-ref "refs/remotes/origin/$MACHINE_BRANCH" HEAD
@@ -219,7 +241,7 @@ else
   again git clone -q "https://github.com/$MACHINE_REPOSITORY" work || fails "the repository could not be fetched from GitHub"
 fi
 export RUNNER_TEMP="$PWD/temp"
-exec python3 kit/ci/standards.py --root work on-machine away
+python3 kit/ci/standards.py --root work on-machine away || fails "what works there did not begin. Right after a new version of the dashboard that is so until standards' tag has moved: try it again in some minutes"
 END
 setsid nohup bash begin.sh >begin.log 2>&1 </dev/null &
 `
@@ -233,6 +255,7 @@ func (s *Server) tendAway(ctx context.Context) {
 			return
 		case <-time.After(awayEvery):
 			s.tendsAway(time.Now())
+			go s.sweeps(ctx, time.Now())
 		}
 	}
 }
@@ -241,10 +264,11 @@ func (s *Server) tendAway(ctx context.Context) {
 func (s *Server) tendsAway(now time.Time) {
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
-	for _, l := range s.lines.all {
+	for id, l := range s.lines.all {
 		if l.away == "" || l.acts || !l.ended.IsZero() && l.vm == "" {
 			continue
 		}
+		l = s.lines.get(id) // (the version of this program before this one may have done something to it since)
 		o := offered(l.away)
 		if o == nil {
 			continue
@@ -273,10 +297,28 @@ func (s *Server) tendsAway(now time.Time) {
 			s.acts(l, func(ctx context.Context, svc service, vm string) error { return svc.remove(ctx, vm) }, s.removed)
 		case l.stands.State != "ready":
 		case l.asleep && l.works():
-			s.acts(l, func(ctx context.Context, svc service, vm string) error { return svc.wake(ctx, vm) }, s.woken)
+			s.acts(l, func(ctx context.Context, svc service, vm string) error {
+				if _, err := svc.free(ctx); err != nil { // (it slept for days, and the plan may be another)
+					return err
+				}
+				return svc.wake(ctx, vm)
+			}, s.woken)
+		case l.asleep && !l.slept: // the version of this program before this one may have ended before it was so
+			on := false
+			s.acts(l, func(ctx context.Context, svc service, vm string) (err error) {
+				if on, err = svc.awake(ctx, vm, false); on {
+					err = svc.sleep(ctx, vm)
+				}
+				return err
+			}, func(l *line, err error) {
+				if on {
+					s.counts(l, time.Now())
+				}
+				s.slept(l, err)
+			})
 		case !l.asleep && !busy:
 			s.counts(l, now)
-			l.asleep = true // from now on it is given nothing: it might not read it any more
+			l.asleep, l.slept = true, false // from now on it is given nothing: it might not read it any more
 			l.tell()
 			s.lines.write(l)
 			s.lineShows(l)
@@ -299,7 +341,7 @@ func (s *Server) acts(l *line, do func(ctx context.Context, svc service, vm stri
 	go func() {
 		ctx, stop := context.WithTimeout(context.Background(), awayStarts)
 		defer stop()
-		svc, err := s.sources.service(name), error(nil)
+		svc, err := s.sources.service(name), errNoService
 		if svc != nil {
 			err = do(ctx, svc, vm)
 		}
@@ -319,8 +361,11 @@ func (s *Server) counts(l *line, now time.Time) {
 	l.counted, l.unsaved = now, true
 }
 
+// errNoService: its key is put away. What is there is removed with that (sweeps).
+var errNoService = errors.New("the service is not connected")
+
 func (s *Server) removed(l *line, err error) {
-	if err != nil {
+	if err != nil && !errors.Is(err, errNoService) {
 		slog.Warn("a machine was not removed", "service", l.away, "error", err)
 		l.rests = time.Now().Add(awayAgain)
 		return
@@ -330,17 +375,18 @@ func (s *Server) removed(l *line, err error) {
 
 func (s *Server) slept(l *line, err error) {
 	if err == nil || l.gone(err) {
+		l.slept = true
 		return
 	}
 	slog.Warn("a machine does not go to sleep", "service", l.away, "error", err)
-	l.asleep, l.rests, l.counted = false, time.Now().Add(awayAgain), time.Now()
+	l.asleep, l.rests = false, time.Now().Add(awayAgain) // (it is counted on from when it was to sleep)
 	l.tell()
 }
 
 func (s *Server) woken(l *line, err error) {
 	now := time.Now()
 	if err == nil {
-		l.asleep, l.failed, l.rests, l.counted, l.looked = false, 0, time.Time{}, now, now
+		l.asleep, l.failed, l.fails, l.rests, l.counted, l.looked = false, 0, time.Time{}, time.Time{}, now, now
 		l.tell()
 		return
 	}
@@ -352,8 +398,13 @@ func (s *Server) woken(l *line, err error) {
 		l.rests = now.Add(wait)
 		return
 	}
-	l.rests = now.Add(awayAgain)
-	if l.failed++; l.failed >= wakesTried && l.ended.IsZero() {
+	if l.failed++; l.failed == 1 {
+		l.fails = now
+	}
+	if l.rests = now.Add(awayAgain); l.failed >= wakesTried {
+		l.rests = now.Add(awayLater)
+	}
+	if now.Sub(l.fails) > wakesAtMost && l.ended.IsZero() {
 		l.over("lost", offered(l.away).title+" does not wake it up: "+err.Error())
 	}
 }
@@ -365,7 +416,7 @@ func (s *Server) looked(l *line, on bool, err error) {
 		slog.Warn("a machine could not be looked at", "service", l.away, "error", err)
 	case err == nil && !on && l.ended.IsZero():
 		s.counts(l, time.Now())
-		l.asleep = true
+		l.asleep, l.slept = true, true
 		l.tell()
 	}
 }
@@ -375,7 +426,8 @@ func (l *line) gone(err error) bool {
 	if !noSuch(err) {
 		return false
 	}
-	if l.vm = ""; l.ended.IsZero() {
+	l.vm = ""
+	if l.ended.IsZero() {
 		l.over("lost", offered(l.away).title+" does not have it any more")
 	}
 	return true
@@ -420,15 +472,19 @@ func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
 	said.Session = strings.ToLower(said.Session)
 	repo, err := s.known(said.Repository)
 	switch {
-	case !lineID.MatchString(id) || !aPrint.MatchString(said.Session) || said.Branch != "" && !aBranch.MatchString(said.Branch):
+	case !lineID.MatchString(id) || !aPrint.MatchString(said.Session) || said.Branch != "" && (!aBranch.MatchString(said.Branch) || strings.Contains(said.Branch, "..")):
 		plain(w, 400, "its session is no fingerprint of a secret")
 		return
 	case err != nil:
 		plain(w, 403, "not a repository that is watched")
 		return
 	}
-	s.hiring.Lock() // (and whoever is nobody makes GitHub answer one question at a time)
-	defer s.hiring.Unlock()
+	// Whoever is nobody makes GitHub answer one question at a time, and keeps no one from starting a machine meanwhile.
+	if !s.proving.TryLock() {
+		plain(w, 503, "somebody else asks just now")
+		return
+	}
+	defer s.proving.Unlock()
 	s.lines.mu.Lock()
 	had := s.lines.get(id)
 	s.lines.mu.Unlock()
@@ -462,10 +518,16 @@ func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		ctx, stop := context.WithTimeout(context.Background(), time.Minute)
 		defer stop()
-		if err := s.gh.Send(ctx, http.MethodDelete, "repos/"+repo.Name+"/git/refs/"+name, nil, nil); err != nil {
-			slog.Warn("a machine's name is still in the repository", "repository", repo.Name, "error", err)
+		for n := range 4 {
+			time.Sleep(time.Duration(n*n) * 2 * time.Second)
+			if err := s.gh.Send(ctx, http.MethodDelete, "repos/"+repo.Name+"/git/refs/"+name, nil, nil); err == nil || missing(err) {
+				return
+			}
 		}
+		slog.Warn("a machine's name is still in the repository", "repository", repo.Name)
 	}()
+	s.hiring.Lock()
+	defer s.hiring.Unlock()
 	on, why, err := s.where(r.Context(), wanted{system: said.System, private: repo.Private, on: said.On, long: said.Long})
 	if err == nil && why == "" && on == "github" { // there is one again meanwhile
 		on, why, err = s.where(r.Context(), wanted{system: said.System, private: repo.Private, long: true})

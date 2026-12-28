@@ -461,7 +461,13 @@ func (g *GitHub) routes() {
 		delete(g.Refs, repo(r)+"/refs/standards/machines/"+r.PathValue("which"))
 		answer(w, 204, nil)
 	})
-	m.HandleFunc("GET "+base+"tarball/{branch...}", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(g.Tarball) })
+	m.HandleFunc("GET "+base+"tarball/{branch...}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("branch") != "main" {
+			gone(w)
+			return
+		}
+		_, _ = w.Write(g.Tarball)
+	})
 	m.HandleFunc("GET "+base+"git/ref/tags/v2", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, 200, M{"object": M{"sha": g.Channel}})
 	})

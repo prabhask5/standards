@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -65,6 +67,16 @@ type account struct {
 	Month   string  `json:"month,omitempty"` // what follows is of this one
 	Seconds float64 `json:"seconds,omitempty"`
 	Of      float64 `json:"of,omitempty"` // hours: the service said so
+
+	Check string    `json:"check,omitempty"` // the machine it is tried with now, by its name
+	Since time.Time `json:"since,omitzero"`  // when that began
+	Left  []leftKey `json:"left,omitempty"`  // keys that are used no more, whose machines may not all be gone yet
+}
+
+// leftKey stays until nothing of this dashboard's is there any more: it alone can remove it.
+type leftKey struct {
+	Key string    `json:"key"`
+	At  time.Time `json:"at"`
 }
 
 const (
@@ -72,6 +84,9 @@ const (
 	useAtMost    = 0.95 // of a month's hours, before no other machine is started
 	worthIt      = 0.25 // hours that have to be left
 	tryLasts     = 10 * time.Minute
+	sweptEvery   = 30 * time.Minute
+	leftEvery    = time.Minute
+	leftForSure  = 15 * time.Minute // a machine that was being made when its key was put away is there by then
 )
 
 var checksInOrder = []string{"key", "start", "reach", "tools", "kvm", "sleep", "remove"}
@@ -81,20 +96,22 @@ type Sources struct {
 	mu     sync.Mutex
 	store  *Store
 	trying map[string]bool
+	swept  map[string]time.Time           // when it was last looked for what nobody knows of
 	open   func(name, key string) service // but for tests, what `offers` says
 }
 
 func newSources(store *Store) *Sources {
-	return &Sources{store: store, trying: map[string]bool{}, open: func(name, key string) service {
+	return &Sources{store: store, trying: map[string]bool{}, swept: map[string]time.Time{}, open: func(name, key string) service {
 		o := offered(name)
 		return o.with(o.at, key)
 	}}
 }
 
-func (x *Sources) all() map[string]*account {
+func (x *Sources) all() (map[string]*account, error) {
 	out := map[string]*account{}
 	if err := x.store.load(accountsFile, &out); err != nil {
 		slog.Error("the connected services cannot be read", "error", err)
+		return map[string]*account{}, err
 	}
 	month := time.Now().UTC().Format("2006-01")
 	for _, a := range out {
@@ -102,26 +119,40 @@ func (x *Sources) all() map[string]*account {
 			a.Month, a.Seconds = month, 0
 		}
 	}
-	return out
+	return out, nil
 }
 
-// change writes one account anew; nil takes it away.
-func (x *Sources) change(name string, how func(a *account) *account) error {
+// change writes one account anew. One without a key and without anything left behind is none.
+func (x *Sources) change(name string, how func(a *account)) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	all := x.all()
-	if a := how(all[name]); a != nil {
-		all[name] = a
-	} else {
+	all, err := x.all()
+	if err != nil {
+		return err // (or what could not be read would be gone)
+	}
+	a := all[name]
+	if a == nil {
+		a = &account{}
+	}
+	was := len(a.Left)
+	if how(a); len(a.Left) > was {
+		delete(x.swept, name) // (at once)
+	}
+	if all[name] = a; a.Key == "" && len(a.Left) == 0 {
 		delete(all, name)
 	}
 	return x.store.save(accountsFile, all)
 }
 
+// account is one that is connected, or nothing.
 func (x *Sources) account(name string) *account {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	return x.all()[name]
+	all, _ := x.all()
+	if a := all[name]; a != nil && a.Key != "" {
+		return a
+	}
+	return nil
 }
 
 func (x *Sources) service(name string) service {
@@ -133,21 +164,19 @@ func (x *Sources) service(name string) service {
 
 // ran counts what a machine there used.
 func (x *Sources) ran(name string, long time.Duration) {
-	_ = x.change(name, func(a *account) *account {
-		if a != nil && long > 0 {
+	_ = x.change(name, func(a *account) {
+		if a.Key != "" && long > 0 {
 			a.Seconds += long.Seconds()
 		}
-		return a
 	})
 }
 
 func (x *Sources) counted(name string, h hoursLeft) {
 	if h.Known {
-		_ = x.change(name, func(a *account) *account {
-			if a != nil {
+		_ = x.change(name, func(a *account) {
+			if a.Key != "" {
 				a.Of, a.Seconds = h.Of, h.Used*3600
 			}
-			return a
 		})
 	}
 }
@@ -187,7 +216,8 @@ func (s *Server) sourceList(connected bool) []Source {
 	defer s.lines.mu.Unlock()
 	now := time.Now()
 	s.sources.mu.Lock()
-	all, trying := s.sources.all(), map[string]bool{}
+	all, _ := s.sources.all()
+	trying := map[string]bool{}
 	for k, v := range s.sources.trying {
 		trying[k] = v
 	}
@@ -195,12 +225,15 @@ func (s *Server) sourceList(connected bool) []Source {
 	for i := range offers {
 		o := &offers[i]
 		a := all[o.name]
+		if a != nil && a.Key == "" {
+			a = nil
+		}
 		if connected && (a == nil || !a.Ready) {
 			continue
 		}
 		x := Source{Name: o.name, Title: o.title, Size: o.size, Connected: a != nil, Checks: []SourceCheck{}, Going: []Machine{}, Most: o.most, Trying: trying[o.name]}
-		for _, l := range s.lines.all {
-			if l.away == o.name && l.ended.IsZero() {
+		for _, l := range s.lines.of(o.name) {
+			if l.ended.IsZero() {
 				x.Going = append(x.Going, l.there(now))
 			}
 		}
@@ -244,18 +277,20 @@ func (s *Server) sourceChange(_ http.ResponseWriter, r *http.Request) ([]Source,
 	case in.Key == "" && had == nil:
 		return nil, errNotThere
 	}
-	err := s.sources.change(o.name, func(a *account) *account {
-		if a == nil {
-			a = &account{}
-		}
+	if had := s.sources.account(o.name); had != nil && in.Key != "" && in.Key != had.Key {
+		s.leaves(o, func(*line) bool { return true }, "it has another key now")
+	}
+	err := s.sources.change(o.name, func(a *account) {
 		if in.Key != "" {
-			a.Key, a.Ready = in.Key, false
+			a.uses(in.Key)
 		}
 		if in.Private != nil {
 			a.Private = *in.Private
 		}
-		return a
 	})
+	if in.Private != nil && !*in.Private {
+		s.leaves(o, func(l *line) bool { r, err := s.known(l.repo); return err != nil || r.Private }, "private repositories do not go there any more")
+	}
 	what := "connect a service"
 	if in.Key == "" {
 		what = "change a service"
@@ -276,45 +311,59 @@ func (s *Server) sourceCheck(_ http.ResponseWriter, r *http.Request) ([]Source, 
 	if o == nil || s.sources.account(o.name) == nil {
 		return nil, errNotThere
 	}
+	s.lines.mu.Lock()
+	full := s.lines.fullAway(o)
+	s.lines.mu.Unlock()
+	if full {
+		return nil, say{status: 409, text: "All its machines are at work. Check it once a job has ended."}
+	}
 	s.done(r, "check a service", o.title, nil)
 	s.tries(o)
 	return s.sourceList(false), nil
 }
 
-// sourceDrop forgets the key, once the machines there are gone.
+// sourceDrop uses it no more. Its key is forgotten once nothing is left there.
 func (s *Server) sourceDrop(_ http.ResponseWriter, r *http.Request) ([]Source, error) {
 	o := offered(r.PathValue("source"))
-	if o == nil {
+	if o == nil || s.sources.account(o.name) == nil {
 		return nil, errNotThere
 	}
-	svc := s.sources.service(o.name)
-	if svc == nil {
-		return nil, errNotThere
-	}
-	s.lines.mu.Lock()
-	for _, l := range s.lines.all {
-		if l.away == o.name {
-			if l.ended.IsZero() {
-				l.over("stopped", o.title+" is not connected any more")
-			}
-			l.vm = "" // (all of them go below)
-			s.lines.write(l)
-			s.lineShows(l)
-		}
-	}
-	s.lines.mu.Unlock()
-	err := s.sources.change(o.name, func(*account) *account { return nil })
+	s.leaves(o, func(*line) bool { return true }, "it is not connected any more")
+	err := s.sources.change(o.name, func(a *account) {
+		a.uses("")
+		a.Private = false
+	})
 	s.done(r, "disconnect a service", o.title, err)
 	if err != nil {
 		return nil, err
 	}
-	go func() {
-		ctx, stop := context.WithTimeout(context.Background(), tryLasts)
-		defer stop()
-		s.sweep(ctx, o, svc, map[string]bool{})
-	}()
 	s.hub.tell("machines")
 	return s.sourceList(false), nil
+}
+
+// uses has it go on with another key, or with none. The one before stays until its machines are gone.
+func (a *account) uses(key string) {
+	if a.Key != "" && a.Key != key {
+		a.Left = append(a.Left, leftKey{a.Key, time.Now().UTC()})
+	}
+	a.Left = slices.DeleteFunc(a.Left, func(k leftKey) bool { return k.Key == key })
+	if a.Key != key {
+		a.Key, a.Checks, a.Check = key, nil, ""
+	}
+	a.Ready = false
+}
+
+// leaves ends machines at a service.
+func (s *Server) leaves(o *offer, which func(l *line) bool, why string) {
+	s.lines.mu.Lock()
+	defer s.lines.mu.Unlock()
+	for _, l := range s.lines.of(o.name) {
+		if l.ended.IsZero() && which(l) {
+			l.over("stopped", o.title+": "+why)
+			s.lines.write(l)
+			s.lineShows(l)
+		}
+	}
 }
 
 // namedAs is how the names of this dashboard's machines begin there; then comes the line's (called), or "check".
@@ -322,19 +371,81 @@ func (s *Server) namedAs() string { return "standards-" + fingerprint(s.address)
 
 func (l *line) called() string { return fingerprint(l.id)[:12] }
 
-// sweep removes what is there and nobody here knows of: what was made when this program ended without a word.
-func (s *Server) sweep(ctx context.Context, o *offer, svc service, known map[string]bool) {
-	all, err := svc.named(ctx, s.namedAs())
-	if err != nil {
-		slog.Warn("a service's machines are not known", "service", o.name, "error", err)
+// of are the lines of one service, also those another version of this program has just written. It holds the lock.
+func (ls *Lines) of(name string) (out []*line) {
+	all, _ := filepath.Glob(ls.at("*.json"))
+	for _, f := range all {
+		ls.get(strings.TrimSuffix(filepath.Base(f), ".json"))
 	}
+	for id, l := range ls.all {
+		if l.away == name {
+			out = append(out, ls.get(id))
+		}
+	}
+	return out
+}
+
+// knows says whether a machine there is somebody's: of a line that goes on or whose end is seen to, or the one it is
+// tried with.
+func (s *Server) knows(o *offer, name string) bool {
+	name = strings.TrimPrefix(name, s.namedAs())
+	if a := s.sources.account(o.name); a != nil && a.Check == name && time.Since(a.Since) < tryLasts+time.Minute {
+		return true
+	}
+	s.lines.mu.Lock()
+	defer s.lines.mu.Unlock()
+	return slices.ContainsFunc(s.lines.of(o.name), func(l *line) bool { return l.called() == name && (l.ended.IsZero() || l.vm != "") })
+}
+
+// sweep removes what is there and nobody here knows of: what was made when this program ended without a word. Whether
+// somebody does is asked of each at the last moment, for one may have been made since the list came.
+func (s *Server) sweep(ctx context.Context, o *offer, svc service) (left int, err error) {
+	all, err := svc.named(ctx, s.namedAs())
 	for name, id := range all {
-		if known[strings.TrimPrefix(name, s.namedAs())] {
+		if s.knows(o, name) {
+			left++
 			continue
 		}
 		slog.Info("a machine nobody knows of is removed", "service", o.name)
-		if err := svc.remove(ctx, id); err != nil {
-			slog.Warn("a machine was not removed", "service", o.name, "error", err)
+		err = errors.Join(err, svc.remove(ctx, id))
+	}
+	if err != nil {
+		slog.Warn("a service may have machines nobody knows of", "service", o.name, "error", err)
+	}
+	return left, err
+}
+
+// sweeps looks at each service once in a while, and often where a key is put away: that one is forgotten once nothing
+// is left there.
+func (s *Server) sweeps(ctx context.Context, now time.Time) {
+	x := s.sources
+	x.mu.Lock()
+	all, _ := x.all()
+	due := []*offer{}
+	for i := range offers {
+		o := &offers[i]
+		a := all[o.name]
+		if a == nil || now.Sub(x.swept[o.name]) < sweptEvery && (len(a.Left) == 0 || now.Sub(x.swept[o.name]) < leftEvery) {
+			continue
+		}
+		x.swept[o.name] = now
+		due = append(due, o)
+	}
+	x.mu.Unlock()
+	for _, o := range due {
+		a := all[o.name]
+		if a.Key != "" {
+			_, _ = s.sweep(ctx, o, x.open(o.name, a.Key))
+		}
+		for _, k := range a.Left {
+			_, err := s.sweep(ctx, o, x.open(o.name, k.Key))
+			var no *notDone
+			if over := errors.As(err, &no) && no.status == 401; err != nil && !over || !over && now.Sub(k.At) < leftForSure {
+				continue // (one that is not accepted any more can do nothing)
+			}
+			_ = x.change(o.name, func(a *account) {
+				a.Left = slices.DeleteFunc(a.Left, func(had leftKey) bool { return had.Key == k.Key })
+			})
 		}
 	}
 }
@@ -353,12 +464,15 @@ func (s *Server) tries(o *offer) {
 	for _, name := range checksInOrder {
 		checks = append(checks, SourceCheck{Name: name, State: "waits"})
 	}
+	key, name := "", "check-"+strings.ToLower(fingerprint(random(12))[:8])
 	put := func() {
-		_ = x.change(o.name, func(a *account) *account {
-			if a != nil {
+		_ = x.change(o.name, func(a *account) {
+			if key == "" {
+				key, a.Check, a.Since = a.Key, name, time.Now().UTC()
+			}
+			if a.Key == key {
 				a.Checks = slices.Clone(checks)
 			}
-			return a
 		})
 		s.hub.tell("machines")
 	}
@@ -366,12 +480,8 @@ func (s *Server) tries(o *offer) {
 	go func() {
 		ctx, stop := context.WithTimeout(context.Background(), tryLasts)
 		defer stop()
-		a := x.account(o.name)
-		if a == nil {
-			return
-		}
-		key, kvm := a.Key, false
-		good := s.tried(ctx, o, x.open(o.name, key), func(name, state, says string) {
+		kvm := false
+		good := key != "" && s.tried(ctx, o, x.open(o.name, key), name, func(name, state, says string) {
 			i := slices.IndexFunc(checks, func(c SourceCheck) bool { return c.Name == name })
 			checks[i].State, checks[i].Says = state, says
 			kvm = kvm || name == "kvm" && state == "passed"
@@ -385,11 +495,10 @@ func (s *Server) tries(o *offer) {
 		x.mu.Lock()
 		delete(x.trying, o.name)
 		x.mu.Unlock()
-		_ = x.change(o.name, func(a *account) *account {
-			if a != nil && a.Key == key {
-				a.Ready, a.KVM, a.Checks = good, kvm, checks
+		_ = x.change(o.name, func(a *account) {
+			if a.Key == key {
+				a.Ready, a.KVM, a.Checks, a.Check = good, kvm, checks, ""
 			}
-			return a
 		})
 		s.hub.tell("machines")
 		if a := x.account(o.name); a != nil && a.Key != key { // another was pasted meanwhile
@@ -399,7 +508,7 @@ func (s *Server) tries(o *offer) {
 }
 
 // tried does it, and says how each went. What it made it removes again, whatever became of it.
-func (s *Server) tried(ctx context.Context, o *offer, svc service, went func(name, state, says string)) bool {
+func (s *Server) tried(ctx context.Context, o *offer, svc service, name string, went func(name, state, says string)) bool {
 	step := func(name string, do func() (string, error)) bool {
 		went(name, "running", "")
 		says, err := do()
@@ -419,10 +528,12 @@ func (s *Server) tried(ctx context.Context, o *offer, svc service, went func(nam
 	}
 	var id string
 	good := step("start", func() (string, error) {
-		s.roomFor(ctx, o, svc, true)
+		if err := s.roomFor(ctx, o, svc, true); err != nil {
+			return "", err
+		}
 		began := time.Now()
 		var err error
-		id, err = svc.start(ctx, s.namedAs()+"check", 30*time.Minute)
+		id, err = svc.start(ctx, s.namedAs()+name, 30*time.Minute)
 		return lasted(time.Since(began).Seconds()), err
 	})
 	began := time.Now()
@@ -482,56 +593,53 @@ func ifTrue(is bool, text string) error {
 
 func quoted(word string) string { return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'" }
 
-// roomFor has a service that gives few machines give one: what sleeps longest ends. And what is there unknown goes.
-func (s *Server) roomFor(ctx context.Context, o *offer, svc service, check bool) {
-	known, vm := map[string]bool{}, ""
-	_ = until(ctx, func() (bool, error) {
-		s.sources.mu.Lock()
-		known = map[string]bool{"check": s.sources.trying[o.name] && !check}
-		s.sources.mu.Unlock()
+// roomFor waits until a service has a place: where all are taken, what sleeps longest ends, and what has ended is
+// removed (tendsAway) before another is made. What nobody knows of goes too.
+func (s *Server) roomFor(ctx context.Context, o *offer, svc service, check bool) error {
+	if err := until(ctx, func() (bool, error) {
 		s.lines.mu.Lock()
 		defer s.lines.mu.Unlock()
-		var asleep *line
-		going, most := 0, o.most
+		most := o.most
 		if check { // (whoever asks for a machine is counted already)
 			most--
 		}
-		for _, l := range s.lines.all {
-			if l.away != o.name || l.vm == "" && !l.ended.IsZero() {
+		var asleep *line
+		there, going := 0, false
+		for _, l := range s.lines.of(o.name) {
+			switch {
+			case !l.ended.IsZero() && l.vm == "":
 				continue
-			}
-			known[l.called()] = true
-			going++
-			if l.ended.IsZero() && l.asleep && !l.works() && (asleep == nil || l.last.Before(asleep.last)) {
+			case !l.ended.IsZero():
+				going = true
+			case l.asleep && !l.works() && (asleep == nil || l.last.Before(asleep.last)):
 				asleep = l
 			}
+			there++
 		}
 		switch {
-		case going <= most || asleep == nil:
+		case there <= most:
 			return true, nil
-		case asleep.acts: // it is on its way there
-			return false, nil
+		case going: // one is on its way out
+		case asleep != nil:
+			asleep.over("idle", "another job needed its place at "+o.title)
+			s.lines.write(asleep)
+			s.lineShows(asleep)
+		default:
+			return true, nil // (the service says so itself)
 		}
-		vm = asleep.vm
-		asleep.over("idle", "another job needed its place at "+o.title)
-		asleep.vm = ""
-		s.lines.write(asleep)
-		s.lineShows(asleep)
-		return true, nil
-	})
-	if vm != "" {
-		if err := svc.remove(ctx, vm); err != nil {
-			slog.Warn("a machine was not removed", "service", o.name, "error", err)
-		}
+		return false, nil
+	}); err != nil {
+		return fmt.Errorf("there is no place for another: %w", err)
 	}
-	s.sweep(ctx, o, svc, known)
+	_, _ = s.sweep(ctx, o, svc)
+	return nil
 }
 
 // fullAway says whether a service has no place for another, also not one that only sleeps in it. It holds the lock.
 func (ls *Lines) fullAway(o *offer) bool {
 	n := 0
-	for _, l := range ls.all {
-		if l.away == o.name && l.ended.IsZero() && (!l.asleep || l.works()) {
+	for _, l := range ls.of(o.name) {
+		if l.ended.IsZero() && (!l.asleep || l.works()) {
 			n++
 		}
 	}

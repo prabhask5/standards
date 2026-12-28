@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -39,6 +40,8 @@ type fakeServices struct {
 	wakes  int              // how many times one was woken
 	cools  int              // InstaBox: how often it says "later" before it wakes one
 	breaks string           // a command of which the machine knows nothing
+	down   map[string]int   // what answers 503, and how often
+	slow   chan struct{}    // one is made only once this is closed
 }
 
 func services(t *testing.T, w *world) *fakeServices {
@@ -154,7 +157,7 @@ func (f *fakeServices) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(status, M{"code": code, "message": text})
 	}
-	if r.Header.Get("Authorization") != "Bearer FAKE-key" {
+	if r.Header.Get("Authorization") != "Bearer FAKE-key" && r.Header.Get("Authorization") != "Bearer FAKE-other" {
 		no(401, "unauthorized", "invalid api key")
 		return
 	}
@@ -177,6 +180,12 @@ func (f *fakeServices) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return M{"id": id, "displayName": vm.name, "state": vm.state}
 	}
+	doing := r.Method + " " + strings.Join(append(path[:1:1], path[min(len(path), 2):]...), "/")
+	if f.down[doing] > 0 {
+		f.down[doing]--
+		no(503, "down", "it is down")
+		return
+	}
 	list := []M{}
 	for id := range f.vms {
 		list = append(list, about(id))
@@ -186,7 +195,7 @@ func (f *fakeServices) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.works[op] = err
 		answer(202, M{"id": op, "machineId": id, "state": "running"})
 	}
-	switch what := r.Method + " " + strings.Join(append(path[:1:1], path[min(len(path), 2):]...), "/"); what {
+	switch doing {
 	// Freestyle
 	case "GET vms":
 		if vm != nil {
@@ -195,11 +204,17 @@ func (f *fakeServices) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		answer(200, M{"vms": list, "totalCount": len(list)})
 	case "POST vms":
-		if in["firewall"] == nil || in["maxRunTotalSeconds"].(float64) < 3600 && in["displayName"] != nil && !strings.HasSuffix(in["displayName"].(string), "check") {
+		if in["firewall"] == nil || in["maxRunTotalSeconds"].(float64) < 3600 && in["displayName"] != nil && !strings.Contains(in["displayName"].(string), "-check-") {
 			no(400, "INVALID", "firewall is required")
 			return
 		}
-		answer(200, about(f.make(in["displayName"].(string))))
+		id := f.make(in["displayName"].(string))
+		if slow := f.slow; slow != nil {
+			f.mu.Unlock()
+			<-slow
+			f.mu.Lock()
+		}
+		answer(200, about(id))
 	case "POST vms/exec-await":
 		script, _ := base64.StdEncoding.DecodeString(in["stdin"].(string))
 		out, bad, code := f.runs(vm, string(script))
@@ -432,6 +447,7 @@ func (w *world) tended() {
 				return
 			case <-time.After(awayEvery):
 				w.s.tendsAway(time.Now())
+				w.s.sweeps(context.Background(), time.Now())
 			}
 		}
 	}()
@@ -562,7 +578,28 @@ func TestAPrivateRepositoryGoesToAServiceOnlyWhereTheOwnerSaysSo(t *testing.T) {
 	if w.ask("GET", "machines/alex/recipes/"+itoa(at.Run)+"/commands/1", nil, &said); !strings.HasSuffix(said.Text, "leek\nThe files of main\n") {
 		t.Errorf("it says %q, and why: %s", said.Text, w.machineAt(at).Why)
 	}
-	w.ask("DELETE", "sources/freestyle", nil, nil)
+	// An agent's branch that is not at GitHub yet: the machine comes with what it builds on. (Two dots lead nowhere.)
+	ask := M{"repository": "alex/recipes", "session": fingerprint("FAKE-secret"), "system": "linux", "on": "freestyle", "branch": "../../atlas"}
+	if code, _ := w.line("POST", aLine+"/away", "", ask, nil); code != 400 {
+		t.Errorf("a strange branch: %d", code)
+	}
+	ask["branch"] = "mine"
+	w.fake.Set(func() {
+		w.fake.Refs = map[string]string{"alex/recipes/refs/standards/machines/" + strings.TrimPrefix(aLine, "/hooks/machines/") + "-" + fingerprint("FAKE-secret"): "abc"}
+	})
+	if code, text := w.line("POST", aLine+"/away", "", ask, nil); code != 200 {
+		t.Fatalf("%d %s", code, text)
+	}
+	var is struct{ Stands Stands }
+	w.eventually("it is ready", func() bool {
+		w.line("GET", aLine, "FAKE-secret", nil, &is)
+		return is.Stands.State == "ready" || is.Stands.State == "ended"
+	})
+	if is.Stands.State != "ready" {
+		t.Errorf("it is %+v", is.Stands)
+	}
+	// What is not allowed any more ends.
+	w.ask("POST", "sources/freestyle", M{"private": false}, nil)
 	w.eventually("nothing is left there", func() bool { return f.all("") == 0 })
 }
 
@@ -582,7 +619,7 @@ func TestTheHoursAreCountedAndNothingStartsWithoutAny(t *testing.T) {
 	if code, text := w.ask("POST", "machines", CommandIn{Repo: "alex/atlas", System: "linux", Command: "true", Long: true}, nil); code != 409 || !strings.Contains(text, "Freestyle: this month's free hours are used up") {
 		t.Errorf("%d %s", code, text)
 	}
-	_ = w.s.sources.change("freestyle", func(a *account) *account { a.Month = "2020-01"; return a })
+	_ = w.s.sources.change("freestyle", func(a *account) { a.Month = "2020-01" })
 	if x = w.source("freestyle"); x.Hours.Used != 0 || !x.Room {
 		t.Errorf("in a new month: %+v", x.Hours)
 	}
@@ -667,4 +704,192 @@ func TestAnAgentGetsOneOnlyIfItMayWriteToTheRepository(t *testing.T) {
 	}
 	run("stop")
 	w.eventually("nothing is left there", func() bool { return f.all("") == 0 })
+}
+
+// aLine is a machine of Freestyle's that is ready and has nothing to do, without a program on it.
+func (f *fakeServices) aLine(w *world, id string) (*line, CommandAt) {
+	f.mu.Lock()
+	l := &line{id: id, own: true, away: "freestyle", repo: "alex/atlas", system: "linux", branch: "main", run: itoa(int64(1000 + f.next)), stands: Stands{State: "ready"}, files: map[string]string{}, last: time.Now(), began: time.Now(), counted: time.Now(), looked: time.Now(), changed: make(chan struct{})}
+	l.vm = f.make(w.s.namedAs() + l.called())
+	f.mu.Unlock()
+	w.s.lines.mu.Lock()
+	defer w.s.lines.mu.Unlock()
+	w.s.lines.all[id] = l
+	w.s.lines.write(l)
+	run, _ := strconv.ParseInt(l.run, 10, 64)
+	return l, CommandAt{Repo: l.repo, Run: run}
+}
+
+const oneLine = "FAKE-line-0123456789"
+
+func TestAServiceThatIsDisconnectedKeepsNothing(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("freestyle")
+	w.tended()
+	// While one is made: it is removed with the key it was made with.
+	f.mu.Lock()
+	f.slow = make(chan struct{})
+	f.mu.Unlock()
+	var at CommandAt
+	w.ask("POST", "machines", CommandIn{Repo: "alex/atlas", System: "linux", Command: "true", On: "freestyle"}, &at)
+	w.eventually("it is being made", func() bool { return f.all("") == 1 })
+	f.mu.Lock()
+	f.down = map[string]int{"GET vms": 3, "DELETE vms": 1} // and the service is down at first
+	f.mu.Unlock()
+	if code, _ := w.ask("DELETE", "sources/freestyle", nil, nil); code != 200 || w.source("freestyle").Connected {
+		t.Errorf("it is still connected: %d", code)
+	}
+	close(f.slow)
+	w.eventually("it has ended", func() bool { return w.machineAt(at).State == "ended" })
+	leftNow := func() { // (a minute later)
+		w.s.sources.mu.Lock()
+		clear(w.s.sources.swept)
+		w.s.sources.mu.Unlock()
+	}
+	w.eventually("nothing is left there", func() bool { leftNow(); return f.all("") == 0 })
+	// Its key goes once nothing can come any more, and not before.
+	kept := func() bool {
+		data, _ := os.ReadFile(filepath.Join(w.s.store.dir, accountsFile))
+		return bytes.Contains(data, []byte("FAKE-key"))
+	}
+	if !kept() {
+		t.Error("the key was forgotten while it could still be needed")
+	}
+	_ = w.s.sources.change("freestyle", func(a *account) { a.Left[0].At = time.Now().Add(-time.Hour) })
+	w.eventually("the key is gone", func() bool { leftNow(); return !kept() })
+}
+
+func TestAnotherKeyEndsWhatRanWithTheOneBefore(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("freestyle")
+	w.tended()
+	_, at := f.aLine(w, oneLine)
+	w.ask("POST", "sources/freestyle", M{"key": "FAKE-other"}, nil)
+	if m := w.machineAt(at); m.State != "ended" || !strings.Contains(m.Why, "another key") {
+		t.Errorf("it is %s: %s", m.State, m.Why)
+	}
+	w.eventually("only what is tried is there, and then nothing", func() bool { return !w.source("freestyle").Trying && f.all("") == 0 })
+	if !w.source("freestyle").Ready {
+		t.Errorf("%s", how(w.source("freestyle").Checks))
+	}
+}
+
+func TestNobodysMachineIsSweptAwayWithAnothers(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("freestyle")
+	f.aLine(w, oneLine)
+	f.mu.Lock()
+	f.make(w.s.namedAs() + "nobodys")
+	f.make("somebody-elses")
+	f.mu.Unlock()
+	// The program that is started anew knows it from the disk, whenever it was written.
+	w.s.lines.mu.Lock()
+	delete(w.s.lines.all, oneLine)
+	w.s.lines.mu.Unlock()
+	if left, err := w.s.sweep(context.Background(), offered("freestyle"), w.s.sources.service("freestyle")); left != 1 || err != nil || f.all("") != 2 {
+		t.Errorf("%d are known, %d are there, %v", left, f.all(""), err)
+	}
+}
+
+func TestOneThatWasToSleepWhenTheProgramEndedDoes(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("freestyle")
+	l, _ := f.aLine(w, oneLine)
+	w.s.lines.mu.Lock()
+	l.asleep, l.last, l.counted = true, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)
+	w.s.lines.write(l)
+	w.s.lines.mu.Unlock()
+	w.replaced()
+	w.tended()
+	w.eventually("it sleeps", func() bool { return f.all("paused") == 1 })
+	w.eventually("the hour is counted", func() bool { return w.source("freestyle").Hours.Used >= 1 })
+}
+
+func TestTheVersionBeforeWritesNothingOver(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("freestyle")
+	_, at := f.aLine(w, oneLine)
+	was := w.s
+	w.replaced()
+	w.ask("POST", "machines", CommandIn{Repo: "alex/atlas", System: "linux", Command: "make", Branch: "main"}, nil)
+	was.lines.mu.Lock()
+	was.lines.all[oneLine].counted = time.Now().Add(-time.Hour) // it is due there
+	was.lines.mu.Unlock()
+	was.tendsAway(time.Now())
+	was.lines.outputs()
+	w.replaced()
+	if m := w.machineAt(at); len(m.All) != 1 || m.All[0].Run != "make" {
+		t.Errorf("the command is lost: %+v", m.All)
+	}
+}
+
+func TestAServiceThatIsDownForAWhileLosesNothing(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("freestyle")
+	l, at := f.aLine(w, oneLine)
+	f.mu.Lock()
+	for _, vm := range f.vms {
+		f.sets(vm, "paused")
+	}
+	f.down = map[string]int{"POST vms/start": 7}
+	f.mu.Unlock()
+	w.s.lines.mu.Lock()
+	l.asleep, l.slept = true, true
+	w.s.lines.mu.Unlock()
+	w.ask("POST", "machines", CommandIn{Repo: "alex/atlas", System: "linux", Command: "make", Branch: "main"}, nil)
+	now := time.Now()
+	w.eventually("it is awake", func() bool {
+		now = now.Add(awayLater)
+		w.s.tendsAway(now)
+		return f.all("running") == 1
+	})
+	if m := w.machineAt(at); m.State == "ended" {
+		t.Errorf("it was given up: %s", m.Why)
+	}
+	// One that has ended is kept in mind until it is gone there too, however long that takes.
+	f.mu.Lock()
+	f.down = map[string]int{"DELETE vms": 2}
+	f.mu.Unlock()
+	w.ask("POST", "machines/alex/atlas/"+itoa(at.Run)+"/stop", M{}, nil)
+	w.s.lines.mu.Lock()
+	l.ended = l.ended.Add(-2 * leftFor)
+	w.s.lines.tidy(now)
+	there := w.s.lines.all[oneLine] != nil
+	w.s.lines.mu.Unlock()
+	if !there {
+		t.Error("it is forgotten, and still there")
+	}
+	w.eventually("it is gone", func() bool { now = now.Add(awayLater); w.s.tendsAway(now); return f.all("") == 0 })
+}
+
+func TestAPlaceIsWaitedFor(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("instabox")
+	l, at := f.aLine(w, oneLine)
+	w.s.lines.mu.Lock()
+	l.away = "instabox"
+	l.adds(Work{Do: "run", Run: "make"})
+	w.s.lines.write(l)
+	w.s.lines.mu.Unlock()
+	if code, text := w.ask("POST", "sources/instabox/check", M{}, nil); code != 409 || !w.source("instabox").Ready {
+		t.Errorf("checked while its only machine works: %d %s", code, text)
+	}
+	f.aRepository(w)
+	w.tended()
+	w.ask("POST", "machines/alex/atlas/"+itoa(at.Run)+"/stop", M{}, nil)
+	var next CommandAt
+	if code, text := w.ask("POST", "machines", CommandIn{Repo: "alex/atlas", System: "linux", Command: "true", On: "instabox", New: true}, &next); code != 200 {
+		t.Fatalf("%d %s", code, text)
+	}
+	w.eventually("the next has run", func() bool { m := w.machineAt(next); return m.State == "ended" || m.All[0].State == "passed" })
+	if m := w.machineAt(next); m.State == "ended" {
+		t.Errorf("it did not come: %s", m.Why)
+	}
 }

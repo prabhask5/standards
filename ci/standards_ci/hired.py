@@ -204,8 +204,9 @@ def _away(one: One, say, on: str, long: bool, about: dict) -> None:
     except remote.Refused as e:
         raise Refused(f"a machine of another service needs the right to push to {repo}, and the push was refused ({e})") from None
     branch = subprocess.run(["git", "branch", "--show-current"], cwd=one.root, capture_output=True, text=True).stdout.strip()
+    one.keep(dashboard=at, id=id_, secret=secret, repo=repo, run=None, sent=[], on=on, called=True)  # (first: whoever is interrupted now has it all the same)
     got = ask("POST", f"{at}/hooks/machines/{id_}/away", data=json.dumps({"repository": repo, "session": session, "system": one.system, "on": on, "long": long, "branch": branch}).encode())
-    one.keep(dashboard=at, id=id_, secret=secret, repo=repo, run=None, sent=[], on=got["on"], title=got["title"], called=True)
+    one.keep(on=got["on"], title=got["title"])
     say(f"A machine of {got['title']}'s is asked for ({one.system}). It sleeps between two commands, and is yours for days")
 
 
@@ -218,6 +219,8 @@ def _begin(one: One, say, on: str = "", long: bool = False) -> None:
     room = ask("GET", f"{at}/hooks/machines?" + urllib.parse.urlencode({"system": one.system, "private": str(about["private"]).lower(), "away": "true", "on": on, "long": str(long).lower()}))
     if not room["room"]:
         raise Refused(f"no machine now: {room['why']}. Run it here, or try again later")
+    if (long or on not in ("", "github")) and "on" not in room:
+        raise Refused("the dashboard is an older one, which knows no other service than GitHub yet")
     if room.get("on", "github") != "github":
         return _away(one, say, room["on"], long, about)
     secret, id_ = secrets.token_urlsafe(32), secrets.token_hex(12)

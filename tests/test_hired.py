@@ -15,6 +15,8 @@ sys.path.insert(0, str(ROOT / "ci"))
 import standards  # noqa: E402
 from standards_ci import door, github, hired  # noqa: E402
 
+BEGIN = hired._begin
+
 
 class Asked(unittest.TestCase):
     """GitHub has not given it yet, and the dashboard has never heard of it."""
@@ -83,6 +85,14 @@ class Asked(unittest.TestCase):
         self.assertEqual(out.getvalue(), "linux None\nmacos asked\n")
         with redirect_stderr(bad), self.assertRaisesRegex(hired.Refused, "not ready yet"):
             hired.get(self.one(), ["x"], Path(self.home.name))
+
+    def test_an_older_dashboard_is_not_taken_for_one_with_other_services(self):
+        self.answers = [{"room": True, "why": ""}]
+        with mock.patch.object(github, "get", lambda _p: {"private": False, "default_branch": "main", "full_name": "alex/atlas"}), \
+                mock.patch.object(github, "here", lambda _r: "alex/atlas"), mock.patch.object(hired, "dashboard", lambda: "https://ci.example.com"):
+            for on, long in (("", True), ("freestyle", False)):
+                with self.assertRaisesRegex(hired.Refused, "older one"):
+                    BEGIN(self.one(), lambda _t: None, on, long)
 
     def test_stop_takes_it_out_of_the_queue(self):
         hired.stop(self.one())

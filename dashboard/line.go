@@ -119,8 +119,10 @@ type line struct {
 	counted      time.Time // until when its hours are counted
 	rests        time.Time // before this the service is not asked again
 	looked       time.Time
-	failed       int  // how often in a row it did not wake up
-	acts         bool // something is done to it now
+	slept        bool      // the service has it asleep for sure
+	failed       int       // how often in a row it did not wake up
+	fails        time.Time // since when
+	acts         bool      // something is done to it now
 	attempt      int
 	stands       Stands
 	all          []*work
@@ -253,7 +255,7 @@ func (ls *Lines) tidy(now time.Time) {
 		if !l.ended.IsZero() && now.Sub(l.ended) > keptAfter {
 			l.shortened()
 		}
-		if !l.ended.IsZero() && now.Sub(l.ended) > l.keptFor() {
+		if !l.ended.IsZero() && l.vm == "" && now.Sub(l.ended) > l.keptFor() {
 			delete(ls.all, id)
 			ls.forget(l)
 		}

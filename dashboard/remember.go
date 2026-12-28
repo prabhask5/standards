@@ -432,7 +432,7 @@ func (ls *Lines) fits(l *line) {
 	sum, old := int64(0), []*line{}
 	for _, x := range ls.all {
 		n := x.size()
-		if sum += n; x != l && !x.ended.IsZero() && n > 0 {
+		if sum += n; x != l && !x.ended.IsZero() && x.vm == "" && n > 0 {
 			old = append(old, x)
 		}
 	}

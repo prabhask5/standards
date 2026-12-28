@@ -570,7 +570,7 @@ def cmd_on_machine(args) -> int:
         print("The host does not want this machine any more.")
     except machine.Refused as e:
         print(f"::warning title=No machine::{e}")
-        return 1 if machine.tried(args.address) else 0
+        return 1 if args.what == "away" or machine.tried(args.address) else 0
     return 0
 
 
