@@ -544,3 +544,18 @@ func TestAMachinesNameIsNoPath(t *testing.T) {
 		}
 	}
 }
+
+func TestTwoThatAreWrittenInOneMomentAreTwo(t *testing.T) {
+	at := filepath.Join(t.TempDir(), "x.json")
+	last := time.Time{}
+	for i := range 200 {
+		if err := whole(at, []byte(strconv.Itoa(i))); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(at)
+		if err != nil || !info.ModTime().After(last) {
+			t.Fatalf("number %d is no later than the one before: %v", i, err)
+		}
+		last = info.ModTime()
+	}
+}

@@ -244,6 +244,14 @@ func whole(at string, data []byte) error {
 	if err := os.WriteFile(at+".new", data, 0o600); err != nil {
 		return err
 	}
+	// By its time another version of this program sees that a file is another (get), and the system's clock for files
+	// stands still for some milliseconds: two that were written in one of those would be the same one.
+	if had, err := os.Stat(at); err == nil {
+		if now, err := os.Stat(at + ".new"); err == nil && !now.ModTime().After(had.ModTime()) {
+			later := had.ModTime().Add(time.Microsecond)
+			_ = os.Chtimes(at+".new", later, later)
+		}
+	}
 	return os.Rename(at+".new", at)
 }
 
