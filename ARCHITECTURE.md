@@ -31,6 +31,7 @@ What shaped them:
 - [The webhook](#the-webhook)
 - [The workflow file and the pre-push hook](#the-workflow-file-and-the-pre-push-hook)
 - [The canary](#the-canary)
+- [Whose night it was](#whose-night-it-was)
 - [The agent kit](#the-agent-kit)
 - [The dashboard](#the-dashboard)
 - [Security model](#security-model)
@@ -500,6 +501,22 @@ Every repository is planned with the new version each time, also one of which no
 
 **What it finds.** What fails there and not on its `main` is run once more, only the suites it is in, and what fails again holds the tag back. *A test that fails now and then, or a script, which a job does not try again by itself, would otherwise keep every repository at the old version.* That is said in one issue here: what failed, every merge that was tried, and which of them it may be, by the same comparison for each merge alone. It closes when a version passes, and `main` stays green. *Nothing of this repository failed, and a red `main` that means something else is one nobody looks at.* A repository whose `main` was not green in any of its last 20 runs is not compared: one that is only being set up would keep a new version from all the others. Private repositories are not named in the log, the summary or the issue, which are public.
 
+## Whose night it was
+
+A trial leaves suites out, so one day it leaves out the wrong one. The nights are the net under that: they run everything, on the `v2` of that night. When one fails that would have passed with the version before, that is standards' own, and `ci/blame.py` finds it (`nights.yml`, a few times in the hours after the nights began).
+
+**How it is told apart**, for each repository with an open night:
+
+1. The last night that was green ran another version of standards. (GitHub keeps with each run which commit of a called workflow it used.) If it was the same version, or none was green, nothing is to be told apart.
+2. What failed runs once more, on the commit where it failed, with the version of the green night. What fails there too is the repository's.
+3. What passed runs once more with the version of the failed night. What passes this time only fails now and then. What fails again is standards'.
+
+*Comparing two runs of the same commit is the one proof that needs no opinion: a rule that looked at which suites "should" be touched would be the same one that made the mistake.* What does more at night than on request (the secret scan, fuzzing) is left out, since a pass would say nothing. The runs are those of a trial: a branch for an hour, `standards/run-canary-…-night`, and nobody who waits for a machine waits for them.
+
+**What it says.** One issue here has every such suite: the tests, the versions `v2` moved through since the green night with what each brought, and which of them left the suite out in its trial, or that no trial runs it at all. `canary.yml` writes the status `standards / v2` on each commit the tag moves to, so its way is known. In the repository's own night issue the suite is marked as standards' (`ours` in the line only programs read), and there it no longer counts as that repository's failure: [the dashboard](#the-dashboard) shows it so. It is looked at once for each night and version.
+
+**How it ends.** The mended version passes its trial, the tag moves, and the reconciler has the night [checked again](#after-a-failed-night) with it. When that passes the night's issue closes, and at its next round so does the one here. Until then `v2` can go back as always, by moving the tag or on the dashboard.
+
 ## The agent kit
 
 What a coding agent has to know to work in a repository of the standard comes from here, as an **agent kit**: [`agent-kit.toml`](agent-kit.toml) names the rules (`agents/RULES.md`), the skills (`agents/skills/`), the command (`agents/bin/standards`) and the hooks. A loader such as devbox fetches the repository, keeps it whole, adds the rules to the agent's instructions, offers the skills, puts the command on the `PATH` and registers the hooks. The format, and what a kit may not do (run code at install, set git config), is [`docs/agent-kit.md`](docs/agent-kit.md). `standards agents setup` (`agents.py`) does the same for a machine without a loader, with marked blocks it can find again. *The kit lives here rather than in each person's dotfiles because it describes this repository: a change to the pipeline changes the rules in the same pull request.*
@@ -672,6 +689,7 @@ The job `required` takes seconds, but it is a job: while all of the account's ma
 | `tests/test_agent_kit.py`, `tests/test_agent_hook.py` | the kit against this repository; the hook as Claude Code runs it |
 | `tests/test_reconcile.py` | every step against a fake GitHub that records writes: only differing settings sent, compliant repositories untouched, ruleset creation with replaced rulesets and classic protection removed, an existing matching ruleset kept, "Merge anyway" on, off, for another App, for an App that is not installed and where nothing can be read, whose check the rule asks for, the readiness gate (waits for other CI; immediate without CI), the private-on-Free case, the stub PR opened and closed, the audit issue listing and closing |
 | `tests/test_canary.py`, `tests/test_affects.py` | their own tests under a new version: what is new, what failed before, that a private one is not named, how trials follow each other on a busy day; which suites a change can matter to, and how it is known what they use |
+| `tests/test_blame.py` | a failed night that is standards' and one that is not: what is run again with which version, what the issues say |
 | `tests/test_live.py` | how each test program says that a test ended, and that a dashboard which is away changes nothing |
 | `tests/test_supply.py` | what the supply keeps, a machine started from last night's or prepared anew |
 | `tests/test_neighbours.py` | what of a new version would turn other repositories red, and what was red before |

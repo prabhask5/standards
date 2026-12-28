@@ -1,0 +1,36 @@
+name: Nights
+run-name: Whose failure a failed night was
+
+# A night that failed only because the tag has moved is this repository's to mend, and does not count as its own
+# repository's failure (ci/blame.py; ARCHITECTURE.md, Whose night it was). What was said once is not looked at again, so
+# most of these runs end at once.
+on:
+  schedule:
+    - cron: "37 9,11,14,18 * * *" # the nights begin at 07:23
+  workflow_dispatch:
+
+concurrency:
+  group: nights
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  nights:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      issues: write # the one issue of nights that fail because of standards
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
+          OWN_TOKEN: ${{ github.token }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: nothing to look at."; exit 0; }
+          python3 ci/blame.py

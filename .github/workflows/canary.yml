@@ -71,6 +71,7 @@ jobs:
     permissions:
       contents: write
       actions: write # to start the reconciler
+      statuses: write # which versions the tag had, for a night that fails because of one (ci/blame.py)
     steps:
       - env:
           # GitHub refuses the job's own token a commit whose workflows are not those of main any more, and a trial
@@ -85,5 +86,6 @@ jobs:
           ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$now...$SHA" --jq .status)
           [ "$ahead" = ahead ] || { echo "v2 is at $now, which is not behind this commit ($ahead): left there"; exit 0; }
           gh api -X PATCH "$ref/tags/v2" -f sha="$SHA" -F force=true --jq .ref
+          GH_TOKEN="$STARTS" gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context="standards / v2" -f description="Every repository called this version" --silent
           # The files every repository has come from the tag, and a night that failed may have failed for what is mended here.
           GH_TOKEN="$STARTS" gh workflow run reconcile.yml -R "$GITHUB_REPOSITORY" --ref main
