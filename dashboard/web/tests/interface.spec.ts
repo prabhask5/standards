@@ -13,7 +13,10 @@ async function to(page: Page, name: string) {
   const places = page.getByRole("navigation", { name: "Places" });
   if (phone(page) && PLACES.indexOf(name) > 3) await places.getByRole("button", { name: "More" }).click();
   await places.getByRole("link", { name: new RegExp(`^${name}`) }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  // (By its own heading: right after the press the page before is still there, with one heading and nothing to read.)
+  const heading = page.getByRole("heading", { level: 1 });
+  if (name === "Home") await expect(heading).not.toHaveText(new RegExp(`^(${PLACES.join("|")}|\\s*)$`));
+  else await expect(heading).toHaveText(name);
   await expect(page.getByText("Reading…")).toHaveCount(0);
 }
 
@@ -566,8 +569,9 @@ test("a repository says what is missing, and runs one suite where it is asked to
 
 test("the / key goes to the page's search field, where there is one", async ({ page }) => {
   await to(page, "Tests");
-  await page.keyboard.press("/");
   const field = page.getByLabel("Find a test");
+  await expect(field).toBeVisible();
+  await page.keyboard.press("/");
   await expect(field).toBeFocused();
   await page.keyboard.type("a/b");
   await expect(field).toHaveValue("a/b");
