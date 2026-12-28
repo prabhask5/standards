@@ -85,6 +85,7 @@ type Run struct {
 	Stopping bool      `json:"stopping,omitempty"` // it was asked to stop, and still goes on
 	Held     bool      `json:"held,omitempty"`     // it waits for another run of the same branch, not for a machine
 	Again    bool      `json:"again,omitempty"`    // nothing failed, something is missing: it is started again by itself
+	Ours     bool      `json:"ours,omitempty"`     // a night that failed only because standards has a newer version
 	Checks   int64     `json:"checks,omitempty"`   // the failed nightly run whose suites it runs again, on newer code
 	Settled  *Settled  `json:"settled,omitempty"`  // what it said of a failed night, as it ended
 	// From the record: what the lists and the numbers need, without opening it.
@@ -99,7 +100,7 @@ type Run struct {
 
 // heldUp says that it ended for a reason its repository could not fix. One in which something of the repository failed too
 // is that repository's: it is red, whatever else went wrong in it.
-func (r Run) heldUp() bool { return r.State == "standards" }
+func (r Run) heldUp() bool { return r.State == "standards" || r.Ours }
 
 // Sums is what the metrics need of a run's record.
 type Sums struct {
@@ -170,6 +171,7 @@ type Repo struct {
 	Nightly   string    `json:"nightly,omitempty"`
 	NightRun  int64     `json:"night_run,omitempty"`
 	After     *After    `json:"after,omitempty"` // how that night stands since, where it failed
+	Judged    *Judged   `json:"-"`
 	Release   *Release  `json:"release,omitempty"`
 	Since     int       `json:"since"` // commits on the default branch after the release
 	Issues    []Issue   `json:"issues"`

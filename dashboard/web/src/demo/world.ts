@@ -1235,6 +1235,15 @@ export class World {
     };
     return r;
   }
+  /** It is found that a night failed only because standards has a newer version. */
+  whose(r: Repo): void {
+    const { off: _, ...a } = r.after!;
+    r.after = { ...a, state: "standards", ours: a.left };
+    const night = this.runs.find((x) => x.id === r.night_run)!;
+    Object.assign(night, { ours: true });
+    Object.assign(this.details.get(at(night))!, { ours: true });
+    this.tell("all");
+  }
   /** What is left of the night runs again, alone. `fails` are the suites that fail once more; `held` is one GitHub has no
    *  machine for; `lost` one that is no suite any more. */
   checks(r: Repo, fails: string[] = [], held = false): Run {

@@ -157,6 +157,8 @@ It is under **Needs you** until you merge a fix. From then on it goes by itself,
 2. **Checking the fix**: only what is left runs again, in a run named after it ("Nightly fix: browser, restore@fedora"). The nightly is no longer under Needs you. The repository's Nightly row leads to that run, and the two runs to each other.
 3. **Nightly fixed**, with a link to the run that proved each suite. A push says so, and the issue on GitHub closes. Or something still fails: then the nightly is back under Needs you with only what is left, and a push names the first tests.
 
+**A night can fail because of standards itself**: its newest version passed here with some suites left out, and one of those is red now. A few hours after the night it is known, since what failed was run once more with the version of the last green night. Then it is not under Needs you, the Nightly row says *standards has to mend it*, and it counts as held up by standards. It is checked again by itself when that is done.
+
 The nightly run itself stays failed among the runs and in the numbers. The next night's result takes the place of all this.
 
 On the failed nightly's page, **Check the fix** starts the same check now: for a merge standards does not connect with the suite, or after you cancelled one. It is greyed while nothing was merged since.

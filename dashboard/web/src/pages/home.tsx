@@ -177,7 +177,7 @@ export function HomePage() {
 export const MODES: Record<string, string> = words.mode;
 
 /** How a run stands, in one word: also what GitHub calls queued and is not waiting for a machine. */
-export const standing = (r: Run) => (r.stopping ? "stopping" : r.held && r.state === "queued" ? "held" : r.state);
+export const standing = (r: Run) => (r.stopping ? "stopping" : r.held && r.state === "queued" ? "held" : r.ours ? "standards" : r.state);
 
 export function RunRow({ run }: { run: Run }) {
   const long = took(run);
@@ -203,7 +203,7 @@ export function RunRow({ run }: { run: Run }) {
           </>
         ),
       ]}
-      state={<Status of={standing(run)} text={run.failed ? `${run.failed} failed` : undefined} />}
+      state={<Status of={standing(run)} text={run.failed && !run.ours ? `${run.failed} failed` : undefined} />}
     />
   );
 }
