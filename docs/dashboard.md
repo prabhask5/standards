@@ -146,7 +146,7 @@ It compares every answer with [the description](../dashboard/openapi.json) and, 
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let one or all decide again |
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
 | Repositories | Each repository: main, nightly, latest release, suites, what the standard asks of it that is not so yet, and its iPhone app: the version, what each iPhone has, until when it opens | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings; of an iPhone app go back to an earlier version, withdraw the newest, release what is in none, turn its pushes off |
-| Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
+| Standards | The runs standards held up (those in which nothing of the repository failed; the metrics count the same), and which commit every repository runs | Have every repository run another commit |
 | Settings | A list, with a page behind each row: notifications, the lock of this device, the passcode and passkeys, devices, API tokens, GitHub, whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
 
 ### A nightly that failed

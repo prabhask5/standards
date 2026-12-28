@@ -97,6 +97,10 @@ type Run struct {
 	Sums      *Sums    `json:"sums,omitempty"`
 }
 
+// heldUp says that it ended for a reason its repository could not fix. One in which something of the repository failed too
+// is that repository's: it is red, whatever else went wrong in it.
+func (r Run) heldUp() bool { return r.State == "standards" }
+
 // Sums is what the metrics need of a run's record.
 type Sums struct {
 	Queue  float64            `json:"queue"`            // seconds its longest wait for a machine took
