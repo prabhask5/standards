@@ -310,6 +310,22 @@ class Chosen(unittest.TestCase):
         self.addCleanup(os.chdir, was)
         self.assertEqual([t for _, t in canary.merges(self.repo.old, sha)], ["ci/standards_ci/go.py", "ci/standards_ci/rust.py"])
 
+    def test_a_replay_says_what_each_merge_would_have_run_and_runs_nothing(self):
+        self.repo.change("ci/standards_ci/rust.py", "return 1", "return 2")
+        self.repo.commit(**{"docs/a.md": "y\n"})
+        self.repo.change("ci/standards_ci/go.py", "    return 1\n\n", "    return 3\n\n")
+        gh, out = GitHub(None), io.StringIO()
+        plans = {"alex/atlas": test_affects.PLANNED, "alex/diary": {"go": {}}}
+        with mock.patch.multiple(github, every=gh.every, get=gh.get, call=gh.call), mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/standards"}), mock.patch.object(canary, "users", lambda here: self.repos), \
+                mock.patch.object(canary, "planned", lambda r: plans[r["full_name"]]), mock.patch.object(canary, "lately", lambda name, base: self.lately[name]), mock.patch.object(Path, "cwd", lambda: self.repo.root), \
+                mock.patch.object(sys, "stdout", out):
+            self.assertEqual(canary.main(["--replay", "2000-01-01"]), 0)
+        said = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([list(s["tried"].get("alex/atlas", {"run": {}})["run"]) for s in said[1:]], [["rust"], [], ["go", "vms"]])
+        self.assertEqual(said[-1]["tried"]["a private repository"], {"all": "", "run": 1, "left": 0})
+        self.assertEqual(gh.sent, [])
+        self.assertNotIn("diary", out.getvalue())
+
     def test_a_clone_of_it_is_planned_with_this_version(self):
         root = self.repo.root / "alex" / "atlas"
         (root / "tests").mkdir(parents=True)
