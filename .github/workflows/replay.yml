@@ -1,0 +1,31 @@
+name: Replay
+run-name: What a trial of each merge would have run
+
+# Only by hand, and it starts nothing: what the canary would have run for each merge since a day, by what is known today
+# (ARCHITECTURE.md, The canary). It is how a change of what the canary leaves out is judged.
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: The first day, for example 2026-12-23
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  replay:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
+          SINCE: ${{ inputs.since }}
+        run: python3 ci/canary.py --replay "$SINCE"

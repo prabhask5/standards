@@ -29,7 +29,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -164,10 +164,15 @@ def planned(repo: dict) -> dict[str, dict] | None:
         return {j["suite"]: j for j in json.loads(out.read_text())["jobs"]} if made.returncode == 0 else None
 
 
-def choose(root: Path, old: str, sha: str, repos: list[dict]) -> tuple[dict[str, Choice], dict[str, affects.Seen]]:
+def look(repos: list[dict]) -> tuple[dict[str, dict[str, dict] | None], dict[str, affects.Seen]]:
+    """The suites each repository has, and what they ran of standards lately."""
     with ThreadPoolExecutor(6) as pool:
         plans = dict(zip([r["full_name"] for r in repos], pool.map(planned, repos)))
-        known = dict(zip(plans, pool.map(lambda r: lately(r["full_name"], r["default_branch"]), repos)))
+        return plans, dict(zip(plans, pool.map(lambda r: lately(r["full_name"], r["default_branch"]), repos)))
+
+
+def felt(root: Path, old: str, sha: str, plans: dict[str, dict[str, dict] | None], known: dict[str, affects.Seen]) -> dict[str, Choice]:
+    """What of them a change can matter to."""
     trial = affects.Trial(root, old, sha, list(known.values()))
     out = {}
     for name, plan in plans.items():
@@ -176,7 +181,28 @@ def choose(root: Path, old: str, sha: str, repos: list[dict]) -> tuple[dict[str,
             continue
         run, all_ = trial.suites(plan, known[name])
         out[name] = Choice(run, sorted(set(plan) - set(run)), all_)
-    return out, known
+    return out
+
+
+def choose(root: Path, old: str, sha: str, repos: list[dict]) -> tuple[dict[str, Choice], dict[str, affects.Seen]]:
+    plans, known = look(repos)
+    return felt(root, old, sha, plans, known), known
+
+
+def replay(root: Path, since: str, sha: str, repos: list[dict]) -> None:
+    """What a trial of each merge since a day would have run by itself, as things are known today: a line of JSON for each,
+    the oldest first. It starts nothing. (A suite is compared with the version before the merge alone.)"""
+    plans, known = look(repos)
+    named = {r["full_name"]: "a private repository" if r["private"] else r["full_name"] for r in repos}
+    log = subprocess.run(["git", "log", "--first-parent", "--reverse", f"--since={since}", "--format=%H%x00%s", sha], cwd=root, capture_output=True, text=True).stdout
+    for commit, _, title in (line.partition("\0") for line in log.splitlines()):
+        before = {n: replace(s, version=dict.fromkeys(s.version, f"{commit}^")) for n, s in known.items()}
+        said = {}
+        if affects.Change(root, f"{commit}^", commit).any:
+            for name, c in felt(root, f"{commit}^", commit, plans, before).items():
+                hidden = named[name] != name
+                said[named[name]] = {"all": c.all, "run": len(c.run) if hidden else c.run, "left": len(c.left) if hidden else c.left}
+        print(json.dumps({"commit": commit, "title": title, "tried": said}), flush=True)
 
 
 def summary(repos: list[dict], choices: dict[str, Choice], covered: list[tuple[str, str]]) -> str:
@@ -350,6 +376,7 @@ def main(argv: list[str], sleep=time.sleep) -> int:
     ap.add_argument("--sha", default="")
     ap.add_argument("--newest", metavar="COMMIT", help="say which commit is to be tried: this one, or a newer one of main that passed")
     ap.add_argument("--always", action="store_true", help="every suite, one part of each, whatever changed")
+    ap.add_argument("--replay", metavar="DAY", help="say what a trial of each merge since then would have run, and run nothing")
     ap.add_argument("--found", metavar="FILE", help="where what holds the version back is written")
     ap.add_argument("--tell", metavar="FILE", help="say what that file has, or that there is nothing, in the issue")
     ap.add_argument("--broke", action="store_true", help="with --tell: the trial itself failed")
@@ -364,6 +391,9 @@ def main(argv: list[str], sleep=time.sleep) -> int:
         tell(here, args.sha, found or args.broke and {"found": ["It could not be tried: the run says why. It is tried again with the next merge, and at night."], "merges": merges("v2", args.sha)} or {})
         return 0
     root = Path.cwd()
+    if args.replay:
+        replay(root, args.replay, args.sha or "HEAD", [r for r in users(here) if not args.only or r["full_name"] in args.only])
+        return 0
     if not args.always and not affects.Change(root, "v2", args.sha).any:
         print("The pipeline is as it was: there is nothing to try.")
         return 0
