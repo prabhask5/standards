@@ -347,22 +347,29 @@ def bad(said: dict) -> dict[str, str]:
     return out
 
 
-def before(name: str, base: str, head: str) -> dict[str, str] | None:
-    """What fails there already, with the version it calls now: on the commit that was tried, and on its
-    default branch as it is by now. None where that was not green in any of its last runs: a repository
-    that is only being set up can show nothing of this version."""
+def before(name: str, base: str, head: str, failed: dict[str, str]) -> set[str] | None:
+    """Which of these fail there already, with the version it calls now: on the commit that was tried, or on its
+    default branch as it is by now. What counts is the newest run that had their suite, a nightly too: a merge often has
+    nothing left to run, and a suite can be red while every merge is green. None where that branch was not green in any of
+    its last runs: a repository that is only being set up can show nothing of this version."""
     runs = github.get(f"repos/{name}/actions/workflows/ci.yml/runs", branch=base, status="completed", per_page=RUNS)["workflow_runs"]
     runs = [r for r in runs if not machine.is_one(r)]
     if not any(r["conclusion"] == "success" for r in runs):
         return None
     ended = [r for r in runs if r["conclusion"] in ("success", "failure")]
-    out: dict[str, str] = {}
+    out: set[str] = set()
+    read: dict[int, dict | None] = {}
     for some in ([r for r in ended if r["head_sha"] == head], ended):
+        asked = set(failed) - out
         for run in some:
-            said = record(name, run)
-            if said and said["mode"] == "main":
-                out |= bad(said)
+            if not asked:
                 break
+            if run["id"] not in read:
+                read[run["id"]] = record(name, run)
+            if said := read[run["id"]]:
+                out |= asked & bad(said).keys()
+                had = {j["suite"] for j in said["jobs"]}
+                asked = {k for k in asked if k.partition(":")[0] not in had}
     return out
 
 
@@ -370,13 +377,10 @@ def verdict(name: str, base: str, run: dict, head: str) -> dict[str, str] | None
     """What fails with this version and not with the one it calls, or None where nothing can be said of it."""
     if run["conclusion"] == "success":
         return {}
-    known = before(name, base, head)
-    if known is None:
-        return None
     said = record(name, run)
-    if not said:
-        return {NOTHING: f"it ended as {run['conclusion']}"}
-    return {k: v for k, v in bad(said).items() if k not in known}
+    failed = bad(said) if said else {NOTHING: f"it ended as {run['conclusion']}"}
+    known = before(name, base, head, failed)
+    return None if known is None else {k: v for k, v in failed.items() if k not in known}
 
 
 def suites(found: dict[str, str]) -> str:

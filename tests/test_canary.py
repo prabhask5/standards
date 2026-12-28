@@ -203,6 +203,29 @@ class Canary(unittest.TestCase):
     def test_what_fails_there_already_is_theirs(self):
         self.assertEqual(self.go(GitHub(said("canary", "adds"), said("main", "adds"))), 0)
 
+    def test_what_only_its_night_ran_is_known_too_and_the_newest_run_of_a_suite_counts(self):
+        """Main was green with nothing left to run, and the night found the suite red with the version it calls."""
+        quiet = {"mode": "main", "jobs": []}
+
+        class Nights(GitHub):
+            of = {5: quiet, 4: said("nightly", "adds"), 3: said("main")}
+
+            def artifact(self, repo, ident):
+                return {"record.json": json.dumps(self.of[ident]).encode()} if ident in self.of else super().artifact(repo, ident)
+
+            def every(self, path, key=None, **q):
+                run = int(path.split("/runs/")[1].split("/")[0]) if "/runs/" in path else 0
+                return [{"name": "standards-record", "id": run, "expired": False}] if run in self.of else super().every(path, key, **q)
+
+        def go(now, *order):
+            gh = Nights(now)
+            gh.runs = [{"id": i, "conclusion": "failure" if i == 4 else "success", "head_sha": "head"} for i in order]
+            return self.go(gh)
+
+        self.assertEqual(go(said("canary", "adds"), 5, 4, 3), 0)
+        self.assertEqual(go(said("canary", "adds", "takes"), 5, 4, 3), 1, "another test of that suite is this version's")
+        self.assertEqual(go(said("canary", "adds"), 5, 3, 4), 1, "it passed there since")
+
     def test_a_repository_that_was_never_green_holds_nothing(self):
         """One that is only being set up fails for reasons of its own, and the others wait for the tag."""
         for before in (None, said("main", "adds")):
