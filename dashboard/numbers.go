@@ -195,10 +195,16 @@ func metrics(runs []Run, edges []time.Time) []Week {
 	}
 	for _, r := range runs {
 		i := sort.Search(len(edges), func(i int) bool { return edges[i].After(r.Created) }) - 1
-		if i < 0 || i >= weeks || r.Ended.IsZero() || r.State == "cancelled" || r.Mode == "one" {
+		if i < 0 || i >= weeks || r.Ended.IsZero() || r.State == "cancelled" {
 			continue
 		}
 		w, s := &out[i], &all[i]
+		if r.heldUp() { // (of whatever kind: the page Standards has the same ones)
+			w.Standards++
+		}
+		if r.Mode == "one" {
+			continue
+		}
 		w.Runs++
 		w.Minutes += r.Minutes
 		w.Flaky += float64(r.Flaky)
@@ -207,8 +213,7 @@ func metrics(runs []Run, edges []time.Time) []Week {
 			s.hits += float64(r.Sums.Hits)
 			s.misses += float64(r.Sums.Misses)
 		}
-		if r.State == "standards" {
-			w.Standards++
+		if r.heldUp() {
 			continue
 		}
 		if r.State == "passed" {
@@ -354,7 +359,7 @@ func numbers(runs []Run, days int, now time.Time) *Numbers {
 	}
 	place, again, suites, tiers := map[string]int{}, map[string]float64{}, map[[2]string]float64{}, map[int][]float64{}
 	for _, r := range runs {
-		if r.Created.Before(from) || r.Ended.IsZero() || r.State == "cancelled" || r.Mode == "one" {
+		if r.Created.Before(from) || r.Ended.IsZero() || r.State == "cancelled" || r.Mode == "one" && !r.heldUp() {
 			continue
 		}
 		at, known := place[r.Repo]

@@ -543,6 +543,43 @@ func TestMovingTheTagEveryRepositoryRuns(t *testing.T) {
 	}
 }
 
+// The metrics and the page Standards count the same runs.
+func TestARunIsHeldUpByStandardsInEveryPlaceOrInNone(t *testing.T) {
+	w := signedIn(t)
+	now := time.Now().UTC()
+	made := func(id int64, mode, state string, incidents ...string) Run {
+		return Run{ID: id, Repo: "alex/atlas", Mode: mode, State: state, Created: now.Add(-time.Duration(id-900) * time.Hour), Ended: now.Add(-time.Duration(id-900)*time.Hour + time.Minute), Incidents: incidents}
+	}
+	w.s.watch.state.mu.Lock()
+	w.s.watch.state.Runs = map[string][]Run{"alex/atlas": {
+		made(901, "one", "standards", "hire a Mac"),   // one suite, asked for by somebody
+		made(902, "one", "failed", "download images"), // red: something of it failed too
+		made(903, "pr", "standards", "download images"),
+		made(904, "main", "passed", "download images"), // it came through all the same
+	}}
+	w.s.watch.state.mu.Unlock()
+	var page Standing
+	w.ask("GET", "standards", nil, &page)
+	var n Numbers
+	w.ask("GET", "metrics?days=7", nil, &n)
+	ids := []int64{}
+	for _, r := range page.Incidents {
+		ids = append(ids, r.ID)
+	}
+	if !slices.Equal(ids, []int64{901, 903}) || n.Now.Standards != 2 || n.Now.Runs != 2 {
+		t.Errorf("the page has %v, the metrics %v of %d runs", ids, n.Now.Standards, n.Now.Runs)
+	}
+	drawn := 0
+	for _, p := range n.Runs {
+		if p.State == "standards" {
+			drawn++
+		}
+	}
+	if drawn != 2 {
+		t.Errorf("%d are drawn", drawn)
+	}
+}
+
 func TestMetricsLeaveAWeekWithoutRunsEmpty(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	runs := []Run{

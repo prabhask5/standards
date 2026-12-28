@@ -521,6 +521,9 @@ func (g *GitHub) Released(repo, tag string) {
 	g.release[repo] = M{"id": g.id(), "tag_name": tag, "published_at": time.Now().UTC(), "html_url": "https://github.com/" + repo + "/releases/tag/" + tag}
 }
 
+// Issues are the open issues of a repository from now on.
+func (g *GitHub) Issues(repo string, all ...M) { g.Set(func() { g.issues[repo] = all }) }
+
 // Run is one of its runs, to be changed inside Set.
 func (g *GitHub) Run(repo string, id int64) M {
 	for _, r := range g.runs[repo] {

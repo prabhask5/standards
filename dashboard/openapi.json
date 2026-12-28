@@ -27,6 +27,12 @@
           "off": {
             "type": "string"
           },
+          "ours": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "run": {
             "format": "int64",
             "type": "integer"
@@ -37,7 +43,8 @@
                 "enum": [
                   "failed",
                   "checking",
-                  "fixed"
+                  "fixed",
+                  "standards"
                 ],
                 "type": "string"
               },
@@ -496,6 +503,9 @@
                 "type": "string"
               }
             ]
+          },
+          "ours": {
+            "type": "boolean"
           },
           "pull": {
             "type": "integer"
@@ -2865,6 +2875,9 @@
                 "type": "string"
               }
             ]
+          },
+          "ours": {
+            "type": "boolean"
           },
           "pull": {
             "type": "integer"

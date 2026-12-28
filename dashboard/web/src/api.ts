@@ -5,10 +5,13 @@ export type State = "queued" | "running" | "passed" | "failed" | "standards" | "
 
 /** What became of a night that failed: its suites are `name`, or `name@system`. */
 export interface After {
-  state: "failed" | "checking" | "fixed";
+  /** standards: all that is left fails because of a newer version of standards. */
+  state: "failed" | "checking" | "fixed" | "standards";
   /** The check that goes on, else the run that said this. */
   run?: number;
   left: string[];
+  /** Those of them that fail because of a newer version of standards. */
+  ours?: string[];
   fixed: { suite: string; run: number }[];
   gone: string[];
   held?: boolean;
@@ -18,6 +21,8 @@ export interface After {
 
 export interface Run {
   repo: string;
+  /** A night that failed only because standards has a newer version. */
+  ours?: boolean;
   id: number;
   attempt: number;
   title: string;

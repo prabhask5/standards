@@ -442,7 +442,7 @@ func (w *Watcher) headline(repo string) {
 	r.Main, r.MainRun, r.Nightly, r.NightRun, r.MakingRun, r.After = "", 0, "", 0, 0, nil
 	nights(w.state.Runs[repo])
 	newest := ""
-	for _, x := range w.state.Runs[repo] {
+	for i, x := range w.state.Runs[repo] {
 		if x.State == "cancelled" {
 			continue
 		}
@@ -455,6 +455,11 @@ func (w *Watcher) headline(repo string) {
 		if x.Mode == "nightly" && r.Nightly == "" {
 			r.Nightly, r.NightRun = x.State, x.ID
 			r.After = after(w.state.Runs[repo], x, time.Now())
+			r.After.judge(x.ID, r.Judged)
+			if r.After != nil && r.After.State == "standards" && !x.Ours {
+				w.state.Runs[repo][i].Ours = true
+				go w.notify.ours(repo, x, *r.After) // (the state is locked here)
+			}
 			if r.After != nil && r.After.State == "failed" && (newest == "" || newest == x.Commit) {
 				r.After.Off = "Nothing was merged since. The same code passing now would be a flaky test, not a fix."
 			}

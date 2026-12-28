@@ -473,6 +473,9 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 			URL     string    `json:"html_url"`
 			Created time.Time `json:"created_at"`
 			Pull    *struct{} `json:"pull_request"`
+			User    struct {
+				Type string `json:"type"`
+			} `json:"user"`
 		}](ctx, w.gh, "repos/"+name+"/issues?state=open", "", 300)
 		if err != nil && !missing(err) {
 			return err
@@ -480,6 +483,9 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 		for _, i := range all {
 			if i.Pull == nil && (strings.HasPrefix(i.Body, "<!-- standards:") || i.Title == "Repository standards") {
 				next.Issues = append(next.Issues, Issue{name, i.Number, i.Title, i.URL, i.Created})
+				if strings.HasPrefix(i.Body, "<!-- standards:issue nightly -->") && i.User.Type == "Bot" { // (anybody may write one that looks like it)
+					next.Judged = judged(i.Body)
+				}
 			}
 		}
 		return nil
@@ -500,7 +506,7 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 		if had := r.Release; had != nil && next.Release != nil && had.Tag != next.Release.Tag && time.Since(next.Release.Published) < news {
 			defer w.notify.released(name, *next.Release)
 		}
-		r.Pipeline, r.Releases, r.OnMerge, r.Standard, r.Release, r.Since, r.Issues = next.Pipeline, next.Releases, next.OnMerge, next.Standard, next.Release, next.Since, next.Issues
+		r.Pipeline, r.Releases, r.OnMerge, r.Standard, r.Release, r.Since, r.Issues, r.Judged = next.Pipeline, next.Releases, next.OnMerge, next.Standard, next.Release, next.Since, next.Issues, next.Judged
 		w.headline(name) // whether a merge is a release is known now
 	}
 	w.state.mu.Unlock()
@@ -753,7 +759,7 @@ func stateOf(status, conclusion string) string {
 func withRecord(r, was Run) Run {
 	state := r.State
 	r.Recorded, r.Tests, r.Failed, r.Flaky, r.Minutes, r.Incidents, r.FirstFail, r.State = true, was.Tests, was.Failed, was.Flaky, was.Minutes, was.Incidents, was.FirstFail, was.State
-	r.Mode, r.Sums, r.Again, r.Checks, r.Settled = was.Mode, was.Sums, was.Again, was.Checks, was.Settled
+	r.Mode, r.Sums, r.Again, r.Checks, r.Settled, r.Ours = was.Mode, was.Sums, was.Again, was.Checks, was.Settled, was.Ours
 	if state == "running" || state == "queued" {
 		r.State = state
 	}

@@ -1424,7 +1424,22 @@ export const journeys = (): Journey[] => [
         says: "Two rare ones. A suite the fix took away has nothing left to prove. And a check that could not be finished is no failure: it was tried for a day.",
         do: HOME,
       },
-      { says: "It says so here as well." },
+      {
+        says: "It says so here as well.",
+        next: "Whose failure it is",
+        do: {
+          then: (w) => {
+            const r = w.badNight();
+            w.whose(r);
+            go(`/runs/${REPO}/${r.night_run!}`, false, "over");
+          },
+        },
+      },
+      {
+        says: "One more: the night failed only because the pipeline has a newer version. That was tried, on the same commit, with the version before.",
+        do: more("Repositories"),
+      },
+      { says: "So it is not this repository's failure, and needs nobody here." },
     ],
   },
   {

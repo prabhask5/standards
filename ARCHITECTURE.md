@@ -227,7 +227,7 @@ A night that ends after a fix was merged does the same with what `main` ran sinc
 
 **The reconciler** (step `night`) starts a check without a merge where standards itself has moved on: the night may have failed for something that was mended here. It runs whenever the tag moves, and has everything that is left checked.
 
-**The dashboard** only shows all this. Each run's record says what it said of the night (`night`), so Home, the repository's row and the night's page need nothing else (`night.go`), and the button *Check the fix* starts the same run. `nightly` in the API stays `failed`, as the run did; how it stands since is in the new field `after`.
+**The dashboard** only shows all this. Each run's record says what it said of the night (`night`), so Home, the repository's row and the night's page need nothing else (`night.go`) but the night's issue, which has whose failure it was (`judged`), and the button *Check the fix* starts the same run. `nightly` in the API stays `failed`, as the run did; how it stands since is in the new field `after`.
 
 ## The report
 
