@@ -27,6 +27,7 @@ import {
   type Printed,
   type Places,
   type Room,
+  type Source,
   type Run,
   type State,
   type TestLine,
@@ -188,13 +189,29 @@ export class World {
   private readonly pages = new Map<string, PullPage>();
   private readonly files = new Map<string, File[]>();
   private readonly past: Pull[];
-  private readonly repos: Repo[];
+  readonly repos: Repo[];
   private readonly tests: TestLine[];
   /** The iPhone apps, and what each pull request makes of one. */
   readonly phones: Phones;
   readonly previews = new Map<string, PullPhone>();
   /** Those agents have, the jobs of CI that wait for one, and the minutes that are left. */
   readonly machines: Machine[] = [];
+  sources: Source[] = [
+    { name: "freestyle", title: "Freestyle", most: 3 },
+    { name: "instabox", title: "InstaBox", most: 1 },
+  ].map((x) => ({
+    ...(x as Pick<Source, "name" | "title" | "most">),
+    size: "4 cores and 8 GB",
+    connected: false,
+    ready: false,
+    trying: false,
+    checks: [],
+    private: false,
+    kvm: false,
+    hours: null,
+    going: [],
+    room: false,
+  }));
   readonly endedMachines: Machine[] = [];
   /** What was done on each, by its run. */
   readonly done = new Map<number, Pick<MachinePage, "all" | "kept" | "pictures" | "hold_for"> & { said: Map<number, Printed> }>();
@@ -477,6 +494,8 @@ export class World {
           if (!id) return this.room();
           if (more[0] === "commands") return this.done.get(Number(id))?.said.get(Number(more[1])) ?? { text: "", lost: false };
           return this.machinePage(repo, Number(id));
+        case "sources":
+          return this.sourcesNow();
         case "standards":
           return how.empty ? { channel: null, incidents: [], repos: {}, repository: "" } : { ...this.standards, ...how.standards };
         case "iphone":
@@ -491,6 +510,7 @@ export class World {
     else {
       if (kind === "machines" && more[0] === "commands") return this.onCommand(repo, Number(id), Number(more[1]), more[2] ?? "");
       if (kind === "machines" && !id) return this.runsCommand(body);
+      if (kind === "sources") return this.onSource(method, owner as Source["name"], name ?? "", body);
       const done = this.act(method, kind, owner, repo, id, more[0] ?? "", body);
       if (done !== undefined) return done;
     }
@@ -1578,7 +1598,7 @@ export class World {
   private room(): Room {
     const now = new Date();
     const places = (system: Machine["system"], most: number): Places => {
-      const going = this.machines.filter((m) => m.system === system);
+      const going = this.machines.filter((m) => m.system === system && !m.on);
       const waits = this.waits[system];
       return { going, most, waits, room: !waits && going.length < most };
     };
@@ -1591,8 +1611,70 @@ export class World {
       },
       linux: places("linux", 10),
       macos: places("macos", 3),
+      sources: this.sourcesNow().filter((x) => x.ready),
       ended: this.endedMachines,
     };
+  }
+  private sourcesNow(): Source[] {
+    return this.sources.map((x) => {
+      const going = this.machines.filter((m) => m.on === x.name);
+      const why =
+        x.hours && x.hours.left < 1
+          ? "this month's free hours are used up"
+          : going.filter((m) => m.state !== "asleep").length >= x.most
+            ? "as many as there may be at once are there"
+            : undefined;
+      return { ...x, going, room: x.ready && !why, why };
+    });
+  }
+  source(name: Source["name"], how: Partial<Source>): void {
+    this.sources = this.sources.map((x) => (x.name === name ? { ...x, ...how } : x));
+    this.tell("machines");
+  }
+  /** Everything is tried there, one after the other. `lacks` is what goes wrong. */
+  connecting(name: Source["name"], lacks?: { name: string; says: string }): void {
+    const SAYS: Record<string, string> = { start: "4 s", tools: "4 cores, 8 GB of memory, 27 GB of disk free", sleep: "back in 2 s" };
+    const names = ["key", "start", "reach", "tools", "kvm", "sleep", "remove"] as const;
+    const checks: Source["checks"] = names.map((n) => ({ name: n, state: "waits" }));
+    const put = (more: Partial<Source> = {}) => this.source(name, { checks: checks.map((c) => ({ ...c })), ...more });
+    put({ connected: true, ready: false, trying: true });
+    const step = (i: number) => {
+      const c = checks[i];
+      if (!c)
+        return put({
+          trying: false,
+          ready: true,
+          hours: name === "freestyle" ? { used: 0.1, of: 50, left: 47.4, again: this.room().minutes.again } : null,
+        });
+      c.state = "running";
+      put();
+      this.after(900, () => {
+        if (lacks?.name === c.name) {
+          Object.assign(c, { state: "failed", says: lacks.says });
+          for (const x of checks) if (x.state === "waits") x.state = "skipped";
+          return put({ trying: false });
+        }
+        Object.assign(c, { state: c.name === "kvm" && name === "freestyle" ? "without" : "passed", says: SAYS[c.name] });
+        step(i + 1);
+      });
+    };
+    step(0);
+  }
+  private onSource(method: string, name: Source["name"], what: string, body: Record<string, unknown>): Source[] {
+    const x = this.sources.find((s) => s.name === name)!;
+    if (method === "DELETE") {
+      this.writes("disconnect a service", x.title);
+      for (const m of this.machines.filter((m) => m.on === name)) this.ended(m);
+      this.source(name, { connected: false, ready: false, checks: [], hours: null, private: false });
+    } else if (typeof body["private"] === "boolean") {
+      this.writes("change a service", x.title);
+      this.source(name, { private: body["private"] });
+    } else {
+      if (what !== "check" && !String(body["key"] ?? "").trim()) throw new No(400, "Paste the key.");
+      this.writes(what === "check" ? "check a service" : "connect a service", x.title);
+      this.connecting(name, String(body["key"]).includes("wrong") ? { name: "key", says: "the key is not accepted" } : undefined);
+    }
+    return this.sourcesNow();
   }
   private machinePage(repo: string, run: number): MachinePage {
     const m = [...this.machines, ...this.endedMachines].find((x) => x.repo === repo && x.run === run);
@@ -1645,10 +1727,14 @@ export class World {
       "linux",
       string,
     ];
-    let m = this.machines.find((x) => x.page && x.repo === repo && x.branch === branch && x.system === system);
+    const long = !!body["long"];
+    let m = this.machines.find((x) => x.page && x.repo === repo && x.branch === branch && x.system === system && (!long || x.on));
     const fresh = !m || !!body["new"];
-    if (fresh) m = this.hires(repo, system, { branch, page: true });
-    const c = this.commands(m!, run, fresh ? { state: "waits" } : {});
+    const on = (body["on"] as Source["name"]) || (long ? this.sourcesNow().find((x) => x.room)?.name : undefined);
+    if (fresh) m = this.hires(repo, system, { branch, page: true, ...(on ? { on, url: "" } : {}) });
+    const asleep = m!.state === "asleep";
+    if (asleep) m!.state = "waking";
+    const c = this.commands(m!, run, fresh || asleep ? { state: "waits" } : {});
     return { repo, run: m!.run, number: c.number, new: fresh };
   }
   /** An agent asks for a machine. */

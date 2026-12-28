@@ -113,6 +113,16 @@ type line struct {
 	pictures     []MachineShot
 	repo, system string
 	run          string
+	away         string    // the service it is of, where it is none of GitHub's (away.go)
+	vm           string    // which it is there; nothing before it is made and once it is removed
+	asleep       bool      // it has nothing to do, and uses none of the month's hours
+	counted      time.Time // until when its hours are counted
+	rests        time.Time // before this the service is not asked again
+	looked       time.Time
+	slept        bool      // the service has it asleep for sure
+	failed       int       // how often in a row it did not wake up
+	fails        time.Time // since when
+	acts         bool      // something is done to it now
 	attempt      int
 	stands       Stands
 	all          []*work
@@ -188,13 +198,16 @@ func (l *line) patience() time.Duration {
 
 // held says whether nobody may take it now, though CI waits: whoever tries an app on it thinks between two commands.
 func (l *line) held(now time.Time) bool {
-	return l.hold > 0 && l.ended.IsZero() && (l.works() || now.Sub(l.last) < l.hold)
+	return l.hold > 0 && l.away == "" && l.ended.IsZero() && (l.works() || now.Sub(l.last) < l.hold)
 }
 
 // does is what it does now, for the owner's page: its state, what of, and since when.
 func (l *line) does() (state, what string, since time.Time) {
 	if l.stands.State != "ready" {
 		return "preparing", l.stands.Doing, l.began
+	}
+	if l.asleep && l.works() {
+		return "waking", "", l.last
 	}
 	for _, x := range slices.Backward(l.all) {
 		if x.Do != "run" || x.Serve > 0 {
@@ -205,6 +218,9 @@ func (l *line) does() (state, what string, since time.Time) {
 			return "works", what, x.left
 		}
 		break
+	}
+	if l.asleep {
+		return "asleep", what, l.last
 	}
 	return "idle", what, l.last
 }
@@ -233,13 +249,13 @@ func (l *line) works() bool {
 // tidy forgets those that ended a while ago, and ends those that will not say it any more. It holds the lock.
 func (ls *Lines) tidy(now time.Time) {
 	for id, l := range ls.all {
-		if l.ended.IsZero() && now.Sub(l.began) > lineAlive {
+		if l.ended.IsZero() && l.away == "" && now.Sub(l.began) > lineAlive {
 			l.over("limit", "")
 		}
 		if !l.ended.IsZero() && now.Sub(l.ended) > keptAfter {
 			l.shortened()
 		}
-		if !l.ended.IsZero() && now.Sub(l.ended) > l.keptFor() {
+		if !l.ended.IsZero() && l.vm == "" && now.Sub(l.ended) > l.keptFor() {
 			delete(ls.all, id)
 			ls.forget(l)
 		}
@@ -250,6 +266,7 @@ func (s *Server) lineRoutes(m *http.ServeMux) {
 	const at = "/hooks/machines/{id}"
 	m.HandleFunc("GET /hooks/machines", s.lineRoom)
 	m.HandleFunc("POST "+at+"/hello", s.lineHello)
+	m.HandleFunc("POST "+at+"/away", s.lineAway)
 	// The machine's.
 	m.HandleFunc("POST "+at+"/state", s.lined(false, s.lineState))
 	m.HandleFunc("POST "+at+"/next", s.lined(false, s.lineNext))
@@ -302,14 +319,21 @@ func (s *Server) full(ctx context.Context, system string, private, there bool) (
 }
 
 // lineRoom answers anybody: it says no more than whether to try.
+//
+// With `away` whoever asks can also be given a machine of another service (away.go), and is told of which.
 func (s *Server) lineRoom(w http.ResponseWriter, r *http.Request) {
-	why, err := s.full(r.Context(), r.URL.Query().Get("system"), r.URL.Query().Get("private") == "true", false)
+	q := r.URL.Query()
+	want := wanted{system: q.Get("system"), private: q.Get("private") == "true", on: "github"}
+	if q.Get("away") == "true" {
+		want.on, want.long = q.Get("on"), q.Get("long") == "true"
+	}
+	on, why, err := s.where(r.Context(), want)
 	if err != nil {
 		slog.Warn("whether there is room for a machine is not known", "error", err)
 		plain(w, 503, "GitHub cannot be asked now")
 		return
 	}
-	sent(w, map[string]any{"room": why == "", "why": why})
+	sent(w, map[string]any{"room": why == "", "why": why, "on": on})
 }
 
 // lineHello: a machine is there, and shows by GitHub's word which run it is.
@@ -484,8 +508,12 @@ func (s *Server) lineNext(w http.ResponseWriter, r *http.Request, l *line) {
 		}
 		return nil
 	}
-	s.until(r, l, func() bool { return next() != nil || !l.ended.IsZero() })
-	if !l.works() && l.ended.IsZero() && time.Since(l.last) > l.patience() && s.watch.waits(time.Now().UTC())[l.system] > 0 {
+	s.until(r, l, func() bool { return next() != nil || l.asleep || !l.ended.IsZero() })
+	if l.asleep && l.ended.IsZero() { // it is about to be: what it is given now it might never read
+		sent(w, map[string]any{"nap": true})
+		return
+	}
+	if l.away == "" && !l.works() && l.ended.IsZero() && time.Since(l.last) > l.patience() && s.watch.waits(time.Now().UTC())[l.system] > 0 {
 		l.over("full", "a pull request waits for a runner, and this machine had no work")
 	}
 	if !l.ended.IsZero() {
@@ -593,7 +621,7 @@ func (s *Server) lineStands(w http.ResponseWriter, r *http.Request, l *line) {
 			}
 		}
 	}
-	sent(w, map[string]any{"stands": l.stands, "is": now(), "repository": l.repo, "system": l.system, "run": l.run, "began": l.began, "going": going, "commands": commands})
+	sent(w, map[string]any{"stands": l.stands, "is": now(), "repository": l.repo, "system": l.system, "run": l.run, "began": l.began, "on": l.away, "asleep": l.asleep, "going": going, "commands": commands})
 }
 
 func (s *Server) lineEnd(w http.ResponseWriter, _ *http.Request, l *line) {
@@ -668,7 +696,7 @@ func (l *line) packs(x *work) bool {
 func (s *Server) lineHold(w http.ResponseWriter, l *line, long time.Duration) {
 	now := time.Now()
 	for _, x := range s.lines.all {
-		if long > 0 && x != l && x.held(now) {
+		if long > 0 && l.away == "" && x.away == "" && x != l && x.held(now) {
 			plain(w, 409, "another machine is held, of "+x.repo+", and there is one at a time")
 			return
 		}

@@ -562,13 +562,15 @@ def cmd_on_machine(args) -> int:
             print("The host let this machine in.")
         elif args.what == "run":
             machine.run(root)
+        elif args.what == "away":
+            machine.away(root)
         else:
             return machine.close(root)
     except machine.Over:
         print("The host does not want this machine any more.")
     except machine.Refused as e:
         print(f"::warning title=No machine::{e}")
-        return 1 if machine.tried(args.address) else 0
+        return 1 if args.what == "away" or machine.tried(args.address) else 0
     return 0
 
 
@@ -691,6 +693,10 @@ def _options_machine(z) -> None:
         q = kind.add_parser(name, help=help_, description=help_[0].upper() + help_[1:] + ".")
         q.add_argument("--mac", action="store_true", help="a Mac, with Xcode and an iPhone (else Linux, with Docker and KVM)")
         return q
+
+    def where(q):
+        q.add_argument("--long", action="store_true", help="it may take longer than the 5 hours 50 a machine of GitHub's stays: one of another service, where the owner connected any")
+        q.add_argument("--on", default="", metavar="SERVICE", help="where a new one comes from: github, freestyle or instabox (GitHub, else what has room)")
     x = one("run", "runs a command there as if it ran here: starts the machine if there is none, sends the checkout as it is, gives back output and exit code")
     x.add_argument("--no-files", action="store_true", help="leave the files there as they are")
     x.add_argument("--in", dest="within", default="", metavar="NAME", help="as root in a virtual machine that `up` left")
@@ -698,11 +704,13 @@ def _options_machine(z) -> None:
     x.add_argument("--detach", action="store_true", help="do not wait for its end: `follow` does, also from another shell")
     x.add_argument("--hold", type=_long, metavar="TIME", help="keep the machine this long after each command, also when CI waits for a runner: 30m, at most 1h; 0m lets it go")
     x.add_argument("--keep", action="append", metavar="PATH", help="a file or folder that stays on the dashboard for a week once the command has ended")
+    where(x)
     x.add_argument("command", nargs=argparse.REMAINDER, metavar="COMMAND")
     x = one("follow", "shows what a command that was detached prints, and gives back its exit code")
     x.add_argument("number", nargs="?", type=int, default=0, metavar="NUMBER", help="which (the last one that runs)")
     x = one("start", "starts it and waits until it is ready, to have it later without a wait")
     x.add_argument("--hold", type=_long, metavar="TIME", help="as with `run`")
+    where(x)
     x = kind.add_parser("up", help="makes the virtual machines of a suite there and leaves them up, for whoever wants to use what the suite tests")
     x.add_argument("suite")
     x.add_argument("--system", default="", help="one of the suite's systems (its first)")
@@ -791,7 +799,7 @@ def _options_job(j) -> None:
 
 
 def _options_on_machine(m) -> None:
-    m.add_argument("what", choices=("hello", "run", "work", "close", "up"))
+    m.add_argument("what", choices=("hello", "run", "work", "close", "up", "away"))
     m.add_argument("suite", nargs="?", default="")
     m.add_argument("--system", default="")
     m.add_argument("--address", default="")

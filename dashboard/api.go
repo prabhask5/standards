@@ -38,6 +38,8 @@ type Server struct {
 	started  time.Time
 	asked    Questions
 	lines    Lines
+	sources  *Sources
+	proving  sync.Mutex    // an agent shows that it may have a machine of another service (lineAway)
 	hiring   sync.Mutex    // the page asks for one machine at a time
 	api      []route       // everything routes() serves as JSON
 	looks    time.Duration // between two looks at a run that goes on (follow); as often as at everything else unless a test says
@@ -154,6 +156,11 @@ func (s *Server) routes() http.Handler {
 		path: []param{{name: "action", one: []string{"stop", "again"}}}}, s.commandDo)
 	m.HandleFunc("GET /api/v1/machines/{owner}/{name}/{run}/files/{number}", s.keptFile)
 	m.HandleFunc("GET /api/v1/machines/{owner}/{name}/{run}/pictures/{number}", s.keptPicture)
+	of := []param{{name: "source", one: sourceNames()}}
+	serve(s, m, mine, "GET /api/v1/sources", about{id: "sources", says: "The services other than GitHub that have machines for nothing: which are connected, what was tried there and how it went, and what is left of the month. A key is never said."}, s.sourcesAre)
+	serve(s, m, mine, "POST /api/v1/sources/{source}", about{id: "connectSource", says: "Connects one with a key, or changes what may go there. A new key is tried at once on the real service, which takes a minute or two: `trying`, `checks` and the event `machines` say how far it is.", path: of, takes: SourceIn{}}, s.sourceChange)
+	serve(s, m, mine, "POST /api/v1/sources/{source}/check", about{id: "checkSource", says: "Tries everything again.", path: of}, s.sourceCheck)
+	serve(s, m, mine, "DELETE /api/v1/sources/{source}", about{id: "dropSource", says: "Forgets its key, and ends the machines there.", path: of}, s.sourceDrop)
 	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows. The ntfy token is only ever said to be there."}, s.settings)
 	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`).", takes: Prefs{}}, s.changeSettings)
 	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })

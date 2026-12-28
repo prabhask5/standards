@@ -33,7 +33,8 @@ type world struct {
 	web  *httptest.Server
 	c    *http.Client
 
-	answers *atomic.Pointer[http.Handler]
+	answers   *atomic.Pointer[http.Handler]
+	serviceAt func(name, key string) service // where the services other than GitHub are
 }
 
 func (w *world) serves() {
@@ -58,6 +59,9 @@ func (w *world) replaced() {
 	}
 	next.appsKey = was.appsKey
 	time.Sleep(300 * time.Millisecond)
+	if w.serviceAt != nil {
+		next.sources.open = w.serviceAt
+	}
 	w.s = next
 	w.serves()
 }
@@ -82,7 +86,7 @@ func start(t *testing.T) *world {
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*answers.Load()).ServeHTTP(w, r) }))
 	t.Cleanup(web.Close)
 	jar, _ := cookiejar.New(nil)
-	w := &world{t, fake, s, web, &http.Client{Jar: jar}, answers}
+	w := &world{t: t, fake: fake, s: s, web: web, c: &http.Client{Jar: jar}, answers: answers}
 	w.serves()
 	s.appsKey.by(fakegithub.AppsPage).keys["k1"] = fakegithub.Key()
 	w.board(nil)

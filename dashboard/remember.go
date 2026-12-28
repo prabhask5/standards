@@ -65,6 +65,9 @@ func (x *work) passes() bool { return x.Do == "run" && portAsked.MatchString(x.N
 // savedLine is a line as its file has it.
 type savedLine struct {
 	Secret, Key, Repo, System, Run, Branch string
+	Away, VM                               string
+	Asleep                                 bool
+	Counted, Rests                         time.Time
 	Attempt                                int
 	Own                                    bool
 	Hold                                   time.Duration
@@ -138,7 +141,7 @@ func (ls *Lines) read(id string) *line {
 		return nil
 	}
 	l := &line{id: id, secret: v.Secret, key: v.Key, repo: v.Repo, system: v.System, run: v.Run, branch: v.Branch, attempt: v.Attempt, own: v.Own, hold: v.Hold, moved: v.Moved, stands: v.Stands,
-		ready: v.Ready, last: v.Last, began: v.Began, ended: v.Ended, files: map[string]string{}, changed: make(chan struct{}), from: info.ModTime()}
+		ready: v.Ready, last: v.Last, began: v.Began, ended: v.Ended, files: map[string]string{}, changed: make(chan struct{}), from: info.ModTime(), away: v.Away, vm: v.VM, asleep: v.Asleep, counted: v.Counted, rests: v.Rests}
 	for side, name := range v.Files {
 		l.files[side] = ls.at(name)
 	}
@@ -185,7 +188,7 @@ func (ls *Lines) get(id string) *line {
 
 // becomes has a line know what another has of it. It stays the same one, and so do its commands: somebody may wait.
 func (l *line) becomes(newer *line) {
-	all, changed := l.all, l.changed
+	all, changed, acts, looked := l.all, l.changed, l.acts, l.looked
 	for i, x := range newer.all {
 		if i < len(all) {
 			*all[i] = *x
@@ -194,7 +197,7 @@ func (l *line) becomes(newer *line) {
 		}
 	}
 	*l = *newer
-	l.all, l.changed = all, changed
+	l.all, l.changed, l.acts, l.looked = all, changed, acts, looked
 	l.tell()
 }
 
@@ -210,7 +213,7 @@ func (ls *Lines) remember(l *line) {
 
 func (ls *Lines) write(l *line) {
 	v := savedLine{Secret: l.secret, Key: l.key, Repo: l.repo, System: l.system, Run: l.run, Branch: l.branch, Attempt: l.attempt, Own: l.own, Hold: l.hold, Moved: l.moved, Stands: l.stands,
-		Ready: l.ready, Last: l.last, Began: l.began, Ended: l.ended, Files: map[string]string{}}
+		Ready: l.ready, Last: l.last, Began: l.began, Ended: l.ended, Files: map[string]string{}, Away: l.away, VM: l.vm, Asleep: l.asleep, Counted: l.counted, Rests: l.rests}
 	for side, f := range l.files {
 		v.Files[side] = filepath.Base(f)
 	}
@@ -240,6 +243,14 @@ func (ls *Lines) write(l *line) {
 func whole(at string, data []byte) error {
 	if err := os.WriteFile(at+".new", data, 0o600); err != nil {
 		return err
+	}
+	// By its time another version of this program sees that a file is another (get), and the system's clock for files
+	// stands still for some milliseconds: two that were written in one of those would be the same one.
+	if had, err := os.Stat(at); err == nil {
+		if now, err := os.Stat(at + ".new"); err == nil && !now.ModTime().After(had.ModTime()) {
+			later := had.ModTime().Add(time.Microsecond)
+			_ = os.Chtimes(at+".new", later, later)
+		}
 	}
 	return os.Rename(at+".new", at)
 }
@@ -429,7 +440,7 @@ func (ls *Lines) fits(l *line) {
 	sum, old := int64(0), []*line{}
 	for _, x := range ls.all {
 		n := x.size()
-		if sum += n; x != l && !x.ended.IsZero() && n > 0 {
+		if sum += n; x != l && !x.ended.IsZero() && x.vm == "" && n > 0 {
 			old = append(old, x)
 		}
 	}

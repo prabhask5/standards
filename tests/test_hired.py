@@ -3,6 +3,7 @@ side together are tried in dashboard/line_test.go; here is what happens before a
 
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ci"))
 import standards  # noqa: E402
 from standards_ci import door, github, hired  # noqa: E402
+
+BEGIN = hired._begin
 
 
 class Asked(unittest.TestCase):
@@ -49,7 +52,7 @@ class Asked(unittest.TestCase):
     def run_of(self, path):
         return {"status": self.runs[int(path.rpartition("/")[2])]}
 
-    def begin(self, one, say):
+    def begin(self, one, say, *_how):
         self.asked += 1
         one.keep(dashboard="https://ci.example.com", id="m2", secret="FAKE", repo="alex/atlas", run=8, sent=[])
 
@@ -83,6 +86,26 @@ class Asked(unittest.TestCase):
         self.assertEqual(out.getvalue(), "linux None\nmacos asked\n")
         with redirect_stderr(bad), self.assertRaisesRegex(hired.Refused, "not ready yet"):
             hired.get(self.one(), ["x"], Path(self.home.name))
+
+    def test_an_older_dashboard_is_not_taken_for_one_with_other_services(self):
+        self.answers = [{"room": True, "why": ""}]
+        with mock.patch.object(github, "get", lambda _p: {"private": False, "default_branch": "main", "full_name": "alex/atlas"}), \
+                mock.patch.object(github, "here", lambda _r: "alex/atlas"), mock.patch.object(hired, "dashboard", lambda: "https://ci.example.com"):
+            for on, long in (("", True), ("freestyle", False)):
+                with self.assertRaisesRegex(hired.Refused, "older one"):
+                    BEGIN(self.one(), lambda _t: None, on, long)
+
+    def test_one_that_may_have_begun_is_kept_in_mind_and_a_refused_one_is_not(self):
+        root = Path(self.home.name)
+        for words in (["init", "-q"], ["remote", "add", "origin", str(root / "hub")], ["init", "-q", "--bare", str(root / "hub")]):
+            subprocess.run(["git", *words], cwd=root, check=True)
+        one = self.one()
+        one.before.write_text("the one before")
+        for answer, kept in ((hired.No("private"), False), (hired.Refused("no answer"), True)):
+            self.answers = [answer]
+            with mock.patch.object(hired, "dashboard", lambda: "https://ci.example.com"), self.assertRaises(hired.Refused):
+                hired._away(self.one(), lambda _t: None, "freestyle", False, {"full_name": "alex/atlas"})
+            self.assertEqual((bool(self.one().is_.get("on")), self.one().before.read_text()), (kept, "the one before"))
 
     def test_stop_takes_it_out_of_the_queue(self):
         hired.stop(self.one())

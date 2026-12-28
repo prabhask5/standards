@@ -1,6 +1,6 @@
 # Machines
 
-A computer can be too small for a build, or no system for a test. GitHub's runners are large, and there are Macs among them. With standards anybody who may push to a repository, an agent above all, has one that stays and does what it is told, as if it were here:
+A computer can be too small for a build, or no system for a test. GitHub's runners are large, and there are Macs among them; [other services](#other-services) have free machines that stay for days. With standards anybody who may push to a repository, an agent above all, has one that stays and does what it is told, as if it were here:
 
 ```bash
 standards machine run -- cargo build --release      # Linux: Docker, KVM, Android's tools
@@ -15,8 +15,10 @@ The command is what you ask for; the machine comes with it. The first command of
 | `… run --serve PORT -- COMMAND` | It is a server: once it answers, its port is open here as with `open`, until this is stopped, and the server with it |
 | `… run --detach -- COMMAND` | Does not wait for its end. `standards machine follow [NUMBER]` shows what it prints and gives back its exit code, also from another shell and hours later; once the machine has ended by itself, for another hour |
 | `… run --keep PATH …` | The files, packed at most 90 MB, stay on the dashboard for a week once the command has ended, also when the machine is gone. The command ends here once they are there |
+| `… run --long` | It may take longer than the 5 hours 50 a machine of GitHub's stays: it goes to one of [another service](#other-services), where the owner connected any |
+| `… run --on SERVICE` | Where a new machine comes from: `github`, `freestyle` or `instabox`. Without it GitHub, and another where GitHub has no room |
 | `… run --hold TIME` | The machine stays this long after each command, at most an hour (`30m`), also when CI waits for a runner. `0m` lets it go |
-| `standards machine start [--mac]` | Starts it and waits until it is ready, to have it later without a wait |
+| `standards machine start [--mac] [--long] [--on SERVICE]` | Starts it and waits until it is ready, to have it later without a wait |
 | `standards machine open [--mac] PORT` | A port of it at `http://127.0.0.1:PORT` here, until it is stopped: the page or the API of what runs there. `--at` takes another port here, and `--host NAME` asks by a name where a program answers to its own alone |
 | `standards machine up SUITE [--system NAME]` | Makes the [virtual machines](ci-toml.md#scenarios) of a suite there, goes through its steps and leaves them up. A step that fails ends it, and they stand as they were then |
 | `standards machine get [--mac] [--to DIR] PATH …` | Files and folders from there: pictures, a build |
@@ -33,6 +35,25 @@ The command is what you ask for; the machine comes with it. The first command of
 - **It works for its own repository alone**, as GitHub's terms ask, and it has no secret of it.
 - **Only the owner sees what runs there**, on the dashboard's page *Machines*: whose it is, by repository and branch, each command and what it printed, the pictures that were fetched from it, and buttons that end a command or the machine. The owner can run commands there too, or on a machine of their own ([docs/dashboard.md](dashboard.md)). The run's log, which anybody can read where the repository is public, says only that there was a machine. So a secret does not belong in a command.
 
+## Other services
+
+GitHub ends a job after six hours, has no machine to spare while CI waits, and counts a private repository's minutes. Two services have Linux machines for nothing too. The owner connects them on the dashboard, under **Settings → Free machines**: each has a page there that says what one gets, what to do for it step by step, and where to paste its key.
+
+| | Machine | For nothing | Good to know |
+|---|---|---|---|
+| [Freestyle](https://www.freestyle.sh) | 4 cores, 8 GB, Ubuntu 24.04 | 50 hours a month | No card is needed. When the hours are used up it stops |
+| [InstaBox](https://instabox.sh) | 4 cores, 8 GB, Debian 13 | No limit of hours | Wants a card, which it says it does not charge. Slower after about an hour at full load, and it rests for some minutes after 8 hours of work |
+
+- **It is a machine like any other.** The same commands, the same page, the same files. `list` says of which service it is.
+- **GitHub goes first**, then Freestyle, then InstaBox: the next one is used where the one before has no room, or with `--long` or `--on`. A Mac comes from GitHub alone.
+- **It sleeps when it has nothing to do**, after two minutes, with everything that runs there, and the next command wakes it within seconds. Asleep it uses no hours. After three days without a command it ends, or sooner where another job needs its place.
+- **Nothing costs money.** A month's hours are counted, and past 95 % of them no machine is started. Before each machine InstaBox is asked whether the account is still on the plan that is free, and on any other it is not used.
+- **Private repositories stay out** until the owner lets them in, for each service by itself: their code would lie on somebody else's computer. A machine never has a token of GitHub's: a private repository's files are brought to it by the dashboard.
+- **Everything is tried before one is used.** With a new key the dashboard starts a machine on the real service, sees whether it reaches the dashboard and has Git, Python, Docker and an administrator, puts it to sleep, wakes it and removes it, and shows how each went. **Check again** does it anew.
+- **There may be no KVM**, so no Android emulator and no `up`; the check says so. A repository's Node, Go, Rust, packages and browsers are put on the machine when it starts, which takes some minutes the first time.
+
+Whoever starts one from a checkout shows that they may write to the repository by pushing a name there, `refs/standards/machines/…`, with an empty commit. The dashboard looks at it and takes it away; no workflow starts for it, and nobody sees it among the branches.
+
 ## When to use one
 
 | You want | Use |
@@ -42,6 +63,7 @@ The command is what you ask for; the machine comes with it. The first command of
 | A whole build, an app with its services, an emulator, a program that needs root or could break something | `standards machine run -- …` |
 | Xcode, an iPhone that is tapped | `standards machine run --mac -- …`; for the repository's own app `standards iphone open` |
 | To use what an end-to-end suite tests: a whole server, to break, reboot or cut off from the network | `standards machine up <suite>`, then `run --in` and `open --in`. The machine around it stays within reach |
+| Work of many hours: a fuzzer, a benchmark, a large migration | `standards machine run --long --detach --keep <results> -- …`, then `follow` |
 | Something small, or many short commands in a row | This computer. Each command on a machine sends the checkout first, and `--no-files` leaves that out |
 
 - **Ask for it before you need it.** `standards machine start` in the background, and go on meanwhile: GitHub may take minutes, for a Mac above all. Whoever has a time limit for its commands may be cut off while it waits; the same command again goes on with the machine that was asked for.
@@ -97,7 +119,7 @@ First ask the dashboard whether there is room. `GET /api/v1/machines` says it to
 - **`waits`** above 0 while a machine of yours has had no command for a minute: end it, because a pull request waits for its runner.
 - **`minutes`** matter to a private repository only; a public one's machines cost nothing. A minute of Linux counts one, a Mac's `mac_is`. With none left, start none: GitHub would refuse it or, where the account allows spending, charge for it. `again` is when the count starts anew. They are counted from the jobs of the private repositories, at most five minutes old.
 
-`GET /hooks/machines?system=linux&private=false` says only `{"room": true, "why": ""}`, to anybody.
+`GET /hooks/machines?system=linux&private=false` says only `{"room": true, "why": "", "on": "github"}`, to anybody.
 
 Then start it at GitHub:
 
@@ -166,7 +188,7 @@ What does the work is a program on the machine. There are two kinds.
 
 | It sends | The host answers |
 |---|---|
-| `POST <address>/next?wait=20` | `{"work": {…}}`, or `{}` when there was none for `wait` seconds. With `"stay": true` the machine does not count itself idle. 410: no more, end |
+| `POST <address>/next?wait=20` | `{"work": {…}}`, or `{}` when there was none for `wait` seconds. With `"stay": true` the machine does not count itself idle. `{"nap": true}` only comes to a machine of [another service](#other-services): it is put to sleep now, and asks again in two seconds. 410: no more, end |
 | `POST <address>/said/<n>?at=<offset>`, with bytes that work `n` printed, from that offset on | Any 2xx. One that is sent again has the same offset |
 | `POST <address>/came/<n>` `{"code": 0, "seconds": 1.2, "says": ""}` | Any 2xx. Work `n` has ended; `says` is why it could not be done |
 | `GET <address>/files`, `PUT <address>/files?n=<n>` | The file that lies there for the machine; the one the machine brings, for work `n`. At most 90 MB |

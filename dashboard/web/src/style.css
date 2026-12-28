@@ -2102,6 +2102,56 @@ button.setting {
   flex: none;
   color: var(--soft);
 }
+/* What one gets somewhere, what to do for it, and what was tried there. */
+.gives {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+.gives li::marker {
+  color: var(--clear);
+}
+.steps {
+  margin-bottom: 1.25rem;
+  counter-reset: step;
+}
+.steps li {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  gap: 0.875rem;
+  padding: 0.875rem 1.125rem;
+  counter-increment: step;
+}
+.steps li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  font-weight: 600;
+}
+.column > .last {
+  margin-top: 1.5rem;
+}
+.steps code {
+  overflow-wrap: anywhere;
+}
+.checks li {
+  padding: 0.75rem 1.125rem;
+}
+.checks .under {
+  margin: 0.125rem 0 0 1.375rem;
+  color: var(--soft);
+  font-size: 0.875rem;
+}
+:is(.steps, .checks) li + li {
+  border-top: 1px solid var(--rule);
+}
 .setting select {
   width: auto;
 }

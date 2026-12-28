@@ -27,6 +27,8 @@ type CommandIn struct {
 	Keep    []string `json:"keep,omitempty"` // files and folders to have once it has ended
 	Tell    bool     `json:"tell,omitempty"` // a notice when it has
 	New     bool     `json:"new,omitempty"`  // a machine of its own, also where one is there
+	On      string   `json:"on,omitempty"`   // github, or the name of a connected service; which suits unless it is said
+	Long    bool     `json:"long,omitempty"` // it may take longer than a machine of GitHub's stays
 }
 
 // CommandAt is where it runs.
@@ -76,6 +78,7 @@ const (
 
 var (
 	aBranch = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/@+-]{0,200}$`)
+	aPrint  = regexp.MustCompile(`^[0-9a-f]{64}$`) // a secret's fingerprint
 	aRepo   = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 	escapes = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)|\r+\n")
 )
@@ -87,6 +90,10 @@ func (l *line) on(m *Machine, now time.Time) {
 		return
 	}
 	m.State, m.What, m.Since = l.does()
+	if m.State == "waking" && l.rests.After(now.Add(time.Minute)) {
+		until := l.rests
+		m.Rests = &until
+	}
 	for _, x := range l.all {
 		switch {
 		case x.came != nil || x.Do != "run":
@@ -102,10 +109,18 @@ func (l *line) on(m *Machine, now time.Time) {
 	}
 }
 
+// url is its run at GitHub. One of another service has none.
+func (l *line) url() string {
+	if l.away != "" {
+		return ""
+	}
+	return "https://github.com/" + l.repo + "/actions/runs/" + l.run
+}
+
 // after is one that has ended, as the list has it.
 func (l *line) after() Machine {
 	id, _ := strconv.ParseInt(l.run, 10, 64)
-	m := Machine{machineRun: machineRun{Repo: l.repo, Run: id, System: l.system, Created: l.began}, URL: "https://github.com/" + l.repo + "/actions/runs/" + l.run}
+	m := Machine{machineRun: machineRun{Repo: l.repo, Run: id, System: l.system, Created: l.began}, URL: l.url(), On: l.away}
 	_, m.What, _ = l.does()
 	until := l.ended.Add(leftFor)
 	m.State, m.Branch, m.Page, m.Since, m.Until = "ended", l.branch, true, l.ended, &until
@@ -137,6 +152,9 @@ func (s *Server) pageOf(l *line) MachinePage {
 	out := MachinePage{Machine: l.after(), Began: l.began, Ends: l.began.Add(machineLasts), HoldFor: int(l.hold.Seconds()), All: []Command{}, Kept: append([]Kept{}, l.kept...), Pictures: append([]MachineShot{}, l.pictures...)}
 	if l.ended.IsZero() {
 		out.State, out.Since, out.Until = "waits", l.began, nil
+		if l.away != "" {
+			out.Ends = time.Time{} // it sleeps between two jobs, for days
+		}
 		l.on(&out.Machine, now)
 		s.watch.state.mu.RLock()
 		if m := s.watch.state.Machines[l.repo+"/"+l.run]; m.Stopping {
@@ -271,6 +289,9 @@ func (s *Server) runCommand(_ http.ResponseWriter, r *http.Request) (CommandAt, 
 	if !aRepo.MatchString(in.Repo) || machinesAtOnce[in.System] == 0 {
 		return CommandAt{}, say{status: 400, text: "a command needs a repository and a system"}
 	}
+	if in.On != "" && in.On != "github" && offered(in.On) == nil {
+		return CommandAt{}, say{status: 400, text: "There is no such service."}
+	}
 	repo, err := s.known(in.Repo)
 	if err != nil {
 		return CommandAt{}, err
@@ -294,14 +315,22 @@ func (s *Server) runCommand(_ http.ResponseWriter, r *http.Request) (CommandAt, 
 		s.done(r, "run a command", fmt.Sprintf("%s run %d: %s", in.Repo, at.Run, firstLine(in.Command)), nil)
 		return at, nil
 	}
-	why, err := s.full(r.Context(), in.System, repo.Private, false)
+	on, why, err := s.where(r.Context(), wanted{system: in.System, private: repo.Private, on: in.On, long: in.Long})
 	if err != nil {
 		return CommandAt{}, err
 	}
 	if why != "" {
 		return CommandAt{}, say{status: 409, text: "There is no machine now: " + why + "."}
 	}
-	at, err := s.hire(r.Context(), in, x)
+	var at CommandAt
+	if on == "github" {
+		at, err = s.hire(r.Context(), in, x)
+	} else {
+		x.From = in.Branch
+		l := s.goesAway(offered(on), repo, in.Branch, in.System, strings.TrimLeft(random(24), "-_")+"0", fingerprint(random(32)), true, &x)
+		run, _ := strconv.ParseInt(l.run, 10, 64)
+		at = CommandAt{Repo: in.Repo, Run: run, Number: 1, New: true}
+	}
 	s.done(r, "run a command", fmt.Sprintf("%s run %d: %s", in.Repo, at.Run, firstLine(in.Command)), err)
 	if err != nil {
 		return CommandAt{}, refused(err)
@@ -316,9 +345,12 @@ func (s *Server) runOnOne(in CommandIn, x Work) CommandAt {
 	if in.New {
 		return CommandAt{}
 	}
+	fits := func(l *line) bool {
+		return (in.On == "" || in.On == cmp.Or(l.away, "github")) && (!in.Long || l.away != "")
+	}
 	var on *line
 	for _, l := range s.lines.all {
-		if l.repo == in.Repo && l.system == in.System && l.branch == in.Branch && l.ended.IsZero() && (on == nil || l.began.After(on.began)) {
+		if l.repo == in.Repo && l.system == in.System && l.branch == in.Branch && l.ended.IsZero() && fits(l) && (on == nil || l.began.After(on.began)) {
 			on = l
 		}
 	}
@@ -389,7 +421,7 @@ func (s *Server) commandEnded(l *line, x *work) {
 
 func (x *work) notice(l *line) Notice {
 	c := x.shown(l)
-	n := Notice{Kind: "needs", What: "command", Mood: "good", Title: short(l.repo) + ": " + c.Run, Text: "It passed after " + lasted(c.Seconds) + ".", Link: "/machines/" + l.repo + "/" + l.run, URL: "https://github.com/" + l.repo + "/actions/runs/" + l.run, Repo: l.repo}
+	n := Notice{Kind: "needs", What: "command", Mood: "good", Title: short(l.repo) + ": " + c.Run, Text: "It passed after " + lasted(c.Seconds) + ".", Link: "/machines/" + l.repo + "/" + l.run, URL: l.url(), Repo: l.repo}
 	n.Run, _ = strconv.ParseInt(l.run, 10, 64)
 	switch c.State {
 	case "failed":

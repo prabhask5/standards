@@ -329,8 +329,14 @@
             },
             "type": "array"
           },
+          "long": {
+            "type": "boolean"
+          },
           "new": {
             "type": "boolean"
+          },
+          "on": {
+            "type": "string"
           },
           "repo": {
             "type": "string"
@@ -1176,6 +1182,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "on": {
+            "type": "string"
+          },
           "page": {
             "type": "boolean"
           },
@@ -1186,6 +1195,10 @@
             "type": "array"
           },
           "repo": {
+            "type": "string"
+          },
+          "rests": {
+            "format": "date-time",
             "type": "string"
           },
           "run": {
@@ -1205,6 +1218,8 @@
                   "works",
                   "idle",
                   "elsewhere",
+                  "asleep",
+                  "waking",
                   "stopping",
                   "ended"
                 ],
@@ -1282,6 +1297,9 @@
             },
             "type": "array"
           },
+          "on": {
+            "type": "string"
+          },
           "page": {
             "type": "boolean"
           },
@@ -1298,6 +1316,10 @@
             "type": "array"
           },
           "repo": {
+            "type": "string"
+          },
+          "rests": {
+            "format": "date-time",
             "type": "string"
           },
           "run": {
@@ -1317,6 +1339,8 @@
                   "works",
                   "idle",
                   "elsewhere",
+                  "asleep",
+                  "waking",
                   "stopping",
                   "ended"
                 ],
@@ -2795,12 +2819,19 @@
           },
           "minutes": {
             "$ref": "#/components/schemas/Minutes"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "type": "array"
           }
         },
         "required": [
           "minutes",
           "linux",
           "macos",
+          "sources",
           "ended"
         ],
         "type": "object"
@@ -3158,6 +3189,166 @@
           "link",
           "making"
         ],
+        "type": "object"
+      },
+      "Source": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/SourceCheck"
+            },
+            "type": "array"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "going": {
+            "items": {
+              "$ref": "#/components/schemas/Machine"
+            },
+            "type": "array"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceHours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kvm": {
+            "type": "boolean"
+          },
+          "most": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "room": {
+            "type": "boolean"
+          },
+          "size": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "trying": {
+            "type": "boolean"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "size",
+          "connected",
+          "ready",
+          "trying",
+          "checks",
+          "private",
+          "kvm",
+          "hours",
+          "going",
+          "most",
+          "room"
+        ],
+        "type": "object"
+      },
+      "SourceCheck": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key",
+                  "start",
+                  "reach",
+                  "tools",
+                  "kvm",
+                  "sleep",
+                  "remove"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "says": {
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waits",
+                  "running",
+                  "passed",
+                  "failed",
+                  "without",
+                  "skipped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
+      "SourceHours": {
+        "properties": {
+          "again": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "left": {
+            "type": "number"
+          },
+          "of": {
+            "type": "number"
+          },
+          "used": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "used",
+          "of",
+          "left",
+          "again"
+        ],
+        "type": "object"
+      },
+      "SourceIn": {
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
         "type": "object"
       },
       "Standing": {
@@ -4237,7 +4428,7 @@
             "description": "It goes on until one side ends it."
           }
         },
-        "summary": "One stream (server-sent events) that goes on for as long as you hold it. `ready` comes at once: its data is a `Ready`. `change` comes for whatever changed: its data is a `Changed`, whose names say what to read again. A line `: beat` comes every 20 seconds and says that the connection lives. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `iphone`: the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the browsers that are signed in.\n- `tokens`: the API tokens.\n- `passkeys`: the passkeys.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: the machines that stay: one came or went or does something else, or a job of CI got a runner or waits for one.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\nWhat was told while nobody listened is not told again: after `ready`, read once more what you show. The stream has no end of its own; a stream ends at once when its token is stopped or its browser is signed out. A client leaves out a name it does not know."
+        "summary": "One stream (server-sent events) that goes on for as long as you hold it. `ready` comes at once: its data is a `Ready`. `change` comes for whatever changed: its data is a `Changed`, whose names say what to read again. A line `: beat` comes every 20 seconds and says that the connection lives. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `iphone`: the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the browsers that are signed in.\n- `tokens`: the API tokens.\n- `passkeys`: the passkeys.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: the machines that stay: one came or went or does something else, a job of CI got a runner or waits for one, or a connected service (`sources`) is not as it was.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\nWhat was told while nobody listened is not told again: after `ready`, read once more what you show. The stream has no end of its own; a stream ends at once when its token is stopped or its browser is signed out. A client leaves out a name it does not know."
       }
     },
     "/api/v1/machines": {
@@ -6009,6 +6200,180 @@
           }
         },
         "summary": "Sends a push through ntfy."
+      }
+    },
+    "/api/v1/sources": {
+      "get": {
+        "operationId": "sources",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Source"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "The services other than GitHub that have machines for nothing: which are connected, what was tried there and how it went, and what is left of the month. A key is never said."
+      }
+    },
+    "/api/v1/sources/{source}": {
+      "delete": {
+        "operationId": "dropSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "enum": [
+                "freestyle",
+                "instabox"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Source"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Forgets its key, and ends the machines there."
+      },
+      "post": {
+        "operationId": "connectSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "enum": [
+                "freestyle",
+                "instabox"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Source"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Connects one with a key, or changes what may go there. A new key is tried at once on the real service, which takes a minute or two: `trying`, `checks` and the event `machines` say how far it is."
+      }
+    },
+    "/api/v1/sources/{source}/check": {
+      "post": {
+        "operationId": "checkSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "enum": [
+                "freestyle",
+                "instabox"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Source"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Tries everything again."
       }
     },
     "/api/v1/standards": {
