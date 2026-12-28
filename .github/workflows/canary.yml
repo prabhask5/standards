@@ -1,0 +1,89 @@
+name: Canary
+run-name: Every merge since v2
+
+# A version of the pipeline is tried on the repositories that call it, with their own tests, before the tag they call
+# moves to it (ARCHITECTURE.md, The canary). One trial runs to its end and one waits: a newer one takes the place of the
+# one that waits, so nothing can hold a trial up, and each has everything since `v2` in it.
+on:
+  workflow_dispatch: # ci.yml starts it, once a commit of main passed
+    inputs:
+      sha:
+        description: The commit to try; a newer one of main that passed goes before it
+        type: string
+        required: true
+
+concurrency:
+  group: canary
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  # Each in its own repository from a branch that calls this commit. What fails there twice and not on their main keeps
+  # the tag where it is. That is said in an issue and not by a red main: nothing of this repository failed.
+  try:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350 # GitHub ends every job after 360
+    permissions:
+      contents: read
+      issues: write # the one issue of a version that is held back
+      checks: read # which commits passed here
+    outputs:
+      passed: ${{ steps.try.outputs.passed }}
+      sha: ${{ steps.newest.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          sha=$(python3 ci/canary.py --newest "$SHA")
+          git checkout -q --detach "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - id: try
+        env:
+          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
+          SHA: ${{ steps.newest.outputs.sha }}
+        run: |
+          passed() { echo "passed=true" >> "$GITHUB_OUTPUT"; }
+          [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: only what this repository's own CI says was tried."; passed; exit 0; }
+          python3 ci/canary.py --sha "$SHA" --found "$RUNNER_TEMP/found.json" && passed && exit 0
+          [ -s "$RUNNER_TEMP/found.json" ] || exit 1 # it could not try them
+          echo "::warning title=v2 stays where it is::What this version turns red in other repositories is in the log and in an issue."
+      - if: ${{ !cancelled() && steps.newest.outputs.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.newest.outputs.sha }}
+          BROKE: ${{ steps.try.outcome == 'failure' && '--broke' || '' }}
+        run: python3 ci/canary.py --sha "$SHA" --tell "$RUNNER_TEMP/found.json" $BROKE
+
+  # It moves to exactly the commit that was tried, and only forward.
+  channel:
+    needs: try
+    if: ${{ !cancelled() && needs.try.outputs.passed == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write # to start the reconciler
+    steps:
+      - env:
+          # GitHub refuses the job's own token a commit whose workflows are not those of main any more, and a trial
+          # takes a while: something may have been merged since.
+          GH_TOKEN: ${{ secrets.STANDARDS_TOKEN || github.token }}
+          STARTS: ${{ github.token }}
+          SHA: ${{ needs.try.outputs.sha }}
+        run: |
+          ref="repos/$GITHUB_REPOSITORY/git/refs"
+          # (gh prints the answer's body when there is no such tag.)
+          if ! now=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v2" --jq .object.sha 2>/dev/null); then gh api "$ref" -f ref=refs/tags/v2 -f sha="$SHA" --jq .ref; exit; fi
+          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$now...$SHA" --jq .status)
+          [ "$ahead" = ahead ] || { echo "v2 is at $now, which is not behind this commit ($ahead): left there"; exit 0; }
+          gh api -X PATCH "$ref/tags/v2" -f sha="$SHA" -F force=true --jq .ref
+          # The files every repository has come from the tag, and a night that failed may have failed for what is mended here.
+          GH_TOKEN="$STARTS" gh workflow run reconcile.yml -R "$GITHUB_REPOSITORY" --ref main

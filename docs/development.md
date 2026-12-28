@@ -62,7 +62,7 @@ A state the interface did not have gets a step in one of the journeys of `web/sr
 
 ## CI
 
-This repository's CI is the pipeline from the commit under test (`.github/workflows/ci.yml`). When it has passed on `main`, and `neighbours` and `canary` found nothing it would turn red in the repositories that call it (what the canary finds is in an issue, and holds the tag back), its last jobs move the tag `v2`, which every repository follows, and deploy the webhook. The dashboard's image is a workflow of its own (`dashboard.yml`), which does not wait for the canary. To take a bad change back at once, move the tag: the dashboard's Standards page does it, or
+This repository's CI is the pipeline from the commit under test (`.github/workflows/ci.yml`). When it has passed on `main`, and `neighbours` found nothing it would turn red in the repositories that call it, it deploys the webhook and starts the canary (`canary.yml`), which tries every merge since `v2` with those repositories' own tests and then moves the tag, which every repository follows ([how](../ARCHITECTURE.md#the-canary)). Its summary says what it ran, what it left out and why; what holds a version back is in an issue. The dashboard's image is a workflow of its own (`dashboard.yml`), which does not wait for the canary. To take a bad change back at once, move the tag: the dashboard's Standards page does it, or
 
 ```bash
 gh api -X PATCH repos/<owner>/standards/git/refs/tags/v2 -f sha=<an earlier commit of main> -F force=true

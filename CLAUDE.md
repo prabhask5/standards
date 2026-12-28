@@ -2,7 +2,7 @@
 
 CI for repositories that have none of their own, and the repository standard. `README.md` is for people using them; [`docs/ci-toml.md`](docs/ci-toml.md) is the format of `tests/ci.toml`; [`ARCHITECTURE.md`](ARCHITECTURE.md) explains how every part works and why; `docs/development.md` has the commands. This file holds the rules for changing it.
 
-Every repository calls the pipeline at the tag `v2`, which moves by itself once a merge has passed here and on their `main` (`ci/neighbours.py`: the plan and the checks every repository gets; `ci/canary.py`: their own tests): a merged change reaches all of them on their next run.
+Every repository calls the pipeline at the tag `v2`, which moves by itself once a merge has passed here and on their `main` (`ci/neighbours.py`: the plan and the checks every repository gets; `ci/canary.py`: their own tests, as far as the change can matter to them): a merged change reaches all of them on their next run.
 
 ## Layout
 
@@ -29,6 +29,7 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 - **A repository declares, it never sets up.** A key that would let one install, retry, time or split something is the wrong answer; the pipeline does it for everybody. A key nothing implements is refused, not ignored.
 - **Standard library only** in `ci/`: it runs on every machine before any setup. Python 3.11 or newer.
 - **`tests/ci.toml`, the workflow's inputs and the run record are interfaces** of repositories that are not here. Add; never rename or change a meaning. A new key goes into `docs/ci-toml.md` in the same pull request.
+- **What the canary leaves out is known, not listed.** Which suites a change can matter to follows from what their runs used (`ci/affects.py`); what cannot be told runs everything. Never name a suite, a runner or a file there to make it run less.
 - **Every adapter is tested against its real tool**, in a repository of a few lines made by the test.
 - **The webhook has no dependencies** either. It holds only the App's key, and asks GitHub for tokens narrowed to the job.
 - **Every third-party action is pinned by commit**, with its version in a comment.

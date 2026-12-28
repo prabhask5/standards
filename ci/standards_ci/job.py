@@ -205,7 +205,8 @@ def settle(first: dict, second: dict) -> dict:
         elif any(n["verdict"] in ("passed", "flaky") for n in new):
             t = {**t, "verdict": "flaky", "attempts": t["attempts"] + new[0]["attempts"]}
         tests.append(t)
-    return {**{k: v for k, v in first.items() if k != "doubt"}, "tests": tests}
+    both = {"uses": sorted({*first.get("uses", ()), *second["uses"]})} if second.get("uses") else {}
+    return {**{k: v for k, v in first.items() if k != "doubt"}, "tests": tests, **both}
 
 
 def scratch() -> Path:
