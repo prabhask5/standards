@@ -38,7 +38,7 @@ type listener struct {
 func (a *app) listen() *listener {
 	a.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, "GET", a.web.URL+"/api/v1/events", nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", a.web.URL+"/api/v1/live", nil)
 	req.Header.Set("Authorization", "Bearer "+a.token)
 	req.Header.Set("Accept-Encoding", "gzip, br")
 	res, err := http.DefaultClient.Do(req)
@@ -55,18 +55,34 @@ func (a *app) listen() *listener {
 	go func() {
 		defer res.Body.Close()
 		lines := bufio.NewScanner(res.Body)
+		kind := ""
+		hear := func(names ...string) {
+			l.mu.Lock()
+			for _, n := range names {
+				l.all = append(l.all, said{n, time.Now()})
+			}
+			l.mu.Unlock()
+		}
 		for lines.Scan() {
-			if name, is := strings.CutPrefix(lines.Text(), "data: "); is {
-				l.mu.Lock()
-				l.all = append(l.all, said{name, time.Now()})
-				l.mu.Unlock()
+			switch text := lines.Text(); {
+			case text == ": beat":
+				hear("beat")
+			case strings.HasPrefix(text, "event: "):
+				kind = text[7:]
+			case strings.HasPrefix(text, "data: ") && kind == "ready":
+				hear("ready " + text[6:])
+			case strings.HasPrefix(text, "data: ") && kind == "change":
+				var c Changed
+				if json.Unmarshal([]byte(text[6:]), &c) == nil {
+					hear(c.Names...)
+				}
 			}
 		}
 		l.mu.Lock()
 		l.over = true
 		l.mu.Unlock()
 	}()
-	l.within(2*time.Second, time.Time{}, "build:"+build())
+	l.within(2*time.Second, time.Time{}, `ready {"version":"`+version()+`"}`)
 	return l
 }
 
@@ -411,7 +427,7 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 			p.Notify.Minute++
 			a.gets(200, "PUT", "settings", p, "")
 		}},
-		{"merge anyway is turned on", func() { w.must(200, "PUT", "/auth/merge-anyway", M{"on": true}, "true") }},
+		{"merge anyway is turned on", func() { w.must(200, "PUT", "settings/merge-anyway", M{"on": true}, "true") }},
 		{"and the reconciler has done it", func() { w.through("[1]") }},
 		{"an app is let in", func() { w.letIn() }},
 		{"what no webhook said", func() {
@@ -522,63 +538,43 @@ func TestNothingBetweenMayHoldTheStreamBack(t *testing.T) {
 	}
 }
 
-// A gateway: a program no browser comes back to, with one token and one stream for months.
-func TestAGatewayIsLetInAndStaysIn(t *testing.T) {
+// A program that listens for months with one token.
+func TestATokenListensForAsLongAsItIsNotStopped(t *testing.T) {
 	w := signedIn(t)
 	w.connected()
-	a := &app{world: w}
-	a.gets(409, "POST", "pair", PairIn{Verifier: secret}, "not_yet")
-	w.must(200, "POST", "/auth/pair", PairAsk{Name: "The gateway", Challenge: hashed(secret), Yes: true}, "")
-	var in Paired
-	if status, _, text := a.send("POST", "pair", PairIn{Verifier: secret}, "", &in); status != 200 {
-		t.Fatalf("%d %s", status, text)
-	}
-	a.token = in.Token
 	w.s.hub.beat = 20 * time.Millisecond
-	// It was let in long ago and has asked for nothing since: it only listens.
-	age := func(by time.Duration) {
-		t.Helper()
-		if err := w.s.store.Change(func(v *Settings) error {
-			for i := range v.Devices {
-				v.Devices[i].Seen = time.Now().Add(-by)
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+	a := w.letIn()
+	if err := w.s.store.ChangeAccess(func(x *Access) error {
+		x.Tokens[0].Made = time.Now().Add(-10 * 365 * 24 * time.Hour)
+		x.Tokens[0].Seen = x.Tokens[0].Made
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	l := a.listen()
-	for range 3 {
-		age(deviceLife - time.Hour)
-		time.Sleep(100 * time.Millisecond)
-		v, _ := w.s.store.Settings()
-		if since := time.Since(v.Devices[0].Seen); since > time.Hour {
-			t.Fatalf("while it listens it was last seen %s ago", since)
-		}
+	time.Sleep(100 * time.Millisecond)
+	if v, _ := w.s.store.Access(); time.Since(v.Tokens[0].Seen) > time.Minute {
+		t.Error("listening does not count as use")
 	}
 	from := time.Now()
 	w.s.hub.tell("run:alex/atlas/7")
 	l.within(150*time.Millisecond, from, "run:alex/atlas/7")
-	a.gets(200, "GET", "home", nil, "needs")
 
-	// Removed, it hears nothing more, not even what happens in the same moment. Others go on.
+	// Stopped, it hears nothing more, not even what happens in the same moment. Others go on.
 	w.s.hub.beat = time.Hour
 	b := w.letIn()
 	other := b.listen()
 	l = a.listen()
 	from = time.Now()
-	w.must(200, "DELETE", "/auth/devices/"+in.ID, nil, "")
+	w.must(200, "DELETE", "tokens/"+a.id, nil, "")
 	w.s.hub.tell("run:alex/atlas/8")
-	l.ends(100*time.Millisecond, "a removed app")
+	l.ends(100*time.Millisecond, "a token that was stopped")
 	if got := l.since(from); slices.Contains(got, "run:alex/atlas/8") {
-		t.Errorf("after it was removed it heard %q", got)
+		t.Errorf("after it was stopped it heard %q", got)
 	}
 	other.within(150*time.Millisecond, from, "run:alex/atlas/8")
-	other.within(150*time.Millisecond, from, "devices")
-	a.gets(401, "GET", "events", nil, "signed_out")
-	// One that signs itself out.
-	b.gets(200, "DELETE", "device", nil, "true")
-	other.ends(100*time.Millisecond, "an app that left")
+	other.within(150*time.Millisecond, from, "tokens")
+	a.gets(401, "GET", "live", nil, "signed_out")
 }
 
 // slowly is a client that takes nothing for a while.
@@ -590,7 +586,7 @@ func TestAClientThatDoesNotKeepUpHoldsNobodyBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	fmt.Fprintf(c, "GET /api/v1/events HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n\r\n", a.token)
+	fmt.Fprintf(c, "GET /api/v1/live HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\n\r\n", a.token)
 	l := a.listen()
 	from := time.Now()
 	for i := range 20000 {
@@ -768,18 +764,18 @@ func TestARunThatIsForgottenIsNamed(t *testing.T) {
 	l.within(200*time.Millisecond, from, "live:alex/atlas/6000")
 }
 
-// Settings says when each app was last there.
-func TestAnAppThatWasThereAgainIsNamed(t *testing.T) {
+// Settings says when each token was last used.
+func TestATokenThatWasUsedAgainIsNamed(t *testing.T) {
 	w := signedIn(t)
 	a, b := w.letIn(), w.letIn()
 	l := b.listen()
-	if err := w.s.store.Change(func(v *Settings) error { v.Devices[0].Seen = time.Now().Add(-3 * time.Hour); return nil }); err != nil {
+	if err := w.s.store.ChangeAccess(func(x *Access) error { x.Tokens[0].Seen = time.Now().Add(-3 * time.Hour); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(120 * time.Millisecond)
 	from := time.Now()
 	a.gets(200, "GET", "words", nil, "")
-	l.within(200*time.Millisecond, from, "devices")
+	l.within(200*time.Millisecond, from, "tokens")
 }
 
 // The same fifth of a second when there is much of everything and all of it happens at once.

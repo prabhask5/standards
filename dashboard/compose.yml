@@ -7,6 +7,8 @@ services:
     environment:
       # Where browsers and GitHub reach it. GitHub sends its webhooks to <ADDRESS>/hooks/github.
       ADDRESS: ${ADDRESS:-http://localhost:8080}
+      # `RESET_PASSCODE=1 docker compose up -d` takes a forgotten passcode away, once.
+      RESET_PASSCODE: ${RESET_PASSCODE:-}
     ports:
       - "${LISTEN:-127.0.0.1:8080}:8080"
     volumes:

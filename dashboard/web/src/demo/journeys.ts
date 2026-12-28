@@ -6,7 +6,7 @@ import { wear } from "./look";
 import { type Find, having, heading, type Journey, type Part, type Step } from "./play";
 import { hasOlder, needs, pulls, REPO, runs, runsOut, signsNow, TERMS, TOO_LONG } from "./specimens";
 
-const narrow = window.matchMedia("(max-width: 48rem)").matches;
+const narrow = window.matchMedia("(max-width: 56.24rem)").matches;
 const HOUR = 3600_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
@@ -22,6 +22,12 @@ const its =
   (title: string, button: string): Find =>
   () =>
     [...(having(".entry", title)()?.querySelectorAll<HTMLElement>("button, a.button") ?? [])].find((b) => b.textContent === button);
+/** A row of Settings, and a button in one. */
+const setting = (name: string): Part => ({ tap: new RegExp(`^${name}`), among: ".settings" });
+const inRow =
+  (title: string, button: string): Find =>
+  () =>
+    [...(having(".settings > li", title)()?.querySelectorAll<HTMLElement>("button") ?? [])].find((b) => b.textContent === button);
 const back: Part = narrow ? { tap: ".back" } : { then: () => history.back() };
 /** To one of the places: on a phone some of them are behind More. */
 const place = (name: RegExp): Part => ({ tap: name, among: narrow ? ".bar" : ".rail" });
@@ -31,7 +37,7 @@ const PULLS = place(/^Pull requests/);
 const RUNS = place(/^Runs/);
 const TESTS = place(/^Tests/);
 const pr = (n: number) => new RegExp(`/pulls/alex/\\w+/${n}$`);
-const API = /\/api\//;
+const API = /\/api\/v1\/(?!session)/;
 const mend: Part = { then: (w) => w.mend() };
 const arrives = (says: string, more: Partial<Step> = {}): Step => ({ says, next: "It arrives", do: mend, ...more });
 const see = (what: Find): Part => ({ see: what });
@@ -46,7 +52,6 @@ const main = () => document.querySelector("#app main")?.textContent ?? "";
 const TOP = see(() => document.querySelector("#app main h1"));
 /** Not every repository has as much to draw. */
 const MEASURED = { "alex/harbor": "little", "alex/lantern": "stopped", "alex/standards": "nothing" } as const;
-const PAIR = `/pair?name=DevRex&challenge=${"k3Jd9xQ2".padEnd(43, "a")}`;
 
 export const journeys = (): Journey[] => [
   {
@@ -55,7 +60,7 @@ export const journeys = (): Journey[] => [
     says: "From an address nobody has opened to a dashboard that knows your repositories.",
     first: (w) => {
       w.fresh();
-      w.be({ pace: "never", only: /\/auth\/session/, empty: true, makesApp: true });
+      w.be({ pace: "never", only: /\/session$/, empty: true, makesApp: true });
     },
     steps: [
       {
@@ -71,12 +76,16 @@ export const journeys = (): Journey[] => [
         says: "It is refused, in words. The right one is in the server's own log.",
         do: [{ type: "Setup key", text: "demo-7fQ2-kT9x" }, { tap: "Continue" }],
       },
-      { says: "Now a passcode of six digits or more. The dots fill as the keys are tapped.", do: [{ pad: "482615" }, { tap: "Continue" }] },
-      { says: "Once more, to be sure. Here a finger slips at the last digit.", do: { pad: "482616" } },
       {
-        says: "Two different ones: the pad shakes, says so, and begins again. This time both are the same.",
-        do: [{ pad: "482615" }, { tap: "Continue" }, { pad: "482615" }],
+        says: "Now a passcode: six digits, or longer. The dots fill as the keys are tapped, and the last one sends it.",
+        do: [{ tap: "Longer" }, { pad: "4826153" }],
       },
+      { says: "Once more, to be sure. Here a finger slips at the last digit.", do: { pad: "4826154" } },
+      {
+        says: "Two different ones: the dots shake, it says so, and begins again. This time both are the same.",
+        do: [{ pad: "4826153" }, { pad: "4826153" }],
+      },
+      { says: "A passkey is offered once. It is never needed.", do: { tap: "Add a passkey" } },
       {
         says: "The door is done. Now it needs GitHub: through an App it has GitHub make, or one you have already.",
         do: { tap: "I have an App for this dashboard already" },
@@ -99,32 +108,34 @@ export const journeys = (): Journey[] => [
       { says: "Nothing to measure.", do: more("Repositories") },
       { says: "No repository that uses standards.", do: more("Standards") },
       { says: "And standards itself, which has held nothing up.", do: more("Settings") },
+      { says: "Settings: a list, and a page behind each row.", do: setting("Notifications") },
       {
-        says: "Settings. What comes to your phone, and when: an address, and a rule for each kind of news.",
+        says: "What comes to your phone, and when: an address, and a rule for each kind of news.",
         do: [
           { type: "The ntfy topic's address", text: "https://ntfy.sh/alex-9b2e" },
+          { type: "Its access token", text: "tk_made-up" },
           { choose: "A pull request failed", to: "At once" },
         ],
       },
-      { says: "It counts once it is saved.", do: { tap: "Save settings" } },
+      { says: "It counts once it is saved.", do: { tap: "Save" } },
       { says: "Saved, says a line at the foot. It goes by itself, or when you tap it.", do: { tap: "Send a test push" } },
       {
         says: "Every kind of push, as the phone shows them. The sign in front says at a glance how it stands. Scroll through them.",
         shows: "pushes",
-        do: { tap: "Sign out" },
+        do: [back, setting("Devices")],
+      },
+      { says: "Who is signed in: this device and another.", do: { tap: "Sign out here" } },
+      {
+        says: "The way in has no words: a train far down the line, the dots and the keys. Another evening, and somebody guesses.",
+        do: { pad: "1111111" },
       },
       {
-        says: "Another evening, and somebody guesses. The last digit sends it, because this browser knows how many there are.",
-        do: { pad: "111111" },
+        says: "The train came nearer with each digit, and it was not that one. The fifth wrong one in a row was the last for now.",
+        do: [{ then: (w) => w.tried(4) }, { pad: "2222222" }],
       },
       {
-        says: "It shakes and says so. The fifth wrong one in a row was the last for now.",
-        do: [{ then: (w) => w.tried(5) }, { pad: "222222" }, { tap: "Sign in" }],
-      },
-      {
-        says: "Too many: it waits for half a minute.",
-        next: "Later",
-        do: [{ then: (w) => w.tried(0) }, { pad: "482615" }, { tap: "Sign in" }],
+        says: "Too many: it waits for half a minute, and counts. A passkey opens it all the same.",
+        do: { tap: "Use a passkey", soon: true },
       },
       { says: "And in. That was the first evening." },
     ],
@@ -186,7 +197,7 @@ export const journeys = (): Journey[] => [
       arrives("A pull request, before it is read."),
       { says: "How it stands, what can be done, and what was said: the description first.", do: see(heading("Comments")) },
       {
-        says: "Standards says what failed; the agent's review and people's comments follow, with the line they are about.",
+        says: "standards says what failed; the agent's review and people's comments follow, with the line they are about.",
         do: { tap: /^CI/ },
       },
       {
@@ -204,7 +215,7 @@ export const journeys = (): Journey[] => [
         says: narrow
           ? "What cannot simply be undone asks first, in a sheet from below. It can be pulled down, or tapped away beside it."
           : "What cannot simply be undone asks first.",
-        do: { tap: "Not now" },
+        do: { tap: "Stay" },
       },
       { says: "Nothing happened. Now for real.", do: [{ tap: "Revert" }, { tap: "Revert" }] },
       { says: "A pull request that takes it back is open. The branch can go.", do: [{ tap: "Delete branch" }, { tap: "Delete branch" }] },
@@ -230,14 +241,14 @@ export const journeys = (): Journey[] => [
     },
     steps: [
       { says: "A list with one of each kind: a lamp and a word for every way a pull request can stand.", do: open("Its CI is running") },
-      { says: "Its CI is running, so Merge waits.", do: [back, open("Standards could not finish its CI")] },
+      { says: "Its CI is running, so Merge waits.", do: [back, open("standards could not finish its CI")] },
       {
         says: "Nothing of it failed, but standards could not finish. Merging it anyway is turned off, and the button says so.",
         do: { tap: "Merge anyway is off" },
       },
       { says: "It leads to where it is turned on.", do: { tap: "Turn on" } },
       { says: "It asks, because it takes something away that protects main.", do: { tap: "Turn on" } },
-      { says: "Standards changes the rule of one repository after the other, and the line counts them.", plays: true },
+      { says: "standards changes the rule of one repository after the other, and the line counts them.", plays: true },
       { says: "On, everywhere.", do: back },
       { says: "And here it can be pressed now.", do: { tap: "Merge anyway" } },
       { says: "It says what was not checked.", do: { tap: "Merge anyway" } },
@@ -302,7 +313,7 @@ export const journeys = (): Journey[] => [
       { says: "One of each kind, the way a list has them. Tap anywhere on one to open it.", do: open("Waits for a machine") },
       { says: "It waits for GitHub to give it a machine.", do: [back, open("Waits for the run before it")] },
       { says: "Runs of one branch go one after the other. It names the one it waits for.", do: [back, open("Is being planned")] },
-      { says: "Standards works out what has to run.", do: [back, open("Is being cancelled")] },
+      { says: "standards works out what has to run.", do: [back, open("Is being cancelled")] },
       {
         says: "It is being stopped: what had ended keeps its colour, one still runs, and the rest never begins.",
         do: [back, open("Was cancelled before anything ran")],
@@ -323,7 +334,7 @@ export const journeys = (): Journey[] => [
       { says: "What its suites found has not been read yet.", do: [back, open("Two tests passed on the second try")] },
       {
         says: "Two tests failed once and then passed by themselves. The run is green, and they are not forgotten.",
-        do: [back, open("Standards could not finish it")],
+        do: [back, open("standards could not finish it")],
       },
       {
         says: "Amber is never the repository's fault: standards or GitHub could not go on. What is missing is asked for again.",
@@ -828,17 +839,20 @@ export const journeys = (): Journey[] => [
           {
             then: (w) => {
               w.mend();
-              w.hold(/hooks|audit|devices/);
+              w.hold(/hooks|audit|devices|tokens|passkeys/);
             },
           },
           ...more("Settings"),
+          setting("Passcode"),
         ],
       },
       {
-        says: "In Settings, three parts are asked for by themselves.",
+        says: "In Settings, each page asks for its own part.",
         next: "No answer",
-        do: [{ then: (w) => w.fail(/hooks|audit|devices/) }, see(heading("Apps"))],
+        do: [{ then: (w) => w.fail(/hooks|audit|devices|tokens|passkeys/) }],
       },
+      { says: "The passkeys cannot be read. The rest of the page does not mind.", do: [back, setting("What was done here")] },
+      { says: "Nor can the log.", do: [back, setting("GitHub")] },
       {
         says: "Each says for itself what it cannot show.",
         next: "Later",
@@ -867,7 +881,7 @@ export const journeys = (): Journey[] => [
         next: "It runs out",
         do: [mend, { then: (w) => w.signOut() }, RUNS],
       },
-      { says: "The passcode is asked for in the middle of it.", do: [{ pad: "123456" }, { tap: "Sign in" }] },
+      { says: "The passcode is asked for in the middle of it.", do: { pad: "123456" } },
       { says: "And the page goes on where it was.", next: "An old link", do: visit(`/runs/${REPO}/1`) },
       { says: "A run that is gone.", next: "Another", do: visit(`/pulls/${REPO}/9999`) },
       { says: "A pull request that is not there.", next: "Another", do: visit(`/tests/${REPO}?test=unit::gone`) },
@@ -1000,7 +1014,7 @@ export const journeys = (): Journey[] => [
           { tap: its("alex/harbor", "Stop") },
         ],
       },
-      { says: "It asks first, because what runs there ends.", do: { tap: "Not now" } },
+      { says: "It asks first, because what runs there ends.", do: { tap: "Stay" } },
       { says: "It works on.", do: [{ tap: its("alex/harbor", "Stop") }, { tap: "Stop" }] },
       {
         says: "The agent hears it at once, GitHub takes a moment, and the list closes the gap.",
@@ -1013,7 +1027,7 @@ export const journeys = (): Journey[] => [
   {
     id: "keeper",
     name: "Looking after it",
-    says: "The version of standards itself, which apps are let in, and a new version of this page.",
+    says: "The version of standards itself, who is let in, and a new version of this page.",
     to: "/standards",
     first: (w) => w.hold(API),
     steps: [
@@ -1025,7 +1039,7 @@ export const journeys = (): Journey[] => [
       },
       { says: "If one breaks something, an earlier one is a press away.", do: { tap: "Use this version" } },
       { says: "It is in use, from everybody's next run on.", do: { tap: its("Retries read the registry", "Use this version") } },
-      { says: "Forward again asks as well, for its own tests may still run.", do: { tap: "Not now" } },
+      { says: "Forward again asks as well, for its own tests may still run.", do: { tap: "Stay" } },
       {
         says: "It stays as it is. Or it is main's newest, for everybody.",
         do: [{ tap: its("Retries read the registry", "Use this version") }, { tap: "Use this version" }, TOP],
@@ -1042,47 +1056,60 @@ export const journeys = (): Journey[] => [
       },
       {
         says: "One repository still calls version 1, and is counted apart.",
-        do: [mend, ...more("Settings"), { tap: "Merge Dependabot's patch updates once everything passed" }, { tap: "Save settings" }],
+        do: [mend, ...more("Settings"), setting("Merging by itself"), setting("Patch updates")],
       },
       { says: "Small updates of dependencies merge themselves from now on.", do: see(heading("Merge anyway")) },
       { says: "Turning this off only makes main safer, so it does not ask.", do: { tap: "Turn off" } },
       { says: "One repository after the other.", plays: true },
-      { says: "Off. Below: the apps that were let in.", do: { tap: "Make a code for an app" } },
+      { says: "Off, everywhere.", do: [back, setting("API tokens")] },
       {
-        says: "A code for an app that no browser can come back to. It works once.",
-        next: "An app uses it",
-        do: { then: (w) => w.letIn("Shortcuts on Mac") },
+        says: "What lets an app or a script in. There is none yet.",
+        do: [{ type: "What is the new one for?", text: "iPhone app" }, { tap: "Make a token" }],
       },
-      { says: "It is used up, and the app is in the list.", do: { tap: its("Shortcuts on Mac", "Remove") } },
-      { says: "It would be signed out at once.", do: { tap: "Remove" } },
+      { says: "It is shown this once, beside the address. Both go into the app.", do: { tap: "Copy the token" } },
       {
-        says: "Gone. The log below has all of it.",
-        next: "Many apps",
-        do: {
-          then: (w) => {
-            for (const n of ["A script", "An app with a name that somebody made much longer than any list has room for", "DevRex on iPad"])
-              w.letIn(n);
-          },
-        },
+        says: "Copied.",
+        next: "The app uses it",
+        do: [{ type: "What is the new one for?", text: "Morning script" }, { tap: "Make a token" }, { then: (w) => w.uses("iPhone app") }],
       },
-      { says: "A list of them.", next: "An app asks", do: visit(`${PAIR}&back=devrex://paired`) },
-      { says: "An app on this phone opens this page: it wants in.", do: { tap: "Let it in" } },
-      { says: "It goes back to the app by itself.", next: "Another one", do: visit(PAIR) },
-      { says: "From another device it shows six signs, which have to be the same there.", do: { tap: "Not now" } },
-      { says: "It was not let in.", next: "One more", do: visit("/pair?name=DevRex&back=devrex://paired") },
-      { says: "This one's address is not complete.", do: { tap: "Let it in" } },
+      { says: "Two of them, each with when it was last used.", do: { tap: inRow("Morning script", "Stop it") } },
+      { says: "What cannot be undone asks: whatever uses it is out at once.", do: { tap: "Stop it" } },
+      { says: "Stopped.", do: [back, { then: (w) => w.letIn("Firefox on Windows") }, setting("Devices")] },
+      { says: "Somebody signed in on a computer that is not yours.", do: { tap: inRow("Firefox on Windows", "Sign out") } },
+      { says: "It would have to know the passcode to come back.", do: { tap: "Sign out" } },
+      { says: "Out. Everybody at once can go, too.", do: { tap: "Sign out everywhere" } },
+      { says: "Not today.", do: [{ tap: "Stay" }, back, setting("Passcode")] },
+      { says: "The passcode: change it, how soon it asks, and passkeys.", do: { tap: "Add a passkey" } },
+      { says: "Face ID or Touch ID opens it here from now on.", do: { tap: inRow("Added", "Remove") } },
+      { says: "It asks before it goes.", do: [{ tap: "Remove" }, setting("Change it")] },
       {
-        says: "It says what helps.",
+        says: "To change the passcode it wants the one there is. Here it is not that one.",
+        do: { pad: "111111" },
+      },
+      { says: "It says so, and begins again.", do: [{ pad: "123456" }, { pad: "246810" }, { pad: "246810" }] },
+      { says: "Changed. Now this device is to ask for it.", do: { choose: "Ask for it", to: "At once" } },
+      { says: "It needs the passcode once, so that it can ask with no signal, too.", do: { pad: "246810" } },
+      {
+        says: "The lock is on.",
+        next: "You come back",
+        do: { then: () => window.dispatchEvent(new Event("lock-now")) },
+      },
+      { says: "Out of sight for a moment, and it asks.", do: { pad: "246810" } },
+      { says: "The signal goes up, the train comes through, and you are where you were.", do: [back, setting("Lock")] },
+      { says: "Off again, with one tap.", do: setting("What was done here") },
+      { says: "The log has all of it.", do: [back, setting("About")] },
+      {
+        says: "Which version runs, what an app can read, and where all of this comes from.",
         next: "By a token",
         do: [{ then: (w) => w.be({ settings: { app: "", app_id: 0 } }) }, visit("/settings")],
       },
+      { says: "A dashboard that was started with a token says so in the list.", do: setting("GitHub") },
       {
-        says: "A dashboard that was started with a token has no App to look after.",
+        says: "It has no App to look after.",
         next: "An App from before",
         do: [
           { then: (w) => w.be({ settings: undefined, hooks: { app: true, heard: ago(40_000), checks: false, every: 7 } }) },
-          visit("/settings"),
-          see(heading("GitHub")),
+          visit("/settings/github"),
         ],
       },
       {
@@ -1098,7 +1125,7 @@ export const journeys = (): Journey[] => [
       {
         says: "Allowed, there is nothing left to say.",
         next: "It is updated",
-        do: [mend, HOME, { then: (w) => w.tell("build:another") }],
+        do: [mend, HOME, { then: (w) => w.deployed() }],
       },
       { says: "A new version of this page is live. It waits until you want it.", do: { tap: "Reload", leaves: true } },
       { says: "Loaded again, and you are where you were." },
@@ -1264,7 +1291,7 @@ export const journeys = (): Journey[] => [
       { says: "One of them.", do: { tap: /^CI/ } },
       { says: "Its failure.", do: { tap: /changed files$/ } },
       { says: "Its changes, in the colours of the night.", do: { tap: "Close" } },
-      { says: "A question.", do: [{ tap: "Not now" }, RUNS] },
+      { says: "A question.", do: [{ tap: "Stay" }, RUNS] },
       { says: "Every lamp of a run.", do: open("A night with thirty jobs") },
       { says: "The night's run.", do: [{ then: (w) => w.hold(/\/tests/) }, TESTS] },
       arrives("The train by night, with its light on."),
@@ -1275,7 +1302,8 @@ export const journeys = (): Journey[] => [
       { says: "The hours.", do: [...more("Repositories"), open("atlas")] },
       { says: "A repository.", do: more("Standards") },
       { says: "Standards.", do: more("Settings") },
-      { says: "Settings.", do: { tap: "Sign out" } },
+      { says: "Settings.", do: setting("Devices") },
+      { says: "Who is signed in.", do: { tap: "Sign out here" } },
       { says: "And the door. Good night." },
     ],
   },

@@ -1,11 +1,10 @@
 import { render } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { call, listen } from "./api";
-import { Connect, Gate, type Session } from "./pages/gate";
+import { call, forget, hush, listen } from "./api";
+import { Connect, type Session, SetUp, SignIn } from "./pages/gate";
 import { HomePage, useHome } from "./pages/home";
 import { MachinesPage } from "./pages/machines";
 import { MetricsPage } from "./pages/metrics";
-import { PairPage } from "./pages/pair";
 import { PullPageView, PullsPage } from "./pages/pulls";
 import { RepoPage, ReposPage } from "./pages/repos";
 import { RunPage, RunsPage } from "./pages/runs";
@@ -13,12 +12,14 @@ import { SettingsPage } from "./pages/settings";
 import { StandardsPage } from "./pages/standards";
 import { TestPage, TestsPage } from "./pages/tests";
 import { ICONS } from "./icons";
+import { dropLock, lockKnows, useLocked } from "./lock";
+import { Locked } from "./pages/locked";
 import { BASE, turnedOn } from "./mode";
 import { folds, sinks } from "./motion";
 import { PLACES } from "./places";
 import { address, go, inside, Link, usePlace } from "./router";
 import "./style.css";
-import { Back, Empty, Press, Toast } from "./ui";
+import { Back, Empty, Toast } from "./ui";
 import { UnderWay, Waiting } from "./loading";
 
 // On a phone four places are always there, and the others are one tap further.
@@ -54,7 +55,7 @@ function Page({ at, github }: { at: URL; github: boolean }) {
     case "standards":
       return <StandardsPage />;
     case "settings":
-      return <SettingsPage github={github} />;
+      return <SettingsPage at={at} github={github} />;
   }
   return (
     <>
@@ -142,7 +143,10 @@ function Bar({ count }: { count: Record<string, number> }) {
   );
 }
 
-function Frame({ session, left }: { session: Session; left: () => void }) {
+/** What the tab and the Home Screen call it. */
+export const NAME = BASE ? "standards demo" : "standards";
+
+function Frame({ session }: { session: Session }) {
   const at = usePlace();
   const home = useHome();
   const needs = home.data?.needs.length ?? 0;
@@ -150,8 +154,8 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
   const count: Record<string, number> = { "/": needs, "/pulls": pulls };
   const here = placeOf(at);
   useEffect(() => {
-    document.title = `${needs ? `(${needs}) ` : ""}${PLACES.find(([p]) => p === here)?.[1] ?? "Standards"} · standards`;
-  }, [here, needs]);
+    document.title = `${needs ? `(${needs}) ` : ""}${NAME}`;
+  }, [needs]);
   return (
     <div class="frame">
       <nav class="rail" aria-label="Places">
@@ -170,13 +174,10 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
       <Bar count={count} />
       <main id="main">
         {inside() && <Back key={at.pathname} />}
-        {home.data?.first && here !== "/settings" ? <UnderWay first={home.data.first} /> : <Page at={at} github={session.github} />}
-        {here === "/settings" && (
-          <p style={{ marginTop: "2.5rem" }}>
-            <Press doing="Signing out…" go={() => call("DELETE", "/auth/session").finally(left)}>
-              Sign out
-            </Press>
-          </p>
+        {home.data?.first && !here.startsWith("/settings") ? (
+          <UnderWay first={home.data.first} />
+        ) : (
+          <Page at={at} github={session.github} />
         )}
       </main>
       <Toast />
@@ -187,21 +188,30 @@ function Frame({ session, left }: { session: Session; left: () => void }) {
 function App() {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
+  const [locked, open] = useLocked();
   const ask = useCallback(() => {
-    call<Session>("GET", "/auth/session").then(
+    call<Session>("GET", "session").then(
       (s) => {
         setError("");
         setSession(s);
-        if (s.signed_in) listen();
+        lockKnows(s.passkey);
+        if (s.signed_in) return listen();
+        // What is on the device is about the owner's server: nothing of it stays.
+        hush();
+        forget();
+        if (s.passcode) dropLock();
+        document.title = NAME;
       },
       (e: Error) => setError(e.message),
     );
   }, []);
   useEffect(() => {
     ask();
-    window.addEventListener("signed-out", ask);
-    return () => window.removeEventListener("signed-out", ask);
+    const all = ["signed-out", "left"];
+    all.forEach((e) => window.addEventListener(e, ask));
+    return () => all.forEach((e) => window.removeEventListener(e, ask));
   }, [ask]);
+  if (locked) return <Locked open={open} />;
   if (!session)
     return error ? (
       <main class="gate">
@@ -212,8 +222,8 @@ function App() {
         <UnderWay />
       </main>
     );
-  if (session.signed_in && location.pathname === address("/pair")) return <PairPage at={new URL(location.href)} />;
-  return session.signed_in ? <Frame session={session} left={ask} /> : <Gate session={session} done={ask} />;
+  if (!session.passcode || session.choose) return <SetUp session={session} done={ask} />;
+  return session.signed_in ? <Frame session={session} /> : <SignIn session={session} done={ask} />;
 }
 
 folds();

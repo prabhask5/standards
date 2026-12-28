@@ -268,7 +268,7 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		{"❌", "atlas: main is red", "Tiles are read once\n✗ unit: import::keeps_the_order\n✗ unit: import::skips_what_is_empty", 4},
 		{"✅", "atlas: main is green again", "Rows keep their order", 2},
 		{"❌", "atlas #212 failed", "Import rows on every core\n✗ unit: import::keeps_the_order", 3},
-		{"⚠️", "atlas #211 is held up", "Nothing of it failed. Standards could not finish: download base images", 3},
+		{"⚠️", "atlas #211 is held up", "Nothing of it failed. standards could not finish: download base images", 3},
 		{"❌", "atlas: the night failed", "✗ unit: restore on ubuntu\nand 2 more", 3},
 		{"❌", "atlas: a release failed", "Release (minor)", 4},
 		{"✅", "atlas v1.5.0 is out", "it is published", 3},
@@ -323,7 +323,7 @@ func TestTheDemoHasAnAddressOfItsOwnAndIsAModeForTheOthers(t *testing.T) {
 		return w.Code, w.Header(), w.Body.String()
 	}
 	for path, src := range map[string]string{"/": "/assets/a.js", "/pulls/alex/atlas/212": "/assets/a.js", "/demo": "/demo/assets/a.js", "/demo/pulls/alex/atlas/212": "/demo/assets/a.js", "/demonstration": "/assets/a.js"} {
-		if code, _, text := get(path, false); code != 200 || !strings.Contains(text, `src="`+src+`"`) || !strings.Contains(text, `name="build"`) {
+		if code, _, text := get(path, false); code != 200 || !strings.Contains(text, `src="`+src+`"`) || !strings.Contains(text, `name="version"`) {
 			t.Errorf("%s: %d %s", path, code, text)
 		}
 	}

@@ -524,7 +524,7 @@ main {
     margin-left: 0.5rem;
   }
 }
-@media (max-width: 48rem) {
+@media (max-width: 56.24rem) {
   .passing {
     top: calc(0.0625rem + env(safe-area-inset-top));
     height: 0.9375rem;

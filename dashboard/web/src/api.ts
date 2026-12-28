@@ -355,12 +355,27 @@ export interface Prefs {
   app_id: number;
   address: string;
 }
-/** An app that was let in. */
+/** A browser that is signed in. */
 export interface Device {
   id: string;
   name: string;
-  made: string;
   seen: string;
+  this: boolean;
+}
+/** Lets a program in. What it is itself is only said when it is made. */
+export interface Token {
+  id: string;
+  name: string;
+  /** What it begins with. */
+  begin: string;
+  made: string;
+  seen: string | null;
+}
+export interface Passkey {
+  id: string;
+  name: string;
+  made: string;
+  seen: string | null;
 }
 /** How GitHub's webhooks fare on their way here. */
 export interface Hooks {
@@ -376,23 +391,67 @@ export class Refused extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The word a program acts on. */
+    readonly code = "",
+    /** Seconds until asking again is of use. */
+    readonly wait = 0,
   ) {
     super(message);
   }
 }
 
+/** Whoever listens to the server. */
+export interface Hears {
+  /** The stream is there; which version of the dashboard answers. */
+  ready: (version: string) => void;
+  /** Something changed: what to read again. */
+  names: (all: string[]) => void;
+  /** The connection lives. */
+  beat: () => void;
+  /** It ended, or never began. */
+  over: () => void;
+}
 /** How the server is asked, and how it says what changed. The demo puts itself in its place. */
 export const wire = {
   ask: (path: string, how: RequestInit): Promise<Response> => fetch(path, how),
-  line: (): Line => new EventSource("/api/v1/events"),
+  /** Listens until what it gives back is called. (Read by hand: an EventSource keeps to itself that the server still
+   *  says something, and asks again when it likes.) */
+  live: (hears: Hears): (() => void) => {
+    const end = new AbortController();
+    void (async () => {
+      const res = await fetch("/api/v1/live", { signal: end.signal, headers: { Accept: "text/event-stream" }, cache: "no-store" });
+      if (res.status === 401) window.dispatchEvent(new Event("signed-out")); // (another device ended this one)
+      if (!res.ok || !res.body) throw new Error();
+      const text = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let left = "";
+      for (;;) {
+        const { value, done } = await text.read();
+        if (done) return;
+        const all = (left + value).split("\n\n");
+        left = all.pop()!;
+        for (const one of all) {
+          const says = (what: string) =>
+            one
+              .split("\n")
+              .find((l) => l.startsWith(what))
+              ?.slice(what.length) ?? "";
+          if (one.startsWith(":")) hears.beat();
+          else if (says("event: ") === "ready") hears.ready((JSON.parse(says("data: ")) as { version: string }).version);
+          else if (says("event: ") === "change") hears.names((JSON.parse(says("data: ")) as { names: string[] }).names);
+        }
+      }
+    })()
+      .catch(() => undefined)
+      .finally(() => end.signal.aborted || hears.over());
+    return () => end.abort();
+  },
 };
-export type Line = Pick<EventSource, "onmessage" | "onerror" | "onopen" | "readyState" | "close">;
 
-/** `path` is under /api/v1, or begins with a slash: /auth is what only the owner's browser does. */
+/** Asks the server. `path` is under /api/v1. */
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await wire.ask(path.startsWith("/") ? path : `/api/v1/${path}`, {
+    res = await wire.ask(`/api/v1/${path}`, {
       method,
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -400,22 +459,25 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   } catch {
     throw new Refused(0, "The dashboard cannot be reached.");
   }
-  const said = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const said = (await res.json().catch(() => ({}))) as T & { error?: { code: string; message: string } };
   if (!res.ok) {
-    if (res.status === 401 && path !== "/auth/session") window.dispatchEvent(new Event("signed-out"));
-    throw new Refused(res.status, said.error ?? `The dashboard answered ${res.status}.`);
+    const { code = "", message = `The dashboard answered ${res.status}.` } = said.error ?? {};
+    if (code === "signed_out") window.dispatchEvent(new Event("signed-out"));
+    throw new Refused(res.status, message, code, Number(res.headers.get("Retry-After")) || 0);
   }
   return said;
 }
 
-// One connection for the whole page. Whoever shows something listens for its name. The server says
-// something every fifteen seconds, so a connection that is silent for longer is dead, whatever the browser
-// thinks: a phone that slept, a network that changed.
+// One connection for the whole page. Whoever shows something listens for its name. The server says something every
+// twenty seconds, so a connection that is silent for longer is dead, whatever the browser thinks: a phone that slept,
+// a network that changed.
 const ears = new Set<(what: string) => void>();
-const SILENCE = 40_000;
-let line: Line | undefined;
+const SILENCE = 45_000;
+let end: (() => void) | undefined;
 let heard = 0;
 let up = false;
+let tries = 0;
+let retry = 0;
 const lookers = new Set<(up: boolean) => void>();
 function say(now: boolean): void {
   if (up !== now) lookers.forEach((f) => f(now));
@@ -424,11 +486,11 @@ function say(now: boolean): void {
 const tell = (what: string) => ears.forEach((f) => f(what));
 
 // The program this page came from, and whether another one answers by now: a deployment.
-const from = document.querySelector<HTMLMetaElement>('meta[name="build"]')?.content;
+export const from = document.querySelector<HTMLMetaElement>('meta[name="version"]')?.content;
 const newer = new Set<() => void>();
 let replaced = false;
-function answers(build: string): void {
-  if (!from || build === from) return;
+function answers(version: string): void {
+  if (!from || version === from) return;
   replaced = true;
   newer.forEach((f) => f());
 }
@@ -444,30 +506,48 @@ export function useNewer(): boolean {
   return now;
 }
 
-function connect(): void {
-  line?.close();
+/** Listens anew, at once. One that ends is begun again after a second, then after twice as long, up to thirty. */
+export function connect(): void {
+  window.clearTimeout(retry);
+  end?.();
   heard = Date.now();
-  const mine = (line = wire.line());
-  mine.onmessage = (e: MessageEvent<string>) => {
-    heard = Date.now();
-    if (e.data.startsWith("build:")) answers(e.data.slice(6));
-    else if (e.data !== "here") tell(e.data);
-  };
-  mine.onerror = () => say(false);
-  mine.onopen = () => {
-    heard = Date.now();
-    if (!up) tell("all"); // what was missed meanwhile
-    say(true);
-  };
+  const mine: () => void = (end = wire.live({
+    ready: (version) => {
+      heard = Date.now();
+      tries = 0;
+      answers(version);
+      tell("all"); // what was missed until now
+      say(true);
+    },
+    names: (all) => {
+      heard = Date.now();
+      all.forEach(tell);
+    },
+    beat: () => void (heard = Date.now()),
+    over: () => {
+      if (end !== mine) return;
+      say(false);
+      retry = window.setTimeout(connect, Math.min(30_000, 1000 * 2 ** tries++));
+    },
+  }));
+}
+
+/** Listens no more: whoever was here has signed out. */
+export function hush(): void {
+  window.clearTimeout(retry);
+  end?.();
+  end = undefined;
+  up = false;
 }
 
 let watched = false;
 export function listen(): void {
+  tries = 0;
   connect();
   if (watched) return;
   watched = true;
   window.setInterval(() => {
-    if (!document.hidden && Date.now() - heard > SILENCE) {
+    if (end && !document.hidden && Date.now() - heard > SILENCE) {
       say(false);
       connect();
     }
@@ -475,12 +555,13 @@ export function listen(): void {
   let left = 0;
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) left = Date.now();
-    else if (line?.readyState !== EventSource.OPEN || Date.now() - heard > SILENCE / 2) {
+    else if (!end) return;
+    else if (!up || Date.now() - heard > SILENCE / 2) {
       say(false);
       connect();
     } else if (Date.now() - left > 5000) tell("all");
   });
-  window.addEventListener("online", connect);
+  window.addEventListener("online", () => end && connect());
 }
 
 /** Whether what changes reaches this page as it does. */
@@ -500,6 +581,12 @@ export function forget(): void {
   known.clear();
   replaced = false;
 }
+/** Reads something before the page that shows it is there. */
+export const warm = (path: string) =>
+  void call("GET", path).then(
+    (got) => known.set(path, got),
+    () => undefined,
+  );
 const GAP = 300; // between two readings while events come in a burst
 const LOOK = 10_000;
 

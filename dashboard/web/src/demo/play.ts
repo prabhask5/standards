@@ -96,7 +96,7 @@ export function room(for_?: Element): { top: number; foot: number } {
   const guide = document.querySelector<HTMLElement>(".guide")?.offsetHeight ?? 0;
   const own = !for_ || !for_.closest("dialog, .bar, .sheet, .says");
   const bar = own ? (document.querySelector<HTMLElement>("#app .bar")?.offsetHeight ?? 0) : 0;
-  const wide = innerWidth > 768;
+  const wide = innerWidth >= 900;
   return { top: 8, foot: innerHeight - (wide ? 0 : guide + 8) - (bar ? bar + 12 : 0) };
 }
 export function inRoom(e: Element): boolean {
@@ -133,7 +133,7 @@ export class Hand {
         !underWay() &&
         (how.pace === "never" ||
           !!how.busy ||
-          !document.querySelector("#app .waiting, #app .asking, #app .button.busy, dialog[data-leaves]")),
+          !document.querySelector("#app .waiting, #app .asking, #app .button.busy, #app .keypad[aria-busy='true'], dialog[data-leaves]")),
       this.fast ? 3000 : 6000,
     );
     await wait(this.fast ? 4 : 200);
@@ -224,6 +224,8 @@ export class Hand {
     if (!inRoom(e)) await this.scrollTo(e);
     e = targetOf(p) ?? e;
     if ("pad" in p) {
+      // (what was typed before is looked at first, and the dots are empty again)
+      await this.until(() => !document.querySelector("#app .keypad .on, #app .keypad[aria-busy='true']"), 3000);
       for (const [i, digit] of [...p.pad].entries()) {
         const key = [...document.querySelectorAll<HTMLElement>("#app .keys button")].find((k) => k.textContent === digit);
         if (!key) return false;

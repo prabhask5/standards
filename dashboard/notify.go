@@ -139,7 +139,7 @@ func (n *Notifier) run(r Run) {
 	switch {
 	case r.State == "standards":
 		x.Kind, x.What, x.Mood, x.Title = "system", "held", "caution", what+" is held up"
-		x.Text = strings.TrimSpace(r.Title + "\nNothing of it failed. Standards could not finish: " + strings.Join(r.Incidents, ", "))
+		x.Text = strings.TrimSpace(r.Title + "\nNothing of it failed. standards could not finish: " + strings.Join(r.Incidents, ", "))
 	case r.State == "failed" && r.Mode == "release":
 		x.Kind, x.What, x.Title = "needs", "release", short(r.Repo)+": a release failed"
 	case r.State == "failed" && r.Mode == "nightly":

@@ -19,6 +19,25 @@ const Icon = ({ children, size = 22 }: { children: ComponentChildren; size?: num
 
 /** The places' marks, drawn for this page: things of a railway where one fits. */
 export const ICONS: Record<string, ComponentChildren> = {
+  passkey: (
+    <Icon>
+      <circle cx="9" cy="8" r="4" />
+      <path d="M2.5 20c0-4 3-6 6.5-6 1.3 0 2.5.3 3.5.8" />
+      <circle cx="17.5" cy="13" r="2.8" />
+      <path d="M17.5 15.8V21l1.6-1.3M17.5 18l1.6-1" />
+    </Icon>
+  ),
+  copy: (
+    <Icon>
+      <rect x="8" y="8" width="12" height="12" rx="2.5" />
+      <path d="M16 5.5A2 2 0 0 0 14 4H6a2 2 0 0 0-2 2v8a2 2 0 0 0 1.5 2" />
+    </Icon>
+  ),
+  plus: (
+    <Icon>
+      <path d="M12 5v14M5 12h14" />
+    </Icon>
+  ),
   "/": (
     <Icon>
       <path d="M4 20h16M6 20V10l6-5 6 5v10M10 20v-5h4v5" />

@@ -17,8 +17,8 @@ type door int
 
 const (
 	open  door = iota // anyone
-	mine              // the owner's browser, or an app that was let in
-	pages             // the owner's browser only
+	mine              // the owner's browser, or a token
+	pages             // the owner's browser only: who may come in
 )
 
 // param is something in a route's address.
@@ -76,8 +76,11 @@ func openAPI(all []route) obj {
 			continue
 		}
 		op := obj{"operationId": r.id, "summary": r.says}
-		if r.door == open {
+		switch r.door {
+		case open:
 			op["security"] = []obj{}
+		case pages:
+			op["security"] = []obj{{"browser": []string{}}}
 		}
 		params := []obj{}
 		for part := range strings.SplitSeq(r.path, "/") {
@@ -111,7 +114,9 @@ func openAPI(all []route) obj {
 		}
 		at[strings.ToLower(r.method)] = op
 	}
-	paths["/api/v1/events"] = obj{"get": obj{"operationId": "events", "summary": eventsSay(),
+	schema(reflect.TypeFor[Ready](), defs)
+	schema(reflect.TypeFor[Changed](), defs)
+	paths["/api/v1/live"] = obj{"get": obj{"operationId": "live", "summary": liveSay(),
 		"responses": obj{"200": obj{"description": "It goes on until one side ends it.", "content": obj{"text/event-stream": obj{"schema": obj{"type": "string"}}}}}}}
 	paths["/api/v1/pictures/{owner}/{name}/{commit}/{path}"] = obj{"get": obj{"operationId": "picture",
 		"summary":    "A picture of a repository as it is at a commit (40 characters). `path` may have slashes in it. What a description or a comment shows of a private repository has its address here.",
@@ -121,10 +126,11 @@ func openAPI(all []route) obj {
 	return obj{
 		"openapi": "3.1.0",
 		"info": obj{"title": "The standards dashboard", "version": "1",
-			"description": "What the dashboard's page shows and does, for other programs. It grows: fields, routes and words of a list are added, and none is taken away or changes its meaning, so leave out what you do not know. Every GET answers with an ETag. See docs/dashboard.md, For other programs."},
-		"security":   []obj{{"app": []string{}}},
-		"paths":      paths,
-		"components": obj{"securitySchemes": obj{"app": obj{"type": "http", "scheme": "bearer", "description": "The token POST /api/v1/pair gave."}}, "schemas": defs},
+			"description": "What the dashboard's page shows and does, for other programs. It grows: fields, routes and words of a list are added, and none is taken away or changes its meaning, so leave out what you do not know. Every GET answers with an ETag. See docs/dashboard.md, For other programs, and docs/iphone-app.md."},
+		"security": []obj{{"token": []string{}}, {"browser": []string{}}},
+		"paths":    paths,
+		"components": obj{"securitySchemes": obj{"token": obj{"type": "http", "scheme": "bearer", "description": "One from Settings, API tokens. It begins with st_ and does not run out."},
+			"browser": obj{"type": "apiKey", "in": "cookie", "name": cookieName, "description": "The browser the owner signed in with. No token can do what only this may."}}, "schemas": defs},
 	}
 }
 
@@ -150,10 +156,14 @@ func schema(t reflect.Type, defs obj) obj {
 	switch {
 	case t == reflect.TypeFor[time.Time]():
 		return obj{"type": "string", "format": "date-time"}
+	case t == reflect.TypeFor[Bytes]():
+		return obj{"type": "string", "format": "base64url"}
 	case t.Kind() == reflect.Pointer:
 		return schema(t.Elem(), defs)
 	}
 	switch t.Kind() {
+	case reflect.Interface: // (GitHub's own form)
+		return obj{}
 	case reflect.String:
 		return obj{"type": "string"}
 	case reflect.Bool:
@@ -209,11 +219,11 @@ func fields(t reflect.Type, defs obj) obj {
 	return obj{"type": "object", "properties": props, "required": must}
 }
 
-// eventsSay is the stream in words, with every name there is.
-func eventsSay() string {
-	out := "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:"
+// liveSay is the stream in words, with every name there is.
+func liveSay() string {
+	out := "One stream (server-sent events) that goes on for as long as you hold it. `ready` comes at once: its data is a `Ready`. `change` comes for whatever changed: its data is a `Changed`, whose names say what to read again. A line `: beat` comes every 20 seconds and says that the connection lives. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:"
 	for _, n := range nameList {
 		out += "\n- `" + n.name + "`: " + n.says + "."
 	}
-	return out + "\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
+	return out + "\n\nWhat was told while nobody listened is not told again: after `ready`, read once more what you show. The stream has no end of its own; a stream ends at once when its token is stopped or its browser is signed out. A client leaves out a name it does not know."
 }

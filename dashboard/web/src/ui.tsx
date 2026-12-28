@@ -142,7 +142,7 @@ export function Press({
 }: {
   go: () => Promise<unknown>;
   doing: string;
-  kind?: "main" | "danger" | "";
+  kind?: "main" | "danger" | "wide" | "";
   children: ComponentChildren;
 }) {
   const [busy, setBusy] = useState(false);
@@ -171,10 +171,12 @@ export function Act<T>({
   method = "POST",
   doing,
   done,
+  title,
   ask,
   yes,
   after,
   kind = "",
+  small,
   off,
   children,
 }: {
@@ -183,15 +185,18 @@ export function Act<T>({
   method?: string;
   /** What the button says until GitHub has answered. */
   doing: string;
-  /** What is said once it is done. */
+  /** What is said once it is done, if anything. */
   done: string;
-  /** What will happen, when that is worth a second look. */
+  /** The question, where the button's own words with a question mark are not enough. */
+  title?: string;
+  /** What will happen, where that cannot be undone. */
   ask?: ComponentChildren;
   /** What the button of that says, where it is not what this one says. */
   yes?: string;
   /** Gets what the dashboard answered: how the thing is now. */
   after?: (now: T) => void;
   kind?: "main" | "danger" | "";
+  small?: boolean;
   /** Why it cannot be pressed now: it stays in its place, greyed out. */
   off?: string;
   children: ComponentChildren;
@@ -200,14 +205,14 @@ export function Act<T>({
   const dialog = useRef<HTMLDialogElement>(null);
   // What was asked stays as it was while its sheet goes: the page may know the answer before that.
   const [asked, setAsked] = useState<{ ask: ComponentChildren; yes: ComponentChildren; title: ComponentChildren }>();
-  const it = asked ?? { ask, yes: yes ?? children, title: children };
+  const it = asked ?? { ask, yes: yes ?? children, title: title ?? <>{children}?</> };
   const go = async () => {
     setAsked(it);
     lower(dialog.current);
     setBusy(true);
     try {
       const now = await call<T>(method, path, body);
-      toast(done);
+      if (done) toast(done);
       after?.(now);
     } catch (e) {
       toast((e as Error).message);
@@ -219,7 +224,7 @@ export function Act<T>({
     <>
       <button
         type="button"
-        class={`button ${kind} ${busy ? "busy" : ""}`}
+        class={`button ${kind} ${small ? "small" : ""} ${busy ? "busy" : ""}`}
         disabled={busy || !!off}
         aria-busy={busy}
         title={off}
@@ -232,14 +237,14 @@ export function Act<T>({
         {busy ? doing : children}
       </button>
       {ask && (
-        <Sheet at={dialog} title={<>{it.title}?</>}>
+        <Sheet at={dialog} title={it.title}>
           {it.ask}
           <div class="acts">
-            <button type="button" class="button" onClick={() => lower(dialog.current)}>
-              Not now
-            </button>
-            <button type="button" class={`button ${kind || "main"}`} onClick={() => void go()}>
+            <button type="button" class="button sure" onClick={() => void go()}>
               {it.yes}
+            </button>
+            <button type="button" class="button" onClick={() => lower(dialog.current)}>
+              Stay
             </button>
           </div>
         </Sheet>
@@ -571,7 +576,7 @@ export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: S
   const from = Math.min(...jobs.map((j) => at(j.queued)));
   const to = Math.max(from + 60_000, ...jobs.map((j) => at(j.ended)));
   const rowH = tall ? 22 : 9;
-  const narrow = window.innerWidth < 768;
+  const narrow = window.innerWidth < 900;
   const left = tall ? (narrow ? 90 : 150) : 0;
   const W = narrow ? 360 : 1000;
   const x = (t: number) => left + ((t - from) / (to - from)) * (W - left);
@@ -757,7 +762,7 @@ function NoJobs({ run }: { run: Detail }) {
   if (run.state === "running")
     return (
       <Empty title="It is being planned">
-        Standards looks at what changed and works out which suites have to run. They show here in a moment.
+        standards looks at what changed and works out which suites have to run. They show here in a moment.
       </Empty>
     );
   if (run.state === "cancelled")

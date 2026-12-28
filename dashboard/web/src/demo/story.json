@@ -28620,7 +28620,7 @@
         }
       ],
       "click": "https://ci.example.com/runs/alex/atlas/4",
-      "message": "Bump serde from 1.0.219 to 1.0.221\nNothing of it failed. Standards could not finish: download base images",
+      "message": "Bump serde from 1.0.219 to 1.0.221\nNothing of it failed. standards could not finish: download base images",
       "priority": 3,
       "title": "⚠️ atlas #211 is held up",
       "topic": "topic"

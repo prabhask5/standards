@@ -296,7 +296,7 @@ function Anyway({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) => v
   const { data } = useData<Prefs>("settings", (w) => w === "settings");
   if (data?.app && !data.merge_anyway)
     return (
-      <Link class="button" to="/settings">
+      <Link class="button" to="/settings/merging">
         Merge anyway is off
       </Link>
     );

@@ -549,11 +549,12 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `progress.go` | What the jobs of a run that goes on have done so far, steps and tests ([Live results](#live-results)): in memory, for the last 60 runs, and checked against GitHub's keys |
 | `numbers.go` | Tests and metrics, worked out from the records. An index of every test's runs is kept in memory and follows the records, so a search over many thousands of tests is one pass over names, and a page of them is all that leaves |
 | `notify.go` | Pushes through ntfy: four kinds, each at once, collected or never, with quiet hours. What was said and what waits is on the disk, so a restart loses none and two copies on one directory (a new version while the old one still runs) say a thing once |
-| `names.go`, `hub.go` | What changed, by name, and one event stream for each open page or app. It carries names ("this pull request changed"), not data: whoever listens reads again what it shows. A run that goes on is looked at while somebody listens (`follow`): what a job wrote down, or a webhook that was lost, is said by no webhook |
+| `names.go`, `hub.go` | What changed, by name, and one stream (`/api/v1/live`) for each open page or app. It carries names ("this pull request changed"), not data: whoever listens reads again what it shows. A run that goes on is looked at while somebody listens (`follow`): what a job wrote down, or a webhook that was lost, is said by no webhook |
 | `describe.go`, `openapi.json` | Every route is made with the type it answers (`serve`), and the description of the API is read from those types; a test holds the committed file to it |
-| `apps.go`, `notices.go` | Letting other programs in, and what is worth telling the owner, kept for them |
+| `access.go`, `passkey.go`, `passkeys.go` | Who may come in ([below](#who-may-come-in)) |
+| `notices.go` | What is worth telling the owner, kept for other programs |
 | `iphone.go` | The owner's iPhone apps as the page they are installed from has them ([What the dashboard knows](#what-the-dashboard-knows)), what of them waits for the owner, and a pull request's pictures |
-| `store.go`, `auth.go` | Files in `DATA_DIR`, each written whole and moved into place; the passcode (PBKDF2), sessions (kept as hashes), and the slowing down of guesses |
+| `store.go`, `auth.go` | Files in `DATA_DIR`, each written whole and moved into place; the passcode's hash (PBKDF2) and which site a request came from |
 | `web/` | The interface: Preact, no router or chart library, 55 KB gzip and its typeface; what colours a change is apart, and fetched with the first change that is opened |
 | `fakegithub/` | The invented GitHub of the tests |
 
@@ -568,22 +569,34 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 - *A description is GitHub's own HTML* (asked for as such, so links, images and task lists are as on GitHub), cleaned once more in the browser; its images are signed by GitHub for minutes, so that answer is used again for two at most.
 - *Nothing is ever blank.* Where something would be and is not, the page says what that means and what makes it come (`Empty` in `ui.tsx`): a run that waits for the one before it, that was dropped for a newer one, a chart with no runs in its time. A test empties every answer of the server and looks for boxes and headings with nothing in them.
 - *What is pressed answers at once.* A button says that it is at work from the press on (`Act`, `Press`), what it reads has its shape meanwhile, and a list that is asked something else shows that it is looking (`Asking`).
-- *A page from before a deployment says so.* The program puts its own checksum into the page and says it first on every event stream; a page that hears another one offers to load again (`useNewer`). It never does so by itself: somebody may be writing.
+- *A page from before a deployment says so.* The program puts its version into the page and says it first on every stream; a page that hears another one offers to load again (`useNewer`). It never does so by itself: somebody may be writing.
 - *A phone's pages move as an app's do* (`router.tsx`, `motion.ts`). Into a run or a pull request the page slides in from the right, back it slides away, and between the places of the bar it changes softly, with the browser's view transitions; a question is a sheet that rises from below and can be pulled down. The browser keeps each page's place, its filters and tabs are in its address, and *back* goes where the page was opened from. An animation of the style sheet is written out with its name: a shorthand without one is `none` to the minifier. WebKit does not always paint the bar's new picture before a transition ends, so the old one stays under it, and the bar says where one goes before the page moves. With less motion wanted, nothing moves at all.
 - *What is read has a shape meanwhile* (`loading.tsx`). Every page waits in its own layout, made of the page's own classes, so what comes stands where its place was held (a test compares the two); a train goes over it and its light across. The train and the light are all that moves, two elements that are painted once; the shapes stand still but for the metrics page's charts, and what arrives comes in its few large parts. Nothing inside a drawing moves while a page waits: *it runs while the browser is busiest, and a part that moves in a drawing has the whole drawing painted again for every frame* (a test looks at every animation that runs). An answer within a tenth of a second is not announced. All of it moves by `transform` and `opacity`, and stands still for who asks for less motion. The first reading of GitHub takes minutes, so it has a screen of its own that says which repository it is at: the server tells of each one it has read (`first` in the answer to `home`), and of no later round.
 - *Charts draw themselves once*, when they come on the screen, and not at all for who asks for less motion: lamps light along their line, runs fall into place, bars grow, lines are drawn. The marks there are hundreds of are played on one canvas over the drawing (`cast.ts`), which reads their places and colours from the drawing and goes when they have arrived: *as animations of the drawing's own parts, 640 runs kept a slow computer busy for longer than they moved.* A chart is drawn when the reader comes near it. A day or week with nothing is bridged by a faint line, never drawn as zero. The time shown is the shortest of 7 days, 30 days and 12 weeks that has a good part of the runs, by the day where it is short, and a chart begins where its measure does: *twelve weeks for everything pressed a repository's first busy week into the last centimetre.* The few runs that took far longer than the rest stand on the top edge as open rings, and the card says so. The same numbers are there as a table.
-- *The passcode is digits*, tapped on a keypad, so signing in takes one thumb. Guesses are slowed down by the server.
+- *The passcode is digits*, tapped on a keypad, so signing in takes one thumb, and the last one sends it: there is no button for that anywhere. The page knows how many there are from `GET session`. *A stranger may know that too: with a wait after five wrong ones, the length is no help.*
+- *What cannot be undone asks*, in a sheet with a red button that has the action's own verb, and *Stay*. A merge, a release and "Merge anyway" keep the checks they have beside it.
 
 #### Other programs
 
 The page and an app have the same API, `/api/v1`, and it may be open to the internet while everything else has a sign-in in front of it. So:
 
-- *The passcode is nowhere under `/api/v1`.* It has six digits or more, and one count of wrong tries for everybody: open to all, a stranger could guess, and lock the owner out by guessing. Signing in, and everything that says who may come in, is under `/auth`, for the owner's browser only: an app cannot let in another. A test asks every route as a stranger and as an app.
-- *An app is let in from the page* (`apps.go`), as OAuth does it for programs on a phone: a page asks the owner, and hands a code to an address only the app answers; the code works once, with a secret only the app has (PKCE). *Tokens made at Cloudflare would have to be copied into the phone, and would let in nobody without Cloudflare.* The app needs to know nothing of what stands in front.
+- *Everything is under `/api/v1`, signing in too*, and each route says who may: anyone, the owner's browser or a token, or the browser alone (`door` in `describe.go`). *Nothing the API needs may lie anywhere else, or it would not be there where only `/api` is open.* A test asks every route as a stranger and with a token.
+- *A token is made by the owner and typed into the app*, beside the address: two things an app asks for, and nothing of what stands in front of the dashboard. What a token may not do is a 403 (`browser_only`) and not a 401, which an app takes for its token's end.
 - *The description cannot be wrong*: a handler's type is what `openapi.json` says it answers. Lists of words are open in it, because they grow.
 - *Notices are kept whatever ntfy is told to* (`notices.go`): who pushes them has rules of its own. They are added to a file, line by line, because two containers share the directory during a deployment.
 - *An answer nothing changed in is the same to the byte*, so its `ETag` holds; times that only say "now" are to the minute.
 - *A merge can name the commit that was shown.* Between a push on a phone and the thumb on it there may be another commit.
+
+#### Who may come in
+
+`access.json` (`access.go`) has the browsers that are signed in, the tokens and the passkeys, each secret only as its hash, and how often somebody guessed. *It is a file of its own because it is written all day long (when a device was last seen), and `settings.json` has the App's key in it.*
+
+- **Wrong passcodes** count together, whoever sends them, on the disk: five are free, then 30 seconds, doubling to an hour. *The page's API is open to the internet, so an address says nothing, and a count for each would be none.* So a stranger can hold the passcode up for an hour, but never a passkey, a device that is signed in or a token.
+- **From before**: sessions of `settings.json` are taken over as they come, with nobody signed out. A code that is no passcode of 6 to 12 digits lets its owner in once more (`Choose`), and the page then asks for one; as long as nobody knows the length, the keypad sends after a short pause or with Enter, and has letters.
+- **`RESET_PASSCODE`** is obeyed once and remembered while it stays set, because a container restarts with the same environment.
+- **Passkeys** (`passkey.go`) are WebAuthn with the standard library: the challenge is used once and within five minutes, the origin and the address are compared, the owner has to have been verified, and the counter may not go back. The CBOR reader takes only what authenticators write, and is fuzzed.
+- **The lock of a device** (`web/src/lock.ts`) is the page's own and no protection of the server: it has to open with no signal, so the browser keeps a salt and what 600,000 rounds of PBKDF2 make of the passcode. One changed elsewhere is asked of the server.
+- **Who was signed out hears it at once**: its stream ends, and the page asks who it is.
 
 #### How it stays current
 
@@ -602,7 +615,7 @@ What is on a page has four sources, each a net under the one before:
 
 **Whether it can merge** GitHub works out only when asked, anew after each push to the base, and says `unknown` meanwhile. The page says "GitHub is checking", and it is asked again after 1, 2, 4… seconds, six times.
 
-**The page** reads again at the first event, and takes what comes while it reads together afterwards. It reads everything again when it is looked at after a while, and connects anew when it heard nothing for 40 seconds (the server says something every 15), because a phone that slept does not notice that its connection is dead. While a run goes on its page also asks every ten seconds.
+**The page** reads again at the first event, and takes what comes while it reads together afterwards. It reads everything again when it is looked at after a while, and connects anew when it heard nothing for 45 seconds (the server says something every 20), because a phone that slept does not notice that its connection is dead. While a run goes on its page also asks every ten seconds.
 
 **A run that was started again** is timed from its last attempt, and its line shows only what that attempt ran. GitHub lists the jobs that had passed once more, with their old times and a new `created_at`, which is after they ended: by that they are told apart, and named in a sentence below the line.
 
@@ -610,7 +623,7 @@ What is on a page has four sources, each a net under the one before:
 
 **A run held up by standards is not red.** Its record says `pending`; the pull request then reads "Held up by standards", and "Merge anyway" merges it through the App's bypass of the ruleset, which reaches pull requests only and never a push. The dashboard refuses it when any job of the change itself failed.
 
-The switch is `PUT /auth/merge-anyway` (`anyway.go`; [the ruleset](#the-reconciler) says what becomes of it). The dashboard keeps for which App it was last said, and says it again once it has another. It does not compare it with the variable all the time, or two dashboards would never agree. One whose App the rules let through already, from before there was a switch, finds it on.
+The switch is `PUT /api/v1/settings/merge-anyway` (`anyway.go`; [the ruleset](#the-reconciler) says what becomes of it). The dashboard keeps for which App it was last said, and says it again once it has another. It does not compare it with the variable all the time, or two dashboards would never agree. One whose App the rules let through already, from before there was a switch, finds it on.
 
 **One suite on a branch** is `ci.yml` started with `suite`, as `standards run --on ci` does, on the default branch or one with an open pull request. Such a run (`mode: one`) says nothing of the others, so it is in no metric and changes no repository's state. The runs of a version that is tried (`standards/run-canary-…`) are not shown at all.
 
@@ -618,7 +631,7 @@ The switch is `PUT /auth/merge-anyway` (`anyway.go`; [the ruleset](#the-reconcil
 
 **One release at a time.** *Release* starts `ci.yml` with `mode: release`. GitHub takes any number of those and makes them one after the other, so a second press would release the same commits again under the next number. The dashboard therefore reads the repository's runs first and refuses (409, and a grey button) while one makes a release: a run that was asked for, a tag's, or, where every merge is a release (`when = "merge"`), `main`'s. Until GitHub shows the run, its own note that one was asked for counts, for two minutes at most.
 
-**The App outlives the data directory.** Its key does not, and GitHub shows a key once. `POST /auth/github` takes the App's number and a new key: the App must be one that may write contents, issues and pull requests, since its webhook is then pointed at this dashboard with a new secret (`PATCH /app/hook/config`), which must not happen to the webhook Worker's App. `GITHUB_APP_ID` and `GITHUB_APP_KEY` do the same at the start of a dashboard that has no App.
+**The App outlives the data directory.** Its key does not, and GitHub shows a key once. `POST /api/v1/github` takes the App's number and a new key: the App must be one that may write contents, issues and pull requests, since its webhook is then pointed at this dashboard with a new secret (`PATCH /app/hook/config`), which must not happen to the webhook Worker's App. `GITHUB_APP_ID` and `GITHUB_APP_KEY` do the same at the start of a dashboard that has no App.
 
 **Quarantine by hand** is the repository variable `STANDARDS_QUARANTINE` (`{"add": [...], "release": [...], "at": {"suite::test": "when it was let out"}}`), which the dashboard writes and every run reads next to the history (`ci/standards_ci/history.py`). The page shows it at once, and goes by the runs' records again from the first run that began after it. A test a repository marks `never-quarantine` decides whatever the variable says.
 
@@ -629,8 +642,8 @@ The switch is `PUT /auth/merge-anyway` (`anyway.go`; [the ruleset](#the-reconcil
 - *A webhook can be ahead of GitHub's own answers.* A job is therefore answered as the later of the two has it, and the names of the rest are told once more after two seconds.
 - *Nothing goes on for ever.* A run that goes on here and is not among GitHub's last ones any more is asked for by itself, and leaves the list where GitHub has none such. GitHub also announces a run by its workflow's name before it has its own, so a machine or a try of the canary can be taken for CI at first: it leaves the list as soon as it says what it is.
 - *Names wait 50 ms for others* (`hub.go`) and go out together, each once; more than 256 are `all`. Whoever does not take them holds nobody back.
-- *Who may listen is looked at when it changes*, not at the next beat: a removed app's stream ends at once. The beat renews the token of who listens.
-- *What stands between.* Cloudflare compresses, and so holds back, a stream that does not say `no-transform`, and ends one that is silent for 100 seconds; a beat comes every 15.
+- *Who may listen is looked at when it changes*, not at the next beat: the stream of a stopped token or a device that was signed out ends at once.
+- *What stands between.* Cloudflare compresses, and so holds back, a stream that does not say `no-transform`, and ends one that is silent for 100 seconds; a beat comes every 20.
 
 **The demo** (`web/src/demo`, `/demo`) is the same interface with another server behind it, which is a program in the browser. `world.ts` takes the place of `fetch` and of the event stream (`wire` in `api.ts`) and answers from `story.json`: what this program answers over the invented GitHub of its tests, recorded by a Go test that also fails when an answer has other fields by now (`demo_test.go`). Times are moved to the present, what is pressed changes that world, and runs go by in half a minute. `journeys.ts` holds the journeys: stories from one end to the other, as somebody would live them, which together show every state the interface has. *Whoever adds a state puts it where it would come in a story: the owner looks at the design there and nowhere else.*
 
@@ -643,11 +656,9 @@ The switch is `PUT /auth/merge-anyway` (`anyway.go`; [the ruleset](#the-reconcil
 - **It can be open while the dashboard is not.** The program serves the interface under `/` and once more under `/demo/`, assets and manifest included, so a sign-in in front has one path to let through. Nothing under `/demo` asks this server for anything, and there is no API there.
 - **It is a mode**: a cookie of the browser (`standards-demo`), by which the program sends every other page to its twin. The API, the webhooks and the sign-in never look at it.
 
-**Checking one that runs.** `qa.py` is let in as an app and checks what a person would otherwise have to: every route against its description, what a stranger gets, the event stream, the numbers against GitHub's, and with `--press` the buttons, on a pull request it makes and removes. The browser tests run it against the program under test.
+**Checking one that runs.** `qa.py` comes in with a token, as an app does, and checks what a person would otherwise have to: every route against its description, what a stranger gets, the event stream, the numbers against GitHub's, and with `--press` the buttons, on a pull request it makes and removes. The browser tests run it against the program under test.
 
-**An app without a way back.** A browser that comes back to an app's own scheme proves that the app is on the owner's device. A script has no such scheme, so it waits instead: `/pair` without `back` keeps the owner's answer for two minutes under the challenge, and only who has the secret behind it gets it. Somebody else could send the owner such an address; so the page then shows six signs of the challenge to compare, and says to go on only after having asked for it.
-
-**Security.** The first visit needs a key from the container's log. A session is a random token in an `HttpOnly`, `SameSite` cookie, and a request that changes something must come from the dashboard's own page. Webhooks count only with GitHub's signature. The App's key stays in `DATA_DIR`. The image is the program alone, without a shell, as a user without rights.
+**Security.** The first visit needs a key from the container's log. A browser that is signed in has a random word in an `HttpOnly`, `SameSite` cookie, and a request that changes something must come from the dashboard's own page. Webhooks count only with GitHub's signature. The App's key stays in `DATA_DIR`. The image is the program alone, without a shell, as a user without rights.
 
 ### The gate without a machine
 
@@ -671,7 +682,7 @@ The job `required` takes seconds, but it is a job: while all of the account's ma
 - **Releases** have checksums and build provenance attestations.
 - **The reconciler's token** is the most powerful credential involved: administration of every repository. It lives only as a secret of this repository and is used only by `reconcile.yml`. A failed scheduled run notifies, so an expired token is noticed.
 - **The webhook's App** can only run workflows and read files, and the Worker narrows each token further ([The webhook](#the-webhook)).
-- **The way into `main`** is a pull request and CI, for a stolen session too. With "Merge anyway" on, whoever holds the dashboard's session or its App's key can merge a pull request that has not passed; the dashboard itself refuses one in which something of the change failed. Turning it on takes the dashboard's own page: an app that was let in cannot. Where the rules ask for [the dashboard's check](#the-gate-without-a-machine), whoever holds the App's key can write that check too, so the key is worth as much as "Merge anyway" there. A session cannot: nothing in the interface or the API writes one.
+- **The way into `main`** is a pull request and CI, for a stolen session too. With "Merge anyway" on, whoever holds the dashboard's session or its App's key can merge a pull request that has not passed; the dashboard itself refuses one in which something of the change failed. Whoever has a token can turn it on, as the page can. Where the rules ask for [the dashboard's check](#the-gate-without-a-machine), whoever holds the App's key can write that check too, so the key is worth as much as "Merge anyway" there. A session cannot: nothing in the interface or the API writes one.
 
 ## Testing and CI
 

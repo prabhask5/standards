@@ -19,7 +19,7 @@ export function ReposPage() {
       {!on.length && (
         <Empty title="No repository uses standards yet">
           One shows here once its workflow calls standards. If one is missing, the dashboard's GitHub App may not be allowed to see it:{" "}
-          <Link to="/settings">Settings</Link>, Choose repositories.
+          <Link to="/settings/github">Settings</Link>, Choose repositories.
         </Empty>
       )}
       <Entries hidden={!on.length}>
@@ -81,8 +81,8 @@ export function RepoPage({ repo }: { repo: string }) {
           <h1>{short(repo)}</h1>
         </header>
         <Empty title="The dashboard cannot see this repository">
-          It was renamed or deleted, or the dashboard's GitHub App is not allowed to see it: <Link to="/settings">Settings</Link>, Choose
-          repositories.
+          It was renamed or deleted, or the dashboard's GitHub App is not allowed to see it: <Link to="/settings/github">Settings</Link>,
+          Choose repositories.
         </Empty>
       </>
     ) : (
@@ -353,7 +353,7 @@ function Standard({ repo }: { repo: Repo }) {
       <p class="quiet lead">
         {good === repo.standard.length
           ? "Everything is as the standard asks."
-          : `${good} of ${repo.standard.length} are as the standard asks. Standards puts settings right by itself; a file comes with a pull request`}
+          : `${good} of ${repo.standard.length} are as the standard asks. standards puts settings right by itself; a file comes with a pull request`}
         {good < repo.standard.length && (
           <>
             {pulls.length > 0 && ": "}

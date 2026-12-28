@@ -408,7 +408,7 @@ html[data-demo-way] #app {
   transition: none;
 }
 
-@media (max-width: 48rem) {
+@media (max-width: 56.24rem) {
   .guide {
     inset: auto 0 0;
     width: auto;

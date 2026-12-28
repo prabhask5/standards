@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,7 +36,7 @@ type Server struct {
 	address  string // where people reach it, without a slash at the end
 	web      http.Handler
 	started  time.Time
-	pairs    Pairs
+	asked    Questions
 	lines    Lines
 	api      []route       // everything routes() serves as JSON
 	looks    time.Duration // between two looks at a run that goes on (follow); as often as at everything else unless a test says
@@ -49,13 +48,17 @@ type Server struct {
 
 type handler func(w http.ResponseWriter, r *http.Request) (any, error)
 
-// say is an error with the status it is answered with.
+// say is an error with the status it is answered with, and for how many seconds asking again is of no use.
 type say struct {
 	status int
 	text   string
+	wait   int
 }
 
 func (e say) Error() string { return e.text }
+
+// idOf is an id that is a word, and no number of GitHub's.
+var idOf = []param{{name: "id"}}
 
 func (s *Server) routes() http.Handler {
 	m := http.NewServeMux()
@@ -69,35 +72,42 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /hooks/gate", s.gateUp)
 	s.lineRoutes(m)
 
-	// Whoever is not signed in, and what only a browser does. A sign-in in front of the dashboard covers these.
-	serve(s, m, open, "GET /auth/session", about{}, s.session)
-	serve(s, m, open, "POST /auth/session", about{}, s.signIn)
-	serve(s, m, open, "POST /auth/setup/key", about{}, s.checkKey)
-	serve(s, m, open, "POST /auth/setup", about{}, s.setPasscode)
-	serve(s, m, pages, "DELETE /auth/session", about{}, s.signOut)
-	serve(s, m, pages, "GET /auth/github", about{}, s.connect)
-	serve(s, m, pages, "POST /auth/github", about{}, s.connectKnown)
-	serve(s, m, pages, "PUT /auth/merge-anyway", about{}, s.setAnyway)
-	serve(s, m, pages, "POST /auth/pair", about{}, s.pairAsk)
-	serve(s, m, pages, "POST /auth/pair/code", about{}, s.pairCode)
-	serve(s, m, pages, "GET /auth/devices", about{}, s.devices)
-	serve(s, m, pages, "DELETE /auth/devices/{id}", about{}, s.removeDevice)
+	// Who may come in. The page's own: a token can do none of it. Each says for itself who asks, as everything under
+	// /api does, so that nothing else has to be open.
+	serve(s, m, open, "GET /api/v1/session", about{id: "session", says: "Whether whoever asks is signed in, and what the way in looks like."}, s.session)
+	serve(s, m, open, "POST /api/v1/session", about{id: "signIn", says: "Signs a browser in with the passcode. After five wrong ones, everybody's together, none is looked at for 30 seconds, then for twice as long each time, up to an hour.", takes: PasscodeIn{}}, s.signIn)
+	serve(s, m, pages, "DELETE /api/v1/session", about{id: "signOut", says: "Signs this browser out."}, s.signOut)
+	serve(s, m, open, "POST /api/v1/session/key", about{id: "checkKey", says: "Whether the setup key is the one in the server's log.", takes: KeyIn{}}, s.checkKey)
+	serve(s, m, open, "PUT /api/v1/passcode", about{id: "setPasscode", says: "Sets the passcode, 6 to 12 digits: the first with the setup key, another with the one there is.", takes: Choice{}}, s.choose)
+	serve(s, m, pages, "POST /api/v1/passcode/check", about{id: "checkPasscode", says: "Whether it is the passcode, for the lock of a browser that is signed in. A wrong one counts.", takes: PasscodeIn{}}, s.checkOnly)
+	serve(s, m, open, "POST /api/v1/passkeys/ask", about{id: "askPasskey", says: "The question a passkey answers, once and within five minutes."}, s.passkeyAsk)
+	serve(s, m, open, "POST /api/v1/session/passkey", about{id: "signInWithPasskey", says: "Signs a browser in with a passkey.", takes: PasskeyUse{}}, s.passkeyIn)
+	serve(s, m, pages, "GET /api/v1/passkeys", about{id: "passkeys", says: "The passkeys of this address."}, s.passkeys)
+	serve(s, m, pages, "POST /api/v1/passkeys", about{id: "addPasskey", says: "Keeps a new one.", takes: PasskeyIn{}}, s.passkeyAdd)
+	serve(s, m, pages, "DELETE /api/v1/passkeys/{id}", about{id: "removePasskey", says: "Removes one.", path: idOf}, s.passkeyDrop)
+	serve(s, m, pages, "GET /api/v1/devices", about{id: "devices", says: "The browsers that are signed in, whoever asks first."}, s.devices)
+	serve(s, m, pages, "DELETE /api/v1/devices/{id}", about{id: "signOutDevice", says: "Signs one out.", path: idOf}, s.removeDevice)
+	serve(s, m, pages, "DELETE /api/v1/devices", about{id: "signOutEverywhere", says: "Signs every browser out, this one too. Tokens go on working."}, s.removeDevices)
+	serve(s, m, pages, "GET /api/v1/tokens", about{id: "tokens", says: "The API tokens, the newest first."}, s.tokens)
+	serve(s, m, pages, "POST /api/v1/tokens", about{id: "makeToken", says: "Makes one. It is said this once, and does not run out.", takes: TokenIn{}}, s.makeToken)
+	serve(s, m, pages, "DELETE /api/v1/tokens/{id}", about{id: "stopToken", says: "Stops one: it opens nothing any more, and its streams end at once.", path: idOf}, s.stopToken)
+	serve(s, m, mine, "GET /api/v1/github", about{id: "connectGitHub", says: "The form that has GitHub make the App."}, s.connect)
+	serve(s, m, mine, "POST /api/v1/github", about{id: "useApp", says: "Connects an App that is there already.", takes: KnownApp{}}, s.connectKnown)
+	serve(s, m, mine, "PUT /api/v1/settings/merge-anyway", about{id: "setMergeAnyway", says: "Turns \"Merge anyway\" on or off.", takes: AnywayDo{}}, s.setAnyway)
 	m.HandleFunc("GET /setup/github", s.connected)
 
-	// The API, for the page and for apps. It may be open to the internet: nothing here takes the passcode.
+	// Everything else, for the page and for whoever has a token.
 	ofRepo := param{name: "repo", says: "Only this repository, owner/name."}
 	most := func(n string) param {
 		return param{name: "most", says: "How many at most; " + n + " unless it is said.", number: true}
 	}
-	serve(s, m, open, "GET /api/v1/instance", about{id: "instance", says: "What this server is. An answer that is not this JSON means that a sign-in in front of it covers /api/v1."}, s.instance)
-	serve(s, m, open, "POST /api/v1/pair", about{id: "pair", says: "A token for the code the owner's browser came back with, or that was copied from Settings.", takes: PairIn{}}, s.pairDone)
-	serve(s, m, mine, "DELETE /api/v1/device", about{id: "leave", says: "The app signs itself out: its token ends."}, s.leave)
+	serve(s, m, open, "GET /api/v1/instance", about{id: "instance", says: "What this server is, for whoever has its address. An answer that is not this JSON means that a sign-in in front of it covers /api."}, s.instance)
 	serve(s, m, mine, "GET /api/v1/words", about{id: "words", says: "What the page calls each state."}, func(http.ResponseWriter, *http.Request) (Words, error) { return words, nil })
 	serve(s, m, mine, "GET /api/v1/notices", about{id: "notices", says: "What is worth telling the owner, oldest first: for an app's own pushes. The event `notice` says that there is another.",
 		asks: []param{{name: "after", says: "Only those after this one: `last` of the answer before.", number: true}}}, s.noticeList)
-	m.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, r *http.Request) {
+	m.HandleFunc("GET /api/v1/live", func(w http.ResponseWriter, r *http.Request) {
 		if !s.signedIn(r) {
-			fail(w, say{401, "sign in first"})
+			fail(w, errSignedOut)
 			return
 		}
 		s.hub.serve(w, r, func() bool { return s.signedIn(r) })
@@ -137,13 +147,13 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/machines", about{id: "machines", says: "What whoever starts a machine (docs/machines.md) has to know before: whether a runner is to spare, and what is left of the free minutes a private repository's would use. And which are there: who has each, and what it does."}, s.machines)
 	serve(s, m, mine, "POST /api/v1/machines/{owner}/{name}/{run}/stop", about{id: "stopMachine", says: "Ends one, and answers how it stands from then on. A run of CI is none: that is stopped with `actOnRun`."}, s.stopMachine)
 	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows. The ntfy token is only ever said to be there."}, s.settings)
-	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on.", takes: Prefs{}}, s.changeSettings)
+	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`).", takes: Prefs{}}, s.changeSettings)
 	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })
 	serve(s, m, mine, "POST /api/v1/settings/test-push", about{id: "testPush", says: "Sends a push through ntfy."}, s.testPush)
 	serve(s, m, mine, "GET /api/v1/audit", about{id: "audit", says: "What was done here, newest first."}, func(http.ResponseWriter, *http.Request) ([]Entry, error) { return s.store.Audit(200), nil })
 	description := openAPI(s.api)
 	m.Handle("GET /api/v1/openapi.json", s.json(func(http.ResponseWriter, *http.Request) (any, error) { return description, nil }, open))
-	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, say{404, "there is nothing at this address"}) })
+	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, say{404, "there is nothing at this address", 0}) })
 	m.Handle("/", s.web)
 	return protect(m)
 }
@@ -166,16 +176,21 @@ func plain(w http.ResponseWriter, status int, text string) {
 	fmt.Fprintln(w, text)
 }
 
-// Wrong is every answer that is not what was asked for: a sentence for the owner, and a word for a program.
+// Wrong is every answer that is not what was asked for: a word for a program, and a sentence for the owner.
 type Wrong struct {
-	Error string `json:"error"`
-	Code  string `json:"code" one:"signed_out,not_there,not_so,moved_on,old_code,not_yet,no_github,github_refused,github_down,wait,bad_request,other_site"`
+	Error Refused `json:"error"`
+}
+
+type Refused struct {
+	Code    string `json:"code" one:"signed_out,wrong,not_there,not_so,moved_on,no_github,github_refused,github_down,wait,bad_request,other_site,browser_only"`
+	Message string `json:"message"`
 }
 
 var (
-	errMoved   = say{409, "it has a newer commit than the one you were shown: look at it again"}
-	errOldCode = say{401, "that code is not good any more: ask for another one"}
-	errNotYet  = say{409, "nobody has said yes yet: ask again in a few seconds"}
+	errMoved     = say{409, "It has a newer commit than the one you were shown. Look at it again.", 0}
+	errSignedOut = say{401, "Sign in first.", 0}
+	// What a token may not: who comes in is decided where the owner is.
+	errBrowserOnly = say{403, "Only a browser that is signed in can do that.", 0}
 )
 
 func fail(w http.ResponseWriter, err error) {
@@ -196,10 +211,10 @@ func fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errMoved):
 		code = "moved_on"
-	case errors.Is(err, errOldCode):
-		code = "old_code"
-	case errors.Is(err, errNotYet):
-		code = "not_yet"
+	case errors.Is(err, errBrowserOnly):
+		code = "browser_only"
+	case errors.Is(err, errWrong), errors.Is(err, errKey):
+		code = "wrong"
 	case errors.Is(err, errNoApp):
 		code = "no_github"
 	case code == "":
@@ -207,18 +222,43 @@ func fail(w http.ResponseWriter, err error) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	if e.wait == 0 && (status == 429 || status == 503) {
+		e.wait = 30
+	}
+	if e.wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(e.wait))
+	}
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(Wrong{err.Error(), code})
+	_ = json.NewEncoder(w).Encode(Wrong{Refused{code, sentence(err.Error())}})
+}
+
+// sentence is what is shown: it begins with a capital letter and ends with a stop. (But for a name, which stays.)
+func sentence(text string) string {
+	if text == "" {
+		return "It was not done."
+	}
+	if first, _, _ := strings.Cut(text, " "); !strings.ContainsAny(first, "/.:_-") && first != "standards" {
+		text = strings.ToUpper(text[:1]) + text[1:]
+	}
+	if !strings.ContainsAny(text[len(text)-1:], ".!?…") {
+		text += "."
+	}
+	return text
 }
 
 func (s *Server) json(h handler, d door) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !sameSite(r) {
-			fail(w, say{403, "this request came from another site"})
+			fail(w, say{403, "This request came from another site.", 0})
 			return
 		}
-		if _, cookie := token(r); d != open && !s.signedIn(r) || d == pages && !cookie {
-			fail(w, say{401, "sign in first"})
+		if d != open && !s.signedIn(r) {
+			fail(w, errSignedOut)
+			return
+		}
+		// (not a 401: an app would take that for the end of its token. What is open to change is the way in.)
+		if word, cookie := token(r); word != "" && !cookie && (d == pages || d == open && r.Method != http.MethodGet) {
+			fail(w, errBrowserOnly)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
@@ -252,7 +292,7 @@ func read(r *http.Request, into any) error {
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if err := d.Decode(into); err != nil {
-		return say{400, "the request's body cannot be read: " + err.Error()}
+		return say{400, "the request's body cannot be read: " + err.Error(), 0}
 	}
 	return nil
 }
@@ -279,138 +319,7 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	plain(w, 200, "ok")
 }
 
-// ---- signing in -----------------------------------------------------------------------------------
-
-// Session is what the page asks first.
-type Session struct {
-	Passcode bool `json:"passcode"`
-	SignedIn bool `json:"signed_in"`
-	GitHub   bool `json:"github"`
-}
-
-// SignedIn is the answer to signing in and out.
-type SignedIn struct {
-	SignedIn bool `json:"signed_in"`
-}
-
-// Done is the answer where there is nothing to show.
-type Done struct {
-	OK bool `json:"ok"`
-}
-
-func (s *Server) session(_ http.ResponseWriter, r *http.Request) (Session, error) {
-	v, err := s.store.Settings()
-	if err != nil {
-		return Session{}, err
-	}
-	return Session{v.Passcode != "", s.signedIn(r), v.App != nil || s.gh.token != ""}, nil
-}
-
-func (s *Server) signIn(w http.ResponseWriter, r *http.Request) (SignedIn, error) {
-	var in struct {
-		Passcode string `json:"passcode"`
-	}
-	if err := read(r, &in); err != nil {
-		return SignedIn{}, err
-	}
-	if left := s.guard.wait(); left > 0 {
-		return SignedIn{}, say{429, fmt.Sprintf("too many wrong passcodes: try again in %s", spoken(left))}
-	}
-	v, err := s.store.Settings()
-	if err != nil {
-		return SignedIn{}, err
-	}
-	if v.Passcode == "" {
-		return SignedIn{}, say{409, "no passcode is set yet"}
-	}
-	if !checkPasscode(v.Passcode, in.Passcode) {
-		s.guard.failed()
-		return SignedIn{}, say{401, "that is not the passcode"}
-	}
-	s.guard.passed()
-	return SignedIn{true}, s.begin(w, r)
-}
-
-func spoken(d time.Duration) string {
-	if d >= 90*time.Second {
-		return fmt.Sprintf("%d minutes", int(d.Round(time.Minute).Minutes()))
-	}
-	return fmt.Sprintf("%d seconds", int(d.Seconds())+1)
-}
-
-var passcode = regexp.MustCompile(`^\d{6,12}$`)
-
-// checkKey says whether the setup key is the one in the log, before a passcode is chosen.
-func (s *Server) checkKey(_ http.ResponseWriter, r *http.Request) (Done, error) {
-	var in struct {
-		Key string `json:"key"`
-	}
-	if err := read(r, &in); err != nil {
-		return Done{}, err
-	}
-	if left := s.guard.wait(); left > 0 {
-		return Done{}, say{429, "too many tries: wait " + spoken(left)}
-	}
-	v, err := s.store.Settings()
-	if err != nil {
-		return Done{}, err
-	}
-	if v.Passcode != "" {
-		return Done{}, say{409, "a passcode is set already"}
-	}
-	if in.Key != v.SetupKey {
-		s.guard.failed()
-		return Done{}, say{401, "that is not the key in the server's log"}
-	}
-	return Done{true}, nil
-}
-
-// setPasscode is the first thing anyone does here. The key in the server's log shows that it is
-// whoever runs the server, and not the first stranger to find the page.
-func (s *Server) setPasscode(w http.ResponseWriter, r *http.Request) (SignedIn, error) {
-	var in struct {
-		Key      string `json:"key"`
-		Passcode string `json:"passcode"`
-	}
-	if err := read(r, &in); err != nil {
-		return SignedIn{}, err
-	}
-	if left := s.guard.wait(); left > 0 {
-		return SignedIn{}, say{429, "too many tries: wait " + spoken(left)}
-	}
-	if !passcode.MatchString(in.Passcode) {
-		return SignedIn{}, say{400, "a passcode has 6 to 12 digits"}
-	}
-	hash, err := hashPasscode(in.Passcode)
-	if err != nil {
-		return SignedIn{}, err
-	}
-	err = s.store.Change(func(v *Settings) error {
-		if v.Passcode != "" {
-			return say{409, "a passcode is set already"}
-		}
-		if in.Key != v.SetupKey {
-			s.guard.failed()
-			return say{401, "that is not the key in the server's log"}
-		}
-		v.Passcode, v.SetupKey = hash, ""
-		return nil
-	})
-	if err != nil {
-		return SignedIn{}, err
-	}
-	return SignedIn{true}, s.begin(w, r)
-}
-
-func (s *Server) signOut(w http.ResponseWriter, r *http.Request) (SignedIn, error) {
-	t, _ := token(r)
-	defer s.hub.check()
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure(r)})
-	return SignedIn{false}, s.store.Change(func(v *Settings) error {
-		delete(v.Sessions, fingerprint(t))
-		return nil
-	})
-}
+// ---- GitHub's App --------------------------------------------------------------------------------
 
 // Connect is a form that is posted to GitHub.
 type Connect struct {
@@ -423,13 +332,16 @@ func (s *Server) connect(_ http.ResponseWriter, _ *http.Request) (Connect, error
 	return Connect{"https://github.com/settings/apps/new", manifest(s.address, "Standards dashboard "+random(3))}, nil
 }
 
+// KnownApp is one that exists.
+type KnownApp struct {
+	ID  int64  `json:"id"`
+	Key string `json:"key"` // the text of the .pem file
+}
+
 // connectKnown takes an App that exists: its number, and a key the owner made on its page. GitHub shows a key
 // once, when it is made, so a dashboard that lost its data cannot be given the old one again.
 func (s *Server) connectKnown(_ http.ResponseWriter, r *http.Request) (Done, error) {
-	var in struct {
-		ID  int64  `json:"id"`
-		Key string `json:"key"`
-	}
+	var in KnownApp
 	if err := read(r, &in); err != nil {
 		return Done{}, err
 	}
@@ -475,7 +387,7 @@ func (s *Server) connected(w http.ResponseWriter, r *http.Request) {
 	}
 	s.done(r, "connect GitHub", "the dashboard", err)
 	if err != nil {
-		http.Redirect(w, r, "/settings?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		http.Redirect(w, r, "/settings/github?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 		return
 	}
 	s.gh.reconnect()
@@ -1131,8 +1043,8 @@ func (s *Server) done(r *http.Request, action, target string, err error) {
 		from, _, _ = strings.Cut(f, ",")
 	}
 	e := Entry{At: time.Now().UTC(), Action: action, Target: target, From: strings.TrimSpace(from)}
-	if d, err := s.device(r); err == nil && d != nil {
-		e.By = d.Name
+	if who, err := s.who(r); err == nil && who.token != nil {
+		e.By = who.token.Name
 	}
 	if err != nil {
 		e.Error = err.Error()
@@ -1197,7 +1109,7 @@ func refused(err error) error {
 	if errors.As(err, &g) || errors.As(err, &e) || errors.Is(err, errNotThere) {
 		return err
 	}
-	return say{409, err.Error()}
+	return say{409, err.Error(), 0}
 }
 
 func (s *Server) runDo(_ http.ResponseWriter, r *http.Request) (Run, error) {
@@ -1230,7 +1142,7 @@ func (s *Server) testDo(_ http.ResponseWriter, r *http.Request) (Done, error) {
 		return Done{}, err
 	}
 	if in.Test == "" {
-		return Done{}, say{400, "which test?"}
+		return Done{}, say{400, "which test?", 0}
 	}
 	err = s.quarantine(r.Context(), repo.Name, in.Held, in.Test)
 	action := "release from quarantine"
@@ -1355,7 +1267,7 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (Prefs, 
 		return Prefs{}, err
 	}
 	if err := in.Notify.check(); err != nil {
-		return Prefs{}, say{400, err.Error()}
+		return Prefs{}, say{400, err.Error(), 0}
 	}
 	err := s.store.Change(func(v *Settings) error {
 		if in.Notify.Token == "" && in.HasToken {
@@ -1379,18 +1291,24 @@ func (s *Server) testPush(_ http.ResponseWriter, _ *http.Request) (Done, error) 
 		return Done{}, err
 	}
 	if v.Notify.URL == "" {
-		return Done{}, say{409, "there is no ntfy topic yet"}
+		return Done{}, say{409, "there is no ntfy topic yet", 0}
 	}
 	if err := s.notify.publish(v.Notify, Notice{Kind: "ci", Mood: "good", Title: "Pushes reach this phone", Text: "This is how good news looks.\n⚠️ is for what standards or GitHub could not finish.\n❌ is for what failed.", Link: "/settings"}); err != nil {
-		return Done{}, say{502, "the push was not sent: " + err.Error()}
+		return Done{}, say{502, "the push was not sent: " + err.Error(), 0}
 	}
 	return Done{true}, nil
 }
 
-// build names this very program: another deployment has another. The page is told which one it came from,
-// and the event stream which one answers now.
-var build = sync.OnceValue(func() string {
-	sum := sha256.New()
+// Version is written in when the image is made: "2026.12.28-3967c81".
+var Version string
+
+// version names this very program: another deployment has another. The page is told which one it came from,
+// and the live stream which one answers now.
+var version = sync.OnceValue(func() string {
+	if Version != "" {
+		return Version
+	}
+	sum := sha256.New() // (one that somebody built: the file itself says which it is)
 	if path, err := os.Executable(); err == nil {
 		if f, err := os.Open(path); err == nil {
 			defer f.Close()
@@ -1442,7 +1360,7 @@ func page(files http.FileSystem) http.Handler {
 			plain(w, 500, "the interface cannot be read")
 			return
 		}
-		data = bytes.Replace(data, []byte("<head>"), []byte(`<head><meta name="build" content="`+build()+`">`), 1)
+		data = bytes.Replace(data, []byte("<head>"), []byte(`<head><meta name="version" content="`+version()+`">`), 1)
 		data = bytes.ReplaceAll(data, []byte(`="./`), []byte(`="`+root)) // (an address several steps down is served it too)
 		if root != "/" {
 			data = bytes.Replace(data, []byte("manifest.webmanifest"), []byte("demo.webmanifest"), 1)
@@ -1450,4 +1368,17 @@ func page(files http.FileSystem) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(data))
 	})
+}
+
+// Instance is what anyone may know of this server, and all a client needs to begin from its address.
+type Instance struct {
+	Name       string `json:"name"`        // always standards
+	Version    string `json:"version"`     // another one after each deployment
+	APIVersion int    `json:"api_version"` // of /api/v1: it grows, and never takes away or changes a meaning
+	Configured bool   `json:"configured"`  // it has been set up
+}
+
+func (s *Server) instance(_ http.ResponseWriter, _ *http.Request) (Instance, error) {
+	v, err := s.store.Settings()
+	return Instance{"standards", version(), 1, v.Passcode != ""}, err
 }
