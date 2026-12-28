@@ -22,15 +22,15 @@ headers = { "X-Frame-Options" = "DENY" }
 name = "nothing is told to a stranger"
 path = "/api/v1/home"
 status = 401
-json = { error = "sign in first" }
+json = { error = { code = "signed_out", message = "Sign in first." } }
 
 [[check]]
 name = "after a restart it still waits for its passcode"
 restart = true
-path = "/auth/session"
+path = "/api/v1/session"
 json = { passcode = false, signed_in = false }
 
 [[check]]
 name = "an app can tell what this is"
 path = "/api/v1/instance"
-json = { name = "standards-dashboard", api = 1, ready = false }
+json = { name = "standards", api_version = 1, configured = false }

@@ -77,7 +77,7 @@ export function HomePage() {
       </header>
       {data.deaf && (
         <p class="note">
-          {data.deaf} Until then GitHub is asked every few seconds instead. <Link to="/settings">Settings</Link>
+          {data.deaf} Until then GitHub is asked every few seconds instead. <Link to="/settings/github">Settings</Link>
         </p>
       )}
       {data.needs.length > 0 && (

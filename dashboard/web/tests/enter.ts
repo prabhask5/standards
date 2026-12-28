@@ -15,18 +15,15 @@ export async function tap(page: Page, code: string) {
 export async function enter(page: Page) {
   await page.goto("/");
   const key = page.getByLabel("Setup key");
-  await expect(key.or(page.getByText("Enter your passcode"))).toBeVisible();
+  await expect(key.or(page.getByRole("group", { name: "Keypad" }))).toBeVisible();
   if (await key.count()) {
     await key.fill(JSON.parse(readFileSync("/tmp/standards-dashboard-ui/settings.json", "utf8")).setup_key);
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByRole("heading", { name: "Choose a passcode" })).toBeVisible();
     await tap(page, passcode);
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page.getByRole("heading", { name: "Enter it once more" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Once more" })).toBeVisible();
     await tap(page, passcode);
-  } else {
-    await tap(page, passcode);
-    await page.getByRole("button", { name: "Sign in" }).click();
-  }
+    await page.getByRole("button", { name: "Not now" }).click(); // (a passkey)
+  } else await tap(page, passcode);
   await expect(page.getByRole("link", { name: "atlas", exact: true })).toBeVisible();
 }

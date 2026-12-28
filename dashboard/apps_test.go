@@ -1,15 +1,10 @@
 package main
 
 import (
-	"bufio"
-	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -20,39 +15,20 @@ import (
 
 // What another program can do here, and what it cannot.
 
-const secret = "a-secret-only-the-app-has-0123456789-0123456789"
-
-func hashed(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-// answered is the owner's answer on /pair, and where the browser goes with it.
-func (w *world) answered(yes bool, back string) *url.URL {
-	w.t.Helper()
-	var got PairGo
-	if code, text := w.ask("POST", "/auth/pair", PairAsk{"DevRex  on\niPhone", hashed(secret), back, "s1", yes}, &got); code != 200 {
-		w.t.Fatalf("%d %s", code, text)
-	}
-	return mustURL(got.Go)
-}
-
 // app is a client with nothing of the browser's, and with a token once it was let in.
 type app struct {
 	*world
-	token string
+	token, id string
 }
 
+// letIn is an app with a token the owner made for it.
 func (w *world) letIn() *app {
 	w.t.Helper()
-	a := &app{world: w}
-	var got Paired
-	code := w.answered(true, "devrex://paired").Query().Get("code")
-	if status, _, text := a.send("POST", "pair", PairIn{Code: code, Verifier: secret}, "", &got); status != 200 {
+	var got TokenMade
+	if status, text := w.ask("POST", "tokens", TokenIn{"DevRex  on\niPhone"}, &got); status != 200 {
 		w.t.Fatalf("%d %s", status, text)
 	}
-	a.token = got.Token
-	return a
+	return &app{w, got.Token, got.ID}
 }
 
 func (a *app) send(method, path string, body any, etag string, into any) (int, http.Header, string) {
@@ -90,157 +66,6 @@ func (a *app) gets(status int, method, path string, body any, says string) {
 	}
 }
 
-func TestAnAppIsLetInFromThePageAndNoCodeWorksTwice(t *testing.T) {
-	w := signedIn(t)
-	to := w.answered(true, "devrex://paired?from=here")
-	if q := to.Query(); to.Scheme != "devrex" || q.Get("state") != "s1" || q.Get("from") != "here" || len(q.Get("code")) < 32 {
-		t.Errorf("the browser goes to %s", to)
-	}
-	if q := w.answered(false, "devrex://paired").Query(); q.Get("error") != "refused" || q.Has("code") {
-		t.Errorf("after a no: %v", q)
-	}
-	a := &app{world: w}
-	var in Paired
-	first := PairIn{Code: to.Query().Get("code"), Verifier: secret}
-	if status, _, text := a.send("POST", "pair", first, "", &in); status != 200 || in.Name != "DevRex on iPhone" {
-		t.Fatalf("%d %s", status, text)
-	}
-	a.gets(401, "POST", "pair", first, "old_code")
-	a.gets(401, "GET", "home", nil, "signed_out")
-	a.token = in.Token
-	a.gets(200, "GET", "home", nil, "needs")
-
-	// Whoever has the code but not the secret has nothing, and the code is gone.
-	code := w.answered(true, "devrex://paired").Query().Get("code")
-	a.gets(401, "POST", "pair", PairIn{Code: code, Verifier: "a guess"}, "old_code")
-	a.gets(401, "POST", "pair", PairIn{Code: code, Verifier: secret}, "old_code")
-
-	// One that is typed has no secret.
-	var typed PairCode
-	w.ask("POST", "/auth/pair/code", nil, &typed)
-	a.gets(200, "POST", "pair", PairIn{Code: typed.Code, Name: "DevRex's gateway"}, "DevRex's gateway")
-	a.gets(401, "POST", "pair", PairIn{Code: typed.Code}, "old_code")
-
-	late := w.s.pairs.give(pairing{until: time.Now().Add(-time.Second)})
-	a.gets(401, "POST", "pair", PairIn{Code: late}, "old_code")
-
-	saved, _ := os.ReadFile(w.s.store.dir + "/settings.json")
-	if strings.Contains(string(saved), in.Token) || !strings.Contains(string(saved), "DevRex on iPhone") {
-		t.Error("the token is kept as it is, or the app is not kept")
-	}
-}
-
-func TestACodeIsNeverHandedToASite(t *testing.T) {
-	w := signedIn(t)
-	for _, back := range []string{"https://evil.example.com/", "//evil.example.com", "javascript:alert(1)", "javascript://x%0aalert(1)", "data:text/html,x", "/pulls", "intent"} {
-		w.must(400, "POST", "/auth/pair", PairAsk{"DevRex", hashed(secret), back, "", true}, "start again in the app")
-	}
-	w.must(400, "POST", "/auth/pair", PairAsk{"DevRex", "short", "devrex://paired", "", true}, "start again in the app")
-}
-
-// /api/v1 may be open to the internet. So nothing there takes the passcode, and without a token there is
-// nothing to be had but what this server is.
-func TestTheAPICanBeOpenToTheInternet(t *testing.T) {
-	w := signedIn(t)
-	stranger := &app{world: w}
-	fill := strings.NewReplacer("{owner}", "alex", "{name}", "atlas", "{number}", "212", "{id}", "1", "{job}", "1", "{action}", "merge")
-	free := []string{"GET /api/v1/instance", "POST /api/v1/pair"}
-	for _, r := range w.s.api {
-		if !strings.HasPrefix(r.path, "/api/v1/") {
-			if r.door != open {
-				stranger.gets(401, r.method, fill.Replace(r.path), nil, "signed_out")
-			}
-			continue
-		}
-		if at := r.method + " " + r.path; (r.door == open) != slices.Contains(free, at) {
-			t.Errorf("%s is open to anyone, or should be and is not", at)
-		} else if r.door != open {
-			stranger.gets(401, r.method, fill.Replace(r.path), nil, "signed_out")
-		}
-	}
-	stranger.gets(404, "POST", "session", map[string]string{"passcode": "482615"}, "not")
-	stranger.gets(200, "GET", "instance", nil, `"name":"standards-dashboard","api":1`)
-	stranger.gets(200, "GET", "openapi.json", nil, "3.1.0")
-	if len(w.fake.Calls) > 0 {
-		t.Errorf("a stranger changed something: %v", w.fake.Calls)
-	}
-	// Guesses under /api/v1 do not lock the owner out of the page.
-	for range 20 {
-		stranger.send("POST", "pair", PairIn{Code: "guess"}, "", nil)
-	}
-	w.must(200, "POST", "/auth/session", map[string]string{"passcode": "482615"}, "true")
-}
-
-func TestAnAppCannotLetOthersInOrChangeWhoIs(t *testing.T) {
-	a := signedIn(t).letIn()
-	for _, r := range a.s.api {
-		if r.door == pages {
-			a.gets(401, r.method, strings.ReplaceAll(r.path, "{id}", "x"), nil, "signed_out")
-		}
-	}
-}
-
-func TestWhatAnAppDoesIsWrittenDownWithItsName(t *testing.T) {
-	a := signedIn(t).letIn()
-	a.gets(200, "POST", "pulls/alex/harbor/41/merge", nil, `"state":"merged"`)
-	var log []Entry
-	a.send("GET", "audit", nil, "", &log)
-	if log[0].Action != "merge" || log[0].By != "DevRex on iPhone" || log[1].Action != "let an app in" || log[1].By != "" {
-		t.Errorf("the log says %+v", log[:2])
-	}
-}
-
-func TestAnAppThatIsRemovedHearsNothingMore(t *testing.T) {
-	w := signedIn(t)
-	w.s.hub.beat = 50 * time.Millisecond
-	a := w.letIn()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", w.web.URL+"/api/v1/events", nil)
-	req.Header.Set("Authorization", "Bearer "+a.token)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil || res.StatusCode != 200 {
-		t.Fatal(res, err)
-	}
-	defer res.Body.Close()
-	lines := bufio.NewReader(res.Body)
-	if first, err := lines.ReadString('\n'); err != nil || !strings.HasPrefix(first, "retry") {
-		t.Fatal(first, err)
-	}
-	var list []DeviceLine
-	w.ask("GET", "/auth/devices", nil, &list)
-	if len(list) != 1 || list[0].Name != "DevRex on iPhone" {
-		t.Fatalf("Settings lists %+v", list)
-	}
-	w.must(200, "DELETE", "/auth/devices/"+list[0].ID, nil, "[]")
-	w.must(404, "DELETE", "/auth/devices/"+list[0].ID, nil, "not_there")
-	if _, err := io.Copy(io.Discard, lines); err != nil {
-		t.Errorf("the stream goes on: %v", err)
-	}
-	a.gets(401, "GET", "home", nil, "signed_out")
-
-	b := w.letIn()
-	b.gets(200, "DELETE", "device", nil, "true")
-	b.gets(401, "GET", "home", nil, "signed_out")
-	w.must(409, "DELETE", "device", nil, "for an app")
-}
-
-func TestAnAppStaysForAsLongAsItIsUsed(t *testing.T) {
-	a := signedIn(t).letIn()
-	seen := func(ago time.Duration) {
-		if err := a.s.store.Change(func(v *Settings) error { v.Devices[0].Seen = time.Now().Add(-ago); return nil }); err != nil {
-			t.Fatal(err)
-		}
-	}
-	seen(deviceLife - time.Hour)
-	a.gets(200, "GET", "home", nil, "needs")
-	if v, _ := a.s.store.Settings(); time.Since(v.Devices[0].Seen) > time.Minute {
-		t.Error("using it does not count")
-	}
-	seen(deviceLife + time.Hour)
-	a.gets(401, "GET", "home", nil, "signed_out")
-}
-
 func TestAMergeIsOfWhatWasShown(t *testing.T) {
 	a := signedIn(t).letIn()
 	a.gets(409, "POST", "pulls/alex/harbor/41/merge", PullDo{Commit: strings.Repeat("0", 40)}, "moved_on")
@@ -269,37 +94,6 @@ func TestWhatDidNotChangeIsNotSentAgain(t *testing.T) {
 	a.gets(200, "POST", "pulls/alex/atlas/213/close", nil, "closed")
 	if status, _, _ := a.send("GET", "pulls", nil, head.Get("ETag"), nil); status != 200 {
 		t.Errorf("a list that changed is answered %d", status)
-	}
-}
-
-// An app that no browser can come back to asks until the owner has said yes, and has nothing but its secret.
-func TestAnAppThatNothingComesBackToAsksUntilItIsLetIn(t *testing.T) {
-	w := signedIn(t)
-	a := &app{world: w}
-	alone := PairIn{Verifier: secret}
-	a.gets(409, "POST", "pair", alone, "not_yet")
-	answer := func(yes bool) {
-		t.Helper()
-		var got PairGo
-		if code, text := w.ask("POST", "/auth/pair", PairAsk{Name: "A script", Challenge: hashed(secret), Yes: yes}, &got); code != 200 || got.Go != "" {
-			t.Fatalf("%d %s", code, text)
-		}
-	}
-	answer(true)
-	a.gets(409, "POST", "pair", PairIn{Verifier: "another-secret-0123456789-0123456789-0123456789"}, "not_yet")
-	var in Paired
-	if status, _, text := a.send("POST", "pair", alone, "", &in); status != 200 || in.Name != "A script" {
-		t.Fatalf("%d %s", status, text)
-	}
-	a.gets(409, "POST", "pair", alone, "not_yet") // (it works once)
-	a.token = in.Token
-	a.gets(200, "GET", "home", nil, "needs")
-	a.token = ""
-	answer(false)
-	a.gets(401, "POST", "pair", alone, "old_code")
-	// Whoever asks without a secret of the right shape is not asked about at all.
-	if code, text := w.ask("POST", "/auth/pair", PairAsk{Name: "x", Challenge: "short", Yes: true}, nil); code != 400 {
-		t.Errorf("%d %s", code, text)
 	}
 }
 

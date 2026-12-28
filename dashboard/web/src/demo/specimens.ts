@@ -142,7 +142,7 @@ export function runs(w: World): Record<string, number> {
     title: "Two tests passed on the second try",
   });
   const heldUp = from(w.like(REPO, "pr", "standards"), 4 * HOUR);
-  add("standards", heldUp, { title: "Standards could not finish it", again: true });
+  add("standards", heldUp, { title: "standards could not finish it", again: true });
   add("lost", heldUp, {
     title: "Two jobs without a machine",
     jobs: heldUp.jobs.map((j) => {
@@ -223,7 +223,7 @@ export function pulls(w: World): Record<string, number> {
   add("failing", { title: "Its CI failed", merge: "failing", ci: "failed", review: "reviewed" }, { ...talked, talk: said });
   add(
     "standards",
-    { title: "Standards could not finish its CI", merge: "standards", ci: "standards", review: "none" },
+    { title: "standards could not finish its CI", merge: "standards", ci: "standards", review: "none" },
     { run: w.likePull(`${REPO}/211`).run! },
   );
   add("behind", { title: "Behind its base", merge: "behind", ci: "passed", review: "reviewed" });

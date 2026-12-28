@@ -1,11 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
-import { enter, phone, tap } from "./enter";
+import { enter, passcode, phone, tap } from "./enter";
 
 const INSIDE = [
   "/pulls/alex/atlas/212",
   "/repos/alex/atlas",
   `/tests/alex/atlas?test=${encodeURIComponent("unit::import::keeps_the_order")}`,
 ];
+const SETTINGS = ["passcode", "devices", "tokens", "notifications", "github", "merging", "log", "about"].map((p) => `/settings/${p}`);
 const PLACES = ["Home", "Pull requests", "Runs", "Tests", "Metrics", "Repositories", "Standards", "Settings"];
 /** Goes to a place as a person does: from the side, or on a phone from the bar and what is behind More. */
 async function to(page: Page, name: string) {
@@ -101,7 +102,19 @@ test("while it is read, every page shows its own shape, and what comes stands wh
     if (hold) await new Promise<void>((go) => held.push(go));
     await route.continue().catch(() => undefined); // (the page may have gone on)
   });
-  for (const path of ["/", "/pulls", "/pulls?show=past", "/runs", "/tests", "/metrics", "/repos", "/standards", "/settings", ...INSIDE]) {
+  for (const path of [
+    "/",
+    "/pulls",
+    "/pulls?show=past",
+    "/runs",
+    "/tests",
+    "/metrics",
+    "/repos",
+    "/standards",
+    "/settings",
+    ...SETTINGS.filter((p) => !/passcode|about/.test(p)), // (nothing to wait for but a part)
+    ...INSIDE,
+  ]) {
     hold = true;
     await page.goto(path);
     const shape = page.locator("main .waiting");
@@ -109,7 +122,7 @@ test("while it is read, every page shows its own shape, and what comes stands wh
     expect(await shape.locator(".bone").count(), path).toBeGreaterThan(5);
     expect(await dear(page), path).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(0);
-    const left = () => page.evaluate(() => document.querySelector("main :is(.plate, .asked)")?.getBoundingClientRect().left);
+    const left = () => page.evaluate(() => document.querySelector("main :is(.plate, .asked, .column > *)")?.getBoundingClientRect().left);
     const before = await left();
     hold = false;
     held.splice(0).forEach((go) => go());
@@ -165,7 +178,7 @@ test("where there is nothing to show, the page says why", async ({ page }) => {
     [/\/metrics\?/, (j) => ({ ...j, runs: [], suites: [], again: [], tiers: [] })],
     [/\/standards$/, (j) => ({ ...j, channel: null, incidents: [] })],
     [/\/audit$/, () => []],
-    [/\/devices$/, () => []],
+    [/\/(tokens|passkeys)$/, () => []],
     [/\/repos$/, (j) => j.map((r: any) => ({ ...r, suites: [], standard: [], nightly: undefined }))],
     [/\/files$/, () => []],
     [/\/pulls\/alex\/atlas\/\d+$/, (j) => ({ ...j, body: "", talk: [], run: undefined })],
@@ -177,7 +190,18 @@ test("where there is nothing to show, the page says why", async ({ page }) => {
     const res = await route.fetch();
     await route.fulfill({ json: how[1](await res.json()) });
   });
-  for (const path of ["/", "/pulls", "/pulls?show=past", "/runs", "/tests", "/metrics", "/repos", "/standards", "/settings", ...INSIDE]) {
+  for (const path of [
+    "/",
+    "/pulls",
+    "/pulls?show=past",
+    "/runs",
+    "/tests",
+    "/metrics",
+    "/repos",
+    "/standards",
+    ...SETTINGS.filter((p) => /tokens|passcode/.test(p)),
+    ...INSIDE,
+  ]) {
     await page.goto(path);
     await expect(page.locator("main .waiting"), path).toHaveCount(0);
     await expect(page.locator("main :is(.empty, .quiet, .none)").first(), path).toBeVisible();
@@ -544,7 +568,7 @@ test("a test is quarantined after a question", async ({ page }) => {
   await page.goto(`/tests/alex/atlas?test=${encodeURIComponent("unit::import::keeps_the_order")}`);
   await page.getByRole("button", { name: "Quarantine" }).click();
   await expect(page.getByRole("dialog")).toContainText("still runs");
-  await page.getByRole("button", { name: "Not now" }).click();
+  await page.getByRole("button", { name: "Stay" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
   await page.getByRole("button", { name: "Quarantine" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Quarantine" }).click();
@@ -563,41 +587,104 @@ test("a test is quarantined after a question", async ({ page }) => {
   await expect(page.getByText("in quarantine:")).toHaveCount(0);
 });
 
-test("an app is let in after a question, and removed again", async ({ page, request }) => {
-  await page.goto("/pair?name=DevRex&back=https://evil.example.com");
-  await expect(page.getByRole("heading", { name: "Let DevRex in?" })).toBeVisible();
-  expect(await offCentre(page)).toEqual([]);
-  await page.getByRole("button", { name: "Let it in" }).click();
-  await expect(page.getByRole("alert")).toContainText("start again in the app");
-
-  await page.goto("/settings");
-  await page.getByRole("button", { name: "Make a code for an app" }).click();
-  const code = await page.locator(".command code").textContent();
-  const got = await request.post("/api/v1/pair", { data: { code, name: "DevRex's gateway" } });
-  expect(got.ok()).toBe(true);
-  const row = page
-    .getByRole("listitem")
-    .filter({ hasText: "DevRex's gateway" })
-    .filter({ has: page.getByRole("button") });
-  await expect(row).toBeVisible();
-  await expect(page.locator(".command"), "a code that was used is gone").toHaveCount(0);
-  await row.getByRole("button", { name: "Remove" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+test("a token is made, shown once, lets an app in, and is stopped after a question", async ({ page, request }) => {
+  await page.goto("/settings/tokens");
+  await page.getByLabel("What is the new one for?").fill("DevRex on iPad");
+  await page.getByRole("button", { name: "Make a token" }).click();
+  const shown = page.locator(".shown-once code");
+  await expect(shown).toHaveText(["http://localhost:8092", /^st_/]);
+  const token = await shown.nth(1).innerText();
+  expect(token).toMatch(/^st_[\w-]{43}$/);
+  const ask = () => request.get("/api/v1/home", { headers: { Authorization: `Bearer ${token}` } });
+  expect((await ask()).status()).toBe(200);
+  await page.reload();
+  const row = page.locator(".settings > li", { hasText: "DevRex on iPad" });
+  await expect(row).toContainText(`${token.slice(0, 7)}…`);
+  await expect(shown).toHaveCount(0);
+  await row.locator(".button.small").click();
+  await page.getByRole("button", { name: "Stay" }).click();
+  expect((await ask()).status()).toBe(200);
+  await row.locator(".button.small").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Stop it" }).click();
   await expect(row).toHaveCount(0);
-  await expect(page.getByText("No app has been let in")).toBeVisible();
+  expect((await ask()).status()).toBe(401);
+});
 
-  // Last, because Chrome then asks whether to open the app, and takes no click until it is answered.
-  await page.goto(`/pair?name=DevRex&challenge=${"a".repeat(43)}&back=${encodeURIComponent("devrex://paired")}&state=s1`);
-  await page.getByRole("button", { name: "Let it in" }).click();
-  await expect(page.getByRole("heading", { name: "DevRex is let in" })).toBeVisible();
-  const back = new URL((await page.getByRole("link", { name: "open it here" }).getAttribute("href"))!);
-  expect(back.protocol + back.searchParams.get("state")).toBe("devrex:s1");
-  expect(back.searchParams.get("code")!.length).toBeGreaterThan(30);
-  wrong = wrong.filter((m) => !m.includes("devrex:")); // (no program answers that address here)
+test("signing out everywhere asks, and every device is at the door at once", async ({ page, browser }, info) => {
+  const context = await browser.newContext(info.project.use);
+  const other = await context.newPage();
+  await enter(other);
+  await page.goto("/settings/devices");
+  const rows = page.locator(".settings > li");
+  await expect(rows.first()).toContainText("This one");
+  const n = await rows.count();
+  expect(n).toBeGreaterThan(1);
+  await rows.last().getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
+  await expect(rows).toHaveCount(n - 1);
+  await page.getByRole("button", { name: "Sign out everywhere" }).click();
+  await page.getByRole("button", { name: "Stay" }).click();
+  await expect(other.getByRole("group", { name: "Keypad" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign out everywhere" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
+  for (const p of [page, other]) await expect(p.getByRole("group", { name: "Keypad" })).toBeVisible();
+  await context.close();
+});
+
+test("the passcode is changed, and the one before opens nothing any more", async ({ page }) => {
+  const change = async (now: string, next: string) => {
+    await page.goto("/settings/passcode");
+    await page.getByRole("link", { name: "Change it" }).click();
+    await tap(page, now);
+    await expect(page.getByRole("heading", { name: "Choose a passcode" })).toBeVisible();
+    for (let n = 6; n < next.length; n++) await page.getByRole("button", { name: "Longer" }).click();
+    await tap(page, next);
+    await expect(page.getByRole("heading", { name: "Once more" })).toBeVisible();
+    await tap(page, next);
+    await expect(page.locator(".toast")).toContainText("The passcode is changed.");
+  };
+  await change(passcode, "24681012");
+  try {
+    const wrong = await page.evaluate(
+      async (code) => (await fetch("/api/v1/passcode/check", { method: "POST", body: JSON.stringify({ passcode: code }) })).status,
+      passcode,
+    );
+    expect(wrong).toBe(401);
+  } finally {
+    await change("24681012", passcode);
+  }
+});
+
+test("a device with a lock asks when it is seen again, also with no signal", async ({ page, context }) => {
+  await page.goto("/settings/passcode");
+  await page.getByLabel("Ask for it").selectOption({ label: "At once" });
+  await tap(page, passcode);
+  await expect(page.getByLabel("Ask for it")).toHaveValue("0");
+  const away = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await away(true);
+  await context.setOffline(true);
+  await away(false);
+  const pad = page.getByRole("group", { name: "Keypad" });
+  await expect(pad).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Passcode" })).toBeHidden();
+  await tap(page, "111111");
+  await expect(page.getByText("Not that one.")).toBeVisible();
+  await tap(page, passcode);
+  await expect(pad).toHaveCount(0);
+  await context.setOffline(false);
+  wrong = wrong.filter((x) => !x.includes("INTERNET_DISCONNECTED")); // (there was none)
+  await page.getByLabel("Ask for it").selectOption({ label: "Never" });
+  await away(true);
+  await away(false);
+  await expect(pad).toHaveCount(0);
 });
 
 test("settings are kept", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/notifications");
   await page.getByLabel("The ntfy topic's address").fill("https://ntfy.example.com/topic");
   // The page connects anew and reads everything again, while somebody is typing.
   const again = page.waitForResponse(/\/api\/v1\/settings$/);
@@ -610,7 +697,7 @@ test("settings are kept", async ({ page }) => {
   await again;
   await expect(page.getByLabel("The ntfy topic's address")).toHaveValue("https://ntfy.example.com/topic");
   await page.getByLabel("Hold pushes at night").check();
-  await page.getByRole("button", { name: "Save settings" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Saved.");
   await page.reload();
   await expect(page.getByLabel("The ntfy topic's address")).toHaveValue("https://ntfy.example.com/topic");
@@ -689,7 +776,7 @@ test("a page from before a deployment says that a new version is live, and loads
   await expect(notice).toHaveCount(0); // the same program answers
   await page.route("/", async (route) => {
     const res = await route.fetch();
-    await route.fulfill({ response: res, body: (await res.text()).replace(/(name="build" content=")\w+/, "$1anoldone") });
+    await route.fulfill({ response: res, body: (await res.text()).replace(/(name="version" content=")[^"]+/, "$1anoldone") });
   });
   await page.goto("/");
   await expect(notice).toBeVisible();
@@ -714,12 +801,18 @@ test("a page that was away catches up when it is looked at again", async ({ page
 });
 
 test("a wrong passcode says so, and signing out ends it", async ({ page }) => {
-  await page.goto("/settings");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.goto("/settings/devices");
+  await page.getByRole("button", { name: "Sign out here" }).click();
+  const pad = page.getByRole("group", { name: "Keypad" });
+  await expect(pad).toBeVisible();
+  await expect(
+    page.locator("main button.button:not([aria-label])").filter({ hasText: /sign in|continue|enter/i }),
+    "the last digit sends it",
+  ).toHaveCount(0);
   await tap(page, "111111");
-  await expect(page.getByRole("alert")).toContainText("not the passcode");
+  await expect(page.getByText("Not that one.")).toBeVisible();
   await page.goto("/runs");
-  await expect(page.getByText("Enter your passcode")).toBeVisible();
+  await expect(pad).toBeVisible();
 });
 
 test("a release that is being made cannot be asked for again", async ({ page }) => {

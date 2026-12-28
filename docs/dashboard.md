@@ -43,10 +43,10 @@ health: /health
 
 ## Set it up
 
-1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once.
+1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once. Then it offers a passkey (Face ID, Touch ID or a security key), which you can also add later or never.
 2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself. If you made one before, see [An App you have already](#an-app-you-have-already).
 3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**. The sign before a push says what kind of news it is: ✅ a pull request is ready, main is green again, a release is out; ⚠️ standards or GitHub could not finish something; ❌ something failed, with the tests that did. Its buttons open the page and GitHub. With [iPhone apps](iphone.md), a push says that a version can be installed, that one opens for 30 days or less, and what Apple wants, and its first button leads there; each app can be made quiet on its repository's page.
-4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it. Turn it on in Settings, under **Merge anyway**. The reconciler then has every repository's branch rule let the dashboard's App through, on pull requests only, and Settings shows how far it is. Turn it off the same way. Another App needs nothing of you.
+4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it. Turn it on in Settings, under **Merging by itself**. The reconciler then has every repository's branch rule let the dashboard's App through, on pull requests only, and Settings shows how far it is. Turn it off the same way. Another App needs nothing of you.
 5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
 
 6. **Green without another machine** (an App from before). The last job of a run only adds up what the others did, and still waits for a machine. The dashboard says it at once where its App may write checks. A new App may; for an older one Settings says so, with a button to GitHub's page: under **Repository permissions** set **Checks** to **Read and write** and press **Save changes**. GitHub then asks you to accept it: [your installed Apps](https://github.com/settings/installations), **Review request**. The reconciler has the branch rules ask for the dashboard's check, `standards / required`, and for the job's again whenever the dashboard does not answer.
@@ -82,13 +82,13 @@ Home says **Live** while what GitHub says and what you press reaches the page as
 | `GITHUB_APP_ID`, `GITHUB_APP_KEY` | | The App to connect to when the data directory has none |
 | `STANDARDS_REPOSITORY` | read from the repositories | The standards repository, `owner/name` |
 | `GITHUB_API` | `https://api.github.com` | Another GitHub's API (GitHub Enterprise) |
+| `RESET_PASSCODE` | | `1` takes the passcode away at the next start, once ([below](#passcode-passkeys-and-devices)) |
 
-Back up `/data`. Everything in it but `settings.json` can be read from GitHub again.
+Back up `/data`. Everything in it but `settings.json` and `access.json` can be read from GitHub again.
 
 | Path | Answers |
 |---|---|
-| `/auth/…` | Signing in with the passcode, letting apps in, and turning "Merge anyway" on. Keep it behind whatever sign-in you have in front. |
-| `/api/v1/…` | [The API](#for-other-programs). Nothing in it takes the passcode, so it may be open to the internet. |
+| `/api/v1/…` | [The API](#for-other-programs), for the page and for your apps; signing in is in it too. Every route looks for itself who asks, and wrong passcodes are slowed down, so it may be open to the internet. |
 | `/health` | `ok`, or 503 with one line: `the data directory cannot be written`, `the settings cannot be read`, `GitHub has not been read for 15 minutes`. For an uptime monitor. |
 | `/health/live` | `ok` while the process runs. For the container's own health check. |
 | `/hooks/github` | GitHub's webhooks. Each is checked against the App's secret, so it needs no sign-in in front of it. |
@@ -100,7 +100,14 @@ Back up `/data`. Everything in it but `settings.json` can be read from GitHub ag
 
 On a phone, add the page to the Home Screen: it opens like an app, and the bar at the bottom has everything.
 
-**If you forgot the passcode**: stop the container, remove `passcode` from `settings.json` in the data directory, and start it. The log has a new setup key; the App and everything else stay.
+### Passcode, passkeys and devices
+
+- **The passcode** has 6 to 12 digits, and its last digit sends it. After five wrong ones it is not looked at for 30 seconds, then for twice as long each time, up to an hour. Everybody's wrong ones count together, a restart does not forget them, and a passkey or a device that is signed in goes on working meanwhile. **Settings, Passcode** changes it.
+- **A code from before** goes on working if it has 6 to 12 digits. Another one lets you in once more, and then you choose a passcode.
+- **If you forgot it**, start the container once with `RESET_PASSCODE=1`. It takes the passcode away and nothing else: devices, passkeys and tokens stay. A device that is signed in is asked for a new one; otherwise the log has a new setup key. It is obeyed once, so nothing happens if you leave it set.
+- **A passkey** is optional, belongs to this address, and needs HTTPS. The passcode always works too.
+- **The lock** is each device's own and off until you want it: after 0, 1, 5 or 60 minutes out of sight it asks for the passcode or the passkey. It opens with no signal, because the device keeps what 600,000 rounds of PBKDF2 make of the passcode.
+- **Settings, Devices** has every browser that is signed in. One that is signed out is at the door at once.
 
 ## The demo
 
@@ -121,11 +128,13 @@ On a phone, add `/demo` to the Home Screen to see it as an app.
 The look is checked in the demo. Everything else a program can check, against the dashboard that runs:
 
 ```bash
+export STANDARDS_TOKEN=st_…                                           # Settings, API tokens
 python3 dashboard/qa.py https://ci.example.com                       # reads only
+python3 dashboard/qa.py https://ci.example.com --minutes 10          # and listens to the stream for ten minutes
 python3 dashboard/qa.py https://ci.example.com --press owner/name    # and tries the buttons
 ```
 
-It prints an address that you open once to let it in, compares every answer with [the description](../dashboard/openapi.json) and, with a `GITHUB_TOKEN`, with GitHub, and signs itself out. With `--press` it makes a branch and a pull request of its own in that repository, uses the buttons on them, and takes them away. It never merges, releases, or touches anything that was there.
+It compares every answer with [the description](../dashboard/openapi.json) and, with a `GITHUB_TOKEN`, with GitHub. Stop the token afterwards. With `--press` it makes a branch and a pull request of its own in that repository, uses the buttons on them, and takes them away. It never merges, releases, or touches anything that was there.
 
 ## What each page is for
 
@@ -138,7 +147,7 @@ It prints an address that you open once to let it in, compares every answer with
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
 | Repositories | Each repository: main, nightly, latest release, suites, what the standard asks of it that is not so yet, and its iPhone app: the version, what each iPhone has, until when it opens | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings; of an iPhone app go back to an earlier version, withdraw the newest, release what is in none, turn its pushes off |
 | Standards | The runs standards held up, and which commit every repository runs | Have every repository run another commit |
-| Settings | GitHub, pushes, the apps you let in, whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
+| Settings | A list, with a page behind each row: notifications, the lock of this device, the passcode and passkeys, devices, API tokens, GitHub, whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
 
 ### A nightly that failed
 
@@ -154,27 +163,27 @@ On the failed nightly's page, **Check the fix** starts the same check now: for a
 
 ## For other programs
 
-The page is a client of its own API, and an app may be another: everything the page shows and does is there. An app needs only the dashboard's address, and `/api/v1` open to it. Nothing there takes the passcode, and without a token nothing is to be had but what this server is.
+The page is a client of its own API, and an app may be another: everything the page shows and does is there. An app needs only the dashboard's address and a token, and `/api/v1` open to it. **[How an iPhone app uses it](iphone-app.md)**, step by step.
 
 **[`dashboard/openapi.json`](../dashboard/openapi.json) describes all of it** (OpenAPI 3.1; a dashboard serves its own at `/api/v1/openapi.json`). It is made from the program's own types, and a client can be generated from it. It grows: fields, routes and words of a list are added, none is taken away or changes its meaning. So a client leaves out what it does not know.
 
-**From an address to a token:**
+**A token** is made in **Settings, API tokens**, which shows it once, beside the address. It begins with `st_`, goes with every request as `Authorization: Bearer st_…`, does not run out, and is stopped in the same place. It can do whatever the page can but sign in and out, change the passcode or passkeys, and see, make or stop devices and tokens (`browser_only`).
 
-1. `GET /api/v1/instance` answers `{"name": "standards-dashboard", "api": 1, …}`. Anything else, a page or a redirect say, means that a sign-in in front of the dashboard covers `/api/v1`.
-2. The app makes a random secret (43 characters or more) and opens this in a browser of the system, on iOS an `ASWebAuthenticationSession`, so that the owner passes any sign-in in front and the passcode as always:
+`GET /api/v1/instance` needs none and answers `{"name": "standards", "version": "…", "api_version": 1, "configured": true}`. Anything else, a page or a redirect say, means that a sign-in in front of the dashboard covers `/api/v1`.
 
-   ```
-   https://ci.example.com/pair?name=My%20app&challenge=<base64url of the secret's SHA-256, without =>&back=myapp://paired&state=<anything>
-   ```
+**Staying current.** `GET /api/v1/live` is one stream of server-sent events that goes on for as long as you hold it:
 
-   `back` has a scheme of the app's own; an address of the web is refused.
-3. The owner is asked, and the browser goes to `myapp://paired?code=…&state=…`, or with `error=refused`.
-4. `POST /api/v1/pair` with `{"code": "…", "verifier": "<the secret>"}` answers `{"token", "id", "name"}`. The code works once, for two minutes.
-5. From then on `Authorization: Bearer <token>`. A token lasts for as long as it is used, ends after 90 days without, and can be removed in Settings. `DELETE /api/v1/device` is the app signing itself out.
+```
+event: ready
+data: {"version": "2027.01.02-1a2b3c4"}
 
-A program no browser can come back to (a script, a server) has two ways. It opens or prints the same address without `back`, and the first six characters of its `challenge`, which the page shows for the owner to compare. Then it asks `POST /api/v1/pair` with `{"verifier": "<the secret>"}` every few seconds: `not_yet` until the owner has said yes, the token after that, for two minutes. Or the owner makes a code in Settings, *Make a code for an app*, and it sends that without a `verifier`, with its `name`.
+event: change
+data: {"names": ["pull:alex/atlas#7", "notice"]}
 
-**Staying current.** `GET /api/v1/events` is one stream of names (server-sent events) that goes on for as long as you hold it. Each name says what to read again:
+: beat
+```
+
+`ready` comes first and names the program: another version after a deployment. `: beat` comes every 20 seconds; without a word for 45, connect again. Each name says what to read again:
 
 | Name | What to read again |
 |---|---|
@@ -184,26 +193,25 @@ A program no browser can come back to (a script, a server) has two ways. It open
 | `repo:owner/name` | That repository in the list and at home; its runs and tests; standards |
 | `iphone` | The iPhone apps, their versions, icons and signatures, and what a pull request makes of one (`pulls/owner/name/7/iphone`); home |
 | `notice` | The notices |
-| `settings`, `devices`, `log`, `standards` | The settings; the apps that were let in; `audit`; which commit of standards is in use |
+| `settings`, `log`, `standards` | The settings; `audit`; which commit of standards is in use |
+| `devices`, `tokens`, `passkeys` | Who may come in, for the page |
 | `machines` | GitHub's machines that agents have: whose each is and what it does, whether there is room for one more, and what is left of the free minutes ([docs/machines.md](machines.md)) |
 | `github` | How GitHub is read: home's `synced` and `deaf`, and `settings/hooks`. At most once a minute |
 | `first` | How far the first reading of GitHub is (home) |
 | `all` | Everything: too much changed at once, or you did not keep up |
-| `build:…` | Nothing. It comes first and names the program: another one after a deployment |
-| `here` | Nothing. It comes every 15 seconds and says that the connection lives: without it for 40 seconds, connect again |
 
 What it promises:
 
-- **Nothing the API answers changes without a name**, so a client that reads again only what is named misses nothing. The exception is what only the clock changes: the days and weeks of metrics, and what is over after days (a quarantine by hand, a token nobody uses).
+- **Nothing the API answers changes without a name**, so a client that reads again only what is named misses nothing. The exception is what only the clock changes: the days and weeks of metrics, and what is over after days (a quarantine by hand).
 - **A name comes within 200 ms** of GitHub's webhook or of a job's report. What happened without a webhook is found within a minute or so; a run that goes on is looked at for that as a whole, its jobs and what they wrote down, for as long as somebody listens. A job is answered as far as its webhook had it, even while GitHub's own answers are behind; for the rest of what is read from GitHub, the name comes once more two seconds later. A run that failed is named at once and stays `running` until its record says whose failure it was, a second or two later; then it is named again.
 - **A job tells its steps and tests itself**, every two seconds while there is something new. GitHub has no webhook for a step.
-- **Names that come within 50 ms are sent together**, each once, as events of their own.
-- **It is one connection for hours.** A token does not run out while a stream is open with it. A stream ends at once when its app is removed or signs out. A deployment ends it too: connect again.
+- **Names that come within 50 ms are sent together**, each once, in one event.
+- **It is one connection for hours.** A stream ends at once when its token is stopped. A deployment ends it too: connect again.
 - **Nothing on the way may hold it back**: it says `Cache-Control: no-cache, no-transform`, which keeps Cloudflare from compressing it, and it is never silent for long enough to be cut off (Cloudflare's limit is 100 seconds).
 
 After connecting, read once more what you show: what was told while nobody listened is not told again. Leave out names you do not know. Every `GET` answers with an `ETag`: send it back as `If-None-Match`, and what did not change is a `304` without a body.
 
-A **gateway** between the dashboard and several phones needs one token and one stream: it reads again what is named and hands on what changed. It pairs once, as a program no browser comes back to (above).
+A **gateway** between the dashboard and several phones needs one token and one stream: it reads again what is named and hands on what changed.
 
 **Pushes of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`, `iphone`), its mood (`good`, `caution`, `bad`: how to look), what happened, and the repository, pull request or run it is about. `go` is a button that leads somewhere else, to where an app is installed for example. The rules and quiet hours in Settings are for ntfy only: an app has its own. Leave the ntfy topic empty once an app pushes, or everything comes twice.
 
@@ -211,19 +219,18 @@ A **gateway** between the dashboard and several phones needs one token and one s
 
 **Doing something.** Send the `commit` that was shown with a merge: if there is a newer one by then, nothing is merged (`moved_on`). What an app does is in the log with its name.
 
-**When something is refused**, the answer is `{"error": "<a sentence to show>", "code": "<a word to act on>"}`:
+**When something is refused**, the answer is `{"error": {"code": "<a word to act on>", "message": "<a sentence to show>"}}`, with `Retry-After` where it helps to wait:
 
 | `code` | What to do |
 |---|---|
-| `signed_out` | The token has ended: pair again |
+| `signed_out` | The token was stopped: ask for another |
 | `moved_on` | Read the pull request again and show it |
-| `not_yet` | Nobody has said yes yet: ask again in a few seconds |
-| `old_code` | The code was used, or its time is over: ask for another |
 | `not_so`, `bad_request` | Show the sentence |
 | `not_there` | It is gone, or never was |
 | `github_refused`, `github_down` | GitHub said no, or did not answer: show the sentence |
 | `no_github` | The dashboard is not connected to GitHub yet |
-| `wait` | Too many tries |
+| `browser_only` | A token may not do that |
+| `wait` | Too many tries: `Retry-After` says for how many seconds |
 
 `GET /api/v1/words` is what the page calls each state, so that an app calls it the same.
 

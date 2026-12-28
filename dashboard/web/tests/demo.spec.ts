@@ -183,7 +183,7 @@ test("colours and motion are as they are chosen, whatever the device says", asyn
 test("the pushes are shown as they look, and links do not leave the demo", async ({ page }) => {
   await open(page);
   const step = (await page.locator(".walks > div > ol > li").first().locator(".steps-of").innerText()).match(/\d+/)![0];
-  await walk(page, "The first evening", Number(step) - 4);
+  await walk(page, "The first evening", Number(step) - 5);
   const pushes = page.getByRole("region", { name: "On your phone" }).locator("li");
   await expect(pushes).toHaveCount(14);
   await expect(pushes.first()).toContainText("✅ harbor #41 is ready");

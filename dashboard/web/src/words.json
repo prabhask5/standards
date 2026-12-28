@@ -32,7 +32,7 @@
     "behind": "It is behind its base",
     "waiting": "Its CI is running",
     "checking": "GitHub is working out whether it can",
-    "standards": "Standards could not finish its CI",
+    "standards": "standards could not finish its CI",
     "draft": "It is a draft"
   },
   "mode": {

@@ -1,18 +1,21 @@
 // The server of the demo: the answers of the real one over an invented GitHub (story.json, which a Go test
 // records), moved to the present, and what follows when something is pressed. Runs go by in half a minute.
 import {
+  from,
   type Detail,
   type Device,
   type File,
   type Going,
   type Hooks,
   type Job,
-  type Line,
+  connect,
+  type Hears,
   type Making,
   type Need,
   type PhoneApp,
   type Phones,
   type Prefs,
+  type Passkey,
   type Pull,
   type PullPage,
   type PullPhone,
@@ -23,6 +26,7 @@ import {
   type Run,
   type State,
   type TestLine,
+  type Token,
   type Week,
 } from "../api";
 import type { FirstRead } from "../loading";
@@ -86,7 +90,6 @@ export interface How {
   standards?: Partial<Standards>;
   hooks?: Hooks;
   settings?: Partial<Prefs>;
-  devices?: Device[];
   log?: string;
   held?: number;
   /** No update of a dependency is open. */
@@ -99,6 +102,7 @@ export interface How {
   /** Nobody has an iPhone app. */
   noApps?: boolean;
 }
+const narrow = () => window.matchMedia("(max-width: 56.24rem)").matches;
 const NORMAL: How = { pace: "quick" };
 
 const HOUR = 3600_000;
@@ -109,6 +113,8 @@ class No extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code = status === 404 ? "not_there" : "github_down",
+    readonly wait = 0,
   ) {
     super(message);
   }
@@ -194,6 +200,11 @@ export class World {
   private audit: Entry[] = [];
   private passcode = "";
   private wrong = 0;
+  /** When a passcode is looked at again. */
+  until = 0;
+  /** What this server lets in, beside the browser that shows this. */
+  passkeys: Passkey[] = [];
+  tokens: Token[] = [];
   private signedIn = true;
   private connected = true;
   private set = true;
@@ -243,7 +254,10 @@ export class World {
       this.letThrough(r, true);
     }
     this.settings.notify = { ...this.settings.notify, url: "https://ntfy.sh/alex-ci-3f9c", quiet: true };
-    this.devices = [{ id: "1", name: "DevRex on iPhone", made: ago(9 * DAY), seen: ago(2 * HOUR) }];
+    this.devices = [
+      { id: "1", name: narrow() ? "Safari on iPhone" : "Chrome on Mac", seen: ago(0), this: true },
+      { id: "2", name: narrow() ? "Chrome on Mac" : "Safari on iPhone", seen: ago(26 * HOUR), this: false },
+    ];
     this.audit = [
       { at: ago(3 * HOUR), action: "merge", target: "alex/atlas#210" },
       { at: ago(26 * HOUR), action: "release", target: "alex/atlas minor" },
@@ -358,13 +372,17 @@ export class World {
 
   // ---- the line ------------------------------------------------------------------------------------
 
-  line = (): Line => {
-    const l = new DemoLine((x) => this.lines.delete(x), !!this.how.cut);
+  live = (hears: Hears): (() => void) => {
+    const l = new DemoLine(hears, (x) => this.lines.delete(x), !!this.how.cut);
     this.lines.add(l);
-    return l;
+    return () => l.close();
   };
-  tell(what: string): void {
-    if (!this.how.cut) this.lines.forEach((l) => l.say(what));
+  tell(...what: string[]): void {
+    this.lines.forEach((l) => l.say(what));
+  }
+  /** Another version of the dashboard is live. */
+  deployed(): void {
+    this.lines.forEach((l) => l.version("2027.01.02-made-up"));
   }
   /** Changes how the server behaves. What was asked before is never answered: whoever asked is gone. */
   be(how: Partial<How>): void {
@@ -377,7 +395,7 @@ export class World {
   release(): void {
     const { pace: _, busy: __, fails: ___, gone: ____, refuse: _____, cut: ______, ...rest } = this.how;
     this.how = { ...rest, ...NORMAL };
-    this.lines.forEach((l) => l.cut(false));
+    if (______) connect(); // (the page would try by itself, a little later)
     const all = this.waiting;
     this.waiting = [];
     all.forEach((f) => f());
@@ -392,17 +410,18 @@ export class World {
     const mine = this.asked;
     await this.pause(method, at.pathname);
     // (The page itself asks once who is there, as it opens, and that may be the moment somebody presses Next.)
-    if (mine !== this.asked && at.pathname !== "/auth/session") return new Promise<Response>(() => undefined);
+    if (mine !== this.asked && at.pathname !== "/api/v1/session") return new Promise<Response>(() => undefined);
     const { how } = this;
     if (how.gone) throw new TypeError("nobody is there");
     try {
-      if (!this.signedIn && at.pathname.startsWith("/api/")) throw new No(401, "signed out");
+      if (!this.signedIn && !/^\/api\/v1\/(session|passcode|passkeys\/ask)/.test(at.pathname))
+        throw new No(401, "Sign in first.", "signed_out");
       if (method === "GET" && how.fails?.test(at.pathname))
         throw new No(502, "GitHub did not answer in time. It is asked again by itself.");
-      if (method !== "GET" && how.refuse && !at.pathname.startsWith("/auth/session")) throw new No(422, how.refuse);
+      if (method !== "GET" && how.refuse && !at.pathname.startsWith("/api/v1/session")) throw new No(422, how.refuse);
       return answered(200, await this.answer(method, at, body));
     } catch (e) {
-      if (e instanceof No) return answered(e.status, { error: e.message });
+      if (e instanceof No) return answered(e.status, { error: { code: e.code, message: e.message } }, e.wait);
       throw e;
     }
   };
@@ -416,9 +435,9 @@ export class World {
   }
 
   private answer(method: string, at: URL, body: Record<string, unknown>): unknown {
-    const [, top = "", ...rest] = at.pathname.split("/");
-    if (top === "auth") return this.auth(method, rest, body);
-    const [, kind = "", owner = "", name = "", id = "", ...more] = rest.map(decodeURIComponent);
+    const [kind = "", owner = "", name = "", id = "", ...more] = at.pathname.split("/").slice(3).map(decodeURIComponent);
+    const way = this.wayIn(method, [kind, owner], body);
+    if (way !== undefined) return way;
     const repo = `${owner}/${name}`;
     const q = (n: string) => at.searchParams.get(n) ?? "";
     const most = Number(q("most")) || 100;
@@ -467,29 +486,72 @@ export class World {
     throw new No(404, "It is not there, or this dashboard may not see it.");
   }
 
-  private auth(method: string, [what = "", one = "", ...rest]: string[], body: Record<string, unknown>): unknown {
-    switch (`${method} ${[what, one, ...rest].filter(Boolean).join("/")}`) {
+  private writes(action: string, target: string): void {
+    this.audit = [{ at: ago(0), action, target }, ...this.audit];
+  }
+
+  /** Who may come in. */
+  private wayIn(method: string, [what = "", one = ""]: string[], body: Record<string, unknown>): unknown {
+    switch (`${method} ${what}${one && `/${one}`}`) {
+      case "GET instance":
+        return { name: "standards", version: from ?? "", api_version: 1, configured: true };
       case "GET session":
-        return { passcode: this.set, signed_in: this.signedIn, github: this.connected, ...this.how.session };
+        return this.session();
       case "POST session":
-        if (this.wrong >= 5) throw new No(429, "too many wrong passcodes: try again in 30 seconds");
-        if (body["passcode"] !== (this.passcode || "123456")) {
-          this.wrong++;
-          throw new No(401, "that is not the passcode");
-        }
+        this.looks(String(body["passcode"]), 6);
         this.enter();
-        return { signed_in: true };
+        return this.session();
       case "DELETE session":
         this.signedIn = false;
-        return { signed_in: false };
-      case "POST setup/key":
-        if (!String(body["key"]).startsWith("demo")) throw new No(401, "that is not the setup key");
         return { ok: true };
-      case "POST setup":
+      case "POST session/key":
+        if (!String(body["key"]).startsWith("demo")) throw new No(401, "That is not the key in the server's log.", "wrong");
+        return { ok: true };
+      case "PUT passcode":
+        if (this.set && !this.how.session?.choose) this.looks(String(body["now"]), 6);
         this.passcode = String(body["passcode"]);
         this.set = true;
+        this.writes("set the passcode", "the dashboard");
         this.enter();
-        return { signed_in: true };
+        return this.session();
+      case "POST passcode/check":
+        this.looks(String(body["passcode"]), 6);
+        return { ok: true };
+      case "POST passkeys/ask":
+        return { challenge: "", host: "", name: "", user: "", algorithms: [], known: [] };
+      case "POST session/passkey":
+        this.enter();
+        this.passkeys = this.passkeys.map((p, i) => (i ? p : { ...p, seen: ago(0) }));
+        return this.session();
+      case "GET passkeys":
+        return this.passkeys;
+      case "POST passkeys":
+        this.writes("add a passkey", narrow() ? "iPhone" : "Mac");
+        this.passkeys = [...this.passkeys, { id: `p${Date.now()}`, name: narrow() ? "iPhone" : "Mac", made: ago(0), seen: null }];
+        return this.passkeys;
+      case `DELETE passkeys/${one}`:
+        this.writes("remove a passkey", this.passkeys.find((p) => p.id === one)!.name);
+        return (this.passkeys = this.passkeys.filter((p) => p.id !== one));
+      case "GET devices":
+        return this.devices;
+      case "DELETE devices":
+        this.signedIn = false;
+        return { ok: true };
+      case `DELETE devices/${one}`:
+        this.writes("sign out", this.devices.find((d) => d.id === one)!.name);
+        return (this.devices = this.devices.filter((d) => d.id !== one));
+      case "GET tokens":
+        return this.tokens;
+      case "POST tokens": {
+        if (!String(body["name"]).trim()) throw new No(400, "Say what it is for.", "bad_request");
+        const t = { id: `t${Date.now()}`, name: String(body["name"]).trim(), begin: "st_8Kq2", made: ago(0), seen: null };
+        this.tokens = [t, ...this.tokens];
+        this.writes("make a token", t.name);
+        return { ...t, token: "st_8Kq2vTn6Yw3bLx9RdE5mHs7J-made-up", address: "https://ci.example.com" };
+      }
+      case `DELETE tokens/${one}`:
+        this.writes("stop a token", this.tokens.find((t) => t.id === one)!.name);
+        return (this.tokens = this.tokens.filter((t) => t.id !== one));
       case "GET github":
         if (!this.how.makesApp)
           throw new No(409, "The demo does not go to GitHub. There you would name the App and press Create, and come back here.");
@@ -501,18 +563,10 @@ export class World {
         return new Promise(() => undefined);
       case "POST github":
         if (!String(body["key"]).includes("PRIVATE KEY"))
-          throw new No(400, "that is not a private key as GitHub gives it: it begins with -----BEGIN");
+          throw new No(400, "That is not a private key as GitHub gives it: it begins with -----BEGIN.");
         this.connected = true;
         return { ok: true };
-      case "POST pair":
-        if (!/^[\w-]{43}$/.test(String(body["challenge"])))
-          throw new No(400, "This address is not complete. Please start again in the app.");
-        if (body["yes"])
-          this.devices = [{ id: String(Date.now()), name: String(body["name"]), made: ago(0), seen: ago(0) }, ...this.devices];
-        return { go: body["back"] ? "#the-app-opens-here" : "" };
-      case "POST pair/code":
-        return { code: "Q0dZ-made-up-7mPkR2vXw", until: ago(-600_000) };
-      case "PUT merge-anyway": {
+      case "PUT settings/merge-anyway": {
         const on = !!body["on"];
         this.settings = { ...this.settings, merge_anyway: on };
         this.audit = [{ at: ago(0), action: on ? "turn on" : "turn off", target: "Merge anyway" }, ...this.audit];
@@ -528,13 +582,31 @@ export class World {
         this.after(50, () => this.tell("log"));
         return { ...this.settings, ...this.how.settings };
       }
-      case "GET devices":
-        return this.how.empty ? [] : (this.how.devices ?? this.devices);
-      case `DELETE devices/${one}`:
-        this.devices = this.devices.filter((d) => d.id !== one);
-        return this.devices;
     }
-    throw new No(404, "there is nothing at this address");
+    return undefined;
+  }
+
+  private session(): Session {
+    const { set, passcode } = this;
+    return {
+      passcode: set,
+      digits: set ? passcode.length || 6 : 0,
+      signed_in: this.signedIn,
+      choose: false,
+      github: this.connected,
+      passkey: this.passkeys.length > 0,
+      wait: Math.max(0, Math.ceil((this.until - Date.now()) / 1000)),
+      ...this.how.session,
+    };
+  }
+  /** Whether it is the passcode. After five that are not nobody is let in for a while. */
+  private looks(code: string, most: number): void {
+    const { wait } = this.session();
+    if (wait) throw new No(429, `Too many wrong tries. Try again in ${wait} seconds.`, "wait", wait);
+    if (code === (this.passcode || "123456")) return void (this.wrong = 0);
+    if (++this.wrong < most - 1) throw new No(401, "Not that one.", "wrong");
+    this.until = Date.now() + 30_000;
+    throw new No(429, "Too many wrong tries. Try again in 30 seconds.", "wait", 30);
   }
 
   private letThrough(r: Repo, on: boolean): void {
@@ -544,7 +616,8 @@ export class World {
   private enter(): void {
     this.signedIn = true;
     this.wrong = 0;
-    const { passcode: _, signed_in: __, ...left } = this.how.session ?? {};
+    this.until = 0;
+    const { passcode: _, signed_in: __, choose: ___, ...left } = this.how.session ?? {};
     this.how = { ...this.how, session: left };
   }
 
@@ -674,7 +747,7 @@ export class World {
   private runAnswer(repo: string, id: string, [what = "", job = ""]: string[]): unknown {
     const run = this.detail(repo, Number(id));
     if (!run) throw new No(404, "It is not there, or this dashboard may not see it.");
-    if (what === "live") return this.live(run);
+    if (what === "live") return this.liveOf(run);
     if (what === "jobs") {
       if (this.how.log !== undefined) return { text: this.how.log, cut: false };
       const j = run.jobs.find((x) => String(x.id) === job);
@@ -686,7 +759,7 @@ export class World {
   }
 
   /** What the tests of the jobs that run have said by now. */
-  private live(run: Detail): Going[] {
+  private liveOf(run: Detail): Going[] {
     const p = this.playing.get(at(run));
     if (!p) return [];
     const now = Date.now();
@@ -792,7 +865,7 @@ export class World {
 
   private act(method: string, kind: string, owner: string, repo: string, id: string, what: string, body: Record<string, unknown>): unknown {
     const write = (action: string, target: string) => {
-      this.audit = [{ at: ago(0), action, target }, ...this.audit];
+      this.writes(action, target);
       this.after(50, () => this.tell("all"));
     };
     switch (kind) {
@@ -1555,8 +1628,13 @@ export class World {
   newest = (): Run => this.runs[0]!;
   /** What is told from outside: somebody's pull request, a night's run. */
   letIn(name: string): void {
-    this.devices = [{ id: String(Date.now()), name, made: ago(0), seen: ago(0) }, ...this.devices];
+    this.devices = [...this.devices, { id: String(Date.now()), name, seen: ago(0), this: false }];
     this.tell("devices");
+  }
+  /** A program shows its token. */
+  uses(name: string): void {
+    this.tokens = this.tokens.map((t) => (t.name === name ? { ...t, seen: ago(0) } : t));
+    this.tell("tokens");
   }
   /** GitHub is read for the first time, one repository after the other. */
   reads(): void {
@@ -1580,8 +1658,11 @@ const failuresOf = (jobs: Job[]): Detail["failures"] =>
     (j.suites ?? []).flatMap((s) => s.tests.filter((t) => t.verdict === "failed").map((t) => ({ ...t, suite: s.suite }))),
   );
 const at = (r: { repo: string; id: number }) => `${r.repo}/${r.id}`;
-const answered = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const answered = (status: number, body: unknown, wait = 0) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...(wait ? { "Retry-After": String(wait) } : {}) },
+  });
 /** As Go writes a query. */
 const encoded = (s: string) =>
   encodeURIComponent(s)
@@ -1650,34 +1731,39 @@ function logOf(name: string, tests: { name: string; seconds: number; verdict: st
   ].join("\n");
 }
 
-/** Stands in for the stream of events. */
-class DemoLine implements Line {
-  onmessage: Line["onmessage"] = null;
-  onerror: Line["onerror"] = null;
-  onopen: Line["onopen"] = null;
-  readyState: number = EventSource.CONNECTING;
-  private beat = 0;
+/** Stands in for the live stream. */
+class DemoLine {
+  private open = false;
+  private over = false;
+  private readonly timers: number[];
   constructor(
+    private readonly hears: Hears,
     private readonly gone: (l: DemoLine) => void,
     dead: boolean,
   ) {
-    window.setTimeout(() => this.cut(dead), 50);
-    this.beat = window.setInterval(() => this.readyState === EventSource.OPEN && this.say("here"), 15_000);
+    this.timers = [window.setTimeout(() => this.cut(dead), 50), window.setInterval(() => this.open && hears.beat(), 20_000)];
   }
-  say(what: string): void {
-    this.onmessage?.call(this as unknown as EventSource, new MessageEvent("message", { data: what }));
+  say(names: string[]): void {
+    if (this.open) this.hears.names(names);
+  }
+  /** Another version of the dashboard answers. */
+  version(v: string): void {
+    this.hears.ready(v);
   }
   cut(dead: boolean): void {
-    if (this.readyState === EventSource.CLOSED) return;
-    const was = this.readyState;
-    this.readyState = dead ? EventSource.CONNECTING : EventSource.OPEN;
-    const me = this as unknown as EventSource;
-    if (dead) this.onerror?.call(me, new Event("error"));
-    else if (was !== EventSource.OPEN) this.onopen?.call(me, new Event("open"));
+    if (this.over || this.open !== dead) return;
+    if (!dead) {
+      this.open = true;
+      this.hears.ready(from ?? ""); // (the one this page is of)
+      return;
+    }
+    this.close();
+    this.hears.over();
   }
   close(): void {
-    this.readyState = EventSource.CLOSED;
-    window.clearInterval(this.beat);
+    this.over = true;
+    this.open = false;
+    this.timers.forEach((t) => window.clearTimeout(t));
     this.gone(this);
   }
 }

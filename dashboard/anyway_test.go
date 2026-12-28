@@ -43,15 +43,15 @@ func (w *world) anyway() bool {
 
 func TestMergeAnywayIsASwitch(t *testing.T) {
 	w := signedIn(t)
-	w.must(409, "PUT", "/auth/merge-anyway", M{"on": true}, "no GitHub App yet")
+	w.must(409, "PUT", "settings/merge-anyway", M{"on": true}, "no GitHub App yet")
 	w.connected()
 	if w.anyway() {
 		t.Fatal("it is on before anybody turned it on")
 	}
 	w.must(409, "POST", "pulls/alex/atlas/211/merge-anyway", nil, "it is turned on in the dashboard's Settings")
-	w.must(400, "PUT", "/auth/merge-anyway", M{}, "say whether it is on")
+	w.must(400, "PUT", "settings/merge-anyway", M{}, "Say whether it is on")
 
-	w.must(200, "PUT", "/auth/merge-anyway", M{"on": true}, `"merge_anyway":true`)
+	w.must(200, "PUT", "settings/merge-anyway", M{"on": true}, `"merge_anyway":true`)
 	if v := w.said(); v.App != 1 || !v.On || !w.fake.Did(reconcileCall) {
 		t.Errorf("the reconciler is told %+v, started: %v", v, w.fake.Did(reconcileCall))
 	}
@@ -65,25 +65,25 @@ func TestMergeAnywayIsASwitch(t *testing.T) {
 	w.must(409, "POST", "pulls/alex/atlas/212/merge-anyway", nil, "")
 	w.must(200, "POST", "pulls/alex/atlas/211/merge-anyway", nil, `"merged"`)
 
-	w.must(200, "PUT", "/auth/merge-anyway", M{"on": false}, `"merge_anyway":false`)
+	w.must(200, "PUT", "settings/merge-anyway", M{"on": false}, `"merge_anyway":false`)
 	if v := w.said(); v.On || v.App != 1 {
 		t.Errorf("off is told as %+v", v)
 	}
 }
 
-// An app has the API, and what may be merged at all is not in it.
-func TestOnlyThePageTurnsMergeAnywayOn(t *testing.T) {
+// The switch has an address of its own: saving the settings does not touch it.
+func TestSavingTheSettingsDoesNotTurnMergeAnywayOn(t *testing.T) {
 	w := signedIn(t)
 	w.connected()
 	a := w.letIn()
-	a.gets(401, "PUT", "/auth/merge-anyway", M{"on": true}, "")
 	var p Prefs
 	w.ask("GET", "settings", nil, &p)
 	p.MergeAnyway = true
 	a.gets(200, "PUT", "settings", p, `"merge_anyway":false`)
 	if w.anyway() || w.fake.Variable("alex/standards", anywayVariable) != "" {
-		t.Error("an app turned it on")
+		t.Error("it was turned on")
 	}
+	a.gets(200, "PUT", "settings/merge-anyway", M{"on": true}, `"merge_anyway":true`)
 }
 
 func TestADashboardThatIsLetThroughAlreadyFindsTheSwitchOn(t *testing.T) {
@@ -105,7 +105,7 @@ func TestADashboardThatIsLetThroughAlreadyFindsTheSwitchOn(t *testing.T) {
 		t.Fatalf("on %v, told %+v", w.anyway(), v)
 	}
 	// Turned off, it stays off, though the rule still has it for a minute.
-	w.must(200, "PUT", "/auth/merge-anyway", M{"on": false}, `"merge_anyway":false`)
+	w.must(200, "PUT", "settings/merge-anyway", M{"on": false}, `"merge_anyway":false`)
 	w.s.keepAnyway(context.Background())
 	if w.anyway() || w.said().On {
 		t.Error("it came back by itself")
@@ -115,7 +115,7 @@ func TestADashboardThatIsLetThroughAlreadyFindsTheSwitchOn(t *testing.T) {
 func TestAnotherAppNeedsNothingOfTheOwner(t *testing.T) {
 	w := signedIn(t)
 	w.connected()
-	w.must(200, "PUT", "/auth/merge-anyway", M{"on": true}, "true")
+	w.must(200, "PUT", "settings/merge-anyway", M{"on": true}, "true")
 	w.fake.SetVariable("alex/standards", anywayVariable, "by hand")
 	w.s.keepAnyway(context.Background())
 	if w.fake.Variable("alex/standards", anywayVariable) != "by hand" {

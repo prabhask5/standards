@@ -79,7 +79,7 @@ For a program that has a server and wants machines of its own kind: other files,
 
 ## Starting one
 
-First ask the dashboard whether there is room. `GET /api/v1/machines` says it to an app that was let in:
+First ask the dashboard whether there is room. `GET /api/v1/machines` says it to whoever has a token:
 
 ```json
 {"minutes": {"used": 128, "included": 2000, "left": 1872, "again": "2027-01-01T00:00:00Z", "mac_is": 10, "counted": "2026-12-26T06:40:00Z"},
