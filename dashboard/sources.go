@@ -283,6 +283,8 @@ func (s *Server) sourceChange(_ http.ResponseWriter, r *http.Request) ([]Source,
 	case in.Key == "" && had == nil:
 		return nil, errNotThere
 	}
+	s.hiring.Lock() // (from seeing that there is a place until the check has it, nobody else gets it)
+	defer s.hiring.Unlock()
 	had := s.sources.account(o.name)
 	other := had != nil && in.Key != "" && in.Key != had.Key
 	if in.Key != "" && had != nil && !other {
@@ -323,13 +325,7 @@ func (s *Server) sourceChange(_ http.ResponseWriter, r *http.Request) ([]Source,
 func (s *Server) free(o *offer) error {
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
-	n := 0
-	for _, l := range s.lines.of(o.name) {
-		if l.ended.IsZero() || l.vm != "" {
-			n++
-		}
-	}
-	if n >= o.most {
+	if s.lines.taken(o) >= o.most {
 		return say{status: 409, text: "All its machines are taken. Check it once one of them has ended."}
 	}
 	return nil
@@ -340,6 +336,8 @@ func (s *Server) sourceCheck(_ http.ResponseWriter, r *http.Request) ([]Source, 
 	if o == nil || s.sources.account(o.name) == nil {
 		return nil, errNotThere
 	}
+	s.hiring.Lock()
+	defer s.hiring.Unlock()
 	if err := s.free(o); err != nil {
 		return nil, err
 	}
@@ -667,12 +665,22 @@ func (s *Server) roomFor(ctx context.Context, o *offer, svc service, check bool)
 	return nil
 }
 
+// taken is how many machines a service has of ours, the sleeping ones too. It holds the lock.
+func (ls *Lines) taken(o *offer) (n int) {
+	for _, l := range ls.of(o.name) {
+		if l.ended.IsZero() || l.vm != "" {
+			n++
+		}
+	}
+	return n
+}
+
 // fullAway says whether a service has no place for another, also not one that only sleeps in it. It holds the lock.
 func (ls *Lines) fullAway(o *offer, tried bool) bool {
-	n := 0
-	if tried { // the machine it is checked with has a place too
-		n = 1
+	if tried { // the machine it is checked with has a place, and takes none from those that sleep
+		return ls.taken(o)+1 >= o.most
 	}
+	n := 0
 	for _, l := range ls.of(o.name) {
 		if l.ended.IsZero() && (!l.asleep || l.works()) {
 			n++

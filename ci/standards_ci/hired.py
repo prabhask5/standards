@@ -34,6 +34,10 @@ class Refused(Exception):
     """There is no machine; the text says why, and what helps."""
 
 
+class No(Refused):
+    """The dashboard said no: nothing was begun. After any other failure something may have been."""
+
+
 class Lost(Exception):
     """The machine is gone, or the dashboard does not know it any more."""
 
@@ -68,7 +72,7 @@ def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60,
             elif e.code in (404, 410):
                 raise Lost(said) from None
             elif e.code < 500 or n == tries:
-                raise Refused(f"the dashboard answered {e.code}: {said}") from None
+                raise (No if e.code < 500 else Refused)(f"the dashboard answered {e.code}: {said}") from None
         except (OSError, ValueError) as e:
             if n == tries:
                 raise Refused(f"the dashboard does not answer ({getattr(e, 'reason', e)})") from None
@@ -208,7 +212,7 @@ def _away(one: One, say, on: str, long: bool, about: dict) -> None:
     one.keep(dashboard=at, id=id_, secret=secret, repo=repo, run=None, sent=[], on=on, called=True)  # (first: whoever is interrupted now has it all the same)
     try:
         got = ask("POST", f"{at}/hooks/machines/{id_}/away", data=json.dumps({"repository": repo, "session": session, "system": one.system, "on": on, "long": long, "branch": branch}).encode())
-    except Refused:
+    except No:
         one.forget()
         if had:  # what the machine before it said can still be asked for
             one.before.write_bytes(had)

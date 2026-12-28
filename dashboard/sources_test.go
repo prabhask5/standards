@@ -951,3 +951,32 @@ func TestOneThatSleepsAlreadyIsNotCounted(t *testing.T) {
 		t.Errorf("it is %s", m.State)
 	}
 }
+
+func TestACheckAndAJobDoNotTakeEachOthersPlace(t *testing.T) {
+	w := signedIn(t)
+	f := services(t, w)
+	w.connects("freestyle")
+	for _, id := range []string{oneLine, oneLine + "0"} {
+		l, _ := f.aLine(w, id)
+		w.s.lines.mu.Lock()
+		l.asleep, l.slept = true, true
+		w.s.lines.mu.Unlock()
+	}
+	w.s.sources.mu.Lock()
+	w.s.sources.trying["freestyle"] = true
+	w.s.sources.mu.Unlock()
+	if x := w.source("freestyle"); x.Room {
+		t.Errorf("two sleep and it is being checked: another gets the last place: %+v", x)
+	}
+	w.s.sources.mu.Lock()
+	delete(w.s.sources.trying, "freestyle")
+	w.s.sources.mu.Unlock()
+	if x := w.source("freestyle"); !x.Room {
+		t.Errorf("two sleep, and there is room: %+v", x)
+	}
+	w.ask("POST", "sources/freestyle/check", M{}, nil)
+	w.eventually("it is checked", func() bool { return !w.source("freestyle").Trying })
+	if x := w.source("freestyle"); !x.Ready || len(x.Going) != 2 {
+		t.Errorf("beside two that sleep: %s, %d", how(x.Checks), len(x.Going))
+	}
+}

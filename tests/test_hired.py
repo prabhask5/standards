@@ -3,6 +3,7 @@ side together are tried in dashboard/line_test.go; here is what happens before a
 
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -93,6 +94,18 @@ class Asked(unittest.TestCase):
             for on, long in (("", True), ("freestyle", False)):
                 with self.assertRaisesRegex(hired.Refused, "older one"):
                     BEGIN(self.one(), lambda _t: None, on, long)
+
+    def test_one_that_may_have_begun_is_kept_in_mind_and_a_refused_one_is_not(self):
+        root = Path(self.home.name)
+        for words in (["init", "-q"], ["remote", "add", "origin", str(root / "hub")], ["init", "-q", "--bare", str(root / "hub")]):
+            subprocess.run(["git", *words], cwd=root, check=True)
+        one = self.one()
+        one.before.write_text("the one before")
+        for answer, kept in ((hired.No("private"), False), (hired.Refused("no answer"), True)):
+            self.answers = [answer]
+            with mock.patch.object(hired, "dashboard", lambda: "https://ci.example.com"), self.assertRaises(hired.Refused):
+                hired._away(self.one(), lambda _t: None, "freestyle", False, {"full_name": "alex/atlas"})
+            self.assertEqual((bool(self.one().is_.get("on")), self.one().before.read_text()), (kept, "the one before"))
 
     def test_stop_takes_it_out_of_the_queue(self):
         hired.stop(self.one())
