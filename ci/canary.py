@@ -153,25 +153,51 @@ def clone(name: str, root: Path, commit: str = "HEAD") -> bool:
     return any(git("-C", str(root), "fetch", "-q", "--depth", "1", f"{github.WEB}/{name}", commit) for _ in range(3)) and git("-C", str(root), "checkout", "-q", "FETCH_HEAD")
 
 
-def planned(repo: dict) -> dict[str, dict] | None:
-    """The suites of a repository as this version plans them, each with a job of it; None where it makes no plan. This is
-    done for every repository each time, also for one of which nothing is run."""
+@dataclass
+class Plan:
+    """The suites of a repository as this version plans them, each with a job of it, and those the version before plans
+    in another way."""
+
+    suites: dict[str, dict]
+    differs: set[str] = field(default_factory=set)
+
+
+def planned(repo: dict, before: Path | None = None) -> Plan | None:
+    """How a repository is planned by this version, and by the one in the folder `before`; None where this one makes no
+    plan. This is done for every repository each time, also for one of which nothing is run."""
     with tempfile.TemporaryDirectory() as tmp:
-        root, out = Path(tmp) / "repo", Path(tmp) / "plan.json"
+        root = Path(tmp) / "repo"
         if not clone(repo["full_name"], root):
             return None
-        made = subprocess.run([sys.executable, str(HERE / "standards.py"), "plan", "--mode", "canary", "--standard", str(HERE.parent / "standard.toml"), "--out", str(out)], cwd=root, env=_alone(), capture_output=True)
-        return {j["suite"]: j for j in json.loads(out.read_text())["jobs"]} if made.returncode == 0 else None
+
+        def by(standards: Path) -> dict[str, list[dict]] | None:
+            out = Path(tmp) / "plan.json"
+            made = subprocess.run([sys.executable, str(standards / "ci/standards.py"), "plan", "--mode", "canary", "--standard", str(standards / "standard.toml"), "--out", str(out)], cwd=root, env=_alone(), capture_output=True)
+            if made.returncode:
+                return None
+            jobs: dict[str, list[dict]] = {}
+            for j in json.loads(out.read_text())["jobs"]:
+                jobs.setdefault(j["suite"], []).append(j)
+            return jobs
+
+        now = by(HERE.parent)
+        then = by(before) if before and now is not None else None
+        return None if now is None else Plan({n: j[0] for n, j in now.items()}, {n for n in now if before and (then is None or now[n] != then.get(n))})
 
 
-def look(repos: list[dict]) -> tuple[dict[str, dict[str, dict] | None], dict[str, affects.Seen]]:
-    """The suites each repository has, and what they ran of standards lately."""
-    with ThreadPoolExecutor(6) as pool:
-        plans = dict(zip([r["full_name"] for r in repos], pool.map(planned, repos)))
+def look(repos: list[dict], root: Path | None = None, old: str = "") -> tuple[dict[str, Plan | None], dict[str, affects.Seen]]:
+    """How each repository is planned, also beside the version `old`, and what its suites ran of standards lately."""
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(6) as pool:
+        before = Path(tmp) / "before" if old and not subprocess.run(["git", "worktree", "add", "-q", "--detach", str(Path(tmp) / "before"), old], cwd=root, capture_output=True).returncode else None
+        try:
+            plans = dict(zip([r["full_name"] for r in repos], pool.map(lambda r: planned(r, before), repos)))
+        finally:
+            if before:
+                subprocess.run(["git", "worktree", "remove", "--force", str(before)], cwd=root, capture_output=True)
         return plans, dict(zip(plans, pool.map(lambda r: lately(r["full_name"], r["default_branch"]), repos)))
 
 
-def felt(root: Path, old: str, sha: str, plans: dict[str, dict[str, dict] | None], known: dict[str, affects.Seen]) -> dict[str, Choice]:
+def felt(root: Path, old: str, sha: str, plans: dict[str, Plan | None], known: dict[str, affects.Seen]) -> dict[str, Choice]:
     """What of them a change can matter to."""
     trial = affects.Trial(root, old, sha, list(known.values()))
     out = {}
@@ -179,19 +205,20 @@ def felt(root: Path, old: str, sha: str, plans: dict[str, dict[str, dict] | None
         if plan is None:
             out[name] = Choice(all="this version could not plan it here")
             continue
-        run, all_ = trial.suites(plan, known[name])
-        out[name] = Choice(run, sorted(set(plan) - set(run)), all_)
+        run, all_ = trial.suites(plan.suites, known[name], plan.differs)
+        out[name] = Choice(run, sorted(set(plan.suites) - set(run)), all_)
     return out
 
 
 def choose(root: Path, old: str, sha: str, repos: list[dict]) -> tuple[dict[str, Choice], dict[str, affects.Seen]]:
-    plans, known = look(repos)
+    plans, known = look(repos, root, old)
     return felt(root, old, sha, plans, known), known
 
 
 def replay(root: Path, since: str, sha: str, repos: list[dict]) -> None:
     """What a trial of each merge since a day would have run by itself, as things are known today: a line of JSON for each,
-    the oldest first. It starts nothing. (A suite is compared with the version before the merge alone.)"""
+    the oldest first. It starts nothing. (A suite is compared with the version before the merge
+    alone, and how that one planned a repository is not asked.)"""
     plans, known = look(repos)
     named = {r["full_name"]: "a private repository" if r["private"] else r["full_name"] for r in repos}
     log = subprocess.run(["git", "log", "--first-parent", "--reverse", f"--since={since}", "--format=%H%x00%s", sha], cwd=root, capture_output=True, text=True).stdout
@@ -227,7 +254,7 @@ def likely(root: Path, covered: list[tuple[str, str]], known: dict[str, affects.
     out = []
     for commit, _ in covered:
         one = affects.Trial(root, f"{commit}^", commit, list(known.values()))
-        if any(one.change(one.old).everything or suite not in known[name].uses or one.change(one.old).reach(one.steady, one.used)[0] & known[name].uses[suite] for name, suite in failed):
+        if any(one.change(one.old).everything or one.change(one.old).once or suite not in known[name].uses or one.change(one.old).reach(one.steady, one.used) & (known[name].uses[suite] | known[name].stages) for name, suite in failed):
             out.append(commit)
     return out if len(out) < len(covered) else []
 
