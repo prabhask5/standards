@@ -287,8 +287,24 @@ test("a notification that arrives is shown, one about the same thing takes its p
   );
   await cdp.send("ServiceWorker.enable");
   const registrationId = await registered;
-  const push = (n: object) =>
-    cdp.send("ServiceWorker.deliverPushMessage", { origin: "http://localhost:8092", registrationId, data: JSON.stringify(n) });
+  const worker = context.serviceWorkers().find((w) => w.url().endsWith("/sw.js") && !w.url().includes("/demo"))!;
+  // Chrome forgets a notification when it is asked which are there in the moment one is being shown (1 of 13): so each is
+  // asked for only after the worker has shown it.
+  await worker.evaluate(() => {
+    const me = self as unknown as { registration: ServiceWorkerRegistration; shown: number };
+    const show = me.registration.showNotification.bind(me.registration);
+    me.shown = 0;
+    me.registration.showNotification = async (...all) => {
+      await show(...all);
+      me.shown++;
+    };
+  });
+  const count = () => worker.evaluate(() => (self as unknown as { shown: number }).shown);
+  const push = async (n: object) => {
+    const before = await count();
+    await cdp.send("ServiceWorker.deliverPushMessage", { origin: "http://localhost:8092", registrationId, data: JSON.stringify(n) });
+    await expect.poll(count).toBe(before + 1);
+  };
   const shown = () =>
     page.evaluate(async () =>
       (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => [n.title, n.body, n.tag, n.silent] as unknown[]),
@@ -301,10 +317,9 @@ test("a notification that arrives is shown, one about the same thing takes its p
     badge: 2,
   };
   await push(red);
-  await expect.poll(shown, { timeout: 15_000 }).toEqual([["❌ atlas: main is red", "Tiles are read once", "main alex/atlas", false]]);
+  await expect.poll(shown).toEqual([["❌ atlas: main is red", "Tiles are read once", "main alex/atlas", false]]);
   await push({ ...red, title: "✅ atlas: main is green again", silent: true, badge: 1 });
   await expect.poll(shown).toEqual([["✅ atlas: main is green again", "Tiles are read once", "main alex/atlas", true]]);
-  const worker = context.serviceWorkers().find((w) => w.url().endsWith("/sw.js") && !w.url().includes("/demo"))!;
   await worker.evaluate(async () => {
     const me = self as unknown as { registration: ServiceWorkerRegistration } & EventTarget;
     const [notification] = await me.registration.getNotifications();
