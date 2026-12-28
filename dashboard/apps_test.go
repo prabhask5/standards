@@ -97,7 +97,7 @@ func TestWhatDidNotChangeIsNotSentAgain(t *testing.T) {
 	}
 }
 
-func TestNoticesAreKeptForAppsWhateverNtfyIsToldTo(t *testing.T) {
+func TestNoticesAreKeptForAppsWhateverTheRulesAre(t *testing.T) {
 	a := signedIn(t).letIn()
 	list := func(after string) (n Notices) { a.send("GET", "notices"+after, nil, "", &n); return n }
 	before := list("")

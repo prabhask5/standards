@@ -144,8 +144,6 @@ def demo(c: Check) -> None:
     for path in re.findall(r'(?:src|href)="(/[^"]+)"', page):
         status, _, _ = c.ask("GET", path, token="")
         c.that(path.startswith("/demo/") and status == 200, f"the demo's {path}", str(status))
-    status, head, _ = c.ask("GET", "/runs?state=failed", head={"Cookie": "standards-demo=1"}, token="")
-    c.that(status == 302 and (head.get("Location") or "").endswith("/demo/runs?state=failed") or status in (302, 403), "a page while the demo is on", f"{status} {head.get('Location')}")
     status, _, text = c.ask("GET", "/demo/api/v1/home", token="")
     c.that('"needs"' not in text, "/demo has no API", text[:100])
 
@@ -262,7 +260,7 @@ def rules(c: Check, all_: dict) -> None:
     status, head, _ = c.ask("GET", "words", head={"Origin": "https://evil.example.com", "Sec-Fetch-Site": "cross-site"}, token="")
     c.that(status in (401, 403) and not head.get("Access-Control-Allow-Origin"), "another site reads nothing", str(status))
     settings = all_["settings"]
-    c.that(not settings["notify"]["token"], "the ntfy token is not told")
+    c.that(not {"url", "token"} & set(settings["notify"]), "nothing of what used to send notifications is left")
     hooks = all_["settings/hooks"]
     c.that(not hooks.get("trouble"), "GitHub's webhooks arrive", hooks.get("trouble", ""))
     home, pulls = all_["home"], all_["pulls"]

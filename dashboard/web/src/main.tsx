@@ -1,6 +1,6 @@
-import { render } from "preact";
+import { Component, type ComponentChildren, type ComponentType, render } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { call, forget, hush, listen } from "./api";
+import { call, distrust, forget, hush, listen, owes, type Refused, useReach } from "./api";
 import { Connect, type Session, SetUp, SignIn } from "./pages/gate";
 import { HomePage, useHome } from "./pages/home";
 import { MachinesPage, MachineView, RunCommand } from "./pages/machines";
@@ -12,14 +12,18 @@ import { SettingsPage } from "./pages/settings";
 import { StandardsPage } from "./pages/standards";
 import { TestPage, TestsPage } from "./pages/tests";
 import { ICONS } from "./icons";
+import { kept, tidyKept } from "./kept";
 import { dropLock, lockKnows, useLocked } from "./lock";
 import { Locked } from "./pages/locked";
 import { BASE, turnedOn } from "./mode";
 import { folds, sinks } from "./motion";
+import { opens } from "./opening";
 import { PLACES } from "./places";
+import { inSafari, sameBell } from "./push";
 import { address, go, inside, Link, usePlace } from "./router";
 import "./style.css";
-import { Back, Empty, Toast } from "./ui";
+import { Away, Back, offerHome, tell, Toast } from "./ui";
+import { app, seen, startWorker, wasRenewed } from "./worker";
 import { UnderWay, Waiting } from "./loading";
 
 // On a phone four places are always there, and the others are one tap further.
@@ -58,18 +62,66 @@ function Page({ at, github }: { at: URL; github: boolean }) {
       return <SettingsPage at={at} github={github} />;
   }
   return (
-    <>
-      <header class="head">
-        <h1>There is nothing here</h1>
-      </header>
-      <Empty title="This address leads to no page">
-        A link may be from an older version of the dashboard, or not complete.{" "}
-        <Link to="/" over>
+    <Trouble of="lost" name="There is nothing here" title="This address leads to no page">
+      <p>A link may be from an older version of the dashboard, or not complete.</p>
+      <div class="acts">
+        <Link to="/" over class="button main">
           Go to the start
         </Link>
-      </Empty>
-    </>
+      </div>
+    </Trouble>
   );
+}
+
+/** A picture, and the way out. */
+function Trouble({ of, name, title, children }: { of: "lost" | "broke"; name: string; title: string; children: ComponentChildren }) {
+  const [Moment, setMoment] = useState<ComponentType<{ of: "lost" | "broke" }>>();
+  useEffect(
+    () =>
+      void import("./pictures").then(
+        (p) => setMoment(() => p.Moment),
+        () => undefined, // (its place stays empty)
+      ),
+    [],
+  );
+  return (
+    <div class="trouble">
+      <header class="head">
+        <h1>{name}</h1>
+      </header>
+      <div class="scene-of">{Moment && <Moment of={of} />}</div>
+      <div class="plate pad">
+        <h2>{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** A page that breaks takes only itself with it. */
+class Whole extends Component<{ children: ComponentChildren }, { broke: boolean }> {
+  override state = { broke: false };
+  static override getDerivedStateFromError = () => ({ broke: true });
+  override componentDidCatch(e: unknown) {
+    console.warn("a page broke:", e);
+    distrust();
+  }
+  override render() {
+    if (!this.state.broke) return this.props.children;
+    return (
+      <Trouble of="broke" name="The line is blocked" title="This page broke">
+        <p>Runs go on. Only this page stopped.</p>
+        <div class="acts">
+          <button type="button" class="button main" onClick={() => this.setState({ broke: false })}>
+            Try again
+          </button>
+          <button type="button" class="button" onClick={() => void app.renew()}>
+            Reload
+          </button>
+        </div>
+      </Trouble>
+    );
+  }
 }
 
 /** The places on a phone: a bar that floats above the page, with what does not fit behind More. */
@@ -154,11 +206,31 @@ function Frame({ session }: { session: Session }) {
   const pulls = home.data?.repos.reduce((n, r) => n + r.open_pulls, 0) ?? 0;
   const count: Record<string, number> = { "/": needs, "/pulls": pulls };
   const here = placeOf(at);
+  const read = home.data !== undefined;
   useEffect(() => {
     document.title = `${needs ? `(${needs}) ` : ""}${NAME}`;
-  }, [needs]);
+    if (read) app.badge(needs);
+  }, [needs, read]);
+  useEffect(() => {
+    void sameBell();
+    if (!BASE && inSafari()) offerHome();
+  }, []);
+  useEffect(() => void seen(at.pathname), [at.pathname]);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || (e.target as Element).closest?.("input, select, textarea, dialog")) return;
+      const field = document.querySelector<HTMLInputElement>('main input[type="search"]');
+      if (!field) return;
+      e.preventDefault();
+      field.focus();
+      field.select();
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
+  const reach = useReach();
   return (
-    <div class="frame">
+    <div class={`frame ${reach === "here" ? "" : "far"}`}>
       <nav class="rail" aria-label="Places">
         <p class="mark">
           <img src={address("/icon.svg")} alt="" width="24" height="24" />
@@ -178,10 +250,15 @@ function Frame({ session }: { session: Session }) {
         {home.data?.first && !here.startsWith("/settings") ? (
           <UnderWay first={home.data.first} />
         ) : (
-          <Page at={at} github={session.github} />
+          <Whole key={at.pathname}>
+            <Page at={at} github={session.github} />
+          </Whole>
         )}
       </main>
-      <Toast />
+      <div class="foot">
+        <Away />
+        <Toast />
+      </div>
     </div>
   );
 }
@@ -191,7 +268,8 @@ function App() {
   const [error, setError] = useState("");
   const [locked, open] = useLocked();
   const ask = useCallback(() => {
-    call<Session>("GET", "session").then(
+    const asked = (owes.is() ? owes.pay() : Promise.resolve()).then(() => call<Session>("GET", "session"));
+    asked.then(
       (s) => {
         setError("");
         setSession(s);
@@ -202,16 +280,53 @@ function App() {
         forget();
         if (s.passcode) dropLock();
         document.title = NAME;
+        app.badge(0);
       },
-      (e: Error) => setError(e.message),
+      async (e: Refused) => {
+        if (e.status) return setError(e.message);
+        // With no signal it opens as it was. Whoever left here is out, whatever the server knows of it.
+        const had = (await kept<Session>("session"))?.answer;
+        if (owes.is()) {
+          hush();
+          forget();
+          dropLock();
+          document.title = NAME;
+          app.badge(0);
+          setSession((s) => ({ ...(s ?? had ?? OUT), signed_in: false, choose: false }));
+        } else if (had?.signed_in) {
+          setSession(had);
+          listen();
+        } else setError(e.message);
+      },
     );
   }, []);
+  const out = !!session && !session.signed_in;
   useEffect(() => {
     ask();
-    const all = ["signed-out", "left"];
-    all.forEach((e) => window.addEventListener(e, ask));
-    return () => all.forEach((e) => window.removeEventListener(e, ask));
+    const ended = () => {
+      tell({ t: "You are signed out.", s: "Sign in to go on.", ms: 4000, key: "out" });
+      ask();
+    };
+    window.addEventListener("signed-out", ended);
+    window.addEventListener("left", ask);
+    return () => {
+      window.removeEventListener("signed-out", ended);
+      window.removeEventListener("left", ask);
+    };
   }, [ask]);
+  // Nothing goes on by itself on the way in: it asks again when there is signal, and when it is looked at.
+  useEffect(() => {
+    if (!out && !error) return;
+    const again = () => !document.hidden && ask();
+    const timer = error ? window.setInterval(again, 5000) : 0;
+    window.addEventListener("online", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [out, error, ask]);
   if (locked) return <Locked open={open} />;
   if (!session)
     return error ? (
@@ -224,18 +339,35 @@ function App() {
       </main>
     );
   if (!session.passcode || session.choose) return <SetUp session={session} done={ask} />;
-  return session.signed_in ? <Frame session={session} /> : <SignIn session={session} done={ask} />;
+  return session.signed_in ? (
+    <Frame session={session} />
+  ) : (
+    <>
+      <SignIn session={session} done={ask} />
+      <div class="foot above">
+        <Toast />
+      </div>
+    </>
+  );
 }
+/** What is known of the way in where nothing is. */
+const OUT: Session = { passcode: true, digits: 0, signed_in: false, choose: false, github: true, passkey: false, wait: 0 };
 
+wasRenewed();
+if (turnedOn() && !BASE) location.replace(`/demo${location.pathname === "/" ? "" : location.pathname}${location.search}`);
 folds();
+opens();
+startWorker((to) => go(to, false, "over"));
 const root = document.getElementById("app")!;
-if (!BASE) render(<App />, root);
-else {
+if (!BASE) {
+  render(<App />, root);
+  void tidyKept();
+} else {
   render(
     <main class="gate starts">
       <UnderWay />
     </main>,
     root,
   );
-  void import("./demo").then((d) => (turnedOn() ? d.start(App, root) : render(<d.Switch />, root)));
+  void import("./demo").then((d) => d.start(App, root));
 }

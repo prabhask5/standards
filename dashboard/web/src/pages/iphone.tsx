@@ -2,7 +2,7 @@
 // pull request, and on the first page.
 import { useState } from "preact/hooks";
 import { call, type Detail, type Making, type PhoneApp, type Phones, type Pull, type PullPhone, type Repo, type Shot } from "../api";
-import { Act, Empty, lasted, Status, Time, toast } from "../ui";
+import { Act, Empty, lasted, refused, Status, Time, useOff } from "../ui";
 
 /** A day as people write it, with its year where it is not this one's or a near one. */
 export function dayOf(at: string): string {
@@ -167,14 +167,15 @@ function Pushes({ app, again }: { app: PhoneApp; again: () => void }) {
       await call("POST", `iphone/${app.id}/pushes`, { on: !on });
       again();
     } catch (e) {
-      toast((e as Error).message);
+      refused(e, () => void turn());
     }
     setNow(undefined);
   };
+  const off = useOff();
   return (
     <label class="row">
-      <span class="title">Pushes about this app</span>
-      <input type="checkbox" role="switch" class="switch" checked={on} onChange={() => void turn()} />
+      <span class="title">Notifications about this app</span>
+      <input type="checkbox" role="switch" class="switch" checked={on} disabled={!!off} onChange={() => void turn()} />
     </label>
   );
 }

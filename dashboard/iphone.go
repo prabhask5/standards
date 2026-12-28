@@ -837,7 +837,7 @@ func (n *Notifier) phones(had, now *phoneBoard, page string, silent []string, at
 						called = p.Name
 					}
 					n.say("phone "+p.ID, Notice{Kind: "iphone", What: "phone", Mood: "good", Title: "Your " + called + " is added",
-						Text: signedFor(len(now.Apps)), Link: "/", Go: &Go{"Install", page}})
+						Text: signedFor(len(now.Apps)), Link: "/", Go: &Go{"Install", page}, Thing: "phone " + p.ID})
 				}
 			}
 		}
@@ -846,7 +846,7 @@ func (n *Notifier) phones(had, now *phoneBoard, page string, silent []string, at
 		if t == nil || t.Again && t.Tries < 3 {
 			return
 		}
-		x := Notice{Kind: "iphone", What: "trouble", Mood: "bad", Title: title, Text: strings.TrimSpace(t.Title + ". " + t.Text + still), Link: link, Repo: repo}
+		x := Notice{Kind: "iphone", What: "trouble", Mood: "bad", Title: title, Text: strings.TrimSpace(t.Title + ". " + t.Text + still), Link: link, Repo: repo, Thing: "signing " + repo}
 		key := "trouble " + repo + title
 		if s := t.said(); s.Link != "" {
 			x.Go, key = &Go{"Open Apple", s.Link}, "trouble "+t.Title // one push for all the apps it holds up
@@ -866,7 +866,7 @@ func (n *Notifier) phones(had, now *phoneBoard, page string, silent []string, at
 				said = append(said, x.Text)
 			}
 			n.say("app "+a.ID+" "+v.Version, Notice{Kind: "iphone", What: "app", Mood: "good", Title: a.Name + " " + v.Version + " is ready", Text: andMore(said),
-				Link: link, Repo: a.Repo, Go: &Go{"Install", page + "/" + a.ID}})
+				Link: link, Repo: a.Repo, Go: &Go{"Install", page + "/" + a.ID}, Thing: "app " + a.ID})
 		}
 		still := ""
 		if a.Newest != nil {
@@ -893,7 +893,7 @@ func (n *Notifier) phones(had, now *phoneBoard, page string, silent []string, at
 					text = "A new signature is ready. Installing it takes a minute."
 				}
 				n.say(fmt.Sprintf("ends %s %s %s %d", a.ID, h.Phone, h.Ends, d), Notice{Kind: "iphone", What: "ends", Mood: "caution", Title: a.Name + " opens until " + spokenDay(h.Ends, at), Text: text,
-					Link: link, Repo: a.Repo, Go: &Go{"Install", page + "/" + a.ID}})
+					Link: link, Repo: a.Repo, Go: &Go{"Install", page + "/" + a.ID}, Thing: "app " + a.ID})
 				break
 			}
 		}
@@ -902,7 +902,7 @@ func (n *Notifier) phones(had, now *phoneBoard, page string, silent []string, at
 		for _, d := range []int{7, 30} {
 			if left(m, at) <= d {
 				n.say(fmt.Sprintf("membership %s %d", m, d), Notice{Kind: "iphone", What: "membership", Mood: "caution", Title: "Apple’s membership ends on " + spokenDay(m, at),
-					Text: "If it does not renew by itself, renew it there. Without it the apps stop opening.", Link: "/", Go: &Go{"Open Apple", appleAccount}})
+					Text: "If it does not renew by itself, renew it there. Without it the apps stop opening.", Link: "/", Go: &Go{"Open Apple", appleAccount}, Thing: "membership"})
 				break
 			}
 		}

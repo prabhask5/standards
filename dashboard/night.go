@@ -219,7 +219,7 @@ func (n *Notifier) settled(r Run, night *After) {
 		return
 	}
 	x := Notice{Kind: "ci", What: "nightly", Mood: "good", Title: short(r.Repo) + ": the nightly is fixed", Text: "Everything that failed has passed since.",
-		Link: "/runs/" + r.Repo + "/" + itoa(r.ID), URL: r.URL, Repo: r.Repo, Run: r.ID}
+		Link: "/runs/" + r.Repo + "/" + itoa(r.ID), URL: r.URL, Repo: r.Repo, Run: r.ID, Thing: "night " + r.Repo}
 	switch {
 	case night.State == "fixed" && night.Run == r.ID:
 		n.say("night "+r.Repo+itoa(r.Settled.Of), x)
@@ -233,7 +233,7 @@ func (n *Notifier) settled(r Run, night *After) {
 func (n *Notifier) ours(repo string, night Run, a After) {
 	n.say("night of standards "+repo+itoa(night.ID), Notice{Kind: "system", What: "nightly", Mood: "caution", Title: short(repo) + ": its nightly fails because of standards",
 		Text: strings.Join(a.Ours, ", ") + " passes with the version of the last green night. Nothing of " + short(repo) + " has to be mended.",
-		Link: "/runs/" + repo + "/" + itoa(night.ID), URL: night.URL, Repo: repo, Run: night.ID})
+		Link: "/runs/" + repo + "/" + itoa(night.ID), URL: night.URL, Repo: repo, Run: night.ID, Thing: "night " + repo})
 }
 
 // waited looks again at the nights whose check was to begin and has not: with no event, only time tells.

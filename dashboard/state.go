@@ -76,6 +76,7 @@ type Watcher struct {
 	telling  sync.Mutex             // one comparison at a time
 	told     told                   // guarded by telling
 	rounds   sync.Mutex             // one full round at a time
+	broken   sync.Mutex             // what was told of the reconciler
 	taking   sync.Mutex             // one webhook or action at a time
 	counting sync.Mutex             // the free minutes once at a time
 	gone     func(repo, run string) // the run of a machine has ended
@@ -302,6 +303,7 @@ func (w *Watcher) everything(ctx context.Context) bool {
 	w.state.mu.Unlock()
 	w.keep()
 	w.patches()
+	w.lookAtReconciler(ctx)
 	w.store.forget(time.Now().AddDate(0, 0, -keptDays))
 	w.show()
 	return good

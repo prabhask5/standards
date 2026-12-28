@@ -1,10 +1,11 @@
-// The demo's journeys (src/demo/journeys.ts) are how a person looks at all of this interface. So each is walked here to
+// The demo's journeys (src/demo/journeys.ts) are how a person looks at all of this interface. So each is played here to
 // its end, and all of them together have to show every sentence the interface can say, every word beside a lamp and every
 // movement: what is added to the interface and to no journey fails the last test.
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import ts from "typescript";
+import { started } from "./enter";
 
 const SRC = join(import.meta.dirname, "../src");
 const read = (...at: string[]) => readFileSync(join(SRC, ...at), "utf8");
@@ -22,12 +23,9 @@ const NOT_SHOWN: Record<string, string> = {
   "The dashboard answered": "something in front of the server spoke for it, which the demo has nothing of",
   "It cannot be merged yet": "GitHub has a new word for it that the interface does not know",
   "This browser does not let the page copy.": "the browser's own refusal",
+  "new pull requests.": "“1 new run.” is shown, which is the same sentence",
   "One pull request is": "“3 pull requests are” is shown, which is the same sentence",
   "One job passed in an earlier attempt and was": "“2 jobs passed” is shown, which is the same sentence",
-  "Everything here, with made-up data": "the way into the demo, which is not in it",
-  "To show it to somebody, or to look at how a page, an animation or a push appears that is rarely seen. It is at /demo, and nothing in it reaches GitHub or your server. While it is on, every page opens there.":
-    "the way into the demo, which is not in it",
-  "Open the demo": "the way into the demo, which is not in it",
 };
 
 /** Every sentence and longer label in the interface's source; of one that is put together, its parts. */
@@ -35,6 +33,7 @@ function sentences(): string[] {
   const out = new Set<string>();
   for (const f of under(SRC).filter((f) => f.endsWith(".tsx") && !f.includes("/demo/"))) {
     const see = (n: ts.Node) => {
+      if (ts.isCallExpression(n) && /^console\.|\bclosest$/.test(n.expression.getText())) return; // nothing the page shows
       let words = "";
       if (ts.isJsxText(n))
         words = n.text
@@ -54,7 +53,12 @@ function sentences(): string[] {
 }
 const SAYS = sentences();
 
-const seen = { says: new Set<string>(), lamps: new Set<string>(), moves: new Set<string>() };
+/** Every notification there is (../../demo_test.go records one of each). */
+const RINGS = (JSON.parse(read("demo/story.json")) as { pushes: { title: string }[] }).pushes.map((p) => p.title);
+/** Whichever pull request or version it is about. */
+const kind = (title: string) => title.replace(/\w+ #\d+/, "#").replace(/\w+ \d+\.\d+\.\d+/, "an app");
+
+const seen = { says: new Set<string>(), lamps: new Set<string>(), moves: new Set<string>(), rings: new Set<string>() };
 /** Writes down what shows, for as long as the page is open. */
 async function watch(page: Page) {
   await page.exposeFunction("saw", (what: keyof typeof seen, all: string[]) => all.forEach((x) => seen[what].add(x)));
@@ -81,6 +85,15 @@ async function watch(page: Page) {
           [...app.querySelectorAll(".state")].map((e) => e.textContent!.trim()),
         );
         saw(
+          "rings",
+          [...app.querySelectorAll(".rings b")]
+            .filter((e) => {
+              const bar = document.querySelector(".demo-bar .face:not([inert]), .demo-slip"); // (it lies over the page)
+              return e.getBoundingClientRect().top >= (bar?.getBoundingClientRect().bottom ?? 0);
+            })
+            .map((e) => e.textContent!),
+        );
+        saw(
           "moves",
           document.getAnimations().flatMap((a) => (a instanceof CSSAnimation ? [a.animationName] : [])),
         );
@@ -91,52 +104,69 @@ async function watch(page: Page) {
   }, SAYS);
 }
 
-/** Walks one journey, and says where it was when something was wrong. */
-async function walk(page: Page, i: number, name: string) {
+/** Plays one journey to its end, six times as fast as it is meant. */
+async function plays(page: Page, i: number, name: string) {
   const wrong: string[] = [];
   page.on("pageerror", (e) => wrong.push(String(e)));
   page.on("console", (m) => m.type() === "error" && wrong.push(m.text()));
+  await started(page);
   await watch(page);
   await page.goto("/demo");
-  await page.getByRole("button", { name: "Open the demo" }).click();
-  const card = page.locator(".walks > div > ol > li").nth(i);
-  await expect(card.getByRole("heading", { name })).toBeVisible();
-  const steps = parseInt(await card.locator(".steps-of").innerText());
-  await card.getByRole("button", { name: "Begin" }).click();
-  const next = page.locator(".guide .next");
-  for (let n = 1; n <= steps; n++) {
-    const at = `“${name}”, step ${n}`;
-    await expect(page.locator(".guide .num"), `${at}: it goes on, one step at a time`).toHaveText(`${n} of ${steps}`, { timeout: 60_000 });
-    await expect(next, at).toBeEnabled({ timeout: 60_000 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${at}: fits the screen`).toBeLessThanOrEqual(0);
-    const [words, room] = await page.locator(".says-now").evaluate((e) => [e.scrollHeight, e.clientHeight]);
-    expect(words!, `${at}: the words have room`).toBeLessThanOrEqual(room! + 1);
-    if ((await next.innerText()) === "Skip ahead") {
-      // What goes on by itself is looked at for a while, and a run in two of the journeys to its end.
-      const ended = expect(next).not.toHaveText("Skip ahead", { timeout: /morning|busy/.test(name) ? 45_000 : 4000 });
-      await ended.catch(() => next.click());
-      await expect(next, at).not.toHaveText("Skip ahead", { timeout: 15_000 });
-      await expect(next, at).toBeEnabled({ timeout: 60_000 });
-    }
-    expect(wrong, at).toEqual([]);
-    await next.click();
+  await page.waitForFunction(() => window.journeys);
+  await page.evaluate((i) => {
+    window.journeysPace(6);
+    window.journeys.start(i);
+  }, i);
+  const at = () =>
+    page.evaluate((i) => {
+      const { playing, missed } = window.journeys;
+      const says = document.querySelector(".demo-bar p span")!;
+      return {
+        over: playing?.journey !== i,
+        step: playing?.step,
+        missed: [...missed],
+        wide: document.documentElement.scrollWidth - innerWidth,
+        lines: says ? says.getBoundingClientRect().height / 17 : 0,
+      };
+    }, i);
+  for (;;) {
+    const is = await at();
+    const where = `“${name}”, step ${(is.step ?? 0) + 1}`;
+    expect([...wrong, ...is.missed], where).toEqual([]);
+    if (is.over) break;
+    expect(is.wide, `${where}: fits the screen`).toBeLessThanOrEqual(0);
+    expect(is.lines, `${where}: its sentence has two lines at most`).toBeLessThan(2.5);
+    await page.waitForTimeout(150);
   }
-  await expect(card.getByRole("button", { name: "Walk it again" }), name).toBeVisible({ timeout: 15_000 });
-  expect(wrong, name).toEqual([]);
 }
 
-test("the journeys go to their ends, and show everything the interface has", async ({ browser }, info) => {
-  test.setTimeout(900_000);
-  // Everything moves on the phone; on the desktop it is gone through as by somebody who wants less of that.
+test("a journey has four to eight parts, and the line was cut by how long they really take", () => {
+  const lengths = JSON.parse(read("demo/lengths.json")) as Record<"phone" | "computer", Record<string, number[]>>;
+  const source = read("demo/journeys.ts");
+  const each = source.split(/^ {4}id: "/m).slice(1);
+  for (const j of each) {
+    const id = j.slice(0, j.indexOf('"'));
+    const parts = [...j.matchAll(/\bpart: "/g)].length;
+    expect(parts, `the parts of ${id}`).toBeGreaterThanOrEqual(4);
+    expect(parts, `the parts of ${id}`).toBeLessThanOrEqual(8);
+    const steps = [...j.matchAll(/(?:^ +|\{ |", )says:|\barrives\(/gm)].length - 1; // (its own line)
+    for (const size of ["phone", "computer"] as const)
+      expect(lengths[size][id]?.length, `${id} on a ${size}: measure it again (src/demo/lengths.mjs)`).toBe(steps);
+  }
+});
+
+test("the journeys play to their ends, and show everything the interface has", async ({ browser }, info) => {
+  test.setTimeout(1_200_000);
+  // Everything moves on the phone; on the desktop it is played as for somebody who wants less of that.
   const less = info.project.name === "desktop";
-  // (a journey asks no server for anything, so four are walked beside each other)
+  // (a journey asks no server for anything, so four are played beside each other)
   const left = [...JOURNEYS.entries()];
   const lane = async () => {
     for (let it = left.shift(); it; it = left.shift()) {
       const context = await browser.newContext({ ...info.project.use, ...(less ? { reducedMotion: "reduce" as const } : {}) });
       const page = await context.newPage();
       try {
-        await walk(page, ...it);
+        await plays(page, ...it);
       } catch (e) {
         await info.attach(it[1], { body: await page.screenshot(), contentType: "image/png" });
         throw e;
@@ -154,7 +184,8 @@ test("the journeys go to their ends, and show everything the interface has", asy
       sentences: missing(SAYS, seen.says),
       "words beside a lamp": missing(LAMPS, seen.lamps),
       movements: less ? [] : missing(MOVES, seen.moves),
+      notifications: missing(RINGS.map(kind), new Set([...seen.rings].map(kind))),
     },
     "each of these belongs in a journey (src/demo/journeys.ts)",
-  ).toEqual({ sentences: [], "words beside a lamp": [], movements: [] });
+  ).toEqual({ sentences: [], "words beside a lamp": [], movements: [], notifications: [] });
 });

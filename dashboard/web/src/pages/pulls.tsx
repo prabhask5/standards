@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { goes, type Prefs, type Pull, type PullPage, type PullPhone, type Said, useData } from "../api";
 import { Diff } from "../diff";
-import { Act, Asking, Dotted, Empty, Entries, Entry, More, Named, Prose, RunBody, short, Status, Tabs, Time } from "../ui";
+import { Act, Asking, Dotted, Empty, Entries, Entry, More, Named, Prose, RunBody, short, Status, Tabs, Time, useSteady } from "../ui";
 import { go, Link, useAsked } from "../router";
 import { Waiting } from "../loading";
 import words from "../words.json";
@@ -38,7 +38,14 @@ const Top = ({ past, children }: { past: boolean; children: ComponentChildren })
 function Open() {
   const { data, error, again } = useData<Pull[]>("pulls");
   const [who, setWho] = useAsked("whose", "all");
-  const shown = (data ?? []).filter((p) => who === "all" || p.bot === (who === "bots"));
+  const all = (data ?? []).filter((p) => who === "all" || p.bot === (who === "bots"));
+  const shown =
+    useSteady(
+      data && all,
+      (p) => `${p.repo}#${p.number}`,
+      who,
+      (n) => (n === 1 ? "1 new pull request." : `${n} new pull requests.`),
+    ) ?? [];
   return (
     <>
       <Top past={false}>
@@ -268,9 +275,9 @@ function PullActs({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) =>
       <Act
         path={`${at}/close`}
         doing="Closing…"
-        done="Closed."
+        done={`${short(p.repo)} #${p.number} closed.`}
         after={acted}
-        ask="It can be reopened for as long as its branch is there."
+        undo={{ path: `${at}/reopen` }}
         kind="danger"
       >
         Close

@@ -66,6 +66,7 @@ func run() error {
 	go func() {
 		for t := range time.Tick(30 * time.Second) {
 			s.notify.flush(t)
+			s.unread(t)
 		}
 	}()
 	go func() {
@@ -95,7 +96,8 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the data directory: %w", err)
 	}
-	if _, err := store.Settings(); err != nil {
+	// (Written once more as it was read: what a version before kept in it and this one does not know is gone.)
+	if err := store.Change(func(*Settings) error { return nil }); err != nil {
 		return nil, fmt.Errorf("settings.json cannot be read: %w", err)
 	}
 	gh := newGitHub(api, token, func() *App {
@@ -122,9 +124,11 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	notify.whose = watch.whose
 	s := &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), sources: newSources(store), appsKey: &Issuer{}, guard: &Guard{store: store, now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}
 	s.lines.dir, s.lines.all, s.lines.say = lines.dir, lines.all, s.commandEnded
 	watch.gone = s.machineGone
+	notify.waits = func() int { return len(s.needs()) }
 	return s, nil
 }
 

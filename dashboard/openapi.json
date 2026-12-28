@@ -1666,6 +1666,9 @@
           "text": {
             "type": "string"
           },
+          "thing": {
+            "type": "string"
+          },
           "title": {
             "type": "string"
           },
@@ -1689,6 +1692,8 @@
                   "ends",
                   "trouble",
                   "membership",
+                  "reconciler",
+                  "github",
                   "command"
                 ],
                 "type": "string"
@@ -1751,19 +1756,11 @@
           "to": {
             "type": "string"
           },
-          "token": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          },
           "zone": {
             "type": "string"
           }
         },
         "required": [
-          "url",
-          "token",
           "rules",
           "quiet",
           "from",
@@ -2264,9 +2261,6 @@
           "auto_patch": {
             "type": "boolean"
           },
-          "has_token": {
-            "type": "boolean"
-          },
           "merge_anyway": {
             "type": "boolean"
           },
@@ -2276,7 +2270,6 @@
         },
         "required": [
           "notify",
-          "has_token",
           "auto_patch",
           "merge_anyway",
           "app",
@@ -2561,6 +2554,21 @@
         ],
         "type": "object"
       },
+      "PushKeys": {
+        "properties": {
+          "auth": {
+            "type": "string"
+          },
+          "p256dh": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "p256dh",
+          "auth"
+        ],
+        "type": "object"
+      },
       "ReadRepo": {
         "properties": {
           "name": {
@@ -2801,6 +2809,47 @@
           }
         },
         "required": [],
+        "type": "object"
+      },
+      "RingDevice": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "Ringing": {
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/RingDevice"
+            },
+            "type": "array"
+          },
+          "gone": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "on",
+          "gone",
+          "devices"
+        ],
         "type": "object"
       },
       "Room": {
@@ -3409,6 +3458,24 @@
           "name",
           "seconds",
           "ok"
+        ],
+        "type": "object"
+      },
+      "Subscription": {
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "expirationTime": {
+            "type": "number"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/PushKeys"
+          }
+        },
+        "required": [
+          "endpoint",
+          "keys"
         ],
         "type": "object"
       },
@@ -5466,6 +5533,156 @@
         "summary": "Does something to it, and answers how it is from then on."
       }
     },
+    "/api/v1/push": {
+      "get": {
+        "operationId": "ringing",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ringing"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Which devices notifications come to, and the key a browser makes its address with."
+      },
+      "put": {
+        "operationId": "ring",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Subscription"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ringing"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Has notifications come to this browser, at the address its push service gave it. Another address takes the place of the one before."
+      }
+    },
+    "/api/v1/push/test": {
+      "post": {
+        "operationId": "testPush",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Sends one to this browser, and answers whether its push service took it."
+      }
+    },
+    "/api/v1/push/{id}": {
+      "delete": {
+        "operationId": "hush",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ringing"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Has none come to a device any more; `this` is whoever asks."
+      }
+    },
     "/api/v1/repos": {
       "get": {
         "operationId": "repos",
@@ -6069,7 +6286,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "What Settings shows. The ntfy token is only ever said to be there."
+        "summary": "What Settings shows."
       },
       "put": {
         "operationId": "changeSettings",
@@ -6172,34 +6389,6 @@
           }
         },
         "summary": "Turns \"Merge anyway\" on or off."
-      }
-    },
-    "/api/v1/settings/test-push": {
-      "post": {
-        "operationId": "testPush",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Done"
-                }
-              }
-            },
-            "description": "It is done, or here it is."
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Wrong"
-                }
-              }
-            },
-            "description": "It was not done, and why."
-          }
-        },
-        "summary": "Sends a push through ntfy."
       }
     },
     "/api/v1/sources": {

@@ -271,7 +271,7 @@ func TestPushesAboutApps(t *testing.T) {
 			t.Errorf("after %d tries %d pushes", tries, got)
 		}
 	}
-	if x = last(1); x[0].Title != "Lantern 1.6.1 couldn’t be signed" || x[0].Mood != "bad" || x[0].Go != nil || x[0].loud() != 4 {
+	if x = last(1); x[0].Title != "Lantern 1.6.1 couldn’t be signed" || x[0].Mood != "bad" || x[0].Go != nil || !x[0].loud() {
 		t.Errorf("trouble: %+v", x)
 	}
 	// What is left, day by day: once at each of the five.

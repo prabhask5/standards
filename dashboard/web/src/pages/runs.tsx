@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { type After, goes, type Detail, type Repo, type Run, useData } from "../api";
 import { Link, useAsked } from "../router";
-import { Act, Asking, Empty, Entries, lasted, More, Named, RunBody, short, Status, Time, took } from "../ui";
+import { Act, Asking, Empty, Entries, lasted, More, Named, RunBody, short, Status, Time, took, useSteady } from "../ui";
 import { MODES, RunRow, standing } from "./home";
 import { Waiting } from "../loading";
 
@@ -61,7 +61,13 @@ export function RunsPage() {
     keep: true,
   });
   useEffect(() => setMost(PAGE), [repo, state]);
-  const days = useMemo(() => byDay(data?.runs ?? [], (r) => r.created), [data]);
+  const runs = useSteady(
+    data?.runs,
+    (r) => `${r.repo}/${r.id}`,
+    `${repo} ${state}`,
+    (n) => (n === 1 ? "1 new run." : `${n} new runs.`),
+  );
+  const days = useMemo(() => byDay(runs ?? [], (r) => r.created), [runs?.map((r) => r.id).join(), data]);
   return (
     <>
       <header class="head">

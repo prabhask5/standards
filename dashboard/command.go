@@ -421,7 +421,7 @@ func (s *Server) commandEnded(l *line, x *work) {
 
 func (x *work) notice(l *line) Notice {
 	c := x.shown(l)
-	n := Notice{Kind: "needs", What: "command", Mood: "good", Title: short(l.repo) + ": " + c.Run, Text: "It passed after " + lasted(c.Seconds) + ".", Link: "/machines/" + l.repo + "/" + l.run, URL: l.url(), Repo: l.repo}
+	n := Notice{Kind: "needs", What: "command", Mood: "good", Title: short(l.repo) + ": " + c.Run, Text: "It passed after " + lasted(c.Seconds) + ".", Link: "/machines/" + l.repo + "/" + l.run, URL: l.url(), Repo: l.repo, Thing: fmt.Sprintf("command %s/%s/%d", l.repo, l.run, x.N)}
 	n.Run, _ = strconv.ParseInt(l.run, 10, 64)
 	switch c.State {
 	case "failed":

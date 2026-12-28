@@ -205,7 +205,7 @@ func user(name string) M { return M{"login": name, "avatar_url": ""} }
 
 // New is the fake with its story: twelve weeks of runs, and one of each thing the dashboard shows.
 func New(now time.Time) *GitHub {
-	g := &GitHub{Now: now.UTC().Truncate(time.Second), files: map[string]string{}, runs: map[string][]M{}, jobs: map[int64][]M{}, artifacts: map[int64]map[string][]byte{}, pulls: map[string][]M{}, issues: map[string][]M{},
+	g := &GitHub{Now: now.UTC().Truncate(time.Second), files: map[string]string{}, runs: map[string][]M{}, jobs: map[int64][]M{}, notes: map[int64][]M{}, artifacts: map[int64]map[string][]byte{}, pulls: map[string][]M{}, issues: map[string][]M{},
 		talk: map[string][]M{}, diffs: map[string][]M{}, checks: map[string][]M{}, review: map[string]string{}, release: map[string]M{}, variables: map[string]string{}, App: map[string][]M{}, Branches: map[string]string{}, rnd: rand.New(rand.NewPCG(4, 7))}
 	g.routes()
 	ago := func(d time.Duration) time.Time { return g.Now.Add(-d) }

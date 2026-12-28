@@ -1,5 +1,5 @@
 // The server of the demo: the answers of the real one over an invented GitHub (story.json, which a Go test
-// records), moved to the present, and what follows when something is pressed. Runs go by in half a minute.
+// records), moved to the present, and what follows when something is pressed. Runs go by in a quarter of a minute.
 import {
   from,
   type Detail,
@@ -37,15 +37,24 @@ import {
 import type { FirstRead } from "../loading";
 import type { Home } from "../pages/home";
 import type { Session } from "../pages/gate";
+import type { Way } from "../push";
 import { dayOf } from "../pages/iphone";
 import raw from "./story.json?raw";
 
-interface Push {
+/** A notification, as it goes to a phone (../../../push.go). */
+export interface Push {
   title: string;
-  message: string;
-  priority: number;
-  actions: { label: string }[];
+  text: string;
+  link: string;
+  go?: { name: string; url: string };
+  url?: string;
+  tag?: string;
 }
+const TEST: Push = {
+  title: "✅ standards reaches this device",
+  text: "This is how good news looks.\n⚠️ is for what standards or GitHub could not finish.\n❌ is for what failed.",
+  link: "/settings/notifications",
+};
 interface Commit {
   sha: string;
   title: string;
@@ -75,6 +84,10 @@ export interface How {
   fails?: RegExp;
   /** The server is not there at all. */
   gone?: boolean;
+  /** What answers with something no page can show. */
+  odd?: RegExp;
+  /** This device has no signal. */
+  lost?: boolean;
   /** What every press is refused with. */
   refuse?: string;
   /** A press is never answered. */
@@ -157,7 +170,7 @@ function present(): { answers: Record<string, unknown>; pushes: Push[] } {
   return { answers: move(story.answers) as Record<string, unknown>, pushes: story.pushes };
 }
 
-/** A run that goes by: another one's jobs over half a minute, from a moment on. */
+/** A run that goes by: another one's jobs over a quarter of a minute, from a moment on. */
 interface Playing {
   run: Run;
   like: Detail;
@@ -171,7 +184,7 @@ interface Playing {
 const TICK = 400;
 const WAITS = 1500;
 const PLANS = 2500;
-const RUNS = 28_000;
+const RUNS = 14_000;
 const SETUP = [
   { name: "set up the toolchain", seconds: 6.2, ok: true },
   { name: "JavaScript packages", seconds: 12, ok: true },
@@ -217,7 +230,7 @@ export class World {
   readonly done = new Map<number, Pick<MachinePage, "all" | "kept" | "pictures" | "hold_for"> & { said: Map<number, Printed> }>();
   readonly waits = { linux: 0, macos: 0 };
   minutes = 1872;
-  private readonly specimens = { runs: new Map<string, Detail>(), pulls: new Map<string, PullPage>() };
+  private readonly kinds = { runs: new Map<string, Detail>(), pulls: new Map<string, PullPage>() };
   private standards: Standards;
   private settings: Prefs;
   private devices: Device[];
@@ -267,7 +280,6 @@ export class World {
       ...this.got<Prefs>("settings"),
       app: "alex-standards",
       app_id: 1234567,
-      has_token: true,
       merge_anyway: true,
       address: location.origin,
     };
@@ -277,7 +289,7 @@ export class World {
       if (!r.standard.length) r.standard = asked;
       this.letThrough(r, true);
     }
-    this.settings.notify = { ...this.settings.notify, url: "https://ntfy.sh/alex-ci-3f9c", quiet: true };
+    this.settings.notify = { ...this.settings.notify, quiet: true };
     this.devices = [
       { id: "1", name: narrow() ? "Safari on iPhone" : "Chrome on Mac", seen: ago(0), this: true },
       { id: "2", name: narrow() ? "Chrome on Mac" : "Safari on iPhone", seen: ago(26 * HOUR), this: false },
@@ -397,7 +409,7 @@ export class World {
   // ---- the line ------------------------------------------------------------------------------------
 
   live = (hears: Hears): (() => void) => {
-    const l = new DemoLine(hears, (x) => this.lines.delete(x), !!this.how.cut);
+    const l = new DemoLine(hears, (x) => this.lines.delete(x), this.dead());
     this.lines.add(l);
     return () => l.close();
   };
@@ -408,18 +420,40 @@ export class World {
   deployed(): void {
     this.lines.forEach((l) => l.version("2027.01.02-made-up"));
   }
+  private dead = () => !!(this.how.cut || this.how.gone || this.how.lost);
+  /** Whether this device rings, what stands in the way of it, and who else does. */
+  readonly bell = {
+    way: "ready" as Way,
+    home: false,
+    on: true,
+    gone: false,
+    devices: [{ id: "2", name: narrow() ? "Chrome on Mac" : "Safari on iPhone" }],
+  };
+  ringing = () => ({ key: "", on: this.bell.on, gone: this.bell.gone, devices: this.bell.devices });
+  bells(how: Partial<World["bell"]>): void {
+    Object.assign(this.bell, how);
+    document.dispatchEvent(new Event("visibilitychange")); // (whoever was in the system's settings comes back)
+    this.tell("push");
+  }
+  /** A notification arrives; one about the same thing takes the place of the one that is there. */
+  onRing: (p: Push | undefined) => void = () => undefined;
+  rings(which: Push | string, as: Partial<Push> = {}): void {
+    const p = typeof which === "string" ? this.pushes.find((x) => x.title.includes(which)) : which;
+    if (!p) throw new Error(`no notification says “${String(which)}”`);
+    this.onRing({ ...p, ...as });
+  }
   /** Changes how the server behaves. What was asked before is never answered: whoever asked is gone. */
   be(how: Partial<How>): void {
     this.how = { ...NORMAL, ...how };
     this.asked++;
     this.waiting = [];
-    this.lines.forEach((l) => l.cut(!!this.how.cut));
+    this.lines.forEach((l) => l.cut(this.dead()));
   }
   /** Answers what waits, and everything from now on. */
   release(): void {
-    const { pace: _, busy: __, fails: ___, gone: ____, refuse: _____, cut: ______, ...rest } = this.how;
+    const { pace: _, busy: __, fails: ___, gone: ____, refuse: _____, cut: ______, lost: _______, ...rest } = this.how;
     this.how = { ...rest, ...NORMAL };
-    if (______) connect(); // (the page would try by itself, a little later)
+    if (______ || _______) connect(); // (the page would try by itself, a little later)
     const all = this.waiting;
     this.waiting = [];
     all.forEach((f) => f());
@@ -436,13 +470,14 @@ export class World {
     // (The page itself asks once who is there, as it opens, and that may be the moment somebody presses Next.)
     if (mine !== this.asked && at.pathname !== "/api/v1/session") return new Promise<Response>(() => undefined);
     const { how } = this;
-    if (how.gone) throw new TypeError("nobody is there");
+    if (how.gone || how.lost) throw new TypeError("nobody is there");
     try {
       if (!this.signedIn && !/^\/api\/v1\/(session|passcode|passkeys\/ask)/.test(at.pathname))
         throw new No(401, "Sign in first.", "signed_out");
       if (method === "GET" && how.fails?.test(at.pathname))
         throw new No(502, "GitHub did not answer in time. It is asked again by itself.");
       if (method !== "GET" && how.refuse && !at.pathname.startsWith("/api/v1/session")) throw new No(422, how.refuse);
+      if (method === "GET" && how.odd?.test(at.pathname)) return answered(200, { odd: true });
       return answered(200, await this.answer(method, at, body));
     } catch (e) {
       if (e instanceof No) return answered(e.status, { error: { code: e.code, message: e.message } }, e.wait);
@@ -479,7 +514,7 @@ export class World {
           return how.empty
             ? []
             : how.each
-              ? [...this.specimens.pulls.values()].map((p) => p.pull).filter((p) => p.state === "open")
+              ? [...this.kinds.pulls.values()].map((p) => p.pull).filter((p) => p.state === "open")
               : how.people
                 ? this.pulls.filter((p) => !p.bot)
                 : this.pulls;
@@ -563,6 +598,20 @@ export class World {
       case `DELETE passkeys/${one}`:
         this.writes("remove a passkey", this.passkeys.find((p) => p.id === one)!.name);
         return (this.passkeys = this.passkeys.filter((p) => p.id !== one));
+      case "GET push":
+        return this.ringing();
+      case "PUT push":
+        Object.assign(this.bell, { on: true, gone: false });
+        return this.ringing();
+      case "DELETE push/this":
+        this.bell.on = false;
+        return this.ringing();
+      case `DELETE push/${one}`:
+        this.bell.devices = this.bell.devices.filter((d) => d.id !== one);
+        return this.ringing();
+      case "POST push/test":
+        this.after(900, () => this.rings(TEST));
+        return { ok: true };
       case "GET devices":
         return this.devices;
       case "DELETE devices":
@@ -570,6 +619,7 @@ export class World {
         return { ok: true };
       case `DELETE devices/${one}`:
         this.writes("sign out", this.devices.find((d) => d.id === one)!.name);
+        this.bell.devices = this.bell.devices.filter((d) => d.id !== one);
         return (this.devices = this.devices.filter((d) => d.id !== one));
       case "GET tokens":
         return this.tokens;
@@ -727,7 +777,7 @@ export class World {
   private runList(repo: string, state: string, most: number) {
     if (this.how.empty) return { total: 0, runs: [] };
     const from = this.how.each
-      ? [...this.specimens.runs.values()].map(({ jobs: _, failures: __, flakes: ___, broken: ____, ...r }) => r)
+      ? [...this.kinds.runs.values()].map(({ jobs: _, failures: __, flakes: ___, broken: ____, ...r }) => r)
       : this.runs;
     const all = from.filter((r) => (!repo || r.repo === repo) && (!state || r.state === state));
     return { total: all.length, runs: all.slice(0, most) };
@@ -741,7 +791,7 @@ export class World {
 
   private pullPage(repo: string, number: string): PullPage {
     const at = `${repo}/${number}`;
-    const page = this.specimens.pulls.get(at) ?? this.pages.get(at);
+    const page = this.kinds.pulls.get(at) ?? this.pages.get(at);
     if (page) return { ...page, ...(page.run ? { run: this.detail(page.run.repo, page.run.id) ?? page.run } : {}) };
     const past = this.past.find((p) => p.repo === repo && p.number === Number(number));
     if (!past) throw new No(404, "It is not there, or this dashboard may not see it.");
@@ -757,7 +807,7 @@ export class World {
   /** A run with its jobs. Of most only the line is recorded: they have the jobs of one like them. */
   detail(repo: string, id: number): Detail | undefined {
     const at = `${repo}/${id}`;
-    const had = this.specimens.runs.get(at) ?? this.details.get(at);
+    const had = this.kinds.runs.get(at) ?? this.details.get(at);
     if (had) return had;
     const run = this.runs.find((r) => r.repo === repo && r.id === id);
     if (!run) return undefined;
@@ -950,13 +1000,11 @@ export class World {
           this.settings = {
             ...this.settings,
             auto_patch: now.auto_patch,
-            has_token: this.settings.has_token || !!now.notify.token,
-            notify: { ...now.notify, token: "" },
+            notify: now.notify,
           };
           write("settings", "changed");
           return this.settings;
         }
-        write("test-push", this.settings.notify.url);
         return { ok: true };
     }
     return undefined;
@@ -967,7 +1015,7 @@ export class World {
     const p =
       this.pulls.find((x) => x.repo === repo && x.number === number) ??
       this.past.find((x) => x.repo === repo && x.number === number) ??
-      this.specimens.pulls.get(key)?.pull;
+      this.kinds.pulls.get(key)?.pull;
     if (!p) throw new No(404, "It is not there.");
     const leaves = (state: "merged" | "closed") => {
       p.state = state;
@@ -976,7 +1024,7 @@ export class World {
       this.drop(this.past, p);
       this.past.unshift(p);
     };
-    const page = this.specimens.pulls.get(key) ?? this.pages.get(key);
+    const page = this.kinds.pulls.get(key) ?? this.pages.get(key);
     const again = (title = p.title) => {
       p.merge = "waiting";
       p.ci = "running";
@@ -1416,7 +1464,7 @@ export class World {
 
   private settled(run: Run): void {
     const its = (x: Pull) => x.repo === run.repo && x.number === run.pull;
-    const p = this.pulls.find(its) ?? [...this.specimens.pulls.values()].map((x) => x.pull).find(its);
+    const p = this.pulls.find(its) ?? [...this.kinds.pulls.values()].map((x) => x.pull).find(its);
     if (p) {
       p.ci = run.state;
       p.merge = run.state === "passed" ? "ready" : "failing";
@@ -1527,10 +1575,10 @@ export class World {
   // ---- for the scenes ------------------------------------------------------------------------------
 
   /** Something no list has, with a page of its own. */
-  specimen = {
-    run: (d: Detail) => void this.specimens.runs.set(at(d), d),
+  kind = {
+    run: (d: Detail) => void this.kinds.runs.set(at(d), d),
     pull: (p: PullPage, files?: File[]) => {
-      this.specimens.pulls.set(`${p.pull.repo}/${p.pull.number}`, p);
+      this.kinds.pulls.set(`${p.pull.repo}/${p.pull.number}`, p);
       if (files) this.files.set(`${p.pull.repo}/${p.pull.number}`, files);
     },
   };
@@ -1554,7 +1602,7 @@ export class World {
   mend(how: Partial<How> = {}): void {
     const { each, people } = this.how;
     this.how = { ...NORMAL, ...(each ? { each } : {}), ...(people ? { people } : {}), ...how };
-    this.lines.forEach((l) => l.cut(!!this.how.cut));
+    this.lines.forEach((l) => l.cut(this.dead()));
     this.answerAll();
   }
   private answerAll(): void {
@@ -1792,7 +1840,8 @@ export class World {
   /** Nobody has been here: no passcode, no App. */
   fresh(): void {
     this.signedIn = this.connected = this.set = false;
-    this.settings = { ...this.settings, has_token: false };
+    this.bell.on = false;
+    this.bell.devices = [];
   }
   repo = (name: string): Repo => this.repos.find((r) => r.name === name)!;
   pull = (repo: string, number: number): Pull | undefined => this.pulls.find((p) => p.repo === repo && p.number === number);

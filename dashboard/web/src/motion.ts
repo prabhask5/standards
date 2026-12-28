@@ -4,6 +4,7 @@
 let hurried = false;
 /** Nothing moves for a while: the demo goes to one of its steps. */
 export const hurry = (on: boolean) => void (hurried = on);
+export const hurries = () => hurried;
 export const still = () => hurried || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** Whether a page is on its way. */
 export const underWay = () => !!now;

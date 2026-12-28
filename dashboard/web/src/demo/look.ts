@@ -1,21 +1,15 @@
-// Shows the page as another device would: dark or light, with or without motion. The page asks the browser with
-// media queries, so those are answered here, in its style sheets and where the scripts ask.
-import { keep, read, tab } from "./store";
-
+// Shows the page by day or by night, whatever the device has. The page asks the browser with media queries, so those
+// are answered here, in its style sheets and where the scripts ask.
 export type Theme = "" | "light" | "dark";
-export type Motion = "" | "full" | "less";
 
 const real = window.matchMedia.bind(window);
 const first = new WeakMap<CSSMediaRule, string>();
 let theme: Theme = "";
-let motion: Motion = "";
 
-/** What a query is by the choices, or undefined where they say nothing about it. */
+/** What a query is by what is worn, or undefined where that says nothing about it. */
 function chosen(query: string): boolean | undefined {
   const scheme = /prefers-color-scheme:\s*(dark|light)/.exec(query)?.[1];
   if (scheme && theme) return scheme === theme;
-  const less = /prefers-reduced-motion:\s*(reduce|no-preference)/.exec(query)?.[1];
-  if (less && motion) return (less === "reduce") === (motion === "less");
   return undefined;
 }
 
@@ -31,9 +25,8 @@ function each(rules: CSSRuleList): void {
   }
 }
 
-function look(t: Theme, m: Motion): void {
+function look(t: Theme): void {
   theme = t;
-  motion = m;
   for (const s of document.styleSheets) if (!s.href || s.href.startsWith(location.origin)) each(s.cssRules);
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
     const was = (meta.dataset["media"] ??= meta.media);
@@ -46,17 +39,6 @@ function look(t: Theme, m: Motion): void {
   };
 }
 
-const LOOKS = "standards-demo-looks";
-/** What whoever looks has chosen. */
-let chosenNow = read<{ theme: Theme; motion: Motion }>(tab, LOOKS, { theme: "", motion: "" });
-export const choice = () => chosenNow;
-export function dress(to: Partial<typeof chosenNow>) {
-  chosenNow = { ...chosenNow, ...to };
-  keep(tab, LOOKS, chosenNow);
-  look(chosenNow.theme, chosenNow.motion);
-  return chosenNow;
-}
-/** It gets dark, or light again, for as long as a journey says so. */
-export const wear = (t: Theme) => look(t, chosenNow.motion);
-export const undress = () => (chosenNow.theme || chosenNow.motion || theme || motion) && look(chosenNow.theme, chosenNow.motion);
-undress();
+/** It is day or night for as long as a journey says so, whatever the device has. */
+export const wear = (to: Theme) => look(to);
+export const undress = () => theme && look("");

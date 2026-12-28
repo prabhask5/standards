@@ -16,7 +16,7 @@ export function runs(w: World): Record<string, number> {
   const add = (name: string, d: Detail, to: Partial<Detail>) => {
     const made = { ...d, ...to, id: ++id };
     ids[name] = id;
-    w.specimen.run(made);
+    w.kind.run(made);
     return made;
   };
   const from = (d: Detail, back: number) => moved(d, Date.now() - back - Date.parse(d.created));
@@ -214,7 +214,7 @@ export function pulls(w: World): Record<string, number> {
     };
     if (without) delete made.run;
     numbers[name] = number;
-    w.specimen.pull(made, files);
+    w.kind.pull(made, files);
   };
   const said = talked.talk.map((s) => (s.kind === "comment" ? { ...s, avatar: face } : s));
   add("ready", { title: "Ready, and reviewed by an agent", merge: "ready", ci: "passed", review: "reviewed" });

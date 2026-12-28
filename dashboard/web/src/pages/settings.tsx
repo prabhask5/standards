@@ -1,14 +1,27 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { call, type Device, type Hooks, type Notify, type Passkey, type Prefs, type Repo, type Token, useData } from "../api";
+import {
+  call,
+  type Device,
+  type Hooks,
+  type Notify,
+  type Passkey,
+  type Prefs,
+  type Repo,
+  type Ringing,
+  signOut,
+  type Token,
+  useData,
+} from "../api";
 import { ICONS } from "../icons";
 import { Reading, Waiting } from "../loading";
 import { dropLock, keepLock, lockState, soonness, useLock } from "../lock";
 import { enterDemo } from "../mode";
 import { showIt } from "../motion";
 import { addPasskey, keys, waved } from "../passkey";
+import { bell, hushHere, ringHere, type Way } from "../push";
 import { back, go, Link } from "../router";
-import { Act, Empty, Entries, Entry as Line, Press, Status, Time, toast } from "../ui";
+import { Act, Empty, Entries, Entry as Line, Press, refused, Status, Time, toast, useOff } from "../ui";
 import { Choose, Connect, useTries } from "./gate";
 import { Keypad } from "../keypad";
 import { SourcePage, SourcesPage, useSources } from "./sources";
@@ -19,9 +32,13 @@ const RULES: [string, string, string][] = [
     "Your iPhone apps",
     "A new version can be installed, one opens for 30 days or less, an iPhone was added, or Apple wants something",
   ],
-  ["needs", "Something needs you", "A pull request is ready to merge, main turned red or green again, a release is out or failed"],
+  [
+    "needs",
+    "Something needs you",
+    "A pull request is ready to merge, main turned red or green again, a release is out or failed, or a command you ran has ended",
+  ],
   ["ci", "A pull request failed", "Agents see this by themselves"],
-  ["system", "standards or GitHub has a problem", "Runs are held up, or GitHub cannot be read"],
+  ["system", "standards or GitHub has a problem", "Runs are held up, the reconciler failed, or GitHub cannot be read"],
 ];
 
 /** One line of what was done here. */
@@ -67,6 +84,8 @@ export function Row({
   to,
   on,
   flip,
+  busy,
+  local,
   children,
 }: {
   name: string;
@@ -76,8 +95,12 @@ export function Row({
   /** It is a switch. */
   on?: boolean;
   flip?: () => void;
+  busy?: boolean;
+  /** It is a switch of this device alone. */
+  local?: boolean;
   children?: ComponentChildren;
 }) {
+  const off = useOff();
   const inside = (
     <>
       <span class="what">
@@ -94,7 +117,16 @@ export function Row({
           {inside}
         </Link>
       ) : flip ? (
-        <button type="button" class="setting" role="switch" aria-checked={!!on} onClick={flip}>
+        <button
+          type="button"
+          class="setting"
+          role="switch"
+          aria-checked={!!on}
+          aria-busy={busy}
+          disabled={busy || (!local && !!off)}
+          title={local ? undefined : off}
+          onClick={flip}
+        >
           {inside}
         </button>
       ) : (
@@ -110,6 +142,7 @@ function List({ github }: { github: boolean }) {
   const tokens = useData<Token[]>("tokens", (w) => w === "tokens").data;
   const version = useData<{ version: string }>("instance", () => false).data?.version;
   const sources = useSources().data;
+  const bells = useData<Ringing>("push", (w) => w === "push" || w === "devices").data;
   const lock = useLock();
   const p = prefs.data;
   if (!p) return <Waiting like="settings" error={prefs.error} again={prefs.again} />;
@@ -120,11 +153,26 @@ function List({ github }: { github: boolean }) {
         <h1>Settings</h1>
       </header>
       <ul class="plate settings">
-        <Row name="Notifications" says={p.notify.url ? "ntfy, by your rules" : "Off"} to="/settings/notifications" />
+        <Row
+          name="Notifications"
+          says={
+            !bells
+              ? undefined
+              : bells.on
+                ? bells.devices.length
+                  ? `On this device and ${several(bells.devices.length, "other")}`
+                  : "On this device"
+                : bells.devices.length
+                  ? `On ${several(bells.devices.length, "other device")}`
+                  : "Off on every device"
+          }
+          to="/settings/notifications"
+        />
         <Row
           name="Lock"
           says={away(lock ?? 5)}
           on={lock !== undefined}
+          local
           flip={() => {
             if (lock === undefined) return go("/settings/passcode/lock");
             dropLock();
@@ -344,7 +392,7 @@ function Devices() {
         ))}
       </ul>
       <div class="two">
-        <Act path="session" method="DELETE" doing="Signing out…" done="" after={out}>
+        <Act path="session" by={signOut} doing="Signing out…" done="" after={out}>
           Sign out here
         </Act>
         <Act
@@ -494,7 +542,7 @@ function usePrefs() {
       typing.current = false;
       toast("Saved.");
     } catch (x) {
-      toast((x as Error).message);
+      refused(x, () => void save(now));
     } finally {
       setBusy(false);
     }
@@ -502,13 +550,135 @@ function usePrefs() {
   return { prefs, error, again, busy, change, save, keepPrefs };
 }
 
+/** What stands in the way of notifications here, and how it goes away. */
+function InTheWay({ way }: { way: Way }) {
+  if (way === "home")
+    return (
+      <div class="plate pad stack how-to">
+        <h3>First put standards on the Home Screen</h3>
+        <p>An iPhone lets only an app that was opened from there send notifications.</p>
+        <ol>
+          <li>
+            Press <b>Share</b> in Safari’s bar.
+          </li>
+          <li>
+            Choose <b>Add to Home Screen</b>, then <b>Add</b>.
+          </li>
+          <li>Open standards from the Home Screen, and come back to this page.</li>
+        </ol>
+      </div>
+    );
+  if (way === "refused")
+    return (
+      <div class="plate pad stack how-to">
+        <h3>This device was told to say no</h3>
+        <p>
+          {bell.home()
+            ? "Open the iPhone’s Settings, then Notifications, then standards, and allow them there. Then switch it on here."
+            : "Press the sign in front of the address, allow notifications for this page, and load it again. Then switch it on here."}
+        </p>
+      </div>
+    );
+  return (
+    <div class="plate pad stack how-to">
+      <h3>This browser cannot do it</h3>
+      <p>It has no notifications for web pages. Chrome, Edge, Firefox and Safari have.</p>
+    </div>
+  );
+}
+
 function Notifications() {
-  const { prefs, error, again, busy, change, save } = usePrefs();
-  if (!prefs) return <Waiting like="settings" error={error} again={again} />;
+  const bells = useData<Ringing>("push", (w) => w === "push" || w === "devices");
+  const [way, setWay] = useState(bell.way);
+  const [turning, setTurning] = useState(false);
+  // Whoever was in the system's settings comes back with another answer.
+  useEffect(() => {
+    const look = () => setWay(bell.way());
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, []);
+  const now = bells.data;
+  if (!now) return <Waiting like="settings" error={bells.error} again={bells.again} />;
+  const here = now.on && way === "ready";
+  const turn = async () => {
+    setTurning(true);
+    try {
+      const then = here ? await hushHere() : await ringHere(now.key);
+      if (then) {
+        bells.put(() => then);
+        toast(here ? "Notifications are off here." : "Notifications are on here.");
+      }
+    } catch (e) {
+      refused(e, () => void turn());
+    }
+    setWay(bell.way());
+    setTurning(false);
+  };
+  return (
+    <Part name="Notifications">
+      {way === "ready" ? (
+        <ul class="plate settings">
+          <Row
+            name="On this device"
+            says={
+              now.gone && !here
+                ? "They ended: the push service no longer knows this browser. Switch it on again."
+                : "Also while standards is closed"
+            }
+            on={here}
+            busy={turning}
+            flip={() => void turn()}
+          />
+        </ul>
+      ) : (
+        <InTheWay way={way} />
+      )}
+      {here && (
+        <div class="acts after-list">
+          <Act path="push/test" doing="Sending…" done="The push service took it. It is here in a moment.">
+            Send a test
+          </Act>
+        </div>
+      )}
+      {now.devices.length > 0 && (
+        <section>
+          <h2>Other devices that ring</h2>
+          <ul class="plate settings">
+            {now.devices.map((d) => (
+              <Row key={d.id} name={d.name}>
+                <Act
+                  path={`push/${d.id}`}
+                  method="DELETE"
+                  doing="Turning off…"
+                  done={`${d.name} is quiet.`}
+                  after={(now: Ringing) => bells.put(() => now)}
+                  title={`Turn off ${d.name}?`}
+                  ask="Only the device itself can turn them on again."
+                  yes="Turn off"
+                  small
+                >
+                  Turn off
+                </Act>
+              </Row>
+            ))}
+          </ul>
+        </section>
+      )}
+      <WhatRings />
+    </Part>
+  );
+}
+
+/** For every device: what is told, how soon, and when not. */
+function WhatRings() {
+  const { prefs, busy, change, save } = usePrefs();
+  const off = useOff();
+  if (!prefs) return null;
   const n = prefs.notify;
   const set = (some: Partial<Notify>) => change({ ...prefs, notify: { ...n, ...some } });
   return (
-    <Part name="Notifications">
+    <section>
+      <h2>What is told</h2>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -516,26 +686,6 @@ function Notifications() {
         }}
       >
         <div class="plate pad stack">
-          <label class="field">
-            The ntfy topic's address
-            <input
-              type="url"
-              placeholder="https://ntfy.sh/a-name-nobody-guesses"
-              value={n.url}
-              onInput={(e) => set({ url: e.currentTarget.value })}
-            />
-            <small>Subscribe to the same topic in the ntfy app. Without an address nothing is pushed.</small>
-          </label>
-          <label class="field">
-            Its access token
-            <input
-              type="password"
-              autocomplete="off"
-              placeholder={prefs.has_token ? "One is kept. Type to replace it." : "Only if the topic needs one"}
-              value={n.token}
-              onInput={(e) => set({ token: e.currentTarget.value })}
-            />
-          </label>
           {RULES.map(([id, name, says]) => (
             <label class="field" key={id}>
               {name}
@@ -544,19 +694,19 @@ function Notifications() {
                 onChange={(e) => set({ rules: { ...n.rules, [id]: e.currentTarget.value as "instant" } })}
               >
                 <option value="instant">At once</option>
-                <option value="batched">Collected into one push</option>
+                <option value="batched">Collected into one</option>
                 <option value="off">Never</option>
               </select>
               <small>{says}</small>
             </label>
           ))}
           <label class="field">
-            Minutes a collected push waits for more
+            Minutes a collected one waits for more
             <input type="number" min="1" max="240" value={n.minutes} onInput={(e) => set({ minutes: Number(e.currentTarget.value) })} />
           </label>
           <label class="check">
             <input type="checkbox" checked={n.quiet} onChange={(e) => set({ quiet: e.currentTarget.checked })} />
-            Hold pushes at night, and send them together in the morning
+            Hold them at night, and send them together in the morning
           </label>
           {n.quiet && (
             <div class="pair">
@@ -572,15 +722,12 @@ function Notifications() {
           )}
         </div>
         <div class="acts" style={{ marginTop: "1.5rem" }}>
-          <button class={`button main ${busy ? "busy" : ""}`} disabled={busy} aria-busy={busy}>
+          <button class={`button main ${busy ? "busy" : ""}`} disabled={busy || !!off} title={off} aria-busy={busy}>
             {busy ? "Saving…" : "Save"}
           </button>
-          <Act path="settings/test-push" doing="Sending…" done="A test push is on its way.">
-            Send a test push
-          </Act>
         </div>
       </form>
-    </Part>
+    </section>
   );
 }
 

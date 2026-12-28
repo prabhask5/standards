@@ -1,23 +1,12 @@
-/* The guide at the foot of the screen, and what it lays over the page. The page makes room for it (--guide), so
-   that nothing of it is covered: on a phone the whole of it ends where the guide begins. */
-:root {
-  --guide: 9rem;
-  --board: #143a34;
-  --board-ink: #f3f8f5;
-  --board-soft: #b4cbc2;
-  --board-line: #2f5a51;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --board: #1f3a35;
-    --board-line: #3c635a;
-  }
-}
+/* The demo's own layer. All of it lies over the page, which keeps no room for it. */
 .demo-layer {
+  --slip: #143a34;
+  --on-slip: #f3f8f5;
+  --far: #74d3a4;
   position: fixed;
   inset: 0;
-  width: auto;
-  height: auto;
+  width: 100%;
+  height: 100%;
   max-width: none;
   max-height: none;
   margin: 0;
@@ -26,426 +15,477 @@
   overflow: visible;
   background: none;
   color: var(--ink);
+  font-size: 1rem;
+  font-weight: 400;
+  text-align: left;
   pointer-events: none;
-  view-transition-name: guide;
 }
-.demo-layer :is(button, select, .guide, .walks, .pushes) {
+.demo-layer::backdrop {
+  display: none;
+}
+.demo-layer :is(button, .face, .demo-list, .demo-slip) {
   pointer-events: auto;
 }
-
-.guide {
-  position: absolute;
-  inset: auto 1rem 1rem auto;
-  width: 25rem;
-  display: grid;
-  gap: 0.625rem;
-  padding: 1rem 1rem 0.875rem;
-  overflow: hidden;
-  border-radius: 1.125rem;
-  background: var(--board);
-  color: var(--board-ink);
-  box-shadow: var(--lift);
-}
-.guide .way {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 3px;
-  background: var(--board-line);
-}
-.guide .way::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: #7fd0a5;
-  transform: scaleX(var(--way));
-  transform-origin: 0 50%;
-  transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1);
-}
-.says-now {
-  /* always three lines high: the page above it does not jump from step to step */
-  min-height: 4.0625rem;
-  font-size: 0.9375rem;
-  line-height: 1.4;
-  text-wrap: pretty;
-  animation: shows 0.3s ease-out;
-}
-.does {
-  display: grid;
-  grid-template-columns: repeat(3, 2.25rem) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.25rem;
-}
-.guide button {
-  min-height: 2.75rem;
-  padding: 0;
-  border: 0;
-  border-radius: 1.375rem;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-size: 0.9375rem;
-  font-weight: 600;
+.demo-layer button {
+  font-family: inherit;
   cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition:
-    scale 0.12s ease-out,
-    opacity 0.2s;
 }
-.guide button:active:not(:disabled) {
-  scale: 0.95;
-}
-.guide button:disabled {
-  cursor: default;
-  opacity: 0.35;
-}
-.guide button > svg {
-  margin-inline: auto;
-  width: 1.375rem;
-  height: 1.375rem;
-}
-.guide .which {
-  display: grid;
-  gap: 0.0625rem;
-  padding: 0 0.375rem;
-  font-size: 0.8125rem;
-  line-height: 1.25;
-  text-align: left;
-}
-.guide .which span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.guide .which .num {
-  white-space: nowrap;
-  color: var(--board-soft);
-  font-weight: 500;
-}
-.guide .next {
-  min-width: 5.75rem;
-  padding: 0 1.125rem;
-  background: var(--board-ink);
-  color: #143a34;
-}
-.guide .next:disabled {
-  opacity: 1;
-}
-.guide .next.plays {
-  background: none;
-  color: var(--board-ink);
-  box-shadow: inset 0 0 0 1.5px var(--board-line);
-}
-.dots {
-  display: block;
-  width: 1.75rem;
-  height: 0.375rem;
-  margin-inline: auto;
-  background: radial-gradient(circle closest-side, currentColor 90%, transparent) 0 0 / 0.5833rem 100%;
-  animation: breathe 1s ease-in-out infinite;
-}
-.guide.free {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  padding-block: 0.625rem;
-}
-.guide.free p span {
-  margin-left: 0.375rem;
-  color: var(--board-soft);
-}
-.guide.free button:last-child {
-  padding: 0 0.75rem;
-}
-
-/* The finger that shows a tap, and the ring round what comes next. */
-.finger,
-.ring {
+/* What says that this is the demo, and leads out of it. */
+.demo-slip {
   position: absolute;
-  inset: 0 auto auto 0;
-  pointer-events: none;
-}
-.finger {
-  width: 2.75rem;
-  height: 2.75rem;
-  margin: -1.375rem;
-  border-radius: 50%;
-  opacity: 0;
-  background: rgb(20 33 31 / 0.34);
-  border: 2px solid rgb(255 255 255 / 0.9);
-  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
-}
-.ring {
-  opacity: 0;
-  box-shadow: 0 0 0 2.5px var(--caution);
-  transition: opacity 0.2s;
-}
-.ring::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: 0 0 0 3px var(--caution);
-  animation: rings 1.9s ease-out infinite;
-}
-@keyframes rings {
-  from {
-    opacity: 0.55;
-    scale: 1;
-  }
-  70%,
-  to {
-    opacity: 0;
-    scale: 1.06 1.22;
-  }
-}
-.further {
-  position: absolute;
+  top: calc(0.75rem + env(safe-area-inset-top));
   left: 50%;
-  bottom: calc(var(--guide) + 5.25rem + var(--says, 0px));
-  transition: bottom 0.2s;
+  z-index: 8;
   display: flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.375rem 0.875rem 0.375rem 0.5rem;
-  border-radius: 1.25rem;
-  background: var(--caution);
-  color: #fff;
-  font-size: 0.8125rem;
-  font-weight: 650;
-  translate: -50%;
-  animation: shows 0.25s ease-out;
+  gap: 4px;
+  height: 44px;
+  padding: 0 6px 0 16px;
+  border-radius: 22px;
+  background: var(--slip);
+  color: var(--on-slip);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  translate: -50% 0;
+  animation: slips-in 0.34s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
-@media (prefers-color-scheme: dark) {
-  .further {
-    color: #221500;
+@keyframes slips-in {
+  from {
+    transform: translateY(-70px);
   }
 }
-.further svg {
-  width: 1.125rem;
-  height: 1.125rem;
-  animation: nods 1.2s ease-in-out infinite alternate;
+.demo-slip button {
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-decoration: underline 1.5px;
+  text-underline-offset: 4px;
 }
-@keyframes nods {
-  to {
-    translate: 0 3px;
-  }
+.demo-slip .show {
+  width: 88px;
 }
-
-/* The journeys. */
-.walks {
+.demo-slip .out {
+  height: 32px;
+  border-radius: 16px;
+  background: var(--on-slip);
+  color: var(--slip);
+  text-decoration: none;
+}
+/* The bar of a journey. Its box and the line are drawn (bar.tsx), and its keys stand on them. */
+.demo-bar {
   position: absolute;
   inset: 0;
+  z-index: 21;
+  overflow: hidden;
+  color: var(--on-slip);
+}
+.demo-bar > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+}
+.demo-bar rect {
+  fill: var(--slip);
+}
+.demo-bar .line path {
+  stroke: color-mix(in srgb, var(--on-slip) 27%, transparent);
+}
+.demo-bar .line .done {
+  stroke: var(--far);
+}
+.demo-bar .stands {
+  fill: var(--on-slip);
+  opacity: 0;
+}
+.demo-bar .face {
+  position: absolute;
+  top: calc(0.5rem + env(safe-area-inset-top));
+  right: 8px;
+  left: 8px;
+  max-width: 386px;
+  height: 108px;
+  margin-inline: auto;
+  padding: 0 6px;
+  transform-origin: 50% 0;
+}
+.demo-bar .ring {
+  position: absolute;
+  top: calc(0.5rem + env(safe-area-inset-top));
+  right: 12px;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+}
+.demo-layer .demo-bar [inert] {
+  pointer-events: none;
+}
+.demo-bar .keys-row,
+.demo-bar .said-row {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  height: 42px;
+}
+.demo-bar .said-row {
+  align-items: center;
+  gap: 0;
+  height: 46px;
+  padding-left: 10px;
+}
+.demo-bar p {
+  flex: 1;
+  min-width: 0;
   margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 17px;
+}
+.demo-bar p span {
+  display: block;
+  animation: said 0.32s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+@keyframes said {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+.demo-bar .face button {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+}
+.demo-bar .said-row button {
+  flex: none;
+  width: 42px;
+  height: 44px;
+}
+.demo-bar button:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+@media (hover: hover) {
+  .demo-bar .face button:not(:disabled):hover {
+    background: color-mix(in srgb, var(--on-slip) 13%, transparent);
+  }
+}
+.demo-bar button svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.3;
+}
+/* What takes a finger for the line. */
+.demo-bar .along {
+  position: absolute;
+  inset: auto 10px 0;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: none;
+}
+/* Lies over the page while a journey plays: touched, everything stands still. */
+.demo-pane {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: none;
+  touch-action: none;
+}
+.demo-pane span {
+  position: absolute;
+  bottom: calc(44px + env(safe-area-inset-bottom));
+  left: 50%;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--slip);
+  color: var(--on-slip);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  opacity: 0;
+  translate: -50% 0;
+  transition: opacity 0.2s;
+}
+.demo-pane span[data-on] {
+  opacity: 1;
+}
+.demo-card {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: grid;
+  align-content: center;
+  padding: 0 28px;
+  background: var(--ground);
+  opacity: 0;
+  transition: opacity 0.22s;
+}
+.demo-card[data-on] {
+  opacity: 1;
+}
+.demo-card h1 {
+  margin: 0 0 14px;
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 44px;
+}
+.demo-card hr {
+  height: 4px;
+  margin: 0 0 16px;
+  border: 0;
+  background: repeating-linear-gradient(90deg, var(--slip) 0 14px, transparent 14px 20px);
+}
+.demo-card p {
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
+  white-space: pre-line;
+}
+/* The hand of a journey. */
+.demo-layer .finger {
+  position: absolute;
+  top: -23px;
+  left: -23px;
+  z-index: 12;
+  width: 46px;
+  height: 46px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--slip) 50%, transparent);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.33);
+  opacity: 0;
+}
+/* (further down than the screen: what is under Safari's bar on an iPhone is page) */
+.demo-list {
+  position: absolute;
+  inset: 0 0 -7rem;
+  margin: 0;
+  z-index: 7;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: calc(76px + env(safe-area-inset-top)) 16px calc(24px + 7rem + env(safe-area-inset-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--ground);
-  animation: opens 0.22s ease-out;
+  outline: none;
+  animation: list-comes 0.24s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
-.walks > div {
-  max-width: 44rem;
-  margin-inline: auto;
-  padding: calc(2rem + env(safe-area-inset-top)) 1rem calc(2rem + env(safe-area-inset-bottom));
+@keyframes list-comes {
+  from {
+    opacity: 0;
+    transform: translateY(-26px);
+  }
 }
-.walks header p {
-  margin-top: 0.5rem;
+.demo-list h1 {
+  margin: 0;
+  font-size: 29px;
+  line-height: 36px;
+}
+.demo-list > p {
+  margin: 0 0 6px;
   color: var(--soft);
+  font-size: 15px;
+  line-height: 22px;
 }
-.walks > div > ol {
-  display: grid;
-  gap: 0.75rem;
-  margin: 1.5rem 0;
+.demo-list .button {
+  width: 100%;
+  min-height: 54px;
 }
-.walks > div > ol > li {
-  padding: 1rem;
-  border-radius: 10px;
-  background: var(--plate);
+.demo-list ol {
+  padding: 2px 16px;
 }
-.walk {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.75rem;
-}
-.walk p {
-  color: var(--soft);
-  font-size: 0.875rem;
-}
-.lamp-of {
-  display: grid;
-  place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 2px var(--idle);
-  font-size: 0.875rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.lamp-of.begun {
-  box-shadow: inset 0 0 0 2px var(--moving);
-}
-.lamp-of.done {
-  background: var(--clear);
-  box-shadow: none;
-  color: var(--plate);
-}
-.walks .acts {
-  margin-top: 0.75rem;
-}
-.walks .button {
-  min-height: var(--tap);
-}
-.walks .steps-of {
-  min-height: var(--tap);
-  margin-left: auto;
-  padding: 0 0.25rem;
-  border: 0;
-  background: none;
-  color: var(--link);
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-.steps {
-  margin-top: 0.5rem;
+.demo-list li + li {
   border-top: 1px solid var(--rule);
 }
-.steps button {
-  display: grid;
-  grid-template-columns: 1.75rem minmax(0, 1fr);
-  gap: 0.25rem;
+.demo-list li button {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
   width: 100%;
-  min-height: var(--tap);
-  padding: 0.5rem 0.25rem;
+  padding: 12px 0;
   border: 0;
-  border-radius: 6px;
   background: none;
   color: inherit;
-  font: inherit;
-  font-size: 0.875rem;
-  text-align: left;
-  cursor: pointer;
-}
-.steps button .num {
-  color: var(--soft);
-}
-.steps [aria-current] {
-  background: var(--sunk);
+  font-size: 18px;
   font-weight: 600;
+  line-height: 24px;
+  text-align: left;
 }
-.walks .foot {
-  margin-top: 1.25rem;
+.demo-list li b {
+  flex: none;
+  width: 20px;
 }
-.walks .shut {
-  position: fixed;
-  inset: calc(0.75rem + env(safe-area-inset-top)) 0.75rem auto auto;
-  display: grid;
-  place-items: center;
-  width: var(--tap);
-  height: var(--tap);
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--plate);
-  color: inherit;
-  box-shadow: var(--lift);
-  cursor: pointer;
+.demo-list small {
+  display: block;
+  margin-top: 2px;
+  color: var(--soft);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 19px;
 }
-html[data-demo-list] {
-  overflow: hidden;
-}
-html[data-demo-list] :is(.guide, .finger) {
-  visibility: hidden;
+@media (min-width: 56.25rem) {
+  .demo-slip,
+  .demo-bar :is(.face, .ring) {
+    top: 12px;
+  }
+  .demo-bar .face {
+    max-width: 420px;
+  }
+  .demo-bar .ring {
+    top: 5px;
+  }
+  .demo-card > div {
+    width: 640px;
+    margin-inline: auto;
+  }
+  .demo-card h1 {
+    font-size: 60px;
+    line-height: 66px;
+  }
+  .demo-list {
+    inset: 64px auto auto calc(50% - 230px);
+    width: 460px;
+    max-height: calc(100dvh - 90px);
+    padding: 16px 16px 18px;
+    border-radius: 10px;
+    box-shadow:
+      0 16px 50px rgb(0 0 0 / 0.27),
+      0 0 0 1px var(--rule);
+  }
 }
 
-/* What comes to the phone, as its lock screen has it. */
-.pushes {
-  position: absolute;
-  inset: 0 0 var(--guide);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: calc(1rem + env(safe-area-inset-top)) 0.75rem 1rem;
-  background: rgb(10 26 23 / 0.72);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  animation: shows 0.3s ease-out;
+/* A notification over the page, as an iPhone draws it: here under what the demo has at the top. */
+body:has(.demo-bar .face:not([inert])) .rings {
+  top: calc(124px + env(safe-area-inset-top));
 }
-.pushes ul {
-  display: grid;
-  gap: 0.5rem;
-  max-width: 26rem;
+.rings {
+  position: fixed;
+  z-index: 9;
+  inset: calc(64px + env(safe-area-inset-top)) 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: min(24rem, calc(100vw - 1rem));
   margin-inline: auto;
-}
-.pushes li {
   padding: 0.75rem 0.875rem;
-  border-radius: 1.25rem;
-  background: var(--plate);
-  animation: comes 0.4s calc(var(--i) * 90ms) cubic-bezier(0.2, 0.9, 0.3, 1.1) backwards;
+  border: 0;
+  border-radius: 1.375rem;
+  background: light-dark(rgb(255 255 255 / 0.86), rgb(44 50 50 / 0.86));
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  color: light-dark(#111, #fff);
+  font:
+    0.9375rem/1.1875rem system-ui,
+    sans-serif;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 0.5rem 2rem rgb(0 0 0 / 0.24);
+  animation: rings 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.08);
 }
-.pushes .title {
+@keyframes rings {
+  from {
+    opacity: 0;
+    translate: 0 -7rem;
+  }
+}
+.rings img {
+  flex: none;
+  border-radius: 10px;
+}
+.rings > span {
+  flex: 1;
+  min-width: 0;
+}
+.rings b {
   font-weight: 650;
 }
-.pushes .push {
-  font-size: 0.9375rem;
+.rings time {
+  float: right;
+  margin-left: 0.5rem;
+  font-size: 0.8125rem;
+  opacity: 0.6;
+}
+.rings > span > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
-.pushes .links {
-  display: flex;
-  gap: 1.25rem;
-  margin-top: 0.375rem;
-  color: var(--link);
-  font-size: 0.9375rem;
+/* And its question, which nobody here is asked. */
+dialog.system {
+  inset: 0;
+  width: 17rem;
+  height: max-content;
+  margin: auto;
+  padding: 1.25rem 0 0;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: light-dark(#f4f4f6, #2a2c2e);
+  color: light-dark(#000, #fff);
+  font:
+    0.8125rem/1.125rem system-ui,
+    sans-serif;
+  text-align: center;
+}
+/* It comes where it stands, on a phone too, where the app's own sheets come from below. */
+dialog.system[open] {
+  animation: opens 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+dialog.system > :is(h2, p) {
+  margin: 0;
+  padding-inline: 1rem;
+}
+dialog.system > h2 {
+  font:
+    600 1.0625rem/1.375rem system-ui,
+    sans-serif;
+}
+dialog.system > p {
+  padding-top: 0.25rem;
+}
+dialog.system > div:not(.demo-layer) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-top: 1.125rem;
+  border-top: 1px solid light-dark(#c9c9cd, #46484b);
+}
+dialog.system > div > button {
+  height: 2.75rem;
+  border: 0;
+  background: none;
+  color: light-dark(#007aff, #4aa0ff);
+  font:
+    1.0625rem system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+dialog.system > div > button + button {
+  border-left: 1px solid light-dark(#c9c9cd, #46484b);
   font-weight: 600;
-}
-
-/* On the way to a step nothing is shown of it. */
-html[data-demo-way] #app {
-  opacity: 0;
-}
-#app {
-  transition: opacity 0.2s;
-}
-html[data-demo-way] #app {
-  transition: none;
-}
-
-@media (max-width: 56.24rem) {
-  .guide {
-    inset: auto 0 0;
-    width: auto;
-    padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
-    border-radius: 0;
-    box-shadow: none;
-  }
-  /* The page ends where the guide begins. */
-  .frame,
-  .gate {
-    min-height: calc(100dvh - var(--guide));
-  }
-  .bar {
-    bottom: calc(var(--guide) + 0.625rem);
-  }
-  .says {
-    bottom: calc(var(--guide) + 5.25rem);
-  }
-  main:not(.gate) {
-    padding-bottom: calc(6rem + var(--guide));
-  }
-  .gate {
-    margin-bottom: var(--guide);
-  }
-  dialog {
-    bottom: var(--guide);
-  }
-  .in-sheet {
-    max-height: calc(100dvh - var(--guide) - 3rem);
-    padding-bottom: 1.25rem;
-  }
-}
-@media (min-width: 48.01rem) {
-  .says {
-    bottom: calc(var(--guide) + 2rem);
-  }
-  main:not(.gate) {
-    padding-bottom: calc(4rem + var(--guide));
-  }
 }

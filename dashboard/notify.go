@@ -1,8 +1,7 @@
 package main
 
 import (
-	"bytes"
-	"context"
+	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,12 +13,10 @@ import (
 	"time"
 )
 
-// Notify is where pushes go and which. The kinds: `needs`, something waits for the owner (a pull
+// Notify is which notifications come, and when. The kinds: `needs`, something waits for the owner (a pull
 // request ready to merge, a red main, a failed release); `ci`, a run of a pull request failed;
 // `system`, standards itself had trouble; `iphone`, an app can be installed, runs out or cannot be signed.
 type Notify struct {
-	URL    string            `json:"url"`   // the ntfy topic's address
-	Token  string            `json:"token"` // never sent to the page
 	Rules  map[string]string `json:"rules"` // needs, ci, system, iphone → instant, batched, off
 	Quiet  bool              `json:"quiet"`
 	From   string            `json:"from"` // 22:30
@@ -33,9 +30,6 @@ func defaultNotify() Notify {
 }
 
 func (n Notify) check() error {
-	if n.URL != "" && !strings.HasPrefix(n.URL, "https://") && !strings.HasPrefix(n.URL, "http://") {
-		return errors.New("the address of the ntfy topic starts with https://")
-	}
 	for kind, rule := range n.Rules {
 		if kind != "needs" && kind != "ci" && kind != "system" && kind != "iphone" || rule != "instant" && rule != "batched" && rule != "off" {
 			return fmt.Errorf("%s: %s is not a rule", kind, rule)
@@ -84,18 +78,25 @@ type Notifier struct {
 	store   *Store
 	address string // the dashboard's own, for the links
 	client  *http.Client
-	hub     *Hub // nil where nobody listens
+	hub     *Hub          // nil where nobody listens
+	whose   func() string // the standards repository
+	waits   func() int    // how many things need the owner
+	pause   time.Duration // before a push service is asked again, and then four times that
+	sends   sync.WaitGroup
 
 	mu   sync.Mutex
 	held []Notice
 	next time.Time
+
+	keys sync.Mutex
+	key  *ecdsa.PrivateKey
 }
 
 func newNotifier(store *Store, address string) *Notifier {
-	n := &Notifier{store: store, address: address, client: &http.Client{Timeout: 15 * time.Second}}
+	n := &Notifier{store: store, address: address, client: &http.Client{Timeout: 15 * time.Second}, whose: func() string { return "" }, waits: func() int { return 0 }, pause: 3 * time.Second}
 	var w waiting
 	if err := store.load("held.json", &w); err != nil {
-		slog.Warn("the pushes that waited cannot be read", "error", err)
+		slog.Warn("the notifications that waited cannot be read", "error", err)
 	}
 	n.held, n.next = w.Held, w.Next
 	return n
@@ -103,13 +104,13 @@ func newNotifier(store *Store, address string) *Notifier {
 
 func (n *Notifier) ready(p *Pull) {
 	n.say("ready "+pullKey(p.Repo, p.Number)+p.Commit, Notice{Kind: "needs", What: "ready", Mood: "good", Title: fmt.Sprintf("%s #%d is ready", short(p.Repo), p.Number), Text: p.Title,
-		Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), URL: p.URL, Repo: p.Repo, Pull: p.Number, Commit: p.Commit})
+		Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), URL: p.URL, Repo: p.Repo, Pull: p.Number, Commit: p.Commit, Thing: "pull " + pullKey(p.Repo, p.Number)})
 }
 
 // main says that a default branch turned red, and that it is green again. `was` is how its last run before
 // this one that ended had ended.
 func (n *Notifier) main(r Run, was string) {
-	x := Notice{Kind: "needs", What: "main", Mood: "bad", Title: short(r.Repo) + ": main is red", Text: n.why(r), Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), URL: r.URL, Repo: r.Repo, Run: r.ID}
+	x := Notice{Kind: "needs", What: "main", Mood: "bad", Title: short(r.Repo) + ": main is red", Text: n.why(r), Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), URL: r.URL, Repo: r.Repo, Run: r.ID, Thing: "main " + r.Repo}
 	switch {
 	case r.State == "failed":
 	case r.State == "passed" && was == "failed":
@@ -122,7 +123,7 @@ func (n *Notifier) main(r Run, was string) {
 
 // released says that a new version is out.
 func (n *Notifier) released(repo string, r Release) {
-	n.say("released "+repo+r.Tag, Notice{Kind: "needs", What: "released", Mood: "good", Title: short(repo) + " " + r.Tag + " is out", Text: "Everything passed, and it is published.", Link: "/repos/" + repo, URL: r.URL, Repo: repo})
+	n.say("released "+repo+r.Tag, Notice{Kind: "needs", What: "released", Mood: "good", Title: short(repo) + " " + r.Tag + " is out", Text: "Everything passed, and it is published.", Link: "/repos/" + repo, URL: r.URL, Repo: repo, Thing: "release " + repo})
 }
 
 const news = 24 * time.Hour // what ended before is no news, for a dashboard that reads it for the first time
@@ -131,10 +132,11 @@ func (n *Notifier) run(r Run) {
 	if !r.Ended.IsZero() && time.Since(r.Ended) > news {
 		return
 	}
-	key, x := fmt.Sprintf("run %d.%d", r.ID, r.Attempt), Notice{Mood: "bad", Text: n.why(r), Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), URL: r.URL, Repo: r.Repo, Run: r.ID, Pull: r.Pull}
+	key, x := fmt.Sprintf("run %d.%d", r.ID, r.Attempt), Notice{Mood: "bad", Text: n.why(r), Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), URL: r.URL, Repo: r.Repo, Run: r.ID, Pull: r.Pull, Thing: "run " + r.Repo + itoa(r.ID)}
 	what := short(r.Repo) + ": " + r.Branch
 	if r.Pull > 0 {
 		what = fmt.Sprintf("%s #%d", short(r.Repo), r.Pull)
+		x.Thing = "pull " + pullKey(r.Repo, r.Pull)
 	}
 	switch {
 	case r.State == "standards":
@@ -142,8 +144,10 @@ func (n *Notifier) run(r Run) {
 		x.Text = strings.TrimSpace(r.Title + "\nNothing of it failed. standards could not finish: " + strings.Join(r.Incidents, ", "))
 	case r.State == "failed" && r.Mode == "release":
 		x.Kind, x.What, x.Title = "needs", "release", short(r.Repo)+": a release failed"
+		x.Thing = "release " + r.Repo
 	case r.State == "failed" && r.Mode == "nightly":
 		x.Kind, x.What, x.Title = "ci", "nightly", short(r.Repo)+": the night failed"
+		x.Thing = "night " + r.Repo
 	case r.State == "failed" && r.Mode == "pr":
 		x.Kind, x.What, x.Title = "ci", "failed", what+" failed"
 	default:
@@ -185,13 +189,13 @@ func (n *Notifier) say(key string, x Notice) {
 	}
 	n.tell(x)
 	v, err := n.store.Settings()
-	if err != nil || v.Notify.URL == "" {
+	if err != nil || !n.rings() {
 		return
 	}
 	switch v.Notify.rule(x.Kind) {
 	case "instant":
 		if !v.Notify.quietAt(time.Now()) {
-			go n.send(v.Notify, x)
+			n.send(x)
 			return
 		}
 	case "batched":
@@ -214,7 +218,7 @@ type waiting struct {
 
 func (n *Notifier) keep() {
 	if err := n.store.save("held.json", waiting{n.held, n.next}); err != nil {
-		slog.Error("the pushes that wait could not be kept", "error", err)
+		slog.Error("the notifications that wait could not be kept", "error", err)
 	}
 }
 
@@ -237,26 +241,19 @@ func (n *Notifier) flush(now time.Time) {
 		return // another dashboard on the same directory has sent them
 	}
 	if len(held) == 1 {
-		n.send(v.Notify, held[0])
+		n.send(held[0])
 		return
 	}
-	n.send(v.Notify, inOne(held))
+	n.send(inOne(held))
 }
 
-// How a push looks: a sign before the title says at a glance what kind of news it is. It is written there, and
-// not left to ntfy's tags, which its iPhone app does not draw in what the phone shows. Text is plain: the apps
-// show Markdown as it is written.
+// A sign before the title says at a glance what kind of news it is. It is part of the title, because a phone draws
+// nothing else of a page's own there. The text is plain.
 var signs = map[string]string{"good": "✅", "caution": "⚠️", "bad": "❌"}
 
-// loud is ntfy's priority, 1 to 5: what is wrong and the owner's rings longest, good news does not buzz.
-func (x Notice) loud() int {
-	switch {
-	case x.Mood == "bad" && (x.Kind == "needs" || x.Kind == "iphone"):
-		return 4
-	case x.What == "green":
-		return 2
-	}
-	return 3
+// loud says whether a phone that saves its battery should be woken for it: for what is wrong and the owner's to mend.
+func (x Notice) loud() bool {
+	return x.Mood == "bad" && (x.Kind == "needs" || x.Kind == "iphone")
 }
 
 // inOne is several in one: it looks like the worst of them, and has a line for each, that one first.
@@ -268,58 +265,11 @@ func inOne(held []Notice) Notice {
 	for _, x := range held {
 		lines = append(lines, strings.TrimSpace(signs[x.Mood]+" "+x.Title))
 	}
-	out := Notice{Kind: held[0].Kind, Mood: held[0].Mood, Title: fmt.Sprintf("%d things from CI", len(held)), Text: strings.Join(lines, "\n"), Link: "/"}
+	out := Notice{Kind: held[0].Kind, Mood: held[0].Mood, Title: fmt.Sprintf("%d things from CI", len(held)), Text: strings.Join(lines, "\n"), Link: "/", Thing: "collected"}
 	for _, x := range held {
 		if x.Mood == "bad" && x.Kind == "needs" {
 			out.Kind = "needs"
 		}
 	}
 	return out
-}
-
-func (n *Notifier) send(to Notify, p Notice) {
-	if err := n.publish(to, p); err != nil {
-		slog.Warn("a push was not sent", "title", p.Title, "error", err)
-	}
-}
-
-func (n *Notifier) publish(to Notify, p Notice) error {
-	i := strings.LastIndex(strings.TrimRight(to.URL, "/"), "/")
-	if i < len("https://") {
-		return errors.New("the address of the ntfy topic has no topic")
-	}
-	topic := strings.TrimRight(to.URL, "/")[i+1:]
-	press := n.address + p.Link // what a press on the push itself opens: where there is something to do
-	buttons := []map[string]any{{"action": "view", "label": "Open", "url": n.address + p.Link, "clear": true}}
-	if p.Go != nil {
-		press = p.Go.URL
-		buttons[0]["label"] = "See it"
-		buttons = append([]map[string]any{{"action": "view", "label": p.Go.Name, "url": p.Go.URL, "clear": true}}, buttons...)
-	}
-	if p.URL != "" {
-		buttons = append(buttons, map[string]any{"action": "view", "label": "On GitHub", "url": p.URL, "clear": true})
-	}
-	message := map[string]any{"topic": topic, "title": strings.TrimSpace(signs[p.Mood] + " " + p.Title), "message": p.Text, "click": press, "priority": p.loud(), "actions": buttons}
-	body, err := json.Marshal(message)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to.URL[:i], bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	if to.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+to.Token)
-	}
-	res, err := n.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode >= 300 {
-		return fmt.Errorf("ntfy answered %d", res.StatusCode)
-	}
-	return nil
 }

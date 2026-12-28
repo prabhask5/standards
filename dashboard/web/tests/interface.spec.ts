@@ -564,19 +564,27 @@ test("a repository says what is missing, and runs one suite where it is asked to
   await expect(page.getByRole("status")).toContainText("restore starts.");
 });
 
-test("a test is quarantined after a question", async ({ page }) => {
+test("the / key goes to the page's search field, where there is one", async ({ page }) => {
+  await to(page, "Tests");
+  await page.keyboard.press("/");
+  const field = page.getByLabel("Find a test");
+  await expect(field).toBeFocused();
+  await page.keyboard.type("a/b");
+  await expect(field).toHaveValue("a/b");
+  await to(page, "Runs");
+  await page.keyboard.press("/");
+  await expect(page.locator("main input[type=search]")).toHaveCount(0);
+});
+
+test("a test is quarantined at once, and what was done can be undone", async ({ page }) => {
   await page.goto(`/tests/alex/atlas?test=${encodeURIComponent("unit::import::keeps_the_order")}`);
   await page.getByRole("button", { name: "Quarantine" }).click();
-  await expect(page.getByRole("dialog")).toContainText("still runs");
-  await page.getByRole("button", { name: "Stay" }).click();
-  await expect(page.getByRole("dialog")).toBeHidden();
-  await page.getByRole("button", { name: "Quarantine" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Quarantine" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("status")).toContainText("Quarantined");
-  await page.getByRole("button", { name: "Let it decide again" }).click(); // the page knows at once
+  await expect(page.getByRole("button", { name: "Let it decide again" })).toBeVisible(); // the page knows at once
+  await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("button", { name: "Quarantine" })).toBeVisible();
   await page.getByRole("button", { name: "Quarantine" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Quarantine" }).click();
   await expect(page.getByRole("button", { name: "Let it decide again" })).toBeVisible();
   await to(page, "Tests");
   await page.getByRole("button", { name: /^Let (it|all) decide again$/ }).click();
@@ -685,7 +693,8 @@ test("a device with a lock asks when it is seen again, also with no signal", asy
 
 test("settings are kept", async ({ page }) => {
   await page.goto("/settings/notifications");
-  await page.getByLabel("The ntfy topic's address").fill("https://ntfy.example.com/topic");
+  const minutes = page.getByLabel("Minutes a collected one waits");
+  await minutes.fill("25");
   // The page connects anew and reads everything again, while somebody is typing.
   const again = page.waitForResponse(/\/api\/v1\/settings$/);
   await page.evaluate(() => {
@@ -695,13 +704,13 @@ test("settings are kept", async ({ page }) => {
     Date.now = now;
   });
   await again;
-  await expect(page.getByLabel("The ntfy topic's address")).toHaveValue("https://ntfy.example.com/topic");
-  await page.getByLabel("Hold pushes at night").check();
+  await expect(minutes).toHaveValue("25");
+  await page.getByLabel("Hold them at night").check();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Saved.");
   await page.reload();
-  await expect(page.getByLabel("The ntfy topic's address")).toHaveValue("https://ntfy.example.com/topic");
-  await expect(page.getByLabel("Hold pushes at night")).toBeChecked();
+  await expect(minutes).toHaveValue("25");
+  await expect(page.getByLabel("Hold them at night")).toBeChecked();
 });
 
 test("what is ready is merged from the first page, and is gone from it", async ({ page }, info) => {
@@ -769,21 +778,26 @@ test("an iPhone app is shown as its page has it, and what is pressed reaches sta
   });
 });
 
-test("a page from before a deployment says that a new version is live, and loads it", async ({ page }) => {
-  const notice = page.getByText("A new version is live.");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await page.waitForTimeout(500);
-  await expect(notice).toHaveCount(0); // the same program answers
-  await page.route("/", async (route) => {
-    const res = await route.fetch();
-    await route.fulfill({ response: res, body: (await res.text()).replace(/(name="version" content=")[^"]+/, "$1anoldone") });
+test.describe("what this browser keeps", () => {
+  test.use({ serviceWorkers: "allow" });
+  test("a page from before a deployment says that a new version is live, and loads it", async ({ page }) => {
+    const notice = page.getByText("A new version is ready.");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(notice).toHaveCount(0); // the same program answers
+    // This browser keeps the app: here, the one from before.
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await page.evaluate(async () => {
+      const kept = await caches.open((await caches.keys()).find((n) => n.startsWith("standards-app-"))!);
+      const old = (await (await kept.match("/"))!.text()).replace(/(name="version" content=")[^"]+/, "$1anoldone");
+      await kept.put("/", new Response(old, { headers: { "Content-Type": "text/html" } }));
+    });
+    await page.goto("/");
+    await expect(notice).toBeVisible();
+    await page.getByRole("button", { name: "Reload" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(notice).toHaveCount(0);
   });
-  await page.goto("/");
-  await expect(notice).toBeVisible();
-  await page.unroute("/");
-  await page.getByRole("button", { name: "Reload" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(notice).toHaveCount(0);
 });
 
 test("a page that was away catches up when it is looked at again", async ({ page }) => {

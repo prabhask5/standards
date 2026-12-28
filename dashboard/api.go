@@ -25,24 +25,25 @@ import (
 
 // Server answers the browser, GitHub's webhooks and the uptime monitor.
 type Server struct {
-	store    *Store
-	gh       *GitHub
-	watch    *Watcher
-	hub      *Hub
-	notify   *Notifier
-	progress *Progress
-	appsKey  *Issuer // the page iPhone apps are installed from
-	guard    *Guard
-	address  string // where people reach it, without a slash at the end
-	web      http.Handler
-	started  time.Time
-	asked    Questions
-	lines    Lines
-	sources  *Sources
-	proving  sync.Mutex    // an agent shows that it may have a machine of another service (lineAway)
-	hiring   sync.Mutex    // the page asks for one machine at a time
-	api      []route       // everything routes() serves as JSON
-	looks    time.Duration // between two looks at a run that goes on (follow); as often as at everything else unless a test says
+	store       *Store
+	gh          *GitHub
+	watch       *Watcher
+	hub         *Hub
+	notify      *Notifier
+	progress    *Progress
+	appsKey     *Issuer // the page iPhone apps are installed from
+	guard       *Guard
+	address     string // where people reach it, without a slash at the end
+	web         http.Handler
+	started     time.Time
+	unreadSince time.Time // when GitHub was read last, while the owner was told that it cannot be
+	asked       Questions
+	lines       Lines
+	sources     *Sources
+	proving     sync.Mutex    // an agent shows that it may have a machine of another service (lineAway)
+	hiring      sync.Mutex    // the page asks for one machine at a time
+	api         []route       // everything routes() serves as JSON
+	looks       time.Duration // between two looks at a run that goes on (follow); as often as at everything else unless a test says
 
 	tested  sync.Mutex // indexes, parts
 	indexes map[string]*index
@@ -161,10 +162,13 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "POST /api/v1/sources/{source}", about{id: "connectSource", says: "Connects one with a key, or changes what may go there. A new key is tried at once on the real service, which takes a minute or two: `trying`, `checks` and the event `machines` say how far it is.", path: of, takes: SourceIn{}}, s.sourceChange)
 	serve(s, m, mine, "POST /api/v1/sources/{source}/check", about{id: "checkSource", says: "Tries everything again.", path: of}, s.sourceCheck)
 	serve(s, m, mine, "DELETE /api/v1/sources/{source}", about{id: "dropSource", says: "Forgets its key, and ends the machines there.", path: of}, s.sourceDrop)
-	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows. The ntfy token is only ever said to be there."}, s.settings)
+	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows."}, s.settings)
 	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`).", takes: Prefs{}}, s.changeSettings)
 	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })
-	serve(s, m, mine, "POST /api/v1/settings/test-push", about{id: "testPush", says: "Sends a push through ntfy."}, s.testPush)
+	serve(s, m, pages, "GET /api/v1/push", about{id: "ringing", says: "Which devices notifications come to, and the key a browser makes its address with."}, s.ringing)
+	serve(s, m, pages, "PUT /api/v1/push", about{id: "ring", says: "Has notifications come to this browser, at the address its push service gave it. Another address takes the place of the one before.", takes: Subscription{}}, s.ring)
+	serve(s, m, pages, "DELETE /api/v1/push/{id}", about{id: "hush", says: "Has none come to a device any more; `this` is whoever asks.", path: idOf}, s.hushDevice)
+	serve(s, m, pages, "POST /api/v1/push/test", about{id: "testPush", says: "Sends one to this browser, and answers whether its push service took it."}, s.testPush)
 	serve(s, m, mine, "GET /api/v1/audit", about{id: "audit", says: "What was done here, newest first."}, func(http.ResponseWriter, *http.Request) ([]Entry, error) { return s.store.Audit(200), nil })
 	description := openAPI(s.api)
 	m.Handle("GET /api/v1/openapi.json", s.json(func(http.ResponseWriter, *http.Request) (any, error) { return description, nil }, open))
@@ -312,6 +316,42 @@ func read(r *http.Request, into any) error {
 	return nil
 }
 
+// stale says that GitHub has not been read for so long that something is wrong.
+func (s *Server) stale(v Settings, synced, now time.Time) bool {
+	return (v.App != nil || s.gh.token != "") && now.Sub(synced) > unreadFor && now.Sub(s.started) > unreadFor
+}
+
+const unreadFor = 15 * time.Minute
+
+// unread tells the owner once that GitHub cannot be read, and once that it is again.
+func (s *Server) unread(now time.Time) {
+	s.watch.state.mu.RLock()
+	synced := s.watch.state.Synced
+	s.watch.state.mu.RUnlock()
+	v, err := s.store.Settings()
+	if err != nil {
+		return
+	}
+	switch {
+	case s.stale(v, synced, now):
+		if s.unreadSince.IsZero() {
+			s.unreadSince = synced
+			s.notify.say("unread "+synced.Format(time.RFC3339), githubNotice(false))
+		}
+	case !s.unreadSince.IsZero() && synced.After(s.unreadSince):
+		s.notify.say("read again "+s.unreadSince.Format(time.RFC3339), githubNotice(true))
+		s.unreadSince = time.Time{}
+	}
+}
+
+func githubNotice(read bool) Notice {
+	x := Notice{Kind: "system", What: "github", Mood: "caution", Title: "GitHub cannot be read", Text: "Not for 15 minutes. What the pages show is from then, and it is asked again by itself.", Link: "/", Thing: "github"}
+	if read {
+		x.Mood, x.Title, x.Text = "good", "GitHub is read again", "Everything is current."
+	}
+	return x
+}
+
 // health is for an uptime monitor: these lines are an interface, and none of them names a repository.
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	if !s.store.works() {
@@ -326,8 +366,7 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 		plain(w, 503, "the settings cannot be read")
 		return
 	}
-	connected := v.App != nil || s.gh.token != ""
-	if connected && time.Since(synced) > 15*time.Minute && time.Since(s.started) > 15*time.Minute {
+	if s.stale(v, synced, time.Now()) {
 		plain(w, 503, "GitHub has not been read for 15 minutes")
 		return
 	}
@@ -534,7 +573,8 @@ type First struct {
 	Repos []ReadRepo `json:"repos"`
 }
 
-func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (Home, error) {
+// needs is everything that waits for the owner. How much it is stands on the app's icon, too.
+func (s *Server) needs() []Need {
 	needs := phoneNeeds(s.phones(), time.Now())
 	repos, runs, pulls := s.repoList(), s.allRuns(), s.pullList()
 	when := map[int64]time.Time{}
@@ -566,6 +606,11 @@ func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (Home, error) {
 			needs = append(needs, Need{Kind: "standards", Repo: p.Repo, Title: p.Title, Text: "Nothing of the change failed; standards could not finish.", Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), Pull: &p, At: p.Updated})
 		}
 	}
+	return needs
+}
+
+func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (Home, error) {
+	needs, repos, runs := s.needs(), s.repoList(), s.allRuns()
 	going := []Run{}
 	for _, r := range runs {
 		if r.Ended.IsZero() && r.State != "cancelled" {
@@ -1250,10 +1295,9 @@ func (s *Server) channelDo(_ http.ResponseWriter, r *http.Request) (*Channel, er
 	return c, nil
 }
 
-// Prefs is what the settings page shows and changes. The push token is only ever said to be there.
+// Prefs is what the settings page shows and changes.
 type Prefs struct {
 	Notify    Notify `json:"notify"`
-	HasToken  bool   `json:"has_token"`
 	AutoPatch bool   `json:"auto_patch"`
 	// Whether the owner has "Merge anyway" on. It is changed on the dashboard's own page only.
 	MergeAnyway bool   `json:"merge_anyway"`
@@ -1267,8 +1311,7 @@ func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (Prefs, error)
 	if err != nil {
 		return Prefs{}, err
 	}
-	p := Prefs{Notify: v.Notify, HasToken: v.Notify.Token != "", AutoPatch: v.AutoPatch, Address: s.address}
-	p.Notify.Token = ""
+	p := Prefs{Notify: v.Notify, AutoPatch: v.AutoPatch, Address: s.address}
 	if v.App != nil {
 		p.App, p.AppID = v.App.Slug, v.App.ID
 		p.MergeAnyway = v.MergeAnyway != nil && v.MergeAnyway.On
@@ -1285,9 +1328,6 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (Prefs, 
 		return Prefs{}, say{400, err.Error(), 0}
 	}
 	err := s.store.Change(func(v *Settings) error {
-		if in.Notify.Token == "" && in.HasToken {
-			in.Notify.Token = v.Notify.Token
-		}
 		v.Notify, v.AutoPatch = in.Notify, in.AutoPatch
 		return nil
 	})
@@ -1298,20 +1338,6 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (Prefs, 
 	}
 	s.watch.patches() // those that waited for the owner to say so
 	return s.settings(w, r)
-}
-
-func (s *Server) testPush(_ http.ResponseWriter, _ *http.Request) (Done, error) {
-	v, err := s.store.Settings()
-	if err != nil {
-		return Done{}, err
-	}
-	if v.Notify.URL == "" {
-		return Done{}, say{409, "there is no ntfy topic yet", 0}
-	}
-	if err := s.notify.publish(v.Notify, Notice{Kind: "ci", Mood: "good", Title: "Pushes reach this phone", Text: "This is how good news looks.\n⚠️ is for what standards or GitHub could not finish.\n❌ is for what failed.", Link: "/settings"}); err != nil {
-		return Done{}, say{502, "the push was not sent: " + err.Error(), 0}
-	}
-	return Done{true}, nil
 }
 
 // Version is written in when the image is made: "2026.12.28-3967c81".
@@ -1334,12 +1360,8 @@ var version = sync.OnceValue(func() string {
 })
 
 // demo is the interface over made-up data, all of it in the browser: nothing under /demo is of the owner's, so
-// a sign-in in front of the dashboard can leave it open. It is a mode: whoever turned it on, which a cookie
-// says, is taken from every other page to its twin there.
-const (
-	demo       = "/demo"
-	demoCookie = "standards-demo"
-)
+// a sign-in in front of the dashboard can leave it open.
+const demo = "/demo"
 
 // page serves the built interface; every address the page itself routes gets index.html. What it is made of is
 // there twice, under / and under /demo, because the one may be behind a sign-in that the other is not.
@@ -1350,6 +1372,15 @@ func page(files http.FileSystem) http.Handler {
 		if path == demo || strings.HasPrefix(path, demo+"/") {
 			path, root = "/"+strings.TrimPrefix(strings.TrimPrefix(path, demo), "/"), demo+"/"
 		}
+		if path == "/sw.js" { // it is of this version: another one, and the browser fetches everything anew
+			if data, err := wholePage(files, path); err == nil {
+				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("Service-Worker-Allowed", strings.TrimSuffix(root, "/")+map[bool]string{true: "/"}[root == "/"])
+				_, _ = w.Write(bytes.Replace(data, []byte("__VERSION__"), []byte(version()), 1))
+				return
+			}
+		}
 		if f, err := files.Open(path); err == nil && path != "/" {
 			_ = f.Close()
 			if strings.HasPrefix(path, "/assets/") {
@@ -1358,21 +1389,9 @@ func page(files http.FileSystem) http.Handler {
 			http.StripPrefix(strings.TrimSuffix(root, "/"), static).ServeHTTP(w, r)
 			return
 		}
-		if on, err := r.Cookie(demoCookie); root == "/" && err == nil && on.Value == "1" {
-			to := url.URL{Path: demo + path, RawQuery: r.URL.RawQuery}
-			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, to.String(), http.StatusFound)
-			return
-		}
-		f, err := files.Open("/index.html")
+		data, err := wholePage(files, "/index.html")
 		if err != nil {
 			plain(w, 500, "the interface was not built into this program")
-			return
-		}
-		defer f.Close()
-		data, err := io.ReadAll(f)
-		if err != nil {
-			plain(w, 500, "the interface cannot be read")
 			return
 		}
 		data = bytes.Replace(data, []byte("<head>"), []byte(`<head><meta name="version" content="`+version()+`">`), 1)
@@ -1383,6 +1402,15 @@ func page(files http.FileSystem) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(data))
 	})
+}
+
+func wholePage(files http.FileSystem, name string) ([]byte, error) {
+	f, err := files.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
 }
 
 // Instance is what anyone may know of this server, and all a client needs to begin from its address.

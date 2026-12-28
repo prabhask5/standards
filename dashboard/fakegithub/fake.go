@@ -36,6 +36,8 @@ type GitHub struct {
 	files       map[string]string // owner/name/path → text
 	runs        map[string][]M
 	jobs        map[int64][]M
+	notes       map[int64][]M // annotations, by job
+	reconciles  []M
 	artifacts   map[int64]map[string][]byte // run → artifact's name → its JSON file
 	Earlier     map[int64][]byte            // the record of an attempt before
 	pulls       map[string][]M
@@ -229,6 +231,12 @@ func (g *GitHub) routes() {
 			some[i]["path"] = ".github/workflows/ci.yml"
 		}
 		answer(w, 200, M{"workflow_runs": some})
+	})
+	m.HandleFunc("GET "+base+"actions/workflows/reconcile.yml/runs", func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, M{"workflow_runs": page(r, g.reconciles)})
+	})
+	m.HandleFunc("GET "+base+"check-runs/{job}/annotations", func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, g.notes[number(r, "job")])
 	})
 	m.HandleFunc("GET "+base+"actions/runs/{run}/jobs", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, 200, M{"jobs": page(r, g.jobs[number(r, "run")])})
@@ -540,6 +548,18 @@ func (g *GitHub) Say(repo string, number int, text string) {
 // Released gives a repository a newer release. Call it inside Set.
 func (g *GitHub) Released(repo, tag string) {
 	g.release[repo] = M{"id": g.id(), "tag_name": tag, "published_at": time.Now().UTC(), "html_url": "https://github.com/" + repo + "/releases/tag/" + tag}
+}
+
+// Reconciled is a run of the reconciler that has ended, by schedule or as somebody started it, with what its job says
+// went wrong.
+func (g *GitHub) Reconciled(repo string, id int64, conclusion, event, who, title, message string) {
+	g.Set(func() {
+		now := time.Now().UTC()
+		g.reconciles = append([]M{{"id": id, "conclusion": conclusion, "status": "completed", "event": event, "actor": M{"type": who}, "updated_at": now, "created_at": now,
+			"html_url": fmt.Sprintf("https://github.com/%s/actions/runs/%d", repo, id)}}, g.reconciles...)
+		g.jobs[id] = []M{{"id": id * 10, "name": "reconcile", "status": "completed", "conclusion": conclusion, "created_at": now, "started_at": now, "completed_at": now.Add(time.Minute), "runner_name": "GitHub Actions 6"}}
+		g.notes[id*10] = []M{{"annotation_level": "notice", "title": "x", "message": "y"}, {"annotation_level": "failure", "title": title, "message": message}}
+	})
 }
 
 // Issues are the open issues of a repository from now on.

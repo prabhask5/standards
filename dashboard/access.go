@@ -34,6 +34,9 @@ type Browser struct {
 	Made  time.Time `json:"made"`
 	Seen  time.Time `json:"seen"` // to the minute
 	Until time.Time `json:"until"`
+	// Push is where its notifications go, for as long as it is signed in (push.go).
+	Push     *Subscription `json:"push,omitempty"`
+	PushGone bool          `json:"push_gone,omitempty"` // its push service said that the address is no more
 }
 
 // Token lets a program in, an iPhone app or a script. It does not run out.
