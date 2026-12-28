@@ -20,6 +20,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .discover import image_file
+
 KINDS = ("patch", "minor", "major", "pre")
 FINAL = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 TAG = re.compile(r"^v(\d+\.\d+\.\d+)(-[0-9A-Za-z.]+)?$")
@@ -339,6 +341,91 @@ def dropped(root: Path, release: dict, last_version: str, gone: list[str]) -> li
         return []  # written for another standards: nothing is known of what it said
 
 
+# ---- images ---------------------------------------------------------------------------------------
+
+REGISTRY = "ghcr.io"
+PAUSE = 15  # seconds before a download or an upload that failed is tried again
+
+
+def _thrice(root: Path, command: list[str]) -> None:
+    """For what goes over the network: a registry that did not answer once is not the end of a release."""
+    for n in range(1, 4):
+        try:
+            return _run(root, command)
+        except Refused:
+            if n == 3:
+                raise
+            time.sleep(PAUSE * n)
+
+
+def image_jobs(release: dict) -> list[dict]:
+    """Each image on a machine of each architecture's own kind."""
+    return [{"image": name, "arch": arch, "runs_on": on} for name in release.get("images", {}) for arch, on in RUNNERS.items()]
+
+
+def build_image(root: Path, release: dict, about: dict, name: str, arch: str, out: Path) -> Path:
+    """One image for one architecture as a file, built as the suite `image` builds it (its image.toml says from
+    where), and told its version. Nothing of it is public yet."""
+    folder = root / release["images"][name]
+    file = image_file(folder)
+    conf = tomllib.loads((folder / file).read_text()) if file else {}
+    stamp(root, about["version"])
+    out.mkdir(parents=True, exist_ok=True)
+    made = out / f"{name}-{arch}.tar"
+    labels = {"version": about["version"], "revision": about["commit"]}
+    if repo := os.environ.get("GITHUB_REPOSITORY"):  # (what ties a package to its repository, and shows its README)
+        labels["source"] = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}"
+    _thrice(folder, ["docker", "buildx", "build", "--platform", f"linux/{arch}", "--build-arg", f"VERSION={about['version']}",
+                     "--provenance=false", "--sbom=false", *[x for k, v in labels.items() for x in ("--label", f"org.opencontainers.image.{k}={v}")],
+                     *(["--target", conf["target"]] if "target" in conf else []), "--output", f"type=oci,dest={made}", "-f", "Dockerfile", conf.get("context", ".")])
+    return made
+
+
+def join(archives: dict[str, Path], to: Path) -> str:
+    """One image of several architectures out of an archive of each, as a folder in OCI's layout. Returns its digest."""
+    blobs = to / "blobs" / "sha256"
+    blobs.mkdir(parents=True)
+    manifests = []
+    for arch, archive in sorted(archives.items()):
+        with tarfile.open(archive) as tar:
+            index = json.load(tar.extractfile("index.json"))
+            for member in tar:
+                if member.isfile() and re.fullmatch(r"blobs/sha256/[0-9a-f]{64}", member.name):
+                    with tar.extractfile(member) as f, (blobs / Path(member.name).name).open("wb") as g:
+                        shutil.copyfileobj(f, g)
+        if len(index["manifests"]) != 1:
+            raise Refused(f"{archive.name} holds {len(index['manifests'])} images, not one")
+        one = index["manifests"][0]
+        manifests.append({"mediaType": one["mediaType"], "digest": one["digest"], "size": one["size"], "platform": {"os": "linux", "architecture": arch}})
+    kind = "application/vnd.oci.image.index.v1+json"
+    whole = json.dumps({"schemaVersion": 2, "mediaType": kind, "manifests": manifests}).encode()
+    sha = hashlib.sha256(whole).hexdigest()
+    (blobs / sha).write_bytes(whole)
+    (to / "oci-layout").write_text('{"imageLayoutVersion": "1.0.0"}')
+    (to / "index.json").write_text(json.dumps({"schemaVersion": 2, "manifests": [{"mediaType": kind, "digest": f"sha256:{sha}", "size": len(whole)}]}))
+    return f"sha256:{sha}"
+
+
+def push_images(root: Path, release: dict, about: dict, owner: str, archives: Path) -> dict[str, str]:
+    """Every image under its version, and the digest of each. `latest` stays where it is until the release is public."""
+    out = {}
+    for name in release.get("images", {}):
+        of = {arch: archives / f"{name}-{arch}.tar" for arch in RUNNERS}
+        if lost := [f.name for f in of.values() if not f.is_file()]:
+            raise Refused(f"the image {name} was not built: {', '.join(lost)}")
+        with tempfile.TemporaryDirectory() as d:
+            image = f"{REGISTRY}/{owner.lower()}/{name}"
+            out[image] = join(of, Path(d) / "image")
+            _thrice(root, ["skopeo", "copy", "--all", "--preserve-digests", f"oci:{d}/image", f"docker://{image}:{about['version']}"])
+    return out
+
+
+def latest_images(root: Path, release: dict, about: dict, owner: str) -> None:
+    for name in release.get("images", {}):
+        image = f"docker://{REGISTRY}/{owner.lower()}/{name}"
+        _thrice(root, ["skopeo", "copy", "--all", "--preserve-digests", f"{image}:{about['version']}", f"{image}:latest"])
+
+
 # ---- crates.io ------------------------------------------------------------------------------------
 
 INDEX = "https://index.crates.io"
@@ -480,8 +567,8 @@ def draft(root: Path, release: dict, repo: str, about: dict, files: list[Path]) 
     _gh("release", "upload", tag, "-R", repo, "--clobber", *map(str, files))
 
 
-def publish(repo: str, about: dict, files: list[Path]) -> None:
-    """Public, and then looked at as a stranger sees it."""
+def publish(repo: str, about: dict, files: list[Path]) -> bool:
+    """Public, and then looked at as a stranger sees it. Says whether it is the latest release."""
     tag = about["tag"]
     # Two releases can be made at once, and the one of the newer commit is the latest whichever ends last.
     latest = json.loads(_gh("release", "view", "-R", repo, "--json", "tagName", ok=False) or "{}").get("tagName")
@@ -492,5 +579,6 @@ def publish(repo: str, about: dict, files: list[Path]) -> None:
         wrong = [p.name for p in files if not (Path(d) / p.name).is_file() or digest(Path(d) / p.name) != digest(p)]
     if wrong:
         raise Refused(f"{tag} is public, but these files are not what was built: {', '.join(wrong)}")
+    return not about["pre"] and not newer
 
 

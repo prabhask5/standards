@@ -371,7 +371,16 @@ def cmd_release(args) -> int:
             return 0
         about = json.loads(args.about)
         cfg = config.load(root).release
-        if args.what == "build":
+        if args.what == "image":
+            made = release.build_image(root, cfg, about, args.image, args.arch, out)
+            print(f"{release.digest(made)[:12]}  {made.name}")
+        elif args.what == "images":
+            # The draft first: a release that is refused leaves no image behind.
+            release.can_publish(root, cfg, about["version"])
+            release.draft(root, cfg, args.repo, about, sorted(p for p in out.iterdir() if p.is_file()))
+            pushed = release.push_images(root, cfg, about, args.repo.split("/")[0], Path(args.images))
+            Path(args.sums).write_text("".join(f"{sha.removeprefix('sha256:')}  {image}\n" for image, sha in pushed.items()))
+        elif args.what == "build":
             for p in release.build(root, cfg, about["version"], args.arch, out):
                 print(f"{release.digest(p)[:12]}  {p.name}")
         elif args.what == "collect":
@@ -381,12 +390,13 @@ def cmd_release(args) -> int:
             files = sorted(p for p in out.iterdir() if p.is_file())
             release.draft(root, cfg, args.repo, about, files)
             print(release.publish_crates(root, cfg, about["version"]))
-            release.publish(args.repo, about, files)
+            if release.publish(args.repo, about, files):
+                release.latest_images(root, cfg, about, args.repo.split("/")[0])
             print(f"{about['tag']} is out: https://github.com/{args.repo}/releases/tag/{about['tag']}")
             github.upsert_issue(args.repo, report.ISSUE.format(mode="release"), report.TITLES["release"], None)
     except (release.Refused, subprocess.SubprocessError, github.Error, OSError) as e:
         print(f"::error title=The release stopped::{e}" if os.environ.get("GITHUB_ACTIONS") else f"The release stopped: {e}")
-        if args.what == "publish":
+        if args.what in ("images", "publish"):
             mark = report.ISSUE.format(mode="release")
             url = f"https://github.com/{args.repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
             github.upsert_issue(args.repo, mark, report.TITLES["release"], f"{mark}\n**{json.loads(args.about)['tag']} stopped**: {e}\n\nRun its failed jobs again to go on where it stopped: [run]({url}).\n")
@@ -470,6 +480,7 @@ def cmd_plan(args) -> int:
             f.write(f"release={json.dumps(p['release']) if p['release'] else ''}\n")
             f.write(f"release_tools={','.join(runner.PACKAGERS[k] for k in cfg.get('packages', []))}\n")
             f.write(f"release_crates={'crates-io' if cfg.get('crates') and not p['release'].get('pre') else ''}\n")
+            f.write(f"release_images={json.dumps(release.image_jobs(cfg))}\n")
             f.write(f"release_archs={json.dumps([{'arch': a, 'runs_on': r} for a, r in release.RUNNERS.items()] if cfg.get('binaries') else [])}\n")
         print(f"{len(p['jobs'])} jobs: " + ", ".join(j["id"] for j in p["jobs"]))
         if p["not_touched"]:
@@ -771,11 +782,12 @@ def _options_agents(a) -> None:
 
 
 def _options_release(e) -> None:
-    e.add_argument("what", choices=(*release.KINDS, "rehearse", "build", "collect", "publish"), metavar="{patch,minor,major,pre}")
+    e.add_argument("what", choices=(*release.KINDS, "rehearse", "build", "image", "collect", "images", "publish"), metavar="{patch,minor,major,pre}")
     e.add_argument("--about", default="{}", help=argparse.SUPPRESS)
     e.add_argument("--arch", default=release.host_arch(), help=argparse.SUPPRESS)
     e.add_argument("--out", default="dist", help=argparse.SUPPRESS)
-    e.add_argument("--repo", default="", help=argparse.SUPPRESS)
+    for hidden in ("--repo", "--image", "--images", "--sums"):
+        e.add_argument(hidden, default="", help=argparse.SUPPRESS)
 
 
 def _options_plan(p) -> None:

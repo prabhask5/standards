@@ -121,8 +121,8 @@ crates = ["mytool"]
 
 1. **Works out the version** from the tags: the next patch, minor or major. The version in `Cargo.toml` is the lowest it may be, so a major is started by raising it there. Nothing is committed: the version is stamped into the checkout that is built.
 2. **Runs everything** that has not passed for this very commit already, on `main` or on its pull request. Usually that is all of it.
-3. **Builds** the programs for amd64 and arm64, each on a machine of its own architecture, static, and packs them.
-4. **Publishes, what cannot be undone last**: a draft with every file, `SHA256SUMS` and build attestations; the crates that changed, in order; then the draft is made public and its files are downloaded and compared.
+3. **Builds** the programs for amd64 and arm64, each on a machine of its own architecture, static, and packs them; and the container images, if it has any (`images = { "mytool" = "." }`).
+4. **Publishes, what cannot be undone last**: a draft with every file, `SHA256SUMS` and build attestations; the images under their version; the crates that changed, in order; then the draft is made public and its files are downloaded and compared.
 
 A release that lacks a file the last one had is refused, because installers look for files by name. One you took out of `[release]` in `tests/ci.toml` is gone on purpose: the release's notes name it. A tag `v1.2.3` you push yourself is released too. Every key: [`[release]`](docs/ci-toml.md#release).
 

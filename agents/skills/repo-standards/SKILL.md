@@ -71,7 +71,7 @@ The standard's audit names the first four where the names of the files tell that
    - **Hygiene scripts**: links, leftovers, secrets, pinned Actions and unfinished work are built in. The repository's own forbidden words become `[hygiene] forbid`.
    - **Budgets**: the program that measures prints `name value`; the limits go in a file; standards compares.
    - **Generators** whose output is committed: `[generated]`.
-   - **Release workflows and scripts**: `[release]`. Keep the names of the files that installers look for (`files`).
+   - **Release workflows and scripts**: `[release]`. Keep the names of the files that installers look for (`files`). Images that a release ships are its `images`, never a workflow of their own.
    - **Nightly jobs**: `nightly`. **Several systems**: `nightly = { systems = […] }` and `{system}` in `run`.
    - **Rust**: tests that must not run together (they share a port, a terminal, one server) need a group in `.config/nextest.toml`: every test is a process of its own, and a lock inside the program holds nothing back.
    - Then delete the scripts, the setup actions and the other workflows, and every mention of them in the documents.
