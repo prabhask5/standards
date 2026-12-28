@@ -49,7 +49,7 @@ class Asked(unittest.TestCase):
     def run_of(self, path):
         return {"status": self.runs[int(path.rpartition("/")[2])]}
 
-    def begin(self, one, say):
+    def begin(self, one, say, *_how):
         self.asked += 1
         one.keep(dashboard="https://ci.example.com", id="m2", secret="FAKE", repo="alex/atlas", run=8, sent=[])
 

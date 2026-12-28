@@ -3,6 +3,7 @@
 
     standards on-machine hello    proves to the host which run this is, and gets this machine's key
     standards on-machine run      gets the repository's tools ready, then runs the worker and watches it
+    standards on-machine away     both, on a machine of another service, which has its key already
     standards on-machine close    tells the host that it is over, however it ended
 
 The host is whoever started it: the dashboard, for `standards machine`, or a program of anybody's. What a machine is
@@ -27,7 +28,7 @@ import urllib.request
 from dataclasses import replace
 from pathlib import Path
 
-from . import apple, config, discover, providers, runner, shell
+from . import apple, config, discover, outside, providers, runner, shell
 from .adapters import Context
 from .adapters import scenario as scenario_suites
 
@@ -35,6 +36,7 @@ VERSION = 1
 SYSTEMS = {"linux": "ubuntu-24.04", "macos": apple.LABEL}
 IDLE = 10 * 60          # seconds without a command
 LONGEST = 350 * 60      # GitHub ends a job after six hours: before that it ends by itself
+STAYS = 30 * 24 * 3600  # one of another service: until the dashboard has no use for it
 GRACE = 20              # seconds the worker has to end when it is told to
 KIT = Path(__file__).resolve().parents[2]
 HERE = ("127.0.0.1", "localhost", "[::1]")  # an address on the machine itself: the stand-in answers there
@@ -150,6 +152,17 @@ def hello(root: Path, system: str, address: str, session: str) -> dict:
     return known
 
 
+def away(root: Path) -> str:
+    """One that is none of GitHub's: the dashboard started it, gave it its key with that, and alone says when it ends.
+    It sleeps between two pieces of work, for days. Why it ended."""
+    address = checked(os.environ["MACHINE_ADDRESS"])
+    folder().mkdir(parents=True, exist_ok=True)
+    file = folder() / "known.json"
+    file.touch(0o600)
+    file.write_text(json.dumps({"address": address, "key": os.environ["MACHINE_KEY"], "system": os.environ["MACHINE_SYSTEM"], "ends": int(time.time()) + STAYS, "away": True}))
+    return run(root)
+
+
 def known() -> dict | None:
     try:
         return json.loads((folder() / "known.json").read_text())
@@ -214,7 +227,7 @@ class Bench(providers.Bench):
             return None
 
 
-def prepare(root: Path, system: str, out: Path) -> tuple[dict[str, str], Bench]:
+def prepare(root: Path, system: str, out: Path, away: bool = False) -> tuple[dict[str, str], Bench]:
     """Every tool and package the repository's suites need, once. (what the environment gets, what was done)"""
     bench, env, done = Bench(), {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "line-tables-only", "CARGO_PROFILE_TEST_DEBUG": "line-tables-only"}, set()
     out.mkdir(parents=True, exist_ok=True)
@@ -222,6 +235,8 @@ def prepare(root: Path, system: str, out: Path) -> tuple[dict[str, str], Bench]:
     env["PATH"] = os.pathsep.join(p for p in (str(KIT / "agents/bin"), apple.path() if system == "macos" else "", os.environ.get("PATH", "")) if p)
     base = lambda s: Context(root=root, dir=(root / s.dir).resolve(), out=out, suite=replace(s, builds={}, services=[], machines=[], release=None), env=env)
     whole = Context(root=root, dir=root, out=out, suite=config.Suite(name="machine"), env=env)
+    if away:
+        outside.tools(root, needs(root, system), any(s.runner in providers.RUST or (root / s.dir / "Cargo.toml").is_file() for s in suites(root)), bench, env, out / "tools")
     if system == "linux" and os.path.exists("/dev/kvm"):  # virtual machines, and Android's emulator
         bench.step("KVM", lambda: providers.must(whole, "sudo chmod 666 /dev/kvm", limit=20))
         android = os.environ.get("ANDROID_HOME", "")
@@ -373,18 +388,19 @@ def run(root: Path) -> str:
         raise Refused("this machine was not let in")
     here = folder()
     try:
-        env, bench = prepare(root, k["system"], here / "prepare")
+        env, bench = prepare(root, k["system"], here / "prepare", bool(k.get("away")))
         tell("preparing", doing="the worker")
         command = program(k.get("program"), here / "bin")
         (here / "alive").touch()
         whole = {**{n: v for n, v in os.environ.items() if not NOT_ITS.match(n)}, **env, "MACHINE_ADDRESS": k["address"], "MACHINE_KEY": k["key"], "MACHINE_FOLDER": str(root.resolve()),
-                 "MACHINE_SYSTEM": k["system"], "MACHINE_ENDS": str(k["ends"]), "MACHINE_ALIVE": str(here / "alive")}
+                 "MACHINE_SYSTEM": k["system"], "MACHINE_ENDS": str(k["ends"]), "MACHINE_ALIVE": str(here / "alive"),
+                 **({"MACHINE_AWAY": "1"} if k.get("away") else {})}
         tell("ready", tries=5, folder=str(root.resolve()), tools=tools(root, env), lacks=bench.lacks, has=has(root))
     except Over:
         return over("cancelled")
     except (Refused, OSError, subprocess.SubprocessError) as e:
         return over("failed", str(e))
-    return over(*watch(command, root, whole, k["ends"], here / "worker.log"))
+    return over(*watch(command, root, whole, k["ends"], here / "worker.log", idle=float("inf") if k.get("away") else IDLE))
 
 
 def over(why: str, says: str = "") -> str:

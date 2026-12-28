@@ -50,6 +50,7 @@ health: /health
 5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
 
 6. **Green without another machine** (an App from before). The last job of a run only adds up what the others did, and still waits for a machine. The dashboard says it at once where its App may write checks. A new App may; for an older one Settings says so, with a button to GitHub's page: under **Repository permissions** set **Checks** to **Read and write** and press **Save changes**. GitHub then asks you to accept it: [your installed Apps](https://github.com/settings/installations), **Review request**. The reconciler has the branch rules ask for the dashboard's check, `standards / required`, and for the job's again whenever the dashboard does not answer.
+7. **More free machines** (optional). For jobs that are too long for GitHub: **Settings → Free machines** says what [other services](machines.md#other-services) give for nothing and how to come to a key, tries everything there once, and uses them from then on.
 
 **Agents link to it.** With its address in `standard.toml`, `[dashboard] address`, an agent that has the [agent kit](agent-kit.md) gives you the dashboard's links instead of GitHub's for pull requests, runs and repositories, from its next session on and as long as the dashboard answers. `/api/v1/instance` tells it so: where that path is open, it says that the dashboard is there and nothing else.
 
@@ -84,7 +85,7 @@ Home says **Live** while what GitHub says and what you press reaches the page as
 | `GITHUB_API` | `https://api.github.com` | Another GitHub's API (GitHub Enterprise) |
 | `RESET_PASSCODE` | | `1` takes the passcode away at the next start, once ([below](#passcode-passkeys-and-devices)) |
 
-Back up `/data`. Everything in it but `settings.json` and `access.json` can be read from GitHub again.
+Back up `/data`. Everything in it but `settings.json`, `access.json` and `services.json` can be read from GitHub again.
 
 | Path | Answers |
 |---|---|
@@ -115,7 +116,7 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 
 It is a mode. **Settings, Demo, Open the demo** turns it on (or `/demo` itself, for somebody who is not signed in). While it is on, every other page opens as its twin under `/demo`, in that browser, until you press **Exit** at the foot of the screen (or **Leave the demo** in the list of journeys), or for a day.
 
-It opens with fourteen **journeys**, each one story from its beginning to its end: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a bad line, machines for agents, a job of your own, looking after it all, what follows a failed night, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
+It opens with fifteen **journeys**, each one story from its beginning to its end: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a bad line, machines for agents, a job of your own, more free machines, looking after it all, what follows a failed night, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
 
 - The guide at the foot says what there is to see, and what comes next is marked on the page. **Next** does it, with a finger you can see, or you do it yourself: that goes on just the same. Nothing moves on without you. While something runs, **Skip ahead** brings it to its end.
 - The arrow goes one step back, the round one shows a step again, and a tap on the journey's name opens the list, where you can go to any step. A journey is kept where you left it.
@@ -148,7 +149,7 @@ It compares every answer with [the description](../dashboard/openapi.json) and, 
 | Repositories | Each repository: main, nightly, latest release, suites, what the standard asks of it that is not so yet, and its iPhone app: the version, what each iPhone has, until when it opens | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings; of an iPhone app go back to an earlier version, withdraw the newest, release what is in none, turn its pushes off |
 | Machines | The [machines that stay](machines.md): yours and your agents'. One of them: each command and what it prints, the ports of its servers, the pictures an agent fetched, and the files a command was to keep, for a week also after the machine has ended | Run a command, on the machine that is there for the branch or a new one, and be told when it ends; run it again, stop it, download what it left, end a machine |
 | Standards | The runs standards held up (those in which nothing of the repository failed; the metrics count the same), and which commit every repository runs | Have every repository run another commit |
-| Settings | A list, with a page behind each row: notifications, the lock of this device, the passcode and passkeys, devices, API tokens, GitHub, whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
+| Settings | A list, with a page behind each row: notifications, the lock of this device, the passcode and passkeys, devices, API tokens, GitHub, [the other services with free machines](machines.md#other-services), whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
 
 ### A nightly that failed
 

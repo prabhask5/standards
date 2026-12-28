@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 WAIT = 20            # seconds a question for work may stay open
+NAP = 2              # seconds between two questions of a machine that is about to sleep, or has just woken up
 PATIENCE = 5 * 60    # seconds the host may not answer before this gives up
 AT_WORK = 60 * 60    # the same while a command runs: hours of work are not thrown away because the host is being replaced
 MOST = 90_000_000    # of files in one go: more passes through no proxy
@@ -31,8 +32,9 @@ class Gone(Exception):
 class Host:
     """Whoever started this machine, as its address and the key it gave."""
 
-    def __init__(self, address: str, key: str):
+    def __init__(self, address: str, key: str, away: bool = False):
         self.address, self.key = address.rstrip("/"), key
+        self.away = away  # it may have slept for days: no time without an answer says anything, and only the host ends it
         self.busy = lambda: False  # whether something runs here; it keeps the machine alive too
 
     def call(self, method: str, path: str, data=None, timeout: float = 60, to: Path | None = None) -> dict:
@@ -66,7 +68,7 @@ class Host:
             now = time.monotonic()
             if self.busy():
                 idle = now
-            if now - idle > PATIENCE or now - began > AT_WORK:
+            if not self.away and (now - idle > PATIENCE or now - began > AT_WORK):
                 raise Gone("it does not answer")
             time.sleep(pause)
             pause = min(pause * 2, 15)
@@ -91,7 +93,9 @@ class Worker:
         """Until the host has no use for it: work comes one after another, and commands run beside each other."""
         while True:
             self.busy()
-            said = self.host.call("POST", f"/next?wait={WAIT}", b"{}", timeout=WAIT + 30)
+            said = self.host.call("POST", f"/next?wait={WAIT}", b"{}", timeout=WAIT + (10 if self.host.away else 30))
+            if said.get("nap"):  # it is put to sleep now. Whoever waits for an answer then waits for one that never comes
+                time.sleep(NAP)
             if said.get("stay"):  # somebody holds it
                 self.alive.touch()
             x = said.get("work")
@@ -204,8 +208,8 @@ class Worker:
 
 
 def main() -> int:
-    env = {k: v for k, v in os.environ.items() if k != "MACHINE_KEY"}
-    worker = Worker(Host(os.environ["MACHINE_ADDRESS"], os.environ["MACHINE_KEY"]), Path(os.environ["MACHINE_FOLDER"]), Path(os.environ["MACHINE_ALIVE"]), env)
+    env = {k: v for k, v in os.environ.items() if k not in ("MACHINE_KEY", "MACHINE_AWAY")}
+    worker = Worker(Host(os.environ["MACHINE_ADDRESS"], os.environ["MACHINE_KEY"], "MACHINE_AWAY" in os.environ), Path(os.environ["MACHINE_FOLDER"]), Path(os.environ["MACHINE_ALIVE"]), env)
     try:
         worker.run()
     except Gone as e:

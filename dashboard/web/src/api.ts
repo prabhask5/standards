@@ -276,13 +276,17 @@ export interface Signing {
   link: string;
   making: Making;
 }
-/** One of GitHub's machines that an agent has. */
+/** A machine that stays and takes commands. */
 export interface Machine {
   repo: string;
   run: number;
   system: "linux" | "macos";
   created: string;
-  state: "waits" | "preparing" | "works" | "idle" | "elsewhere" | "stopping" | "ended";
+  state: "waits" | "preparing" | "works" | "idle" | "elsewhere" | "asleep" | "waking" | "stopping" | "ended";
+  /** The service it is of; nothing for GitHub's. */
+  on?: Source["name"];
+  /** It is to wake up, and its service lets it do so then. */
+  rests?: string;
   branch?: string;
   /** The step it is at, or its command: the last one where it is idle. */
   what?: string;
@@ -336,10 +340,33 @@ export interface Places {
   waits: number;
   room: boolean;
 }
+/** A service other than GitHub that has machines for nothing. */
+export interface Source {
+  name: "freestyle" | "instabox";
+  title: string;
+  size: string;
+  connected: boolean;
+  /** It went through everything that was tried. */
+  ready: boolean;
+  trying: boolean;
+  checks: { name: "key" | "start" | "reach" | "tools" | "kvm" | "sleep" | "remove"; state: SourceState; says?: string }[];
+  /** Private repositories' code may go there. */
+  private: boolean;
+  kvm: boolean;
+  /** Of one machine in this month; null where there is no limit. */
+  hours: { used: number; of: number; left: number; again: string } | null;
+  going: Machine[];
+  most: number;
+  room: boolean;
+  why?: string;
+}
+export type SourceState = "waits" | "running" | "passed" | "failed" | "without" | "skipped";
 export interface Room {
   minutes: { used: number; included: number; left: number; again: string };
   linux: Places;
   macos: Places;
+  /** The other services that are connected. */
+  sources: Source[];
   /** Those that left something to look at. */
   ended: Machine[];
 }

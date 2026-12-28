@@ -11,6 +11,7 @@ import {
   type Printed,
   type Repo,
   type Room,
+  type Source,
   useData,
 } from "../api";
 import { Waiting } from "../loading";
@@ -24,6 +25,8 @@ const STANDS: Record<Machine["state"], [lamp: string, text: string]> = {
   works: ["running", "At work"],
   idle: ["none", "Idle"],
   elsewhere: ["running", "In use"],
+  asleep: ["none", "Asleep"],
+  waking: ["running", "Waking up"],
   stopping: ["cancelled", "Ending"],
   ended: ["none", "Ended"],
 };
@@ -33,16 +36,22 @@ const SINCE: Record<Machine["state"], string> = {
   works: "Began",
   idle: "Last used",
   elsewhere: "Requested",
+  asleep: "Last used",
+  waking: "Requested",
   stopping: "Requested",
   ended: "Ended",
 };
 const hears = (what: string) => what === "machines";
 const SYSTEM = { linux: "Linux", macos: "Mac" };
+export const SERVICE: Record<Source["name"], string> = { freestyle: "Freestyle", instabox: "InstaBox" };
+const what = (m: Machine) => (m.on ? `${SYSTEM[m.system]}, ${SERVICE[m.on]}` : SYSTEM[m.system]);
+const clock = (at: string) => new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 const place = (m: { repo: string; run: number }) => `/machines/${m.repo}/${m.run}`;
 const minutesTo = (at: string) => Math.max(1, Math.round((new Date(at).getTime() - Date.now()) / 60_000));
 
 const Stands = ({ of: m }: { of: Machine }) => {
   const [lamp, text] = STANDS[m.state];
+  if (m.rests) return <Status of="queued" text={`Rests until ${clock(m.rests)}`} />;
   if (m.state !== "idle" || !m.held) return <Status of={lamp} text={text} />;
   const n = minutesTo(m.held);
   return <Status of="none" text={n === 1 ? "Held for a minute" : `Held for ${n} minutes`} />;
@@ -68,7 +77,7 @@ const MachineRow = ({ of: m, after }: { of: Machine; after: () => void }) => (
     title={m.repo}
     lines={[
       <Dotted>
-        {SYSTEM[m.system]}
+        {what(m)}
         {m.branch && <code>{m.branch}</code>}
       </Dotted>,
       (m.commands ?? 0) > 1 ? `${m.commands} commands running` : m.what && (m.state === "preparing" ? m.what : <code>{m.what}</code>),
@@ -110,10 +119,36 @@ const PlaceRow = ({ name, says, of: p }: { name: string; says: string; of: Place
   </div>
 );
 
+/** What is left of a month's hours, as one reads it. */
+export const hoursLeft = ({ left, of }: NonNullable<Source["hours"]>) =>
+  left < 1 ? "No free hours left" : `${Math.floor(left)} of ${of} free hours left`;
+
+const SourceRow = ({ of: x }: { of: Source }) => (
+  <div class="row">
+    <div>
+      <p class="title">{x.title}</p>
+      <p class="under">
+        <span>{`Linux, ${x.size}, for days if it has to be`}</span>
+        <span>{`${x.going.length} of ${x.most} in use`}</span>
+      </p>
+      {x.hours && (
+        <div class={`fuel ${x.hours.left < x.hours.of / 5 ? "low" : ""}`}>
+          <i style={{ width: `${(100 * x.hours.left) / x.hours.of}%` }} />
+        </div>
+      )}
+    </div>
+    {x.hours ? (
+      <Status of={x.hours.left < 1 ? "failed" : "passed"} text={hoursLeft(x.hours)} />
+    ) : (
+      <Status of={x.room ? "passed" : "none"} text={x.room ? "Available" : "All in use"} />
+    )}
+  </div>
+);
+
 export function MachinesPage() {
   const { data, error, again } = useData<Room>("machines", hears);
   if (!data) return <Waiting like="machines" error={error} again={again} />;
-  const going = [...data.linux.going, ...data.macos.going].sort((a, b) => b.created.localeCompare(a.created));
+  const going = [data.linux, data.macos, ...data.sources].flatMap((p) => p.going).sort((a, b) => b.created.localeCompare(a.created));
   const all = [...going, ...data.ended];
   const { left, included, again: anew } = data.minutes;
   return (
@@ -132,8 +167,8 @@ export function MachinesPage() {
       <section>
         {all.length === 0 ? (
           <Empty title="No machine is in use">
-            Run a command, and one starts for it. An agent gets one with <code>standards machine run</code>. It ends by itself ten minutes
-            after its last command.
+            Run a command, and one starts for it. An agent gets one with <code>standards machine run</code>. It ends by itself when nobody
+            uses it.
           </Empty>
         ) : (
           <Entries>
@@ -148,6 +183,9 @@ export function MachinesPage() {
         <div class="plate">
           <PlaceRow name="Linux" says="4 cores and 16 GB, for up to 5 h 50 min" of={data.linux} />
           <PlaceRow name="Mac" says="Xcode and a Simulator, for up to 5 h 50 min" of={data.macos} />
+          {data.sources.map((x) => (
+            <SourceRow of={x} key={x.name} />
+          ))}
           <div class="row">
             <div>
               <p class="title">Private repositories</p>
@@ -164,6 +202,19 @@ export function MachinesPage() {
               <Status of="failed" text="No free minutes left" />
             )}
           </div>
+          {data.sources.length < Object.keys(SERVICE).length && (
+            <div class="row">
+              <div>
+                <p class="title">More free machines</p>
+                <p class="under">
+                  <span>Other services have some too, for jobs that take longer than GitHub allows</span>
+                </p>
+              </div>
+              <Link to="/settings/machines" class="button">
+                Connect
+              </Link>
+            </div>
+          )}
         </div>
       </section>
     </>
@@ -218,7 +269,7 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
           <h1>{repo}</h1>
           <p>
             <Dotted>
-              {SYSTEM[m.system]}
+              {what(m)}
               {m.branch && <code>{m.branch}</code>}
             </Dotted>
           </p>
@@ -256,10 +307,15 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
             <dt>Kept until</dt>
             <dd>{dayOf(m.until!)}</dd>
           </div>
+        ) : m.on ? (
+          <div>
+            <dt>Without work</dt>
+            <dd>It sleeps, and ends after three days</dd>
+          </div>
         ) : (
           <div>
             <dt>Ends at the latest</dt>
-            <dd>{new Date(m.ends).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</dd>
+            <dd>{clock(m.ends)}</dd>
           </div>
         )}
       </dl>
@@ -364,7 +420,9 @@ export function RunCommand({ at }: { at: URL }) {
     command: "",
     keep: "",
     tell: true,
-    fresh: false,
+    /** Which machine: "" for the one that suits, "new", or a new one of a service. */
+    on: "" as "" | "new" | Source["name"],
+    long: false,
   });
   const set = (more: Partial<typeof it>) => setIt((had) => ({ ...had, ...more }));
   if (!repos.data || !room.data)
@@ -381,16 +439,34 @@ export function RunCommand({ at }: { at: URL }) {
       </>
     );
   const branch = it.branch.trim() || repo.default;
+  const linux = it.system === "linux";
   const places = room.data[it.system];
-  const there = places.going.find((m) => m.repo === repo.name && m.branch === branch && m.page && m.state !== "stopping");
-  const says =
-    there && !it.fresh
-      ? "The one that is already there for this branch"
-      : places.room
-        ? "A new one from GitHub. It takes a minute or more to come"
-        : places.waits
-          ? "None can start now: a CI job waits, and goes first"
-          : "None can start now: all of them are in use";
+  const sources = linux ? room.data.sources : [];
+  const { on, long } = it;
+  const there =
+    !on &&
+    [places, ...sources]
+      .flatMap((p) => p.going)
+      .find((m) => m.repo === repo.name && m.branch === branch && m.page && m.state !== "stopping" && (!long || m.on));
+  const open = (x: Source) => x.room && (x.private || !repo.private);
+  const source = sources.find((x) => (on && on !== "new" ? x.name === on : (long || !places.room) && open(x)));
+  const says = there
+    ? there.state === "asleep"
+      ? "The one that is already there for this branch. It wakes up in seconds"
+      : "The one that is already there for this branch"
+    : source
+      ? !source.room
+        ? `None can start now: ${source.why}`
+        : open(source)
+          ? `A new one from ${source.title}. It takes a minute or more to come`
+          : `Private repositories do not go to ${source.title}. You can allow it in Settings`
+      : long
+        ? "None can start now: GitHub's machines end after 5 h 50 min, and no other service has one"
+        : places.room
+          ? "A new one from GitHub. It takes a minute or more to come"
+          : places.waits
+            ? "None can start now: a CI job waits, and goes first"
+            : "None can start now: all of them are in use";
   const run = async () => {
     if (!it.command.trim()) return toast("Say what to run.");
     const to = await call<CommandAt>("POST", "machines", {
@@ -403,7 +479,9 @@ export function RunCommand({ at }: { at: URL }) {
         .map((k) => k.trim())
         .filter(Boolean),
       tell: it.tell,
-      new: it.fresh,
+      new: !!on,
+      on: on === "new" ? "" : on,
+      long,
     });
     go(`${place(to)}?command=${to.number}`, true); // (back from there is to where this form was opened)
     window.scrollTo(0, 0);
@@ -455,7 +533,7 @@ export function RunCommand({ at }: { at: URL }) {
           <div class="pick">
             {(["linux", "macos"] as const).map((s) => (
               <label key={s}>
-                <input type="radio" name="system" checked={it.system === s} onChange={() => set({ system: s })} />
+                <input type="radio" name="system" checked={it.system === s} onChange={() => set({ system: s, on: "", long: false })} />
                 {SYSTEM[s]}
               </label>
             ))}
@@ -463,12 +541,21 @@ export function RunCommand({ at }: { at: URL }) {
         </fieldset>
         <label class="field">
           Machine
-          <select value={it.fresh ? "new" : ""} onChange={(e) => set({ fresh: e.currentTarget.value === "new" })}>
+          <select value={on} onChange={(e) => set({ on: e.currentTarget.value as typeof on })}>
             <option value="">Choose for me</option>
             <option value="new">A new one</option>
+            {sources.map((x) => (
+              <option value={x.name} key={x.name}>{`A new one from ${x.title}`}</option>
+            ))}
           </select>
           <small>{says}</small>
         </label>
+        {linux && (
+          <label class="check">
+            <input type="checkbox" checked={long} onChange={(e) => set({ long: e.currentTarget.checked })} />
+            It may take longer than 5 hours
+          </label>
+        )}
         <label class="field">
           Files to keep
           <input

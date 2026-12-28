@@ -61,6 +61,8 @@ type GitHub struct {
 	Broken      bool                // answers 502 to everything
 	Wanted      []string            // what the signing was started for
 	Machines    []map[string]string // what each machine was started with
+	Refs        map[string]string   // names that are neither a branch nor a tag, as owner/name/refs/…
+	Tarball     []byte              // what a repository's files are, packed
 	App         map[string][]M      // by repository: the commits that changed its iPhone app and are in no version of it
 	Branches    map[string]string   // owner/name/branch → its commit
 	mux         *http.ServeMux
@@ -447,6 +449,19 @@ func (g *GitHub) routes() {
 		gone(w)
 	})
 	m.HandleFunc("GET "+base+"issues", func(w http.ResponseWriter, r *http.Request) { answer(w, 200, page(r, g.issues[repo(r)])) })
+	m.HandleFunc("GET "+base+"git/ref/standards/machines/{which}", func(w http.ResponseWriter, r *http.Request) {
+		name := "refs/standards/machines/" + r.PathValue("which")
+		if at := g.Refs[repo(r)+"/"+name]; at != "" {
+			answer(w, 200, M{"ref": name, "object": M{"sha": at}})
+			return
+		}
+		gone(w)
+	})
+	m.HandleFunc("DELETE "+base+"git/refs/standards/machines/{which}", func(w http.ResponseWriter, r *http.Request) {
+		delete(g.Refs, repo(r)+"/refs/standards/machines/"+r.PathValue("which"))
+		answer(w, 204, nil)
+	})
+	m.HandleFunc("GET "+base+"tarball/{branch...}", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(g.Tarball) })
 	m.HandleFunc("GET "+base+"git/ref/tags/v2", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, 200, M{"object": M{"sha": g.Channel}})
 	})

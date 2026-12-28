@@ -11,6 +11,7 @@ import { back, go, Link } from "../router";
 import { Act, Empty, Entries, Entry as Line, Press, Status, Time, toast } from "../ui";
 import { Choose, Connect, useTries } from "./gate";
 import { Keypad } from "../keypad";
+import { SourcePage, SourcesPage, useSources } from "./sources";
 
 const RULES: [string, string, string][] = [
   [
@@ -47,7 +48,7 @@ const away = (after: number) =>
     : `Asks for your passcode after ${AFTER.find(([n]) => n === after)![1].toLowerCase()} away.`;
 
 /** A page of Settings: a column, with its name on top. */
-function Part({ name, says, children }: { name: string; says?: ComponentChildren; children: ComponentChildren }) {
+export function Part({ name, says, children }: { name: string; says?: ComponentChildren; children: ComponentChildren }) {
   return (
     <div class="column">
       <header class="head">
@@ -108,6 +109,7 @@ function List({ github }: { github: boolean }) {
   const devices = useData<Device[]>("devices", (w) => w === "devices").data;
   const tokens = useData<Token[]>("tokens", (w) => w === "tokens").data;
   const version = useData<{ version: string }>("instance", () => false).data?.version;
+  const sources = useSources().data;
   const lock = useLock();
   const p = prefs.data;
   if (!p) return <Waiting like="settings" error={prefs.error} again={prefs.again} />;
@@ -136,6 +138,11 @@ function List({ github }: { github: boolean }) {
           name="GitHub"
           says={p.app ? `Connected as ${p.app}` : github ? "Connected with a token of the server" : undefined}
           to="/settings/github"
+        />
+        <Row
+          name="Free machines"
+          says={["GitHub", ...(sources ?? []).filter((x) => x.ready).map((x) => x.title)].join(", ")}
+          to="/settings/machines"
         />
         <Row
           name="Merging by itself"
@@ -704,6 +711,12 @@ export function SettingsPage({ at, github }: { at: URL; github: boolean }) {
       return <GitHubPage github={github} />;
     case "/merging":
       return <Merging />;
+    case "/machines":
+      return <SourcesPage />;
+    case "/machines/freestyle":
+      return <SourcePage name="freestyle" />;
+    case "/machines/instabox":
+      return <SourcePage name="instabox" />;
     case "/log":
       return <Log />;
     case "/about":

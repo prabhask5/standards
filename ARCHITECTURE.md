@@ -68,7 +68,7 @@ Everything that decides something is Python in `ci/` (3.11 or newer, the standar
 | `adapters/` | One for each test runner |
 | `builtin.py` | The checks nobody asks for |
 | `record.py`, `report.py`, `history.py` | What a run leaves: its record, its report, what each test did lately |
-| `hired.py`, `machine.py`, `worker.py`, `apple.py` | A machine of GitHub's that stays: the command, its own side, what works there, and what a Mac needs ([§ Machines](#machines)) |
+| `hired.py`, `machine.py`, `worker.py`, `apple.py`, `outside.py` | A machine that stays: the command, its own side, what works there, and what a Mac needs ([§ Machines](#machines)) |
 | `wait.py`, `review.py`, `pictures.py`, `agents.py`, `tidy.py`, `coverage.py`, `changes.py` | The command on a computer |
 | `release.py` | Releases |
 
@@ -290,6 +290,17 @@ A computer can be too small for a build, an app with its services or an emulator
 - **It is no CI.** Its run is called `Machine (linux)`, and by that name `wait`, the canary and the dashboard leave it out. In the caller it is a job of its own beside `ci`, so that no check named `ci / required` comes of it, not even a skipped one, which GitHub would take for a pass.
 - **A pull request comes first.** GitHub cannot put one job before another, so the dashboard is asked before one is started: there is no room while a job of CI waits for a runner, or with 10 machines of Linux or 3 Macs there. One that has had no work for a minute is sent away when CI waits, or for as long as it took to get ready, or as its longest command, ten minutes at most (`patience`): *a test server that was ten minutes in the making was taken from somebody who thought for two.*
 - **The free minutes are counted from the jobs** (`dashboard/machines.go`). *GitHub tells what is used only to a person's own token, and the dashboard signs in as an App.*
+
+**Machines of other services** (`dashboard/services.go`, `sources.go`, `away.go`; [for its users](docs/machines.md#other-services)) speak over the same line, and whoever uses one notices nothing. *GitHub ends a job after six hours, and a machine is its runner; what takes longer had nowhere to run.*
+
+- **The dashboard looks after them**, because nobody else does: it starts one, tells it to begin (a script with its key, which needs no proof of a run), and every three seconds has each be as it should: gone, asleep, or awake. *A service's own timer goes by the network or the load, and our worker's question for work is network: only the line knows whether there is work.*
+- **It sleeps between two pieces of work**, memory and all. From the moment it is to sleep it is given nothing any more and told to ask every two seconds only (`nap`): *work that is handed to a machine that stops this moment is lost, and an answer it waits for never comes.* Its worker never gives up by the clock, which stood still.
+- **A service is an interface of eight calls** (`service`), written after its own description. *The tests cannot reach the real ones, so connecting one is the test: everything a machine needs is tried there, step by step before the owner's eyes, and only what went through is used.* `sources_test.go` has both as they say they answer, with real programs that are really stopped.
+- **Nothing can cost money.** The hours are counted here where a service does not tell them, and nothing starts past 95 %. InstaBox wants a card, so it is asked for the plan before each machine.
+- **Nothing is left behind.** A machine's name says which dashboard and which line it belongs to. Before one is started, and when a service is disconnected, whatever is there under this dashboard's name and has no line is removed.
+- **Who may start one, a name in the repository says** (`hired.py _away`): `refs/standards/machines/<machine>-<fingerprint>`, which only somebody can push who may write there. *At GitHub the start of the workflow is that proof, and here there is none.* It holds an empty commit, starts no workflow, and is taken away at once.
+- **What a runner of GitHub's brings, `outside.py` puts there**: packages, Docker, Node, Go, Rust, each checked against what its maker says it is. The providers do the rest, as everywhere.
+- **GitHub Codespaces are not among them.** *They end after four hours without somebody typing, and whatever runs in one can read a token that may write to the repository.*
 
 In this repository `machine-try` runs a machine that is its own host (`tests/fakes/machine/host.py`): the workflow, the token and its signature are GitHub's own. A push tries a Linux machine and the night a Mac as well: *GitHub has few Macs, and gives a job up that found none in 15 minutes. `main` was red for it, and the tag stayed where it was.* An address `http://127.0.0.1:…` does the same in any repository. `dashboard/line_test.go` runs the command, the dashboard and the machine's side together.
 

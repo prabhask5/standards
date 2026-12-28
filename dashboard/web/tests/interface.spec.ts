@@ -906,3 +906,14 @@ test("a command gets a machine, and the next one goes to the same", async ({ pag
   await page.locator("dialog[open]").getByRole("button", { name: "Stop machine" }).click();
   await expect(page.getByText("It is ending. Whoever used it knows.")).toBeVisible();
 });
+
+test("a service that has free machines is connected in Settings", async ({ page }) => {
+  await page.goto("/machines");
+  await page.getByRole("link", { name: "Connect" }).click();
+  await page.getByRole("link", { name: /Freestyle/ }).click();
+  await expect(page.getByRole("heading", { name: "What to do" })).toBeVisible();
+  // (no key here: with one the real service would be asked, and what comes of that is tried in sources_test.go)
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByText("Paste the key.")).toBeVisible();
+  await expect(page.getByText("Not connected")).toBeVisible();
+});

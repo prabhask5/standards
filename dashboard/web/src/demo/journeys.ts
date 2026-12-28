@@ -25,6 +25,7 @@ const its =
     [...(having(".entry", title)()?.querySelectorAll<HTMLElement>("button, a.button") ?? [])].find((b) => b.textContent === button);
 /** A row of Settings, and a button in one. */
 const setting = (name: string): Part => ({ tap: new RegExp(`^${name}`), among: ".settings" });
+const inSwitch = (name: string): Part => ({ tap: new RegExp(`^${name}`), among: ".column .settings" });
 const inRow =
   (title: string, button: string): Find =>
   () =>
@@ -1238,6 +1239,119 @@ export const journeys = (): Journey[] => [
         do: [{ then: (w) => w.be({ empty: true }) }, visit("/machines/new")],
       },
       { says: "Where no repository runs standards there is nothing to run on." },
+    ],
+  },
+  {
+    id: "services",
+    name: "More free machines",
+    says: "GitHub ends a job after six hours. Two other services have machines for nothing too, and are connected with a key.",
+    to: "/machines",
+    first: (w) =>
+      void Object.assign(
+        w.repos.find((r) => r.name === "alex/lantern")!,
+        { private: true },
+      ),
+    steps: [
+      { says: "At the end of the free time there is a way to more of it.", do: see(heading("Free time left")) },
+      { says: "It leads into Settings.", do: { tap: "Connect" } },
+      { says: "GitHub is there from the start. What each of the others is good for stands below its name.", do: setting("Freestyle") },
+      { says: "What one gets, what it costs, and what to do, in order.", do: see(heading("What to do")) },
+      { says: "The links open the right place there. Here nothing was pasted yet.", do: { tap: "Connect" } },
+      { says: "It says what is missing. And now half a key.", do: [{ type: "The key from Freestyle", text: "wrong" }, { tap: "Connect" }] },
+      { says: "A key that does not work is found out at once, and the service stays unused.", plays: true, do: { tap: "Use another key" } },
+      { says: "The instructions again, and the whole key.", do: [{ type: "The key from Freestyle", text: "fs-2vK8" }, { tap: "Connect" }] },
+      {
+        says: "Everything a job needs is tried on the real service: a machine starts, answers, sleeps, wakes up and is gone again.",
+        plays: true,
+        do: see(heading("What was checked")),
+      },
+      { says: "One thing it cannot do. That stays with GitHub, and the rest is ready.", do: inSwitch("Private repositories too") },
+      { says: "Private code goes there only if you say so.", do: inSwitch("Private repositories too") },
+      { says: "And off again.", do: [back, setting("InstaBox")] },
+      { says: "The other one has no limit of hours, and wants a card. It says what that is for.", do: see(heading("What to do")) },
+      { says: "One step more than before.", do: [{ type: "The key from InstaBox", text: "ibk_77" }, { tap: "Connect" }] },
+      { says: "The same checks. This one can do all of it.", plays: true, do: [...more("Machines"), see(heading("Free time left"))] },
+      { says: "What is left of both, beside GitHub's.", do: [TOP, { tap: "Run a command" }] },
+      {
+        says: "A command for a whole night.",
+        do: [
+          { choose: "Repository", to: "alex/atlas" },
+          { type: "Command", text: "make fuzz-all" },
+          { tap: "It may take longer than 5 hours" },
+        ],
+      },
+      { says: "GitHub is left out now, and it says who gives the machine.", do: { choose: "Machine", to: "instabox" } },
+      { says: "Or you choose for yourself.", do: [{ choose: "Machine", to: "" }, { tap: "Run" }] },
+      {
+        says: "From here on it is a machine like any other.",
+        next: "It runs, and ends",
+        do: {
+          then: (w) => {
+            const m = w.machines[0]!;
+            w.hired(m, { state: "works" });
+            w.commanded(m, w.done.get(m.run)!.all[0]!, { state: "passed", seconds: 41_000 }, "nothing found");
+          },
+        },
+      },
+      {
+        says: "It took eleven hours.",
+        next: "Two minutes later",
+        do: { then: (w) => w.hired(w.machines[0], { state: "asleep", what: "make fuzz-all", since: ago(120_000) }) },
+      },
+      { says: "Without work it sleeps, which uses no hours, and keeps what was built.", do: { tap: "Run a command" } },
+      { says: "The next command wakes it.", do: [{ type: "Command", text: "make report" }, { tap: "Run" }] },
+      {
+        says: "It takes seconds.",
+        next: "It has to rest",
+        do: { then: (w) => w.hired(w.machines[0], { state: "waking", rests: new Date(Date.now() + 12 * 60_000).toISOString() }) },
+      },
+      {
+        says: "A service may want one to rest for a while. It says until when, and the command waits.",
+        next: "Later",
+        do: [
+          {
+            then: (w) => {
+              w.hired(w.machines[0], { state: "idle", what: "make report", rests: undefined });
+              w.hires("alex/harbor", "linux", {
+                on: "instabox",
+                url: "",
+                page: true,
+                state: "works",
+                what: "npm run soak",
+                branch: "main",
+              });
+              w.source("freestyle", { hours: { used: 47.6, of: 50, left: 0, again: new Date(Date.now() + 9 * 24 * HOUR).toISOString() } });
+            },
+          },
+          ...more("Machines"),
+          see(heading("Free time left")),
+        ],
+      },
+      { says: "The hours of one are used up, and the other is at work.", do: [TOP, { tap: "Run a command" }] },
+      {
+        says: "And whoever asks for one of them hears why there is none.",
+        do: [{ type: "Branch", text: "rows" }, { tap: "It may take longer than 5 hours" }],
+      },
+      { says: "Nobody has a machine for so long just now.", do: { choose: "Machine", to: "freestyle" } },
+      {
+        says: "Why not this one.",
+        next: "Next month",
+        do: [
+          {
+            then: (w) =>
+              w.source("freestyle", { hours: { used: 2, of: 50, left: 45.5, again: new Date(Date.now() + 30 * 24 * HOUR).toISOString() } }),
+          },
+          { choose: "Repository", to: "alex/lantern" },
+        ],
+      },
+      {
+        says: "A private repository does not go there unless you allow it.",
+        do: [...more("Settings"), setting("Free machines"), setting("Freestyle")],
+      },
+      { says: "The key works still.", do: { tap: "Check again" } },
+      { says: "Whenever something seems wrong, all of it can be tried again.", plays: true, do: { tap: "Disconnect" } },
+      { says: "It asks first, because what runs there ends.", do: { tap: "Disconnect" } },
+      { says: "It is as it was, and the key is forgotten." },
     ],
   },
   {

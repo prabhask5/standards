@@ -1,4 +1,4 @@
-"""`standards machine`: a machine of GitHub's for whoever works in this checkout, an agent above all, for what this
+"""`standards machine`: a machine of GitHub's, or of another service the owner connected, for whoever works in this checkout, an agent above all, for what this
 computer is too small for or is no system of (docs/machines.md). It is started in this checkout's repository, gets the
 checkout as it is, and runs what it is told until nobody needs it.
 
@@ -105,6 +105,15 @@ class One:
         self.file.write_text(json.dumps(self.is_))
 
     @property
+    def title(self) -> str:
+        return self.is_.get("title") or "GitHub"
+
+    @property
+    def url(self) -> str:
+        """Where a person sees it."""
+        return f"{self.is_['dashboard']}/machines" if self.is_.get("on") else f"https://github.com/{self.is_['repo']}/actions/runs/{self.is_['run']}"
+
+    @property
     def before(self) -> Path:
         """The machine that was here and has ended: what its commands said can still be asked for."""
         return self.file.with_suffix(".was")
@@ -156,14 +165,22 @@ class One:
         return now
 
 
-def start(one: One, say=lambda text: print(text, file=sys.stderr, flush=True)) -> dict:
+def fits(one: One, on: str, long: bool) -> bool:
+    """Whether the machine that is there is of the kind that is asked for."""
+    has = one.is_.get("on") or "github"
+    return (not on or on == has) and not (long and has == "github")
+
+
+def start(one: One, say=lambda text: print(text, file=sys.stderr, flush=True), on: str = "", long: bool = False) -> dict:
     """The machine of this checkout, once it is ready; a new one where there is none."""
     now = one.stands()
+    if now and not fits(one, on, long):
+        raise Refused("this checkout has a machine of " + one.title + " already: `standards machine stop` ends it, and then another can come")
     if not now:
-        _begin(one, say)
+        _begin(one, say, on, long)
         now = {"is": "", "stands": {"state": "asked"}}
     elif now["stands"]["state"] == "asked":
-        say(f"The one asked for before still waits for GitHub: https://github.com/{one.is_['repo']}/actions/runs/{one.is_['run']}")
+        say(f"The one asked for before still waits for GitHub: {one.url}")
     try:
         return _ready(one, now, say)
     except BaseException:
@@ -172,15 +189,37 @@ def start(one: One, say=lambda text: print(text, file=sys.stderr, flush=True)) -
         raise
 
 
-def _begin(one: One, say) -> None:
+def _away(one: One, say, on: str, long: bool, about: dict) -> None:
+    """One of another service. That this may be done here is shown by a name in the repository that says which machine,
+    and with what secret's fingerprint: whoever may push can leave it there, nobody else can, and it holds nothing. The
+    dashboard takes it away again."""
+    at, repo = dashboard(), about["full_name"]
+    secret, id_ = secrets.token_urlsafe(32), secrets.token_hex(12)
+    session = hashlib.sha256(secret.encode()).hexdigest()
+    nothing = subprocess.run(["git", "mktree"], cwd=one.root, input=b"", capture_output=True).stdout.decode().strip()
+    who = {f"GIT_{w}_{k}": v for w in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "standards"), ("EMAIL", "standards@example.com"))}
+    commit = remote._git(one.root, "commit-tree", nothing, "-m", "A machine is asked for", env=who)
+    try:
+        remote._git(one.root, "push", "--quiet", "--no-verify", "origin", f"{commit}:refs/standards/machines/{id_}-{session}")
+    except remote.Refused as e:
+        raise Refused(f"a machine of another service needs the right to push to {repo}, and the push was refused ({e})") from None
+    branch = subprocess.run(["git", "branch", "--show-current"], cwd=one.root, capture_output=True, text=True).stdout.strip()
+    got = ask("POST", f"{at}/hooks/machines/{id_}/away", data=json.dumps({"repository": repo, "session": session, "system": one.system, "on": on, "long": long, "branch": branch}).encode())
+    one.keep(dashboard=at, id=id_, secret=secret, repo=repo, run=None, sent=[], on=got["on"], title=got["title"], called=True)
+    say(f"A machine of {got['title']}'s is asked for ({one.system}). It sleeps between two commands, and is yours for days")
+
+
+def _begin(one: One, say, on: str = "", long: bool = False) -> None:
     at, repo = dashboard(), github.here(one.root)
     try:
         about = github.get(f"repos/{repo}")
     except github.Error as e:
         raise Refused(f"{repo}: {e}") from None
-    room = ask("GET", f"{at}/hooks/machines?" + urllib.parse.urlencode({"system": one.system, "private": str(about["private"]).lower()}))
+    room = ask("GET", f"{at}/hooks/machines?" + urllib.parse.urlencode({"system": one.system, "private": str(about["private"]).lower(), "away": "true", "on": on, "long": str(long).lower()}))
     if not room["room"]:
         raise Refused(f"no machine now: {room['why']}. Run it here, or try again later")
+    if room.get("on", "github") != "github":
+        return _away(one, say, room["on"], long, about)
     secret, id_ = secrets.token_urlsafe(32), secrets.token_hex(12)
     try:
         run = github.call("POST", f"repos/{repo}/actions/workflows/ci.yml/dispatches", {"ref": about["default_branch"], "return_run_details": True, "inputs": {
@@ -188,7 +227,7 @@ def _begin(one: One, say) -> None:
     except github.Error as e:
         raise Refused(f"{repo} cannot start a machine: " + ("its .github/workflows/ci.yml is an older one; the standard's pull request there brings the new one" if e.status == 422 else str(e))) from None
     one.keep(dashboard=at, id=id_, secret=secret, repo=repo, run=run.get("workflow_run_id"), sent=[])
-    say(f"A machine of GitHub's is asked for ({one.system}): https://github.com/{repo}/actions/runs/{one.is_['run']}")
+    say(f"A machine of GitHub's is asked for ({one.system}): {one.url}")
 
 
 def _ready(one: One, now: dict, say) -> dict:
@@ -204,6 +243,8 @@ def _ready(one: One, now: dict, say) -> dict:
                 say(f"  {new['stands']['doing']}")
             now = new
         except Lost:  # it has not called yet
+            if one.is_.get("on"):
+                raise Refused("the dashboard does not know the machine any more") from None
             if time.monotonic() - looked > 15:
                 looked = time.monotonic()
                 if one.is_["run"] and not one.comes():
@@ -280,10 +321,10 @@ def answers(one: One, n: int, port: int, within: str = "", patience: int = 120) 
             return
 
 
-def run(one: One, command: list[str], files: bool = True, name: str = "", within: str = "", serve: int = 0, detach: bool = False, holds: int | None = None, keep: list[str] | None = None) -> int:
+def run(one: One, command: list[str], files: bool = True, name: str = "", within: str = "", serve: int = 0, detach: bool = False, holds: int | None = None, keep: list[str] | None = None, on: str = "", long: bool = False) -> int:
     """The command on the machine, as if it ran here: its output, and its exit code. `name` is what the owner sees
     instead of the command; `within`, a virtual machine there that `up` left."""
-    now = start(one)
+    now = start(one, on=on, long=long)
     if holds is not None:
         hold(one, holds)
     if files:
@@ -367,7 +408,7 @@ def stop(one: One) -> None:
     except (Lost, Refused):
         pass
     try:  # also where it waits for its runner still
-        if one.is_["run"]:
+        if one.is_.get("run"):
             github.call("POST", f"repos/{one.is_['repo']}/actions/runs/{one.is_['run']}/cancel")
     except github.Error:
         pass  # it has ended
@@ -390,7 +431,7 @@ def command(root: Path, args) -> int:
                 if within and getattr(args, "keep", None):
                     raise Refused("--keep takes files of the machine itself, not of a virtual machine on it")
                 return run(one, line, not args.no_files and not within, within=within, serve=getattr(args, "serve", 0), detach=getattr(args, "detach", False),
-                           holds=getattr(args, "hold", None), keep=getattr(args, "keep", None))
+                           holds=getattr(args, "hold", None), keep=getattr(args, "keep", None), on=getattr(args, "on", ""), long=getattr(args, "long", False))
             except Lost as e:
                 raise Refused(f"the machine is gone ({e}). What ran there ended with it; run this again for a new one") from None
         if args.what == "up":
@@ -410,7 +451,7 @@ def command(root: Path, args) -> int:
             except Lost:
                 raise Refused(f"what command {n} said is not kept any more: that is an hour after the machine has ended") from None
         if args.what == "start":
-            now = start(one)
+            now = start(one, on=args.on, long=args.long)
             if args.hold is not None:
                 hold(one, args.hold)
             print("ready: " + ", ".join(f"{k} {v}" for k, v in (now["stands"].get("tools") or {}).items()))
@@ -423,7 +464,7 @@ def command(root: Path, args) -> int:
             for system in ("linux", "macos"):
                 other = One(Path(top), system)
                 now = other.stands()
-                print(f"{system}: " + (f"{WORDS.get(now['stands']['state'], now['stands']['state'])}, {len(now['going'])} at work, https://github.com/{other.is_['repo']}/actions/runs/{other.is_['run']}" if now else "none"))
+                print(f"{system}: " + (f"{'asleep' if now.get('asleep') else WORDS.get(now['stands']['state'], now['stands']['state'])}{', of ' + other.title if other.is_.get('on') else ''}, {len(now['going'])} at work, {other.url}" if now else "none"))
     except (Refused, Lost, remote.Refused, github.Error) as e:
         print(f"standards: {e}", file=sys.stderr)
         return 3
