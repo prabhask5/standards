@@ -11,6 +11,8 @@ from .. import coverage, shell
 from . import Context, Outcome, Test
 
 AT = re.compile(r"^\s*([\w./-]+_test\.go):(\d+): (.*)$", re.M)
+# Where no line of a test says it: Go itself ("race detected during execution of test"), or a panic.
+GO = re.compile(r"^(?:\s*testing\.go:\d+: |(?=panic: ))(.*?)(?: \[recovered.*)?$", re.M)
 
 
 def run(ctx: Context, only: list[str] | None = None) -> Outcome:
@@ -140,6 +142,8 @@ def events(ctx: Context, command: str) -> Outcome:
             if at:
                 folder = key.partition("::")[0].removeprefix(module).strip("/")
                 t.file, t.line, t.message = ctx.rel(f"{folder}/{at.group(1)}" if folder else at.group(1)), int(at.group(2)), at.group(3)
+            elif at := GO.search(text):
+                t.message = at.group(1)
             t.output = shell.tail(text)
             t.message = t.message or "failed"
         # A parent fails because its subtest did: the subtest is the failure to report.

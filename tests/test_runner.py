@@ -266,7 +266,13 @@ class Go(unittest.TestCase):
 
     def test_a_panic_is_a_failure_with_its_words(self):
         r = go(repo({**self.FILES, "c/c_test.go": 'package c\n\nimport "testing"\n\nfunc TestC(t *testing.T) { panic("oh no") }\n'}), "go-unit")
-        self.assertTrue(any("oh no" in (t.get("output") or "") for t in r["tests"] if t["verdict"] == "failed"))
+        self.assertEqual([t["message"] for t in r["tests"] if t["verdict"] == "failed"], ["panic: oh no"])
+        self.assertIn("goroutine", next(t["output"] for t in r["tests"] if t["verdict"] == "failed"))
+
+    def test_what_go_itself_says_of_a_test_is_its_message(self):
+        race = 'package c\n\nimport "testing"\n\nfunc TestC(t *testing.T) {\n\tn, done := 0, make(chan bool)\n\tgo func() { n++; done <- true }()\n\tn++\n\t<-done\n}\n'
+        r = go(repo({**self.FILES, "c/c_test.go": race}), "go-unit")
+        self.assertEqual([t["message"] for t in r["tests"] if t["verdict"] == "failed"], ["race detected during execution of test"])
 
     def test_time_that_ran_out_is_not_code_that_does_not_build(self):
         slow = 'package c\n\nimport (\n\t"testing"\n\t"time"\n)\n\nfunc TestFirst(t *testing.T) {}\n\nfunc TestSlow(t *testing.T) { time.Sleep(time.Hour) }\n'
