@@ -88,6 +88,25 @@ test("what is refused is as it was, and can be tried again", async ({ page }) =>
   await expect(it).toHaveAttribute("aria-checked", was!);
 });
 
+test("what was refused is forgotten once something else is done", async ({ page }) => {
+  await page.goto("/settings/tokens");
+  await page.route("**/api/v1/tokens", (r) =>
+    r.request().method() === "POST"
+      ? r.fulfill({ status: 400, json: { error: { code: "bad_request", message: "Not that." } } })
+      : r.continue(),
+  );
+  const make = page.getByRole("button", { name: "Make a token" });
+  await make.click();
+  await expect(said(page)).toContainText("Not that.");
+  await page.unroute("**/api/v1/tokens");
+  await make.click();
+  await expect(page.getByText("st_").first()).toBeVisible();
+  await expect(said(page)).not.toContainText("Not that.");
+  await page.reload();
+  await page.getByRole("button", { name: "Stop" }).first().click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Stop" }).click();
+});
+
 test("signed out from elsewhere, it says so and nothing stays on the device", async ({ page, context }) => {
   await isKept(page);
   await context.clearCookies();

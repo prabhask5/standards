@@ -329,6 +329,7 @@ export function Press({
 }) {
   const [busy, setBusy] = useState(false);
   const press = async () => {
+    untell("refused"); // (something else is done now)
     setBusy(true);
     try {
       await go();
@@ -405,6 +406,7 @@ export function Act<T>({
   const [asked, setAsked] = useState<{ ask: ComponentChildren; yes: ComponentChildren; title: ComponentChildren }>();
   const it = asked ?? { ask, yes: yes ?? children, title: title ?? <>{children}?</> };
   const go = async () => {
+    untell("refused");
     setAsked(it);
     lower(dialog.current);
     setBusy(true);

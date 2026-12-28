@@ -37,7 +37,7 @@ Read what the screen shows, and keep each answer on the device with its `ETag`:
 | Metrics | `metrics?repo=&days=&zone=` |
 | Repositories | `repos` |
 | iPhone apps | `iphone`, `iphone/{id}/icon` |
-| Machines | `machines` |
+| Machines | `machines`; one: `machines/{owner}/{name}/{run}`, what a command printed: its `/commands/{number}` |
 | Standards | `standards` |
 | Settings | `settings`, `settings/hooks`, `audit` |
 | What each state is called | `words` |
@@ -78,7 +78,8 @@ A change made anywhere, in the browser or on GitHub, arrives within a quarter of
 | Release, withdraw, nightly, one suite, check the settings | `POST repos/{owner}/{name}/{action}` |
 | Quarantine a test, or let it decide again | `POST tests/{owner}/{name}`, `POST tests` |
 | An iPhone app: try, go back, withdraw, release, quiet | `POST iphone/{id}/{action}` |
-| Stop a machine | `POST machines/{owner}/{name}/{run}/stop` |
+| Run a command on a machine | `POST machines` |
+| Stop or repeat a command, stop a machine | `POST machines/{owner}/{name}/{run}/commands/{number}/{action}`, `POST machines/{owner}/{name}/{run}/stop` |
 | Have every repository run another commit of standards | `POST standards/channel` |
 | Settings | `PUT settings`, `PUT settings/merge-anyway` |
 
