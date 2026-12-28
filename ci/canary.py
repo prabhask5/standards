@@ -38,6 +38,7 @@ import affects  # noqa: E402
 from standards_ci import github, machine, uses  # noqa: E402
 
 BRANCH = "standards/run-canary-"
+NIGHT = "-night"  # what the branch of a failed night ends with (blame.py)
 LIMIT = 330 * 60  # a day with many pull requests leaves it few machines, and waiting is nobody's fault
 RUNS = 20  # of a repository's default branch that are looked at for a green one
 NOTHING = "the run left no record"
@@ -68,8 +69,7 @@ jobs:
     with:
       mode: canary
       suite: "{suites}"
-      part: "{part}"
-      standards-ref: {sha}
+{part}      standards-ref: {sha}
 """
 
 
@@ -139,20 +139,28 @@ def lately(name: str, base: str) -> affects.Seen:
     return affects.seen(records)
 
 
+def _alone() -> dict[str, str]:
+    """The environment for what comes from a repository: nothing in it opens anything."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("STANDARDS_") and k not in ("GITHUB_OUTPUT", "GH_TOKEN", "GITHUB_TOKEN", "GITHUB_REPOSITORY")}
+
+
+def clone(name: str, root: Path, commit: str = "HEAD") -> bool:
+    """The files of a repository at one commit; of its default branch unless one is named."""
+    secret = base64.b64encode(f"x-access-token:{github.token()}".encode()).decode()
+    env = {**_alone(), "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"http.{github.WEB}/.extraheader", "GIT_CONFIG_VALUE_0": f"Authorization: Basic {secret}"}
+    git = lambda *args: not subprocess.run(["git", *args], env=env, capture_output=True).returncode  # noqa: E731
+    git("init", "-q", str(root))
+    return any(git("-C", str(root), "fetch", "-q", "--depth", "1", f"{github.WEB}/{name}", commit) for _ in range(3)) and git("-C", str(root), "checkout", "-q", "FETCH_HEAD")
+
+
 def planned(repo: dict) -> dict[str, dict] | None:
     """The suites of a repository as this version plans them, each with a job of it; None where it makes no plan. This is
     done for every repository each time, also for one of which nothing is run."""
     with tempfile.TemporaryDirectory() as tmp:
         root, out = Path(tmp) / "repo", Path(tmp) / "plan.json"
-        secret = base64.b64encode(f"x-access-token:{github.token()}".encode()).decode()
-        env = {k: v for k, v in os.environ.items() if not k.startswith("STANDARDS_") and k not in ("GITHUB_OUTPUT", "GH_TOKEN", "GITHUB_TOKEN", "GITHUB_REPOSITORY")}
-        with_key = {**env, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"http.{github.WEB}/.extraheader", "GIT_CONFIG_VALUE_0": f"Authorization: Basic {secret}"}
-        for _ in range(3):
-            if not subprocess.run(["git", "clone", "-q", "--depth", "1", f"{github.WEB}/{repo['full_name']}", str(root)], env=with_key, capture_output=True).returncode:
-                break
-        else:
+        if not clone(repo["full_name"], root):
             return None
-        made = subprocess.run([sys.executable, str(HERE / "standards.py"), "plan", "--mode", "canary", "--standard", str(HERE.parent / "standard.toml"), "--out", str(out)], cwd=root, env=env, capture_output=True)
+        made = subprocess.run([sys.executable, str(HERE / "standards.py"), "plan", "--mode", "canary", "--standard", str(HERE.parent / "standard.toml"), "--out", str(out)], cwd=root, env=_alone(), capture_output=True)
         return {j["suite"]: j for j in json.loads(out.read_text())["jobs"]} if made.returncode == 0 else None
 
 
@@ -246,23 +254,24 @@ def users(here: str) -> list[dict]:
     return found
 
 
-def start(name: str, base: str, here: str, sha: str, suites: str = "", part: str = "") -> tuple[str, str]:
+def start(name: str, base: str, here: str, sha: str, suites: str = "", part: str = "", commit: str = "") -> tuple[str, str]:
     """The branch, whose push starts the run: of every suite, or of those named. With a `part` a suite that is split has only that
-    one. Returns the commit it is at,
-    and the one it was made from."""
-    branch, at = f"{BRANCH}{sha[:10]}", f"repos/{name}/git"
-    head = github.get(f"{at}/ref/heads/{base}")["object"]["sha"]
+    one. It is made from the default branch, or from a `commit` of it, whose suites then run as somebody asked for them, what is
+    left to the night too (blame.py). Returns the commit it is at, and the one it was made from."""
+    branch, at = f"{BRANCH}{sha[:10]}{NIGHT if commit else ''}", f"repos/{name}/git"
+    head = commit or github.get(f"{at}/ref/heads/{base}")["object"]["sha"]
     tree = github.call("POST", f"{at}/trees", {"base_tree": github.get(f"{at}/commits/{head}")["tree"]["sha"], "tree": [
-        {"path": ".github/workflows/ci.yml", "mode": "100644", "type": "blob", "content": CI.format(branch=branch, here=here, sha=sha, suites=suites, part=part)}]})["sha"]
-    commit = github.call("POST", f"{at}/commits", {"message": "Standards tries a new version of itself", "tree": tree, "parents": [head]})["sha"]
-    end(name, sha)
-    github.call("POST", f"{at}/refs", {"ref": f"refs/heads/{branch}", "sha": commit})
-    return commit, head
+        {"path": ".github/workflows/ci.yml", "mode": "100644", "type": "blob", "content": CI.format(
+            branch=branch, here=here, sha=sha, suites=suites, part="" if commit else f'      part: "{part}"\n')}]})["sha"]
+    made = github.call("POST", f"{at}/commits", {"message": "Standards tries a version of itself", "tree": tree, "parents": [head]})["sha"]
+    end(name, sha, NIGHT if commit else "")
+    github.call("POST", f"{at}/refs", {"ref": f"refs/heads/{branch}", "sha": made})
+    return made, head
 
 
-def end(name: str, sha: str) -> None:
+def end(name: str, sha: str, tail: str = "") -> None:
     try:
-        github.call("DELETE", f"repos/{name}/git/refs/heads/{BRANCH}{sha[:10]}")
+        github.call("DELETE", f"repos/{name}/git/refs/heads/{BRANCH}{sha[:10]}{tail}")
     except github.Error:
         pass  # it was not there; one that is left goes with the reconciler's `leftovers`
 
