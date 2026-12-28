@@ -145,7 +145,7 @@ class Signing(unittest.TestCase):
         self.log = []
         self.now = datetime.now(timezone.utc) + timedelta(days=days)
         folder = Path(tempfile.mkdtemp(dir=self.dir))
-        s = signing.Signer(self.page, appstore.Apple("issuer", "KEY1", key or self.api, f"http://127.0.0.1:{self.server.server_address[1]}"), self.key, folder, today=date.today() + timedelta(days=days), say=self.log.append)
+        s = signing.Signer(self.page, appstore.Apple("issuer", "KEY1", key or self.api, f"http://127.0.0.1:{self.server.server_address[1]}"), self.key, folder, today=datetime.now(timezone.utc).date() + timedelta(days=days), say=self.log.append)
         with mock.patch.object(appstore, "datetime", mock.Mock(wraps=datetime, now=lambda _z=None: self.now)):
             try:
                 s.run()
@@ -175,7 +175,7 @@ class Signing(unittest.TestCase):
         about, ipa = self.page.signed[0]
         self.assertEqual((about["app"], about["version"], about["build"], about["bundle"], about["phones"]), ("notes", "1.0.0", 1, f"{iphone.prefix()}.notes", ["p1"]))
         self.assertIn("GET issuer", self.apple.asked)  # codesign needs it beside the certificate
-        self.assertEqual(about["ends"], (date.today() + timedelta(days=365)).isoformat())
+        self.assertEqual(about["ends"], (datetime.now(timezone.utc).date() + timedelta(days=365)).isoformat())
         info, rights = self.inside(ipa)
         self.assertEqual((info["CFBundleIdentifier"], info["CFBundleShortVersionString"], info["CFBundleVersion"], info["StandardsPreview"], info["StandardsKey"], info["StandardsUpdates"]),
                          (f"{iphone.prefix()}.notes", "1.0.0", "1", 0, about["key"], "https://get.example.com/u/notes"))
@@ -244,7 +244,7 @@ class Signing(unittest.TestCase):
         done = []
         with mock.patch.object(self.apple, "let_in", lambda _h: True):
             for day in range(1, 730):
-                today = date.today() + timedelta(days=day)
+                today = datetime.now(timezone.utc).date() + timedelta(days=day)
                 newest = self.page.work["apps"][0]["versions"][0]
                 left = (date.fromisoformat(newest["ends"]) - today).days
                 self.assertGreater(left, 40, day)

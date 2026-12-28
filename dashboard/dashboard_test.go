@@ -614,9 +614,10 @@ func TestTheMetricsSayWhereTheTimeWent(t *testing.T) {
 	w := signedIn(t)
 	var n Numbers
 	w.ask("GET", "metrics?days=84", nil, &n)
-	last := n.Weeks[len(n.Weeks)-1]
+	// (not of this week: on a Monday morning it has a run or two, and nothing to say of main yet)
+	last := n.Weeks[len(n.Weeks)-2]
 	if len(n.Runs) < 30 || len(n.Repos) != 3 || n.Runs[0].At > n.Runs[1].At || last.Queue == nil || last.Cached == nil || last.Checks == nil || last.Slow == nil {
-		t.Errorf("%d runs of %v, this week %+v", len(n.Runs), n.Repos, last)
+		t.Errorf("%d runs of %v, last week %+v", len(n.Runs), n.Repos, last)
 	}
 	if len(n.Tiers) < 2 || n.Tiers[0].Target != 5 || n.Tiers[0].Middle <= 0 || n.Tiers[0].Slow < n.Tiers[0].Middle {
 		t.Errorf("tiers: %+v", n.Tiers)
