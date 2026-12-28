@@ -468,7 +468,7 @@ func (s *Server) phoneList(http.ResponseWriter, *http.Request) (Phones, error) {
 
 func (s *Server) phoneIcon(w http.ResponseWriter, r *http.Request) {
 	if !s.signedIn(r) {
-		fail(w, say{401, "sign in first"})
+		fail(w, errSignedOut)
 		return
 	}
 	id := r.PathValue("id")

@@ -224,9 +224,9 @@ func (s *Server) commandDo(_ http.ResponseWriter, r *http.Request) (MachinePage,
 	case err != nil:
 		return MachinePage{}, err
 	case !l.ended.IsZero():
-		return MachinePage{}, say{409, "The machine has ended."}
+		return MachinePage{}, say{status: 409, text: "The machine has ended."}
 	case action == "stop" && x.came != nil:
-		return MachinePage{}, say{409, "It has ended already."}
+		return MachinePage{}, say{status: 409, text: "It has ended already."}
 	case action == "stop":
 		x.stopped = true
 		l.adds(Work{Do: "stop", Of: x.N})
@@ -261,11 +261,11 @@ func fromBranch(branch, command string) string {
 func (s *Server) runCommand(_ http.ResponseWriter, r *http.Request) (CommandAt, error) {
 	var in CommandIn
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 64<<10)).Decode(&in); err != nil {
-		return CommandAt{}, say{400, "what to run did not come whole"}
+		return CommandAt{}, say{status: 400, text: "what to run did not come whole"}
 	}
 	in.Command, in.Keep = strings.TrimSpace(in.Command), slices.DeleteFunc(in.Keep, func(p string) bool { return strings.TrimSpace(p) == "" })
 	if !aRepo.MatchString(in.Repo) || machinesAtOnce[in.System] == 0 {
-		return CommandAt{}, say{400, "a command needs a repository and a system"}
+		return CommandAt{}, say{status: 400, text: "a command needs a repository and a system"}
 	}
 	repo, err := s.known(in.Repo)
 	if err != nil {
@@ -274,11 +274,11 @@ func (s *Server) runCommand(_ http.ResponseWriter, r *http.Request) (CommandAt, 
 	in.Branch = cmp.Or(in.Branch, repo.Default)
 	switch {
 	case in.Command == "":
-		return CommandAt{}, say{400, "Say what to run."}
+		return CommandAt{}, say{status: 400, text: "Say what to run."}
 	case !aBranch.MatchString(in.Branch) || strings.Contains(in.Branch, ".."):
-		return CommandAt{}, say{400, "That is no name of a branch."}
+		return CommandAt{}, say{status: 400, text: "That is no name of a branch."}
 	case len(in.Keep) > 20:
-		return CommandAt{}, say{400, "Twenty files or folders to keep are the most."}
+		return CommandAt{}, say{status: 400, text: "Twenty files or folders to keep are the most."}
 	}
 	x := Work{Do: "run", Run: in.Command, Name: firstLine(in.Command), Keep: in.Keep, Tell: in.Tell, Branch: in.Branch}
 	if portAsked.MatchString(x.Name) {
@@ -293,7 +293,7 @@ func (s *Server) runCommand(_ http.ResponseWriter, r *http.Request) (CommandAt, 
 		return CommandAt{}, err
 	}
 	if why != "" {
-		return CommandAt{}, say{409, "There is no machine now: " + why + "."}
+		return CommandAt{}, say{status: 409, text: "There is no machine now: " + why + "."}
 	}
 	at, err := s.hire(r.Context(), in, x)
 	s.done(r, "run a command", fmt.Sprintf("%s run %d: %s", in.Repo, at.Run, firstLine(in.Command)), err)
@@ -344,7 +344,7 @@ func (s *Server) hire(ctx context.Context, in CommandIn, x Work) (CommandAt, err
 		return CommandAt{}, err
 	}
 	if began.Run == 0 {
-		return CommandAt{}, say{502, "GitHub did not say which run becomes the machine."}
+		return CommandAt{}, say{status: 502, text: "GitHub did not say which run becomes the machine."}
 	}
 	x.Run = fromBranch(in.Branch, x.Run)
 	now := time.Now()
@@ -408,7 +408,7 @@ func lasted(seconds float64) string {
 // aFile answers with a file that came from a machine: `which` finds its name, what it is, and what it is called.
 func (s *Server) aFile(w http.ResponseWriter, r *http.Request, which func(l *line, n int) (name, kind, called string)) {
 	if !s.signedIn(r) {
-		fail(w, say{401, "sign in first"})
+		fail(w, say{status: 401, text: "sign in first"})
 		return
 	}
 	n, err := strconv.Atoi(r.PathValue("number"))

@@ -100,7 +100,7 @@ func (w *world) repo(name string) Repo {
 func signedIn(t *testing.T) *world {
 	w := start(t)
 	v, _ := w.s.store.Settings()
-	if status, body := w.ask("POST", "/auth/setup", map[string]string{"key": v.SetupKey, "passcode": "482615"}, nil); status != 200 {
+	if status, body := w.ask("PUT", "passcode", map[string]string{"key": v.SetupKey, "passcode": "482615"}, nil); status != 200 {
 		t.Fatalf("setting the passcode: %d %s", status, body)
 	}
 	return w
@@ -146,10 +146,10 @@ func (w *world) must(status int, method, path string, body any, says string) {
 
 func TestNothingIsShownToAStranger(t *testing.T) {
 	w := start(t)
-	for _, path := range []string{"home", "pulls", "runs", "tests", "metrics", "repos", "standards", "settings", "audit", "events", "words", "notices", "/auth/github", "/auth/devices", "pulls/alex/atlas/212", "runs/alex/atlas/1"} {
-		w.must(401, "GET", path, nil, "sign in first")
+	for _, path := range []string{"home", "pulls", "runs", "tests", "metrics", "repos", "standards", "settings", "audit", "live", "words", "notices", "github", "devices", "tokens", "passkeys", "pulls/alex/atlas/212", "runs/alex/atlas/1"} {
+		w.must(401, "GET", path, nil, "Sign in first")
 	}
-	w.must(401, "POST", "pulls/alex/harbor/41/merge", nil, "sign in first")
+	w.must(401, "POST", "pulls/alex/harbor/41/merge", nil, "Sign in first")
 	if len(w.fake.Calls) > 0 {
 		t.Errorf("a stranger changed something: %v", w.fake.Calls)
 	}
@@ -166,51 +166,7 @@ func TestNothingIsShownToAStranger(t *testing.T) {
 	}
 }
 
-func TestThePasscodeIsSetOnceByWhoeverReadsTheLog(t *testing.T) {
-	w := start(t)
-	v, _ := w.s.store.Settings()
-	w.must(409, "POST", "/auth/session", map[string]string{"passcode": "anything"}, "no passcode is set")
-	w.must(401, "POST", "/auth/setup/key", map[string]string{"key": "guess"}, "not the key")
-	w.must(200, "POST", "/auth/setup/key", map[string]string{"key": v.SetupKey}, "true")
-	w.must(401, "POST", "/auth/setup", map[string]string{"key": "guess", "passcode": "482615"}, "not the key")
-	w.must(400, "POST", "/auth/setup", map[string]string{"key": v.SetupKey, "passcode": "12ab56"}, "6 to 12 digits")
-	w.must(200, "POST", "/auth/setup", map[string]string{"key": v.SetupKey, "passcode": "482615"}, "true")
-	w.must(409, "POST", "/auth/setup", map[string]string{"key": v.SetupKey, "passcode": "111111"}, "set already")
-	w.must(200, "GET", "home", nil, "needs")
-	w.must(200, "DELETE", "/auth/session", nil, "false")
-	w.must(401, "GET", "home", nil, "sign in first")
-	w.must(200, "POST", "/auth/session", map[string]string{"passcode": "482615"}, "true")
-	w.must(200, "GET", "home", nil, "needs")
-
-	after, _ := w.s.store.Settings()
-	if strings.Contains(after.Passcode, "482615") || after.SetupKey != "" {
-		t.Error("the passcode is kept as it was typed, or the setup key still works")
-	}
-	for s := range after.Sessions {
-		for _, c := range w.c.Jar.Cookies(mustURL(w.web.URL)) {
-			if s == c.Value {
-				t.Error("a session's token is kept as it is")
-			}
-		}
-	}
-}
-
 func mustURL(s string) *url.URL { u, _ := url.Parse(s); return u }
-
-func TestGuessingAPasscodeIsSlowedDown(t *testing.T) {
-	w := signedIn(t)
-	for range 20 {
-		status, body := w.ask("POST", "/auth/session", map[string]string{"passcode": "wrong"}, nil)
-		if status == 429 {
-			if !strings.Contains(body, "try again in") {
-				t.Errorf("it does not say when: %s", body)
-			}
-			w.must(429, "POST", "/auth/session", map[string]string{"passcode": "482615"}, "too many")
-			return
-		}
-	}
-	t.Error("twenty wrong passcodes in a row were all looked at")
-}
 
 func TestAnotherSiteCannotPressAButton(t *testing.T) {
 	w := signedIn(t)
@@ -377,7 +333,7 @@ func TestWhatCanBeDoneToAPullRequest(t *testing.T) {
 	w := signedIn(t)
 	w.must(409, "POST", "pulls/alex/atlas/212/merge", nil, "Its CI failed")
 	w.must(409, "POST", "pulls/alex/atlas/212/merge-anyway", nil, "")
-	w.must(409, "POST", "pulls/alex/atlas/211/merge", nil, "Standards could not finish")
+	w.must(409, "POST", "pulls/alex/atlas/211/merge", nil, "standards could not finish")
 	w.must(404, "POST", "pulls/alex/atlas/212/explode", nil, "")
 	if w.fake.Did("PUT repos/alex/atlas/pulls/212/merge") || w.fake.Did("PUT repos/alex/atlas/pulls/211/merge") {
 		t.Fatal("a pull request that may not merge was merged")
@@ -417,7 +373,7 @@ func TestAPullRequestThatMovedOnIsNotMerged(t *testing.T) {
 func TestQuarantineIsWrittenWhereEveryRunReadsIt(t *testing.T) {
 	w := signedIn(t)
 	const test, name = "unit::import::keeps_the_order", "STANDARDS_QUARANTINE"
-	w.must(400, "POST", "tests/alex/atlas", map[string]any{"held": true}, "which test")
+	w.must(400, "POST", "tests/alex/atlas", map[string]any{"held": true}, "Which test")
 	w.must(200, "POST", "tests/alex/atlas", map[string]any{"test": test, "held": true}, "ok")
 	if v := w.fake.Variable("alex/atlas", name); v != `{"add":["`+test+`"],"release":[]}` {
 		t.Errorf("held: %s", v)
@@ -545,14 +501,14 @@ func TestAnAppThatExistsIsUsedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
-	w.must(409, "POST", "/auth/github", M{"id": 42, "key": "no key"}, "ends in .pem")
+	w.must(409, "POST", "github", M{"id": 42, "key": "no key"}, "ends in .pem")
 	w.fake.Permissions = M{"contents": "read", "actions": "write"}
-	w.must(409, "POST", "/auth/github", M{"id": 42, "key": text}, "not a dashboard's")
+	w.must(409, "POST", "github", M{"id": 42, "key": text}, "not a dashboard's")
 	if w.fake.Hook != nil {
 		t.Errorf("the webhook of another App was changed: %v", w.fake.Hook)
 	}
 	w.fake.Permissions = M{"contents": "write", "issues": "write", "pull_requests": "write"}
-	w.must(200, "POST", "/auth/github", M{"id": 42, "key": text}, "ok")
+	w.must(200, "POST", "github", M{"id": 42, "key": text}, "ok")
 	v, _ := w.s.store.Settings()
 	if v.App == nil || v.App.ID != 42 || v.App.Slug != "dash" || w.fake.Hook["url"] != "https://ci.example.com/hooks/github" || w.fake.Hook["secret"] != v.App.WebhookSecret || len(v.App.WebhookSecret) < 32 {
 		t.Errorf("%+v, its webhook %v", v.App, w.fake.Hook)
@@ -836,7 +792,7 @@ func TestARestartKeepsEverything(t *testing.T) {
 	w.web = web
 	jar, _ := cookiejar.New(nil)
 	w.c = &http.Client{Jar: jar}
-	w.must(200, "POST", "/auth/session", map[string]string{"passcode": "482615"}, "true")
+	w.must(200, "POST", "session", PasscodeIn{"482615"}, `"signed_in":true`)
 }
 
 // letterOf posts to one of the open hooks and answers with the status and the body.

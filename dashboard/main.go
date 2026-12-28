@@ -121,7 +121,7 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), appsKey: &Issuer{}, guard: &Guard{now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}
+	s := &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), appsKey: &Issuer{}, guard: &Guard{store: store, now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}
 	s.lines.dir, s.lines.all, s.lines.say = lines.dir, lines.all, s.commandEnded
 	watch.gone = s.machineGone
 	return s, nil
@@ -151,18 +151,4 @@ func (s *Server) connectGiven(ctx context.Context, id, key string) {
 		case <-time.After(wait):
 		}
 	}
-}
-
-// first says in the log how to set a passcode, until there is one.
-func (s *Server) first() error {
-	return s.store.Change(func(v *Settings) error {
-		if v.Passcode != "" {
-			return nil
-		}
-		if v.SetupKey == "" {
-			v.SetupKey = random(9)
-		}
-		slog.Info("no passcode is set yet: open the dashboard and give it this key", "key", v.SetupKey)
-		return nil
-	})
 }

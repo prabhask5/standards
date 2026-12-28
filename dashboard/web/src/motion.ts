@@ -7,7 +7,7 @@ export const hurry = (on: boolean) => void (hurried = on);
 export const still = () => hurried || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** Whether a page is on its way. */
 export const underWay = () => !!now;
-const narrow = () => window.matchMedia("(max-width: 48rem)").matches;
+const narrow = () => window.matchMedia("(max-width: 56.24rem)").matches;
 /** As iOS moves a page: fast at first, and a long way to rest. */
 export const EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 
@@ -110,7 +110,7 @@ export function lower(d: HTMLDialogElement | null | undefined): void {
   };
   if (still()) return over();
   d.dataset["leaves"] = "";
-  const to = narrow() ? { translate: "0 100%" } : { opacity: 0, scale: 0.97 };
+  const to = narrow() ? { translate: "0 110%" } : { opacity: 0, scale: 0.97 };
   const a = d.animate([{ translate: d.style.translate || "0 0" }, to], {
     duration: narrow() ? 230 : 120,
     easing: "cubic-bezier(0.4, 0, 1, 1)",

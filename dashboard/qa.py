@@ -4,8 +4,8 @@
     python3 dashboard/qa.py https://ci.example.com                      # reads only
     python3 dashboard/qa.py https://ci.example.com --press owner/name   # and presses what it can take back
 
-It is let in as any app: it prints an address and six signs, the owner opens the address and says yes, and at
-the end it signs itself out. What it presses it makes itself (a branch with a pull request in that repository,
+It comes in as any app: with a token of Settings, API tokens, in STANDARDS_TOKEN (or --token, which other programs
+of the computer can see). The token stays; whoever made it stops it. What it presses it makes itself (a branch with a pull request in that repository,
 a run of one suite) and takes away again. It never merges, releases or moves anything, and it changes nothing
 that was there. How the pages look is not its business: that is what /demo is for.
 
@@ -13,8 +13,6 @@ GitHub is asked with GITHUB_TOKEN or GH_TOKEN, or not at all without one.
 """
 
 import argparse
-import base64
-import hashlib
 import json
 import os
 import re
@@ -122,7 +120,7 @@ def stranger(c: Check, api: dict) -> None:
     status, _, text = c.ask("GET", "/health", token="")
     c.that(status == 200 and text.strip() == "ok", "/health", f"{status} {text[:200]}")
     status, _, text = c.ask("GET", "instance", token="")
-    c.that(status == 200 and '"standards-dashboard"' in text, "GET instance", f"{status} {text[:200]}: is a sign-in in front of /api/v1?")
+    c.that(status == 200 and '"api_version"' in text, "GET instance", f"{status} {text[:200]}: is a sign-in in front of /api/v1?")
     for path, methods in api["paths"].items():
         for method, op in methods.items():
             if op.get("security") == []:
@@ -152,21 +150,6 @@ def demo(c: Check) -> None:
     c.that('"needs"' not in text, "/demo has no API", text[:100])
 
 
-def let_in(c: Check, name: str) -> bool:
-    secret = secrets.token_urlsafe(48)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()).decode().rstrip("=")
-    print(f"\nOpen this and say yes, if it shows {challenge[:6]}:\n\n  {c.address}/pair?{urllib.parse.urlencode({'name': name, 'challenge': challenge})}\n", flush=True)
-    for _ in range(300):
-        status, _, text = c.ask("POST", "pair", {"verifier": secret}, token="")
-        if status == 200:
-            c.token = json.loads(text)["token"]
-            return True
-        if status not in (409, 429, 502):
-            break
-        time.sleep(3)
-    return c.that(False, "being let in", text[:200])
-
-
 def reads(c: Check, api: dict) -> dict:
     c.part("every page's data, against its description")
     defs = api["components"]["schemas"]
@@ -189,7 +172,7 @@ def reads(c: Check, api: dict) -> dict:
             c.that(False, f"{path} is described")
         return got
 
-    all_ = {p: read(p) for p in ("home", "repos", "pulls", "pulls/past?most=100", "runs?most=400", "tests?most=500", "standards", "machines", "iphone", "settings", "settings/hooks", "audit", "notices", "words")}
+    all_ = {p: read(p) for p in ("session", "home", "repos", "pulls", "pulls/past?most=100", "runs?most=400", "tests?most=500", "standards", "machines", "iphone", "settings", "settings/hooks", "audit", "notices", "words")}
     if any(x is None for x in all_.values()):
         return all_
     for p in all_["pulls"]:
@@ -255,15 +238,27 @@ def rules(c: Check, all_: dict) -> None:
         ("GET", "runs/nobody/nothing/1", None, 404, "not_there"),
         ("GET", "notices?after=yesterday", None, 400, "bad_request"),
         ("PUT", "settings", {"what": 1}, 400, "bad_request"),
-        ("POST", "pair", {"code": "made-up"}, 401, "old_code"),
         ("POST", "standards/channel", {"commit": "0" * 40}, None, None),
     ):
         status, _, text = c.ask(method, path, body)
         ok = status == want and f'"{code}"' in text if want else 400 <= status < 500
         c.that(ok, f"{method} {path} is refused as it should be", f"{status} {text[:160]}")
-    for method, path in (("POST", "/auth/pair/code"), ("GET", "/auth/devices"), ("DELETE", "/auth/session")):
-        status, _, _ = c.ask(method, path)
-        c.that(status != 200, f"{method} {path} is not for apps", str(status))
+    for method, path, body in (
+        ("GET", "tokens", None),
+        ("GET", "devices", None),
+        ("GET", "passkeys", None),
+        ("POST", "session", {}),
+        ("POST", "tokens", {"name": "made by a token"}),
+        ("DELETE", "tokens/nothing", None),
+        ("DELETE", "devices/nothing", None),
+        ("DELETE", "devices", None),
+        ("DELETE", "passkeys/nothing", None),
+        ("PUT", "passcode", {}),
+        ("POST", "passcode/check", {}),
+        ("DELETE", "session", None),
+    ):
+        status, _, text = c.ask(method, path, body)
+        c.that(status == 403 and '"browser_only"' in text, f"{method} {path} is not for a token", f"{status} {text[:160]}")
     status, head, _ = c.ask("GET", "words", head={"Origin": "https://evil.example.com", "Sec-Fetch-Site": "cross-site"}, token="")
     c.that(status in (401, 403) and not head.get("Access-Control-Allow-Origin"), "another site reads nothing", str(status))
     settings = all_["settings"]
@@ -283,15 +278,21 @@ class Ear(threading.Thread):
     def __init__(self, c: Check):
         super().__init__(daemon=True)
         self.c, self.heard, self.error, self.head = c, [], "", {}
+        self.beats = 0
 
     def run(self):
-        r = urllib.request.Request(self.c.address + "/api/v1/events", headers={"Authorization": "Bearer " + self.c.token, "User-Agent": "standards-qa", "Accept-Encoding": "gzip, br"})
+        r = urllib.request.Request(self.c.address + "/api/v1/live", headers={"Authorization": "Bearer " + self.c.token, "User-Agent": "standards-qa", "Accept-Encoding": "gzip, br"})
         try:
             with OPEN.open(r, timeout=60) as a:
                 self.head = a.headers
+                kind = ""
                 for line in a:
-                    if line.startswith(b"data:"):
-                        self.heard.append((time.monotonic(), line[5:].decode().strip()))
+                    if line.startswith(b"event:"):
+                        kind = line[6:].decode().strip()
+                    elif line.startswith(b"data:"):
+                        self.heard.append((time.monotonic(), f"{kind} {line[5:].decode().strip()}"))
+                    elif line.startswith(b":"):
+                        self.beats += 1
         except Exception as e:  # noqa: BLE001 (it is said below)
             self.error = str(e)
 
@@ -438,8 +439,11 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("address")
     p.add_argument("--press", metavar="OWNER/NAME", help="try the buttons on a pull request made in this repository")
-    p.add_argument("--name", default="The check of this dashboard", help="how it is listed among the apps")
+    p.add_argument("--token", default=os.environ.get("STANDARDS_TOKEN", ""), help="a token of Settings, API tokens; better in STANDARDS_TOKEN")
+    p.add_argument("--minutes", type=float, default=0, help="listen to the stream for so long, and say what broke it")
     a = p.parse_args()
+    if not a.token:
+        p.error("it needs a token: make one in the dashboard under Settings, API tokens, and give it in STANDARDS_TOKEN")
     c = Check(a.address)
     api = json.loads((HERE / "openapi.json").read_text())
     status, _, text = c.ask("GET", "openapi.json", token="")
@@ -448,29 +452,30 @@ def main() -> int:
         api = json.loads(text)
     stranger(c, api)
     demo(c)
-    if not c.token and not let_in(c, a.name):
+    c.token = a.token
+    if not c.that(c.ask("GET", "session")[0] == 200, "the token opens it"):
         return 1
     ear = Ear(c)
-    try:
-        ear.start()
-        c.that(ear.wait("^build:", 15) is not None, "the stream of events begins", ear.error)
-        all_ = reads(c, api)
-        if all(x is not None for x in all_.values()):
-            rules(c, all_)
-            token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-            if token:
-                github(c, os.environ.get("GITHUB_API", "https://api.github.com"), token, all_)
-        c.that(ear.wait("^here$", 40) is not None, "the stream lives", ear.error)
-        stream(c, ear)
-        if a.press:
-            press(c, ear, a.press)
-    finally:
-        c.ask("DELETE", "device")
-        if ear.head:
-            ear.join(5)
-            c.that(not ear.is_alive(), "its stream ends with its token")
-        status, _, _ = c.ask("GET", "home")
-        c.that(status == 401, "it is signed out again", str(status))
+    ear.start()
+    c.that(ear.wait("^ready ", 15) is not None, "the stream of events begins", ear.error)
+    all_ = reads(c, api)
+    if all(x is not None for x in all_.values()):
+        rules(c, all_)
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if token:
+            github(c, os.environ.get("GITHUB_API", "https://api.github.com"), token, all_)
+    end = time.monotonic() + 40
+    while time.monotonic() < end and not ear.beats:
+        time.sleep(0.2)
+    c.that(ear.beats > 0, "the stream lives", ear.error)
+    stream(c, ear)
+    if a.press:
+        press(c, ear, a.press)
+    if a.minutes:
+        c.part(f"the stream, for {a.minutes:g} minutes")
+        ear.join(a.minutes * 60)
+        c.that(ear.is_alive(), "nothing between ends the stream", ear.error or "it was closed")
+        print(f"  ({ear.beats} signs of life, {len(ear.heard) - 1} changes)")
     slow = sorted(c.slow, reverse=True)[:3]
     print(f"\n{c.good} things are as they should be, {len(c.bad)} are not. The slowest answers: " + ", ".join(f"{what} {took:.1f} s" for took, what in slow))
     return 1 if c.bad else 0

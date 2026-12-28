@@ -347,21 +347,21 @@ const SHAPES = {
     </>
   ),
   settings: () => (
-    <>
+    <div class="column">
       <Head under={false} />
-      {[1, 5, 2].map((fields, i) => (
-        <Part key={i}>
-          <div class="plate pad words">
-            {some(fields).map((f) => (
-              <div class="words" key={f}>
-                <Bone w={9} />
-                <Pressed w="100%" />
-              </div>
-            ))}
-          </div>
-        </Part>
-      ))}
-    </>
+      <ul class="plate settings">
+        {some(9).map((r) => (
+          <li key={r}>
+            <div class="setting">
+              <span class="what words">
+                <Bone w={8 + ((r * 3) % 5)} />
+                <Bone w={11 + ((r * 5) % 7)} h={0.625} />
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
   ),
 };
 export type Shape = keyof typeof SHAPES;

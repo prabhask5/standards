@@ -194,7 +194,7 @@ func TestWhatCanBePressedOnAnApp(t *testing.T) {
 	if got := w.fake.Wanted; !slices.Equal(got, []string{"try 1 41", "back 2 1.3.0", "gone 2 1.5.0"}) {
 		t.Errorf("wanted: %q", got)
 	}
-	w.must(409, "POST", "iphone/lantern/release", M{"kind": "minor"}, "everything that was merged is in 1.5.0")
+	w.must(409, "POST", "iphone/lantern/release", M{"kind": "minor"}, "Everything that was merged is in 1.5.0")
 	w.fake.Set(func() { w.fake.App["alex/lantern"] = []M{{"sha": "one"}, {"sha": "two"}} })
 	w.s.watch.one(t.Context(), "alex/lantern"+keyAbout)
 	if n := w.phones().of("alex/lantern").Changes; n != 2 {

@@ -52,23 +52,26 @@ func (s *Server) sayAnyway(ctx context.Context, app *App, on bool) error {
 	return nil
 }
 
-// setAnyway is the switch. Only the page has it: an app that was let in may merge, not change what may be merged.
+// AnywayDo is what the switch is to be.
+type AnywayDo struct {
+	On *bool `json:"on"`
+}
+
+// setAnyway is the switch.
 func (s *Server) setAnyway(w http.ResponseWriter, r *http.Request) (Prefs, error) {
-	var in struct {
-		On *bool `json:"on"`
-	}
+	var in AnywayDo
 	if err := read(r, &in); err != nil {
 		return Prefs{}, err
 	}
 	if in.On == nil {
-		return Prefs{}, say{400, "say whether it is on"}
+		return Prefs{}, say{400, "Say whether it is on.", 0}
 	}
 	v, err := s.store.Settings()
 	if err != nil {
 		return Prefs{}, err
 	}
 	if v.App == nil {
-		return Prefs{}, say{409, "the dashboard has no GitHub App yet"}
+		return Prefs{}, say{409, "The dashboard has no GitHub App yet.", 0}
 	}
 	err = s.sayAnyway(r.Context(), v.App, *in.On)
 	s.done(r, map[bool]string{true: "turn on", false: "turn off"}[*in.On], "Merge anyway", err)

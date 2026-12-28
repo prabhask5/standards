@@ -45,6 +45,8 @@
   --danger: #b3261e;
   --moving: #14508f;
   --idle: #8a9893;
+  --off: #b9c5bf;
+  --sure: #a02b2b;
   --added: #dcefe3;
   --removed: #f7dfdc;
   /* code: read on the plate and on both grounds above */
@@ -79,6 +81,8 @@
     --danger: #f2796f;
     --moving: #8bbcf0;
     --idle: #70807b;
+    --off: #3f4d4d;
+    --sure: #b8413b;
     --added: #17362a;
     --removed: #40211f;
     --c-word: #c9a6f5;
@@ -1683,7 +1687,7 @@ table.list {
 dialog {
   border: 0;
   border-radius: 12px;
-  background: var(--plate);
+  background: var(--ground);
   color: var(--ink);
   padding: 1.5rem;
   width: min(30rem, calc(100vw - 2rem));
@@ -1722,13 +1726,20 @@ dialog[data-leaves]::backdrop {
    own rules for buttons (doubled classes are to outweigh them) are not meant for it. */
 dialog .acts.acts {
   display: flex;
-  justify-content: flex-end;
+  gap: 0.625rem;
   width: auto;
-  margin-top: 1.5rem;
+  margin-top: 1.25rem;
 }
 dialog .acts.acts .button.button {
   order: 0;
+  flex: 1;
   width: auto;
+  min-height: 3.375rem;
+}
+.button.sure {
+  background: var(--sure);
+  border-color: var(--sure);
+  color: #fff;
 }
 .says {
   position: fixed;
@@ -1788,13 +1799,6 @@ dialog .acts.acts .button.button {
   justify-items: center;
   padding: 1.5rem;
 }
-.gate .asks {
-  width: min(26rem, calc(100vw - 3rem));
-}
-.signs code {
-  font-size: 1.75rem;
-  letter-spacing: 0.2em;
-}
 .gate form {
   width: min(22rem, calc(100vw - 3rem));
 }
@@ -1804,63 +1808,123 @@ dialog .acts.acts .button.button {
   font-weight: 600;
   font-size: 0.875rem;
 }
-/* Room for two lines from the start: the keys stay where they are. */
-.keypad .refusal {
-  min-height: 2.625rem;
+
+/* The passcode page: the picture above the keys on a phone, beside them on a computer. */
+.door {
+  max-width: none;
+  padding: 0;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: minmax(0, 20rem) auto;
+  align-content: space-between;
+  overflow: hidden;
+}
+.door .view {
+  overflow: hidden;
+  min-height: 0;
+}
+.coming {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.coming .train {
+  transform: translateY(calc(var(--near) * var(--way))) scale(calc(0.32 + var(--near) * 0.95));
+  transition: transform 0.6s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.coming .beam {
+  opacity: 0.34;
+  animation: beams 2.6s ease-in-out infinite;
+}
+@keyframes beams {
+  50% {
+    opacity: 0.17;
+  }
+}
+.coming .arm {
+  transition: transform 0.5s cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+.coming .signal {
+  fill: #b3261e;
+  transition: fill 0.3s;
+}
+.right .coming .arm {
+  transform: rotate(48deg);
+}
+.right .coming .signal {
+  fill: #4cc284;
+}
+.right .coming .train {
+  transform: translateY(90%) scale(4.6);
+  transition: transform 1.25s cubic-bezier(0.7, 0, 0.9, 0.5) 0.3s;
 }
 .keypad {
   display: grid;
   justify-items: center;
-  gap: 0.375rem;
-  width: min(19rem, calc(100vw - 3rem));
+  align-content: start;
   text-align: center;
+}
+.door .keypad {
+  padding: 1.5rem 1rem calc(1.5rem + env(safe-area-inset-bottom));
 }
 .digits {
   display: flex;
   justify-content: center;
-  gap: 0.875rem;
-  height: 0.875rem;
-  margin: 1.5rem 0 0.75rem;
+  align-items: center;
+  gap: 0.8125rem;
+  height: 1.375rem;
 }
 .digits span {
   width: 0.875rem;
   height: 0.875rem;
   border-radius: 50%;
-  border: 2px solid var(--idle);
-  transition:
-    background-color 0.1s,
-    border-color 0.1s,
-    scale 0.1s;
+  border: 2px solid var(--press);
+  transition: background-color 0.15s;
 }
 .digits .on {
   background: var(--press);
-  border-color: var(--press);
-  scale: 1.1;
+  animation: pops 0.28s;
+}
+@keyframes pops {
+  40% {
+    scale: 1.35;
+  }
 }
 .shake {
-  animation: shake 0.4s ease-in-out;
+  animation: shake 0.42s;
 }
 @keyframes shake {
-  20%,
+  20% {
+    translate: -10px;
+  }
+  40% {
+    translate: 9px;
+  }
   60% {
-    translate: -0.5rem;
+    translate: -6px;
   }
-  40%,
   80% {
-    translate: 0.5rem;
+    translate: 4px;
   }
+}
+/* What was wrong, and how long nothing is looked at, have their room from the start: the keys stay where they are. */
+.keypad .refusal {
+  height: 1.5rem;
+  margin-top: 0.375rem;
+  color: var(--soft);
+  font-size: 0.9375rem;
 }
 .keys {
   display: grid;
-  grid-template-columns: repeat(3, 4.75rem);
-  gap: 1rem 1.5rem;
-  margin: 0.75rem 0 1.5rem;
+  grid-template-columns: repeat(3, 4.625rem);
+  gap: 0.875rem 1.5rem;
+  margin-top: 1.875rem;
 }
 .keys button {
   display: grid;
   place-items: center;
-  width: 4.75rem;
-  height: 4.75rem;
+  width: 4.625rem;
+  height: 4.625rem;
   padding: 0;
   border: 1px solid var(--rule);
   border-radius: 50%;
@@ -1870,41 +1934,309 @@ dialog .acts.acts .button.button {
   line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
   transition:
-    scale 0.1s ease-out,
-    background-color 0.1s;
+    scale 0.12s,
+    background-color 0.12s,
+    opacity 0.2s;
 }
 .keys button:active {
-  scale: 0.94;
-  background: var(--rule);
+  scale: 0.9;
+  background: color-mix(in srgb, var(--press) 32%, var(--plate));
 }
-.keys .bare {
+.keys button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  scale: none;
+  background: var(--plate);
+}
+.keys .bare,
+.keys .bare:disabled {
   border-color: transparent;
   background: none;
-  color: var(--soft);
+  font-size: 0.9375rem;
+  font-weight: 600;
 }
-.keys .bare:disabled {
-  opacity: 0.35;
+.words {
+  margin-top: 1.625rem;
 }
-.keypad > .button {
+.words input {
   width: 100%;
   min-height: 3rem;
 }
-@media (max-height: 44rem) {
+.with-key {
+  width: 17.5rem;
+  min-height: 3.375rem;
+  margin-top: 1rem;
+}
+.button:has(> .icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+}
+.button .icon {
+  flex: none;
+}
+@media (max-height: 48rem) {
   .keys {
     grid-template-columns: repeat(3, 4rem);
     gap: 0.625rem 1.25rem;
+    margin-top: 1.25rem;
   }
   .keys button {
     width: 4rem;
     height: 4rem;
   }
+  .with-key {
+    min-height: 3rem;
+  }
+}
+@media (min-width: 56.25rem) {
+  .door {
+    grid-template: 100dvh / 7fr 5fr;
+  }
+  .door .keypad {
+    align-content: center;
+  }
+}
+
+/* Where one is chosen or changed: the same keys, with words above them. */
+.chooses {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  width: min(26rem, calc(100vw - 2.5rem));
+  max-width: 100%;
+  margin-inline: auto;
+  text-align: center;
+}
+.chooses .keypad {
+  margin-top: 1rem;
+}
+.chooses .back {
+  justify-self: start;
+}
+
+.offers {
+  grid-template-rows: 1fr auto;
+  align-items: center;
+  width: 100%;
+  padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));
+}
+.offers .stack {
+  width: min(26rem, calc(100vw - 2.5rem));
+  text-align: center;
+}
+.offer {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  max-width: 21rem;
+  text-align: center;
+}
+.offer .big {
+  color: var(--press);
+}
+.offer .big svg {
+  width: 6rem;
+  height: 6rem;
+  stroke-width: 1.3;
+}
+
+/* Settings: a list of pages, and each page a column. */
+.column {
+  max-width: 40rem;
+  margin-inline: auto;
+}
+.column > .plate + .plate,
+.column > :is(.two, form, section, .shown-once + .plate) {
+  margin-top: 1rem;
+}
+.column > section {
+  margin-top: 1.75rem;
+}
+.settings {
+  padding: 0;
+}
+.settings > li {
+  padding: 0;
+}
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  min-height: 3.75rem;
+  padding: 0.625rem 1rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+a.setting,
+button.setting {
+  cursor: pointer;
+}
+:is(a, button).setting:active {
+  background: var(--sunk);
+}
+.setting > .what {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.125rem;
+}
+.setting .title {
+  font-weight: 600;
+}
+.setting .under {
+  display: block;
+  color: var(--soft);
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+.setting > .icon {
+  flex: none;
+  color: var(--soft);
+}
+.setting select {
+  width: auto;
+}
+.setting > .button,
+.button.small {
+  flex: none;
+  width: auto;
+  min-height: 2.375rem;
+}
+.switch {
+  flex: none;
+  width: 3.25rem;
+  height: 2rem;
+  padding: 0.125rem;
+  border-radius: 1rem;
+  background: var(--off);
+  transition: background-color 0.2s;
+}
+.switch::before {
+  content: "";
+  display: block;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+  transition: translate 0.22s cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+[aria-checked="true"] > .switch {
+  background: var(--clear);
+}
+[aria-checked="true"] > .switch::before {
+  translate: 1.25rem;
+}
+.this-one {
+  color: var(--clear);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+.two .button,
+.button.wide,
+.column form .button.main {
+  width: 100%;
+  min-height: 3.375rem;
+}
+.button.wide {
+  margin-top: 0.75rem;
+}
+.column p.small.quiet {
+  margin-top: 0.75rem;
+}
+.shown-once {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+}
+.shown-once p.small.quiet {
+  margin: 0;
+}
+.copies {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 0.5rem;
+}
+.shown-once .title {
+  font-weight: 600;
+}
+.copies > div {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  font-weight: 400;
+}
+.copies code {
+  flex: 1;
+  min-width: 0;
+  padding: 0.875rem;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+.copies button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
 }
 
 .bar,
-.back,
 .shade {
   display: none;
+}
+.back {
+  display: none;
+  align-items: center;
+  gap: 0.125rem;
+  min-height: var(--tap);
+  margin: -0.5rem 0 0.25rem -0.375rem;
+  padding: 0 0.75rem 0 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.back svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+.back:active {
+  opacity: 0.5;
+}
+/* (on a computer only out of what has no other way back) */
+.back.shown,
+.back:has(+ :is(.column, .chooses)) {
+  display: flex;
+}
+@media (min-width: 56.25rem) {
+  .back:has(+ :is(.column, .chooses)) {
+    max-width: 40rem;
+    width: 100%;
+    margin-inline: auto;
+  }
 }
 
 /* From page to page on a phone (motion.ts): into a thing it slides in from the right over what was there, which
@@ -1962,7 +2294,7 @@ html[data-goes="over"]::view-transition-new(root) {
   }
 }
 
-@media (max-width: 48rem) {
+@media (max-width: 56.24rem) {
   .frame {
     display: block;
   }
@@ -1988,37 +2320,20 @@ html[data-goes="over"]::view-transition-new(root) {
   }
   .back {
     display: flex;
-    align-items: center;
-    gap: 0.125rem;
-    min-height: var(--tap);
-    margin: -0.5rem 0 0.25rem -0.375rem;
-    padding: 0 0.75rem 0 0;
-    border: 0;
-    background: none;
-    color: var(--link);
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .back svg {
-    width: 1.5rem;
-    height: 1.5rem;
-  }
-  .back:active {
-    opacity: 0.5;
   }
   /* A question rises from below, where the thumb is. */
   html:has(dialog[open]) {
     overflow: hidden;
   }
   dialog {
-    inset: auto 0 0;
-    width: 100%;
+    inset: auto 0.5rem calc(0.5rem + env(safe-area-inset-bottom) / 2);
+    width: calc(100% - 1rem);
     max-width: none;
     margin: 0;
     padding: 0;
     /* (what is in it scrolls, not the sheet: Safari forgets the corners of one that scrolls and moves) */
     overflow: visible;
-    border-radius: 1.25rem 1.25rem 0 0;
+    border-radius: 1rem;
   }
   .in-sheet {
     max-height: calc(100dvh - 3rem);
@@ -2031,7 +2346,7 @@ html[data-goes="over"]::view-transition-new(root) {
   }
   @keyframes rises {
     from {
-      transform: translateY(100%);
+      transform: translateY(110%);
     }
   }
   .in-sheet > header {

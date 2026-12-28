@@ -1,6 +1,7 @@
 // The demo: the whole interface over made-up data (world.ts), and journeys through it (journeys.ts) with a guide at
 // the foot of the screen. A journey is one story: what is done in it stays done, and it goes on when whoever looks
 // presses Next, or does themselves what is marked.
+import { dropLock } from "../lock";
 import { type ComponentType, render } from "preact";
 import { createPortal } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -8,6 +9,7 @@ import { forget, wire } from "../api";
 import { ICONS } from "../icons";
 import { enterDemo, leaveDemo } from "../mode";
 import { hurry } from "../motion";
+import { keys } from "../passkey";
 import { go, shown } from "../router";
 import { toast } from "../ui";
 import "./demo.css";
@@ -16,6 +18,10 @@ import { choice, dress, type Motion, type Theme, undress } from "./look";
 import { Hand, inRoom, type Journey, type Part, partsOf, room, targetOf } from "./play";
 import { always, keep, read, tab } from "./store";
 import { World } from "./world";
+
+/** No device is asked for a passkey here: it says yes after a moment. */
+const device = () => new Promise<unknown>((yes) => window.setTimeout(() => yes({}), 700));
+Object.assign(keys, { can: () => true, make: device, use: device, here: device });
 
 /** /demo while the mode is off. */
 export function Switch() {
@@ -123,13 +129,9 @@ function Demo({ App }: { App: ComponentType }) {
     const w = new World();
     world.current = w;
     wire.ask = w.ask;
-    wire.line = w.line;
+    wire.live = w.live;
     undress();
-    try {
-      localStorage.removeItem("standards-digits/demo"); // (how long the passcode is, which the page remembers)
-    } catch {
-      // nothing is remembered
-    }
+    dropLock();
     w.restart = () => setTurn((n) => n + 1);
     if (j) w.going(true);
     j?.first?.(w);
@@ -143,7 +145,7 @@ function Demo({ App }: { App: ComponentType }) {
     const w = new World();
     world.current = w;
     wire.ask = w.ask;
-    wire.line = w.line;
+    wire.live = w.live;
   }
 
   const stand = (j: Journey, step: number) => {

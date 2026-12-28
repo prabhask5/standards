@@ -107,7 +107,7 @@ func (s *Server) noticeList(_ http.ResponseWriter, r *http.Request) (Notices, er
 	if after != "" {
 		n, err := strconv.ParseInt(after, 10, 64)
 		if err != nil {
-			return out, say{400, "`after` is the number of a notice"}
+			return out, say{400, "`after` is the number of a notice.", 0}
 		}
 		out.Notices = slices.DeleteFunc(all, func(x Notice) bool { return x.ID <= n })
 	}

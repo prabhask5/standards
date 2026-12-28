@@ -1,10 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -20,7 +20,7 @@ type Hub struct {
 
 // Beat is short enough for whatever stands between: Cloudflare ends a stream that is silent for 100 seconds.
 func newHub() *Hub {
-	return &Hub{beat: 15 * time.Second, join: 50 * time.Millisecond, ears: map[*ear]bool{}, over: make(chan struct{})}
+	return &Hub{beat: 20 * time.Second, join: 50 * time.Millisecond, ears: map[*ear]bool{}, over: make(chan struct{})}
 }
 
 const most = 256 // names that wait for one listener; more than that is `all`
@@ -91,6 +91,16 @@ func (h *Hub) take(e *ear) []string {
 	return names
 }
 
+// Ready is the first word of a stream.
+type Ready struct {
+	Version string `json:"version"` // of the program that answers: another one after a deployment
+}
+
+// Changed says what to read again.
+type Changed struct {
+	Names []string `json:"names"`
+}
+
 // serve goes on for as long as whoever listens may: an app that is removed hears nothing more.
 func (h *Hub) serve(w http.ResponseWriter, r *http.Request, may func() bool) {
 	out := http.NewResponseController(w)
@@ -107,13 +117,16 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, may func() bool) {
 	// no-transform: a proxy that compressed the stream would hold it back until it had enough to compress.
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("X-Accel-Buffering", "no")
-	say := func(names ...string) bool {
+	say := func(text string) bool {
 		_ = out.SetWriteDeadline(time.Now().Add(20 * time.Second))
-		_, err := fmt.Fprint(w, "data: "+strings.Join(names, "\n\ndata: ")+"\n\n")
+		_, err := fmt.Fprint(w, text)
 		return err == nil && out.Flush() == nil
 	}
-	fmt.Fprint(w, "retry: 3000\n")
-	if !may() || !say("build:"+build()) { // (a page from before this one offers to load again)
+	event := func(kind string, v any) bool {
+		data, err := json.Marshal(v)
+		return err == nil && say("event: "+kind+"\ndata: "+string(data)+"\n\n")
+	}
+	if !may() || !event("ready", Ready{version()}) { // (a page from another version offers to load again)
 		return
 	}
 	beat := time.NewTicker(h.beat)
@@ -130,7 +143,7 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, may func() bool) {
 				return
 			}
 		case <-beat.C:
-			if !may() || !say("here") { // (who hears nothing for longer connects anew)
+			if !may() || !say(": beat\n\n") { // (who hears nothing for longer connects anew)
 				return
 			}
 		case <-e.wake:
@@ -139,7 +152,7 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, may func() bool) {
 			}
 		case <-due:
 			due = nil
-			if names := h.take(e); len(names) > 0 && !say(names...) {
+			if names := h.take(e); len(names) > 0 && !event("change", Changed{names}) {
 				return
 			}
 		}

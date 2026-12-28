@@ -55,6 +55,24 @@
         ],
         "type": "object"
       },
+      "AnywayDo": {
+        "properties": {
+          "on": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "AppVersion": {
         "properties": {
           "ends": {
@@ -112,6 +130,20 @@
         "required": [
           "name",
           "ok"
+        ],
+        "type": "object"
+      },
+      "Changed": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "names"
         ],
         "type": "object"
       },
@@ -176,6 +208,23 @@
           "id",
           "name",
           "state"
+        ],
+        "type": "object"
+      },
+      "Choice": {
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "now": {
+            "type": "string"
+          },
+          "passcode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "passcode"
         ],
         "type": "object"
       },
@@ -331,6 +380,22 @@
           "at",
           "current",
           "newer"
+        ],
+        "type": "object"
+      },
+      "Connect": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "manifest": {
+            "additionalProperties": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "manifest"
         ],
         "type": "object"
       },
@@ -506,6 +571,30 @@
           "failures",
           "flakes",
           "broken"
+        ],
+        "type": "object"
+      },
+      "DeviceLine": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "this": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "seen",
+          "this"
         ],
         "type": "object"
       },
@@ -836,28 +925,24 @@
       },
       "Instance": {
         "properties": {
-          "api": {
+          "api_version": {
             "type": "integer"
           },
-          "build": {
-            "type": "string"
+          "configured": {
+            "type": "boolean"
           },
           "name": {
             "type": "string"
           },
-          "pair": {
+          "version": {
             "type": "string"
-          },
-          "ready": {
-            "type": "boolean"
           }
         },
         "required": [
           "name",
-          "api",
-          "build",
-          "ready",
-          "pair"
+          "version",
+          "api_version",
+          "configured"
         ],
         "type": "object"
       },
@@ -1017,6 +1102,33 @@
           "files",
           "size",
           "at"
+        ],
+        "type": "object"
+      },
+      "KeyIn": {
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "KnownApp": {
+        "properties": {
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "key"
         ],
         "type": "object"
       },
@@ -1440,6 +1552,23 @@
         ],
         "type": "object"
       },
+      "NewKey": {
+        "properties": {
+          "attestation": {
+            "format": "base64url",
+            "type": "string"
+          },
+          "client": {
+            "format": "base64url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "attestation"
+        ],
+        "type": "object"
+      },
       "Notice": {
         "properties": {
           "at": {
@@ -1680,37 +1809,118 @@
         ],
         "type": "object"
       },
-      "PairIn": {
+      "PasscodeIn": {
         "properties": {
-          "code": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "verifier": {
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "Paired": {
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "token": {
+          "passcode": {
             "type": "string"
           }
         },
         "required": [
-          "token",
+          "passcode"
+        ],
+        "type": "object"
+      },
+      "PasskeyAsk": {
+        "properties": {
+          "algorithms": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "challenge": {
+            "format": "base64url",
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "known": {
+            "items": {
+              "format": "base64url",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "user": {
+            "format": "base64url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge",
+          "host",
+          "name",
+          "user",
+          "algorithms",
+          "known"
+        ],
+        "type": "object"
+      },
+      "PasskeyIn": {
+        "properties": {
+          "challenge": {
+            "format": "base64url",
+            "type": "string"
+          },
+          "made": {
+            "$ref": "#/components/schemas/NewKey"
+          }
+        },
+        "required": [
+          "challenge",
+          "made"
+        ],
+        "type": "object"
+      },
+      "PasskeyLine": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "made": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
           "id",
-          "name"
+          "name",
+          "made",
+          "seen"
+        ],
+        "type": "object"
+      },
+      "PasskeyUse": {
+        "properties": {
+          "challenge": {
+            "format": "base64url",
+            "type": "string"
+          },
+          "used": {
+            "$ref": "#/components/schemas/UsedKey"
+          }
+        },
+        "required": [
+          "challenge",
+          "used"
         ],
         "type": "object"
       },
@@ -2332,6 +2542,53 @@
         ],
         "type": "object"
       },
+      "Ready": {
+        "properties": {
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "Refused": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "signed_out",
+                  "wrong",
+                  "not_there",
+                  "not_so",
+                  "moved_on",
+                  "no_github",
+                  "github_refused",
+                  "github_down",
+                  "wait",
+                  "bad_request",
+                  "other_site",
+                  "browser_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
       "Release": {
         "properties": {
           "draft": {
@@ -2765,6 +3022,41 @@
           "name",
           "verdict",
           "seconds"
+        ],
+        "type": "object"
+      },
+      "Session": {
+        "properties": {
+          "choose": {
+            "type": "boolean"
+          },
+          "digits": {
+            "type": "integer"
+          },
+          "github": {
+            "type": "boolean"
+          },
+          "passcode": {
+            "type": "boolean"
+          },
+          "passkey": {
+            "type": "boolean"
+          },
+          "signed_in": {
+            "type": "boolean"
+          },
+          "wait": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "passcode",
+          "digits",
+          "signed_in",
+          "choose",
+          "github",
+          "passkey",
+          "wait"
         ],
         "type": "object"
       },
@@ -3227,6 +3519,97 @@
         ],
         "type": "object"
       },
+      "TokenIn": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "TokenLine": {
+        "properties": {
+          "begin": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "made": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "begin",
+          "made",
+          "seen"
+        ],
+        "type": "object"
+      },
+      "TokenMade": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "begin": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "made": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "begin",
+          "made",
+          "seen",
+          "token",
+          "address"
+        ],
+        "type": "object"
+      },
       "Trouble": {
         "properties": {
           "again": {
@@ -3250,6 +3633,33 @@
           "title",
           "text",
           "again"
+        ],
+        "type": "object"
+      },
+      "UsedKey": {
+        "properties": {
+          "client": {
+            "format": "base64url",
+            "type": "string"
+          },
+          "data": {
+            "format": "base64url",
+            "type": "string"
+          },
+          "id": {
+            "format": "base64url",
+            "type": "string"
+          },
+          "signature": {
+            "format": "base64url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "client",
+          "data",
+          "signature"
         ],
         "type": "object"
       },
@@ -3411,51 +3821,32 @@
       },
       "Wrong": {
         "properties": {
-          "code": {
-            "anyOf": [
-              {
-                "enum": [
-                  "signed_out",
-                  "not_there",
-                  "not_so",
-                  "moved_on",
-                  "old_code",
-                  "not_yet",
-                  "no_github",
-                  "github_refused",
-                  "github_down",
-                  "wait",
-                  "bad_request",
-                  "other_site"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
           "error": {
-            "type": "string"
+            "$ref": "#/components/schemas/Refused"
           }
         },
         "required": [
-          "error",
-          "code"
+          "error"
         ],
         "type": "object"
       }
     },
     "securitySchemes": {
-      "app": {
-        "description": "The token POST /api/v1/pair gave.",
+      "browser": {
+        "description": "The browser the owner signed in with. No token can do what only this may.",
+        "in": "cookie",
+        "name": "standards",
+        "type": "apiKey"
+      },
+      "token": {
+        "description": "One from Settings, API tokens. It begins with st_ and does not run out.",
         "scheme": "bearer",
         "type": "http"
       }
     }
   },
   "info": {
-    "description": "What the dashboard's page shows and does, for other programs. It grows: fields, routes and words of a list are added, and none is taken away or changes its meaning, so leave out what you do not know. Every GET answers with an ETag. See docs/dashboard.md, For other programs.",
+    "description": "What the dashboard's page shows and does, for other programs. It grows: fields, routes and words of a list are added, and none is taken away or changes its meaning, so leave out what you do not know. Every GET answers with an ETag. See docs/dashboard.md, For other programs, and docs/iphone-app.md.",
     "title": "The standards dashboard",
     "version": "1"
   },
@@ -3492,9 +3883,9 @@
         "summary": "What was done here, newest first."
       }
     },
-    "/api/v1/device": {
+    "/api/v1/devices": {
       "delete": {
-        "operationId": "leave",
+        "operationId": "signOutEverywhere",
         "responses": {
           "200": {
             "content": {
@@ -3517,25 +3908,156 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "The app signs itself out: its token ends."
-      }
-    },
-    "/api/v1/events": {
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Signs every browser out, this one too. Tokens go on working."
+      },
       "get": {
-        "operationId": "events",
+        "operationId": "devices",
         "responses": {
           "200": {
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
-                  "type": "string"
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceLine"
+                  },
+                  "type": "array"
                 }
               }
             },
-            "description": "It goes on until one side ends it."
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
           }
         },
-        "summary": "A stream of names (server-sent events, one `data:` each), each saying what to read again. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `iphone`: the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the apps that were let in.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: the machines that stay: one came or went or does something else, or a job of CI got a runner or waits for one.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\n`build:…` comes first and names the program: another one after a deployment. `here` comes every 15 seconds and says only that the connection lives. What was told while nobody listened is not told again: read what is shown once more after connecting. The stream has no end of its own; a token does not run out while one is open, and a stream ends at once when its token does. A client leaves out a name it does not know."
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "The browsers that are signed in, whoever asks first."
+      }
+    },
+    "/api/v1/devices/{id}": {
+      "delete": {
+        "operationId": "signOutDevice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Signs one out."
+      }
+    },
+    "/api/v1/github": {
+      "get": {
+        "operationId": "connectGitHub",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connect"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "The form that has GitHub make the App."
+      },
+      "post": {
+        "operationId": "useApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnownApp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Connects an App that is there already."
       }
     },
     "/api/v1/home": {
@@ -3592,7 +4114,7 @@
           }
         },
         "security": [],
-        "summary": "What this server is. An answer that is not this JSON means that a sign-in in front of it covers /api/v1."
+        "summary": "What this server is, for whoever has its address. An answer that is not this JSON means that a sign-in in front of it covers /api."
       }
     },
     "/api/v1/iphone": {
@@ -3685,6 +4207,24 @@
           }
         },
         "summary": "Does something with an app, and answers how it is from then on. try: signs what a pull request makes of it. back: an earlier version comes out again. withdraw: its page offers the one before. release: what is merged and in no version. pushes: whether they come."
+      }
+    },
+    "/api/v1/live": {
+      "get": {
+        "operationId": "live",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "It goes on until one side ends it."
+          }
+        },
+        "summary": "One stream (server-sent events) that goes on for as long as you hold it. `ready` comes at once: its data is a `Ready`. `change` comes for whatever changed: its data is a `Changed`, whose names say what to read again. A line `: beat` comes every 20 seconds and says that the connection lives. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `iphone`: the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the browsers that are signed in.\n- `tokens`: the API tokens.\n- `passkeys`: the passkeys.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: the machines that stay: one came or went or does something else, or a job of CI got a runner or waits for one.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\nWhat was told while nobody listened is not told again: after `ready`, read once more what you show. The stream has no end of its own; a stream ends at once when its token is stopped or its browser is signed out. A client leaves out a name it does not know."
       }
     },
     "/api/v1/machines": {
@@ -4092,14 +4632,14 @@
         "summary": "What is worth telling the owner, oldest first: for an app's own pushes. The event `notice` says that there is another."
       }
     },
-    "/api/v1/pair": {
-      "post": {
-        "operationId": "pair",
+    "/api/v1/passcode": {
+      "put": {
+        "operationId": "setPasscode",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PairIn"
+                "$ref": "#/components/schemas/Choice"
               }
             }
           },
@@ -4110,7 +4650,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Paired"
+                  "$ref": "#/components/schemas/Session"
                 }
               }
             },
@@ -4128,7 +4668,205 @@
           }
         },
         "security": [],
-        "summary": "A token for the code the owner's browser came back with, or that was copied from Settings."
+        "summary": "Sets the passcode, 6 to 12 digits: the first with the setup key, another with the one there is."
+      }
+    },
+    "/api/v1/passcode/check": {
+      "post": {
+        "operationId": "checkPasscode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasscodeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Whether it is the passcode, for the lock of a browser that is signed in. A wrong one counts."
+      }
+    },
+    "/api/v1/passkeys": {
+      "get": {
+        "operationId": "passkeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PasskeyLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "The passkeys of this address."
+      },
+      "post": {
+        "operationId": "addPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PasskeyLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Keeps a new one."
+      }
+    },
+    "/api/v1/passkeys/ask": {
+      "post": {
+        "operationId": "askPasskey",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyAsk"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [],
+        "summary": "The question a passkey answers, once and within five minutes."
+      }
+    },
+    "/api/v1/passkeys/{id}": {
+      "delete": {
+        "operationId": "removePasskey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PasskeyLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Removes one."
       }
     },
     "/api/v1/pictures/{owner}/{name}/{commit}/{path}": {
@@ -4927,6 +5665,181 @@
         "summary": "Runs it again or stops it, and answers how it is from then on."
       }
     },
+    "/api/v1/session": {
+      "delete": {
+        "operationId": "signOut",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Signs this browser out."
+      },
+      "get": {
+        "operationId": "session",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [],
+        "summary": "Whether whoever asks is signed in, and what the way in looks like."
+      },
+      "post": {
+        "operationId": "signIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasscodeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [],
+        "summary": "Signs a browser in with the passcode. After five wrong ones, everybody's together, none is looked at for 30 seconds, then for twice as long each time, up to an hour."
+      }
+    },
+    "/api/v1/session/key": {
+      "post": {
+        "operationId": "checkKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [],
+        "summary": "Whether the setup key is the one in the server's log."
+      }
+    },
+    "/api/v1/session/passkey": {
+      "post": {
+        "operationId": "signInWithPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyUse"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [],
+        "summary": "Signs a browser in with a passkey."
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "operationId": "settings",
@@ -4988,7 +5901,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which only the dashboard's own page turns on."
+        "summary": "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`)."
       }
     },
     "/api/v1/settings/hooks": {
@@ -5017,6 +5930,44 @@
           }
         },
         "summary": "Whether GitHub's webhooks arrive."
+      }
+    },
+    "/api/v1/settings/merge-anyway": {
+      "put": {
+        "operationId": "setMergeAnyway",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnywayDo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prefs"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Turns \"Merge anyway\" on or off."
       }
     },
     "/api/v1/settings/test-push": {
@@ -5323,6 +6274,129 @@
         "summary": "Puts a test into quarantine or lets it out. `test` is its suite and its `id`, as suite::id."
       }
     },
+    "/api/v1/tokens": {
+      "get": {
+        "operationId": "tokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TokenLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "The API tokens, the newest first."
+      },
+      "post": {
+        "operationId": "makeToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenMade"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Makes one. It is said this once, and does not run out."
+      }
+    },
+    "/api/v1/tokens/{id}": {
+      "delete": {
+        "operationId": "stopToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TokenLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Stops one: it opens nothing any more, and its streams end at once."
+      }
+    },
     "/api/v1/words": {
       "get": {
         "operationId": "words",
@@ -5354,7 +6428,10 @@
   },
   "security": [
     {
-      "app": []
+      "token": []
+    },
+    {
+      "browser": []
     }
   ]
 }

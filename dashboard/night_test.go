@@ -174,7 +174,7 @@ func TestAFailedNightUntilItIsFixed(t *testing.T) {
 	if got := n.told(); len(got) != 3 || got[2] != "good atlas: the nightly is fixed|Everything that failed has passed since." {
 		t.Errorf("the pushes are %q", got)
 	}
-	n.must(409, "POST", "repos/alex/atlas/fix", nil, "no nightly run is left")
+	n.must(409, "POST", "repos/alex/atlas/fix", nil, "No nightly run is left")
 	// The night itself stays what it was.
 	if r := n.theRun(90001); r.State != "failed" || n.repo("alex/atlas").Nightly != "failed" {
 		t.Errorf("the night is %s now", r.State)
@@ -222,7 +222,7 @@ func TestACheckThatCannotBegin(t *testing.T) {
 	n.s.watch.waited()
 	n.stands("a check that nobody started", "failed", 90002, "browser")
 	n.fake.Set(func() { n.fake.OldFlow = true })
-	n.must(409, "POST", "repos/alex/atlas/fix", nil, "its ci.yml cannot check a nightly yet")
+	n.must(409, "POST", "repos/alex/atlas/fix", nil, "Its ci.yml cannot check a nightly yet")
 }
 
 func TestTheNextNightTakesItsPlace(t *testing.T) {

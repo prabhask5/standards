@@ -15,6 +15,7 @@ from . import changes, config, discover, github, history, merged, plan, report
 MARK = report.ISSUE.format(mode="nightly")
 STATE = re.compile(r"<!-- standards:night (\{.*\}) -->")
 DETAIL = "<!-- standards:detail -->"
+OURS = "passes with the standards of the last green night and fails with today's, on the same commit: standards' to mend, not this repository's"
 TITLE = "Nightly fix: "  # what templates/ci.yml calls a check
 WIDER = ("secrets", "cmake-lint", "fuzz", "go-fuzz")  # what does more at night than on main: a pass there proves nothing
 SHOWN = 3  # of a suite's failed tests, in the issue
@@ -127,7 +128,8 @@ def body(repo: str, state: dict, detail: str) -> str:
     for name, w in state["left"].items():
         n = w["failed"]
         what = f"{n} failed" if n else "could not be finished"
-        lines.append(f"- ❌ **{name}**: {what} in this {_run(repo, w['run'])}" + "".join(f"\n  - {t}" for t in w["tests"]))
+        whose = f". It {OURS}" if state.get("ours", {}).get(name, {}).get("whole") else ""
+        lines.append(f"- {'◌' if whose else '❌'} **{name}**: {what} in this {_run(repo, w['run'])}{whose}" + "".join(f"\n  - {t}" for t in w["tests"]))
     lines += [f"- ✅ **{n}**: passed since, in this {_run(repo, w['run'])}" for n, w in state["fixed"].items()]
     lines += [f"- ◌ **{n}**: is no longer a suite of this repository" for n in state["gone"]]
     lines += ["", f"The nightly: {_run(repo, state['run'])}. A merge that can matter to what is left has it checked by itself, and this closes when all of it has passed.", ""]
@@ -210,7 +212,9 @@ def settle(repo: str, record: dict, version: str, root: Path, branch: str, of: s
     if check:
         state.pop("check", None)
         state["held"] = record["run_id"] if record["outcome"] == "pending" else ""
-        state["standards"] = version or state["standards"]
+        if version and version != state["standards"]:  # (what was said of the version before says nothing of this one)
+            state.pop("ours", None)
+            state["standards"] = version
         for name, jobs in units(record).items():
             if name in state["left"] and record["outcome"] != "pending" and _bad(jobs):
                 bad = _bad(jobs)

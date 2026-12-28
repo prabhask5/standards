@@ -31,8 +31,9 @@ jobs:
           image="ghcr.io/${OWNER,,}/${GITHUB_REPOSITORY#*/}-dashboard"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx create --use >/dev/null
+          version="$(date -u +%Y.%m.%d)-${GITHUB_SHA:0:7}" # what the dashboard says it is
           for try in 1 2 3; do
-            docker buildx build --platform linux/amd64,linux/arm64 --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            docker buildx build --platform linux/amd64,linux/arm64 --build-arg "VERSION=$version" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
               -t "$image:latest" -t "$image:$GITHUB_SHA" --push dashboard && exit 0
             sleep $((try * 30))
           done

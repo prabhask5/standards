@@ -216,7 +216,7 @@ func TestAPictureOfAPrivateRepositoryIsFetchedForItsReader(t *testing.T) {
 			t.Errorf("%s: %+v", no, res)
 		}
 	}
-	w.must(200, "DELETE", "/auth/session", nil, "false")
+	w.must(200, "DELETE", "session", nil, "true")
 	if res := w.fetch("pictures/alex/recipes/" + sha + "/a%20list%20%28long%29/b.png"); res.status != 401 {
 		t.Errorf("signed out: %+v", res)
 	}
