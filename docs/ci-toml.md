@@ -239,6 +239,7 @@ Asked for with `standards release <patch|minor|major|pre>`, the dashboard, or *R
 | `installer` | The install script to ship |
 | `files` | Names of the files, where installers already look for them: `{ "tool-linux-{arch}" = "tool" }`. Default: `<name>-<version>-<target>.tar.gz` |
 | `include` | What goes into the archives beside the program. Default: `README.md`, `LICENSE` |
+| `images` | Container images, for amd64 and arm64, on GitHub's registry: `{ "tool-web" = "web" }` is `ghcr.io/<owner>/tool-web:<version>`, from `web/Dockerfile` and built as [`image.toml`](#images) says. A Dockerfile with `ARG VERSION` is told its version. They are there when the release is public, and `latest` is the latest release's. GitHub makes a new package private: make it public once, in its settings |
 
 ## `[iphone]`
 

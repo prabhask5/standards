@@ -21,8 +21,9 @@ BUILD_KEYS = {"script", "fetch", "files"}
 TOP_KEYS = {"version", "suite", "build", "release", "hygiene", "generated", "container", "iphone"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
 FORBID_KEYS = {"match", "why", "in", "not-in", "unless"}
-RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include", "mac"}
+RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include", "mac", "images"}
 RELEASE_WHEN = ("asked", "merge")
+IMAGE_NAME = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")  # as registries take them
 PACKAGES = ("deb", "rpm")
 
 # Keys that other CI systems have and standards decides by itself, with the reason given.
@@ -182,6 +183,15 @@ def _release(table: dict, problems: list[str], root: Path | None) -> dict:
     for name, binary in files.items():
         if binary not in out.get("binaries", []):
             problems.append(f"release.files: {name!r} is made of {binary!r}, which is not in release.binaries")
+    images = table.get("images", {})
+    if not isinstance(images, dict) or not all(isinstance(f, str) for f in images.values()):
+        problems.append("release.images: must be a table of image name = the folder of its Dockerfile")
+        images = {}
+    for name, folder in images.items():
+        if not IMAGE_NAME.fullmatch(name):
+            problems.append(f"release.images: {name!r} is not a name an image can have")
+        if root is not None and not (root / folder / "Dockerfile").is_file():
+            problems.append(f"release.images: there is no {folder}/Dockerfile")
     return out
 
 

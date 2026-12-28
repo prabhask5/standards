@@ -1,5 +1,8 @@
 """Releases: which version is next, what its files are, and that nothing goes out half done."""
 
+import contextlib
+import hashlib
+import io
 import json
 import os
 import shutil
@@ -14,7 +17,10 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
+import standards  # noqa: E402
 from standards_ci import config, release  # noqa: E402
+
+DOCKER = os.environ.get("CI") and shutil.which("docker") and shutil.which("skopeo") and subprocess.run(["docker", "info"], capture_output=True).returncode == 0
 
 TMP = tempfile.TemporaryDirectory(prefix="standards-tests-")
 tempfile.tempdir = TMP.name  # what these tests make goes when they end
@@ -379,12 +385,153 @@ class Publishing(unittest.TestCase):
                 release.publish("alex/tool", self.ABOUT, self.files)
 
 
+class Images(unittest.TestCase):
+    ABOUT = {"version": "1.1.0", "tag": "v1.1.0", "last": "1.0.0", "pre": False, "commit": "abc"}
+    RELEASE = {"images": {"tool-web": "web"}}
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "web").mkdir()
+        (self.root / "web/image.toml").write_text('context = ".."\ntarget = "slim"\n')
+        (self.root / "web/Dockerfile").write_text("FROM scratch AS slim\nARG VERSION\nLABEL said=$VERSION\nCOPY note /note\n")
+        (self.root / "note").write_text("hello")
+        self.ran = []
+
+    def run_with(self, does=lambda command: None):
+        def run(root, command, **env):
+            self.ran.append((root, command))
+            does(command)
+        return mock.patch.multiple(release, _run=run, PAUSE=0)
+
+    def archive(self, arch, images=1):
+        """What buildx writes: one image in OCI's layout."""
+        out = self.root / "images"
+        out.mkdir(exist_ok=True)
+        blob = json.dumps({"for": arch}).encode()
+        sha = hashlib.sha256(blob).hexdigest()
+        index = {"schemaVersion": 2, "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": f"sha256:{sha}", "size": len(blob), "annotations": {"a": "b"}}] * images}
+        with tarfile.open(out / f"tool-web-{arch}.tar", "w") as tar:
+            for name, data in ((f"blobs/sha256/{sha}", blob), ("index.json", json.dumps(index).encode())):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        return out
+
+    def test_each_image_is_built_for_each_architecture_on_its_own_kind_of_machine(self):
+        self.assertEqual(release.image_jobs(self.RELEASE), [{"image": "tool-web", "arch": "amd64", "runs_on": "ubuntu-24.04"}, {"image": "tool-web", "arch": "arm64", "runs_on": "ubuntu-24.04-arm"}])
+        self.assertEqual(release.image_jobs({"when": "asked"}), [])
+
+    def test_it_is_built_as_it_is_tested_and_told_its_version(self):
+        with self.run_with(), mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "alex/tool"}):
+            made = release.build_image(self.root, self.RELEASE, self.ABOUT, "tool-web", "arm64", self.root / "out")
+        folder, command = self.ran[0]
+        said = " ".join(command)
+        self.assertEqual((folder, command[-1], made.name), (self.root / "web", "..", "tool-web-arm64.tar"))
+        for part in ("--platform linux/arm64", "--build-arg VERSION=1.1.0", "--target slim", "image.version=1.1.0", "image.revision=abc", "image.source=https://github.com/alex/tool", f"type=oci,dest={made}"):
+            self.assertIn(part, said)
+        self.assertNotIn("push", said)
+
+    def test_what_the_network_did_is_tried_again_and_what_stays_broken_is_said(self):
+        fails = [1, 1]
+        with self.run_with(lambda command: (_ for _ in ()).throw(release.Refused("no")) if fails and fails.pop() else None):
+            release.build_image(self.root, self.RELEASE, self.ABOUT, "tool-web", "amd64", self.root / "out")
+        self.assertEqual(len(self.ran), 3)
+        with self.run_with(lambda command: (_ for _ in ()).throw(release.Refused("no"))), self.assertRaises(release.Refused):
+            release.build_image(self.root, self.RELEASE, self.ABOUT, "tool-web", "amd64", self.root / "out")
+
+    def test_both_architectures_are_one_image_under_its_version_and_not_yet_the_latest(self):
+        self.archive("amd64")
+        out, seen = self.archive("arm64"), {}
+
+        def look(command):
+            layout = Path(command[-2].removeprefix("oci:"))
+            top = json.loads((layout / "index.json").read_text())["manifests"][0]
+            whole = (layout / "blobs/sha256" / top["digest"].removeprefix("sha256:")).read_bytes()
+            self.assertEqual(top["digest"], f"sha256:{hashlib.sha256(whole).hexdigest()}")
+            seen["digest"], seen["of"] = top["digest"], json.loads(whole)["manifests"]
+            for one in seen["of"]:
+                self.assertEqual((layout / "blobs/sha256" / one["digest"].removeprefix("sha256:")).stat().st_size, one["size"])
+        with self.run_with(look):
+            got = release.push_images(self.root, self.RELEASE, self.ABOUT, "Alex", out)
+        self.assertEqual(got, {"ghcr.io/alex/tool-web": seen["digest"]})
+        self.assertEqual([m["platform"]["architecture"] for m in seen["of"]], ["amd64", "arm64"])
+        self.assertEqual([c[-1] for _, c in self.ran], ["docker://ghcr.io/alex/tool-web:1.1.0"])
+        self.ran.clear()
+        with self.run_with():
+            release.latest_images(self.root, self.RELEASE, self.ABOUT, "Alex")
+        self.assertEqual([c[-2:] for _, c in self.ran], [["docker://ghcr.io/alex/tool-web:1.1.0", "docker://ghcr.io/alex/tool-web:latest"]])
+
+    def test_an_image_that_is_not_whole_is_never_pushed(self):
+        out = self.archive("amd64")
+        with self.run_with(), self.assertRaisesRegex(release.Refused, "tool-web-arm64.tar"):
+            release.push_images(self.root, self.RELEASE, self.ABOUT, "alex", out)
+        self.archive("arm64", images=2)
+        with self.run_with(), self.assertRaisesRegex(release.Refused, "holds 2 images"):
+            release.push_images(self.root, self.RELEASE, self.ABOUT, "alex", out)
+        self.assertEqual(self.ran, [])
+
+    def steps(self, latest=True, **broken):
+        """The two steps of the workflow, and what each did, in order."""
+        did = []
+        (self.root / "tests").mkdir()
+        (self.root / "tests/ci.toml").write_text('version = 2\n[release]\nimages = { "tool-web" = "web" }\n')
+        (self.root / "dist").mkdir()
+
+        def does(name, value=None):
+            def do(*a):
+                did.append(name)
+                if name in broken:
+                    raise release.Refused(name)
+                return value
+            return do
+        fakes = {"can_publish": does("can publish"), "draft": does("draft"), "push_images": does("images", {"ghcr.io/alex/tool-web": "sha256:12"}), "publish_crates": does("crates", ""),
+                 "publish": does("public", latest), "latest_images": does("latest")}
+        with mock.patch.multiple(release, **fakes), mock.patch.object(standards.github, "upsert_issue"), contextlib.redirect_stdout(io.StringIO()):
+            for what in ("images", "publish"):
+                if standards.main(["--root", str(self.root), "release", what, "--about", json.dumps(self.ABOUT), "--repo", "alex/tool", "--out", str(self.root / "dist"), "--images", "images", "--sums", str(self.root / "sums")]):
+                    break
+        return did
+
+    def test_the_images_are_there_before_the_release_is_public_and_latest_after(self):
+        did = self.steps()
+        self.assertEqual(did[:3], ["can publish", "draft", "images"])
+        self.assertLess(did.index("images"), did.index("public"))
+        self.assertEqual(did[-1], "latest")
+        self.assertEqual((self.root / "sums").read_text(), "12  ghcr.io/alex/tool-web\n")
+
+    def test_a_pre_release_or_an_older_one_does_not_become_the_latest(self):
+        self.assertNotIn("latest", self.steps(latest=False))
+
+    def test_images_that_cannot_be_pushed_stop_the_release(self):
+        self.assertNotIn("public", self.steps(images=True))
+
+    @unittest.skipUnless(DOCKER, "needs Docker, which CI has")
+    def test_with_docker_and_skopeo_themselves(self):
+        subprocess.run(["docker", "buildx", "create", "--name", "of-the-test", "--use", "--bootstrap"], check=True, capture_output=True)
+        self.addCleanup(subprocess.run, ["docker", "buildx", "rm", "of-the-test"], capture_output=True)
+        for arch in release.RUNNERS:
+            release.build_image(self.root, self.RELEASE, self.ABOUT, "tool-web", arch, self.root / "out")
+        digest = release.join({a: self.root / f"out/tool-web-{a}.tar" for a in release.RUNNERS}, self.root / "image")
+        subprocess.run(["skopeo", "copy", "--all", "--preserve-digests", f"oci:{self.root}/image", f"dir:{self.root}/there"], check=True, capture_output=True)
+        self.assertEqual(f"sha256:{hashlib.sha256((self.root / 'there/manifest.json').read_bytes()).hexdigest()}", digest)
+        for arch in release.RUNNERS:
+            said = json.loads(subprocess.run(["skopeo", "inspect", "--override-arch", arch, f"oci:{self.root}/image"], check=True, capture_output=True, text=True).stdout)
+            self.assertEqual((said["Architecture"], said["Labels"]["said"]), (arch, "1.1.0"))
+
+
 class Configuration(unittest.TestCase):
     def test_what_a_repository_says(self):
         got = config.parse('version = 2\n[release]\nwhen = "merge"\nbinaries = ["a"]\nfiles = { "a-{arch}" = "a" }\n[suite.install]\nrun = "tests/install.sh"\nneeds = "release"\n')
         self.assertEqual(got.release["files"], {"a-{arch}": "a"})
-        with self.assertRaisesRegex(config.ConfigError, "images"):
+        with self.assertRaisesRegex(config.ConfigError, "images: must be a table"):
             config.parse('version = 2\n[release]\nimages = ["x"]\n')
+        with self.assertRaisesRegex(config.ConfigError, "not a name an image can have"):
+            config.parse('version = 2\n[release]\nimages = { "Tool:1" = "." }\n')
+        with self.assertRaisesRegex(config.ConfigError, "no web/Dockerfile"):
+            config.parse('version = 2\n[release]\nimages = { "tool" = "web" }\n', Path(tempfile.mkdtemp()))
+        with self.assertRaisesRegex(config.ConfigError, "pictures"):
+            config.parse('version = 2\n[release]\npictures = ["x"]\n')
         with self.assertRaisesRegex(config.ConfigError, "names no build"):
             config.parse('version = 2\n[suite.install]\nrun = "tests/install.sh"\nneeds = "release"\n')
 
