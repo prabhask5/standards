@@ -12,6 +12,7 @@ import json
 import os
 import secrets
 import shlex
+import signal
 import subprocess
 import sys
 import tarfile
@@ -61,9 +62,12 @@ def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60,
                 return json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
             said = e.read().decode("utf-8", "replace").strip()[:300]
-            if e.code in (404, 410):
+            if e.code == 404 and said == worker.NO_HOST:  # a new version of the dashboard is coming up
+                if n == tries:
+                    raise Refused("the dashboard is not there") from None
+            elif e.code in (404, 410):
                 raise Lost(said) from None
-            if e.code < 500 or n == tries:
+            elif e.code < 500 or n == tries:
                 raise Refused(f"the dashboard answered {e.code}: {said}") from None
         except (OSError, ValueError) as e:
             if n == tries:
@@ -100,9 +104,27 @@ class One:
         self.file.touch(0o600)
         self.file.write_text(json.dumps(self.is_))
 
-    def forget(self) -> None:
+    @property
+    def before(self) -> Path:
+        """The machine that was here and has ended: what its commands said can still be asked for."""
+        return self.file.with_suffix(".was")
+
+    def forget(self, ended: bool = False) -> None:
         self.is_ = {}
+        if ended and self.file.exists():
+            self.file.replace(self.before)
         self.file.unlink(missing_ok=True)
+        if not ended:
+            self.before.unlink(missing_ok=True)
+
+    def was(self) -> "One | None":
+        """That one, to ask it."""
+        try:
+            one = One(self.root, self.system)
+            one.is_ = json.loads(self.before.read_text())
+            return one
+        except (OSError, ValueError):
+            return None
 
     def ask(self, method: str, path: str = "", data=None, **kw):
         return ask(method, self.at + path, self.is_["secret"], data, **kw)
@@ -129,7 +151,7 @@ class One:
         except Lost:  # before its first word nobody but GitHub knows of it: whoever asked may have had to go meanwhile
             now = {"is": "", "going": [], "stands": {"state": "asked" if not self.is_.get("called") and self.comes() else "ended"}}
         if now["stands"]["state"] == "ended":
-            self.forget()
+            self.forget(ended=True)
             return None
         return now
 
@@ -233,10 +255,37 @@ def finished(one: One, n: int, out=None) -> dict:
             return got["came"]
 
 
-def run(one: One, command: list[str], files: bool = True, name: str = "", within: str = "") -> int:
+def hold(one: One, seconds: int) -> None:
+    """Nobody takes the machine for this long after each command, though CI waits for a runner."""
+    one.ask("POST", "/work", json.dumps({"do": "hold", "hold": seconds}).encode())
+
+
+def answers(one: One, n: int, port: int, within: str = "", patience: int = 120) -> None:
+    """Waits until something listens at a port there, or the command that was to do so has ended."""
+    line = f"for i in $(seq {patience * 2}); do (exec 3<>/dev/tcp/localhost/{port}) 2>/dev/null && exit 0; sleep 0.5; done; exit 1"
+    asks = one.work(do="run", run=machines.inside(within, line) if within else line, name=f"port {port}" + (f" of {within}" if within else ""))
+    at = 0
+    while True:
+        got = one.ask("GET", f"/work/{asks}?from=0&wait=1", timeout=60)
+        said = one.ask("GET", f"/work/{n}?from={at}", timeout=60)
+        sys.stdout.buffer.write(base64.b64decode(said["output"] or ""))
+        sys.stdout.flush()
+        at = said["next"]
+        if said["came"]:
+            one.work(do="stop", of=asks)
+            raise Refused(f"the server ended before anything answered at port {port}, with exit code {said['came']['code']}")
+        if got["came"]:
+            if got["came"]["code"]:
+                raise Refused(f"nothing answers at port {port} after {patience} seconds; the command still runs there")
+            return
+
+
+def run(one: One, command: list[str], files: bool = True, name: str = "", within: str = "", serve: int = 0, detach: bool = False, holds: int | None = None, keep: list[str] | None = None) -> int:
     """The command on the machine, as if it ran here: its output, and its exit code. `name` is what the owner sees
     instead of the command; `within`, a virtual machine there that `up` left."""
     now = start(one)
+    if holds is not None:
+        hold(one, holds)
     if files:
         send(one, now)
     here = Path.cwd().resolve()
@@ -244,11 +293,39 @@ def run(one: One, command: list[str], files: bool = True, name: str = "", within
     line = command[0] if len(command) == 1 else shlex.join(command)
     if within:
         name, line = name or f"{within}: {line}"[:200], machines.inside(within, line)
-    n = one.work(do="run", run=line, folder=folder, **({"name": name} if name else {}))
+    # (what is kept is named from here, and packed from the top of the repository)
+    kept = [os.path.normpath(os.path.join(folder, p)) for p in keep or []]
+    n = one.work(do="run", run=line, folder=folder, **({"name": name} if name else {}), **({"serve": serve} if serve else {}), **({"keep": kept} if kept else {}))
+    if serve:
+        before = signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))  # as ctrl-c: the server ends too
+        stays = False
+        try:
+            answers(one, n, serve, within)
+            stays = detach
+            if not detach:
+                return door.open_(one, serve, within)
+        except KeyboardInterrupt:
+            return 130
+        finally:
+            signal.signal(signal.SIGTERM, before)
+            if not stays:
+                try:
+                    one.work(do="stop", of=n)
+                except (Lost, Refused):
+                    pass
+    if detach:
+        print(f"command {n} runs on the machine: `standards machine follow {n}` shows what it prints, and waits for its end")
+        return 0
+    return follow(one, n)
+
+
+def follow(one: One, n: int, stops: bool = True) -> int:
+    """What a command prints until it ends, and its exit code."""
     try:
         came = finished(one, n, sys.stdout.buffer)
     except KeyboardInterrupt:
-        one.work(do="stop", of=n)
+        if stops:
+            one.work(do="stop", of=n)
         return 130
     if came.get("says"):
         print(f"standards: {came['says']}", file=sys.stderr)
@@ -283,6 +360,7 @@ def up(one: One, suite: str, system: str) -> int:
 
 def stop(one: One) -> None:
     if not one.is_:
+        one.forget()
         return
     try:
         one.ask("DELETE", tries=2)
@@ -309,15 +387,32 @@ def command(root: Path, args) -> int:
                 raise Refused("say what to run: standards machine run -- cargo test")
             try:
                 within = getattr(args, "within", "")
-                return run(one, line, not args.no_files and not within, within=within)
+                if within and getattr(args, "keep", None):
+                    raise Refused("--keep takes files of the machine itself, not of a virtual machine on it")
+                return run(one, line, not args.no_files and not within, within=within, serve=getattr(args, "serve", 0), detach=getattr(args, "detach", False),
+                           holds=getattr(args, "hold", None), keep=getattr(args, "keep", None))
             except Lost as e:
                 raise Refused(f"the machine is gone ({e}). What ran there ended with it; run this again for a new one") from None
         if args.what == "up":
             return up(one, args.suite, args.system)
         if args.what == "open":
             return door.open_(one, args.port, args.within, args.host, args.at)
+        if args.what == "follow":
+            now = one.stands()
+            n = args.number or max(now.get("commands", now["going"]) if now else [], default=0)
+            if now and not n:
+                raise Refused("nothing runs on it")
+            asked = one if now else one.was()
+            if not asked or not n:
+                raise Refused("this checkout has no machine" + (": say the number of the command, to hear what it said" if asked else ""))
+            try:
+                return follow(asked, n, stops=False)
+            except Lost:
+                raise Refused(f"what command {n} said is not kept any more: that is an hour after the machine has ended") from None
         if args.what == "start":
             now = start(one)
+            if args.hold is not None:
+                hold(one, args.hold)
             print("ready: " + ", ".join(f"{k} {v}" for k, v in (now["stands"].get("tools") or {}).items()))
         elif args.what == "get":
             get(one, args.paths, Path(args.to))

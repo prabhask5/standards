@@ -59,6 +59,7 @@ func run() error {
 	go s.watch.run(ctx)
 	go s.watch.tend(ctx)
 	go s.follow(ctx)
+	go s.lines.tend(ctx)
 	go s.phonesAgain(ctx)
 	go s.connectGiven(ctx, os.Getenv("GITHUB_APP_ID"), os.Getenv("GITHUB_APP_KEY"))
 	go func() {
@@ -80,6 +81,7 @@ func run() error {
 		defer cancel()
 		_ = server.Shutdown(end)
 	}()
+	defer s.lines.outputs() // (what is said in the last second before a new version comes)
 	slog.Info("the dashboard is up", "address", s.address)
 	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -115,12 +117,14 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	// (What was on its way to a machine when the program ended is nobody's any more.)
-	lines := filepath.Join(dir, "lines")
-	if err := errors.Join(os.RemoveAll(lines), os.MkdirAll(lines, 0o700)); err != nil {
+	lines, err := remembered(filepath.Join(dir, "lines"))
+	if err != nil {
 		return nil, err
 	}
-	return &Server{lines: Lines{dir: lines, all: map[string]*line{}}, store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), appsKey: &Issuer{}, guard: &Guard{store: store, now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}, nil
+	s := &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), appsKey: &Issuer{}, guard: &Guard{store: store, now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}
+	s.lines.dir, s.lines.all, s.lines.say = lines.dir, lines.all, s.commandEnded
+	watch.gone = s.machineGone
+	return s, nil
 }
 
 // connectGiven connects a dashboard that has no App to the one its settings name, so that an empty data

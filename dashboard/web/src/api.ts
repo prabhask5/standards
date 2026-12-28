@@ -282,12 +282,52 @@ export interface Machine {
   run: number;
   system: "linux" | "macos";
   created: string;
-  state: "waits" | "preparing" | "works" | "idle" | "elsewhere" | "stopping";
+  state: "waits" | "preparing" | "works" | "idle" | "elsewhere" | "stopping" | "ended";
   branch?: string;
   /** The step it is at, or its command: the last one where it is idle. */
   what?: string;
   since: string;
   url: string;
+  /** How many go on there, servers left out. */
+  commands?: number;
+  ports?: number[];
+  /** Until when nobody takes it from whoever uses it. */
+  held?: string;
+  /** It has a page of its own. */
+  page?: boolean;
+  /** When what it left goes. */
+  until?: string;
+}
+export interface Command {
+  number: number;
+  run: string;
+  state: "waits" | "runs" | "passed" | "failed" | "stopped";
+  code: number;
+  began: string;
+  seconds: number;
+  port?: number;
+  says?: string;
+  again: boolean;
+}
+/** One machine and all that was done on it. */
+export interface MachinePage extends Machine {
+  began: string;
+  ends: string;
+  hold_for?: number;
+  why?: string;
+  all: Command[];
+  kept: { of: number; paths: string[]; files: number; size: number; at: string; says?: string }[];
+  pictures: { path: string; src: string; at: string }[];
+}
+export interface CommandAt {
+  repo: string;
+  run: number;
+  number: number;
+  new: boolean;
+}
+export interface Printed {
+  text: string;
+  lost: boolean;
 }
 export interface Places {
   going: Machine[];
@@ -295,12 +335,13 @@ export interface Places {
   /** Jobs of CI that have no runner yet. */
   waits: number;
   room: boolean;
-  /** There is room though CI waits: the owner lets the agents have one always. */
 }
 export interface Room {
   minutes: { used: number; included: number; left: number; again: string };
   linux: Places;
   macos: Places;
+  /** Those that left something to look at. */
+  ended: Machine[];
 }
 export interface Week {
   start: string;

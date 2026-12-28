@@ -405,6 +405,8 @@ export function Prose({ html }: { html: string }) {
 export function Entry({
   to,
   href,
+  pick,
+  picked,
   title,
   lines,
   state,
@@ -413,6 +415,9 @@ export function Entry({
 }: {
   to?: string;
   href?: string;
+  /** It chooses what the page shows below. */
+  pick?: () => void;
+  picked?: boolean;
   title: string;
   /** What is said under the title: beside each other on a wide screen, a line each on a phone. */
   lines: ComponentChildren[];
@@ -432,6 +437,10 @@ export function Entry({
           <a href={href} class="plain title">
             <Soft text={title} />
           </a>
+        ) : pick ? (
+          <button type="button" class="title" aria-pressed={picked} onClick={pick}>
+            <Soft text={title} />
+          </button>
         ) : (
           <p class="title">{title}</p>
         )}

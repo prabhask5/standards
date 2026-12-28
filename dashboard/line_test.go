@@ -278,7 +278,8 @@ func TestNothingIsLeftOfAMachineThatEnded(t *testing.T) {
 	}
 	w.line("POST", aLine+"/work", "FAKE-secret", M{"do": "run", "run": "make"}, nil)
 	w.line("DELETE", aLine, "FAKE-secret", nil, nil)
-	if left, _ := os.ReadDir(w.s.lines.dir); len(left) != 0 {
+	w.s.lines.outputs()
+	if left, _ := os.ReadDir(w.s.lines.dir); len(left) != 1 { // what became of it, for whoever asks
 		t.Errorf("%d files are left", len(left))
 	}
 	if code, _ := w.line("POST", aLine+"/next", key, M{}, nil); code != 410 {
@@ -295,6 +296,9 @@ func TestNothingIsLeftOfAMachineThatEnded(t *testing.T) {
 	w.s.lines.mu.Unlock()
 	if code, _ := w.line("GET", aLine, "FAKE-secret", nil, nil); code != 404 {
 		t.Errorf("two hours later: %d", code)
+	}
+	if left, _ := os.ReadDir(w.s.lines.dir); len(left) != 0 {
+		t.Errorf("two hours later %d files are left", len(left))
 	}
 }
 
@@ -433,6 +437,48 @@ func TestACommandRunsOnAMachine(t *testing.T) {
 	if n := len(w.fake.Machines); n != 1 {
 		t.Errorf("%d machines were asked for", n)
 	}
+	// A command that nobody waits for goes on while a new version of the dashboard takes the place of this one, and what
+	// it leaves is there afterwards.
+	out, bad, code = run(here, "run", "--detach", "--keep", "shots", "--", "echo begins; until [ -e go ]; do sleep 0.1; done; mkdir shots; printf 'not really' > shots/home.png; echo ends; exit 4")
+	number, _, _ := strings.Cut(strings.TrimPrefix(out, "command "), " ")
+	if code != 0 || !strings.Contains(out, "machine follow "+number) {
+		t.Fatalf("code %d: %s%s", code, out, bad)
+	}
+	time.Sleep(500 * time.Millisecond)
+	w.replaced()
+	if out, bad, code = run(here, "run", "--no-files", "touch go"); code != 0 {
+		t.Fatalf("after the new version: %d %s%s", code, out, bad)
+	}
+	if out, bad, code = run(here, "follow", number); code != 4 || out != "begins\nends\n" {
+		t.Errorf("code %d: %q %s", code, out, bad)
+	}
+	w.s.lines.mu.Lock()
+	for i := 0; i < 50 && len(w.s.lines.theLine("alex/atlas", "99001").kept) == 0; i++ {
+		w.s.lines.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		w.s.lines.mu.Lock()
+	}
+	if l := w.s.lines.theLine("alex/atlas", "99001"); len(l.kept) != 1 || l.kept[0].Files != 1 || len(l.pictures) != 1 || l.pictures[0].Path != "shots/home.png" {
+		t.Errorf("it left %+v and %+v", l.kept, l.pictures)
+	}
+	w.s.lines.mu.Unlock()
+
+	// A server: it opens here once it answers, and is ended with the door.
+	taken, _ := net.Listen("tcp", "127.0.0.1:0")
+	_, there, _ := net.SplitHostPort(taken.Addr().String())
+	_ = taken.Close()
+	if _, bad, code = run(here, "run", "--serve", there, "--", "echo no; exit 3"); code != 3 || !strings.Contains(bad, "the server ended before anything answered") {
+		t.Errorf("a server that does not start: %d %s", code, bad)
+	}
+	if out, bad, code = run(here, "run", "--serve", there, "--detach", "--hold", "20m", "--", "exec python3 -m http.server --bind 127.0.0.1 "+there); code != 0 {
+		t.Errorf("a server: %d %s%s", code, out, bad)
+	}
+	w.s.lines.mu.Lock()
+	if l := w.s.lines.theLine("alex/atlas", "99001"); l.works() || !l.held(time.Now()) || l.hold != 20*time.Minute {
+		t.Errorf("with a server alone it works: %t, held: %t, for %s", l.works(), l.held(time.Now()), l.hold)
+	}
+	w.s.lines.mu.Unlock()
+
 	// A port of it at an address here: what a page asks goes there, and what streams streams.
 	at := make(chan http.Header, 9)
 	page := httptest.NewServer(http.HandlerFunc(func(a http.ResponseWriter, r *http.Request) {
@@ -487,6 +533,14 @@ func TestACommandRunsOnAMachine(t *testing.T) {
 	}
 	if _, bad, code = run(here, "up", "nothing"); code != 3 || !strings.Contains(bad, "no suite with virtual machines") {
 		t.Errorf("up: %d %s", code, bad)
+	}
+	// It ends by itself, and what a command said can still be asked for; not once its owner ended it.
+	w.s.machineGone("alex/atlas", "99001")
+	if out, bad, code = run(here, "follow", number); code != 4 || out != "begins\nends\n" {
+		t.Errorf("after its end: code %d: %q %s", code, out, bad)
+	}
+	if _, bad, code = run(here, "follow"); code != 3 || !strings.Contains(bad, "say the number") {
+		t.Errorf("follow without a number: %d %s", code, bad)
 	}
 	if out, bad, code = run(here, "stop"); code != 0 {
 		t.Errorf("stop: %s%s", out, bad)

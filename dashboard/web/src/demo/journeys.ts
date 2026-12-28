@@ -4,6 +4,7 @@
 import { go } from "../router";
 import { wear } from "./look";
 import { type Find, having, heading, type Journey, type Part, type Step } from "./play";
+import { drawn, type World } from "./world";
 import { hasOlder, needs, pulls, REPO, runs, runsOut, signsNow, TERMS, TOO_LONG } from "./specimens";
 
 const narrow = window.matchMedia("(max-width: 56.24rem)").matches;
@@ -48,6 +49,18 @@ const visit = (to: string): Part => ({
     w.restart();
   },
 });
+const visitNow = (w: World, to: string) => {
+  go(to, false, "over");
+  w.restart();
+};
+/** A picture of an app, as a test takes it. */
+const SHOT = (n: number) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100"><rect width="160" height="100" fill="#f4f6f5"/><rect width="160" height="12" fill="#cdd6d1"/><rect x="10" y="22" width="${60 + n * 15}" height="7" rx="2" fill="#51615d"/>${[
+    0, 1, 2,
+  ]
+    .slice(n)
+    .map((i) => `<rect x="10" y="${38 + i * 18}" width="140" height="13" rx="3" fill="#fff" stroke="#cdd6d1"/>`)
+    .join("")}</svg>`;
 const main = () => document.querySelector("#app main")?.textContent ?? "";
 const TOP = see(() => document.querySelector("#app main h1"));
 /** Not every repository has as much to draw. */
@@ -929,7 +942,7 @@ export const journeys = (): Journey[] => [
     steps: [
       arrives("The machines, before they are read."),
       {
-        says: "None is in use. Below is what an agent could have now.",
+        says: "None is in use. Below is what there is for nothing.",
         next: "CI is busy",
         do: {
           then: (w) => {
@@ -972,15 +985,16 @@ export const journeys = (): Journey[] => [
               since: ago(50_000),
             });
             w.hires("alex/lantern", "macos", { state: "elsewhere", since: ago(11 * 60_000) });
+            w.hires("alex/atlas", "macos", { state: "elsewhere", branch: "rows", since: ago(25 * 60_000) });
           },
         },
       },
       {
         says: "One has nothing to do and ends by itself after ten minutes. One is used by a program that says nothing of it here.",
-        do: see(heading("Available now")),
+        do: see(heading("Free time left")),
       },
       {
-        says: "Both Macs are taken, so nobody gets another.",
+        says: "Every Mac there may be at once is taken, so nobody gets another.",
         next: "CI needs one",
         do: {
           then: (w) => {
@@ -1019,9 +1033,211 @@ export const journeys = (): Journey[] => [
       {
         says: "The agent hears it at once, GitHub takes a moment, and the list closes the gap.",
         plays: true,
-        do: see(heading("Available now")),
+        do: see(heading("Free time left")),
       },
       { says: "A Mac is available again." },
+    ],
+  },
+  {
+    id: "jobs",
+    name: "A job of your own",
+    says: "A command that is too much for your own computer: it runs on a machine for nothing, and what it made is there when you come back.",
+    to: "/machines",
+    first: (w) => w.hold(/\/(repos|machines\/.+)/),
+    steps: [
+      { says: "The command is what you ask for. Which machine it runs on is taken care of.", do: { tap: "Run a command" } },
+      arrives("The form, before it is there."),
+      {
+        says: "Nothing is there yet for this repository and branch, so a new machine will come.",
+        do: [{ choose: "Repository", to: "alex/atlas" }, { type: "Branch", text: "faster-import" }, { tap: "Run" }],
+      },
+      {
+        says: "It wants to know what to run. A folder it makes is to be kept.",
+        do: [
+          { type: "Command", text: "make fuzz" },
+          { type: "Files to keep", text: "found, report" },
+          { then: (w) => w.hold(/\/machines\/.+/) },
+          { tap: "Run" },
+        ],
+      },
+      arrives("The machine's page, before it is there."),
+      {
+        says: "The command waits here until GitHub has given the machine. You can close the page now.",
+        next: "It comes",
+        do: {
+          then: (w) => {
+            const m = w.machines[0]!;
+            w.hired(m, { state: "works" });
+            w.commanded(m, w.done.get(m.run)!.all[0]!, { state: "runs", began: ago(0) });
+          },
+        },
+      },
+      {
+        says: "It has begun.",
+        next: "It prints",
+        do: {
+          then: (w) => {
+            const m = w.machines[0]!;
+            w.commanded(
+              m,
+              w.done.get(m.run)!.all[0]!,
+              {},
+              "building the fuzzer\n#65536   cov: 1204  exec/s: 412\n#131072  cov: 1388  exec/s: 409\nnew finding: found/timeout-7c1e",
+            );
+          },
+        },
+      },
+      { says: "What it prints comes as it does. Another command can run beside it.", do: { tap: "Run a command" } },
+      {
+        says: "The same repository and branch: it goes to the machine that is there. Or you ask for a new one.",
+        do: { choose: "Machine", to: "new" },
+      },
+      {
+        says: "Then it has a computer to itself. Here the first one will do.",
+        do: [{ choose: "Machine", to: "" }, { type: "Command", text: "df -h" }, { tap: "Run" }],
+      },
+      {
+        says: "Two at once, each with its own output. A tap on one shows what it says.",
+        do: { tap: its("df -h", "Stop") },
+      },
+      { says: "One is ended, and the other goes on.", do: { tap: its("df -h", "Run again") } },
+      {
+        says: "And again.",
+        next: "Hours later",
+        do: {
+          then: (w) => {
+            const m = w.machines[0]!;
+            const all = w.done.get(m.run)!.all;
+            w.commanded(m, all[0]!, { state: "passed", seconds: 0.4 }, "Filesystem  Size  Used\n/dev/root    72G   48G");
+            w.commanded(
+              m,
+              all.at(-1)!,
+              { state: "failed", code: 2, seconds: 12_300 },
+              "#9961472 cov: 1911  exec/s: 408\n3 findings are in found/",
+            );
+            w.done
+              .get(m.run)!
+              .kept.push(
+                { of: 1, paths: ["found"], files: 3, size: 48_000, at: ago(0) },
+                { of: 1, paths: ["report"], files: 0, size: 0, at: ago(0), says: "there was nothing to keep" },
+              );
+            w.tell("machines");
+          },
+        },
+      },
+      {
+        says: "It ended with an exit code of its own, and what it was to keep is here. One of the two folders it never made.",
+        do: see(heading("Files to keep")),
+      },
+      {
+        says: "The other can be downloaded for a week, also when the machine is long gone.",
+        next: "The machine ends",
+        do: [{ then: (w) => w.ended(w.machines[0]!) }, TOP],
+      },
+      { says: "It is over. Nothing more runs on it, and everything it said and left can be looked at.", do: more("Machines") },
+      {
+        says: "Back at the list.",
+        next: "An agent tries an app",
+        do: {
+          then: (w) => {
+            const m = w.hires("alex/harbor", "linux", { branch: "retry-page", page: true, state: "works", created: ago(38 * 60_000) });
+            w.commands(m, "npm ci", { state: "passed", seconds: 48, began: ago(37 * 60_000) });
+            w.commands(
+              m,
+              "npm run build",
+              { state: "failed", code: 1, seconds: 180, began: ago(35 * 60_000) },
+              "…\nsrc/retry.ts(41,7): error TS2322",
+              true,
+            );
+            w.commands(m, "touch .env.test", { state: "passed", seconds: 0.1, began: ago(32 * 60_000) });
+            w.commands(m, "npm run dev", { port: 3000, began: ago(31 * 60_000) }, "ready on http://localhost:3000");
+            w.commands(
+              m,
+              "npx playwright test",
+              { began: ago(120_000) },
+              "Running 24 tests using 4 workers\n  ok  1  a retry waits longer each time (1.2s)",
+            );
+            w.done.get(m.run)!.hold_for = 1800;
+            for (const [i, name] of ["queue", "retrying", "given-up"].entries())
+              w.done.get(m.run)!.pictures.push({ path: `test-results/${name}.png`, src: drawn(SHOT(i)), at: ago((3 - i) * 40_000) });
+            w.tell("machines");
+          },
+        },
+      },
+      { says: "The port of its server is open to the agent, and a test runs beside it.", do: open("alex/harbor") },
+      { says: "Everything the agent did there, the newest first.", do: { tap: "npm run build" } },
+      { says: "Long output keeps its end.", do: [{ tap: "touch .env.test" }, see(heading("Output of"))] },
+      { says: "This one had nothing to say.", do: see(heading("Screenshots")) },
+      {
+        says: "What the agent saw: every picture it fetched is here too.",
+        next: "It thinks",
+        do: [
+          {
+            then: (w) => {
+              const m = w.machines[0]!;
+              w.commanded(m, w.done.get(m.run)!.all[0]!, { state: "passed", seconds: 131 });
+              m.held = new Date(Date.now() + 26 * 60_000).toISOString();
+              m.since = ago(4 * 60_000);
+              w.tell("machines");
+            },
+          },
+          TOP,
+        ],
+      },
+      {
+        says: "Between two commands an agent thinks. It holds the machine meanwhile, so that CI does not take it.",
+        do: { tap: "Run a command" },
+      },
+      {
+        says: "You can run something there as well. Now all others are in use.",
+        next: "CI waits",
+        do: [
+          { choose: "Machine", to: "new" },
+          {
+            then: (w) => {
+              for (let i = 0; i < 9; i++) w.hires("alex/lantern", "linux", { state: "elsewhere" });
+            },
+          },
+        ],
+      },
+      {
+        says: "A new one has to wait until one of them ends.",
+        next: "CI waits",
+        do: {
+          then: (w) => {
+            w.waits.linux = 1;
+            w.tell("machines");
+          },
+        },
+      },
+      {
+        says: "And CI always goes first.",
+        next: "One that nobody used",
+        do: {
+          then: (w) => {
+            w.waits.linux = 0;
+            const m = w.hires("alex/atlas", "linux", {
+              page: true,
+              state: "idle",
+              branch: "main",
+              since: ago(60_000),
+              held: new Date(Date.now() + 40_000).toISOString(),
+            });
+            visitNow(w, `/machines/alex/atlas/${m.run}`);
+          },
+        },
+      },
+      {
+        says: "A machine somebody asked for and has not used yet. It is held for one more minute.",
+        next: "An old link",
+        do: visit("/machines/alex/atlas/1"),
+      },
+      {
+        says: "A week later nothing is kept of it.",
+        next: "Without a repository",
+        do: [{ then: (w) => w.be({ empty: true }) }, visit("/machines/new")],
+      },
+      { says: "Where no repository runs standards there is nothing to run on." },
     ],
   },
   {

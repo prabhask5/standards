@@ -20,7 +20,7 @@ const iphoneAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) Appl
 // another is a browser of its own at the same dashboard.
 func (w *world) another() *world {
 	jar, _ := cookiejar.New(nil)
-	return &world{w.t, w.fake, w.s, w.web, &http.Client{Jar: jar}}
+	return &world{w.t, w.fake, w.s, w.web, &http.Client{Jar: jar}, w.answers}
 }
 
 func (w *world) session() (now Session) { w.t.Helper(); w.ask("GET", "session", nil, &now); return now }

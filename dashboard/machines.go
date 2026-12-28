@@ -26,7 +26,7 @@ const (
 // gives an account twenty jobs and five Macs, and a pull request comes first.
 var (
 	counts         = map[string]int{"linux": 1, "windows": 2, "macos": 10}
-	machinesAtOnce = map[string]int{"linux": 5, "macos": 2}
+	machinesAtOnce = map[string]int{"linux": 10, "macos": 3}
 )
 
 // machineRun is one that is there, or about to be, as GitHub tells of it.
@@ -43,11 +43,17 @@ type machineRun struct {
 // Machine is one as the owner sees it: who has it and what it does.
 type Machine struct {
 	machineRun
-	State  string    `json:"state" one:"waits,preparing,works,idle,elsewhere,stopping"` // elsewhere: a program of its own hosts it, and tells nothing here
-	Branch string    `json:"branch,omitempty"`                                          // of the checkout that has it
-	What   string    `json:"what,omitempty"`                                            // the step it is at, or its command: the last one where it is idle
-	Since  time.Time `json:"since"`                                                     // when that began
+	State  string    `json:"state" one:"waits,preparing,works,idle,elsewhere,stopping,ended"` // elsewhere: a program of its own hosts it, and tells nothing here
+	Branch string    `json:"branch,omitempty"`                                                // of the checkout that has it
+	What   string    `json:"what,omitempty"`                                                  // the step it is at, or its command: the last one where it is idle
+	Since  time.Time `json:"since"`                                                           // when that began
 	URL    string    `json:"url"`
+
+	Commands int        `json:"commands,omitempty"` // how many go on there, servers left out
+	Ports    []int      `json:"ports,omitempty"`    // of the servers that run there
+	Held     *time.Time `json:"held,omitempty"`     // until when nobody takes it, unless something is run there before
+	Page     bool       `json:"page,omitempty"`     // there is more to see of it: the route `machine`
+	Until    *time.Time `json:"until,omitempty"`    // of one that has ended: when what it left goes
 }
 
 // Spent is what private repositories used of a month, by run: those that have ended are not read again.
@@ -94,6 +100,9 @@ func (w *Watcher) another(repo string, g ghRun) bool {
 	}
 	maps.DeleteFunc(w.state.Machines, func(_ string, m machineRun) bool { return time.Since(m.Created) > 24*time.Hour }) // GitHub never said that it ended
 	if g.Status == "completed" {
+		if there && w.gone != nil {
+			go w.gone(repo, itoa(g.ID))
+		}
 		delete(w.state.Machines, key)
 	} else {
 		w.state.Machines[key] = now
@@ -172,6 +181,8 @@ type Room struct {
 	Minutes Minutes `json:"minutes"`
 	Linux   Places  `json:"linux"`
 	MacOS   Places  `json:"macos"`
+
+	Ended []Machine `json:"ended"` // those that left something to look at: what a command said, files, pictures
 }
 
 // Minutes are GitHub's free ones, which only private repositories use.
@@ -232,7 +243,7 @@ func (s *Server) room(ctx context.Context) (Room, error) {
 		}
 		return p
 	}
-	out := Room{spent, places("linux"), places("macos")}
+	out := Room{Minutes: spent, Linux: places("linux"), MacOS: places("macos"), Ended: []Machine{}}
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
 	s.lines.tidy(now)
@@ -245,16 +256,22 @@ func (s *Server) room(ctx context.Context) (Room, error) {
 			m := &all[i]
 			l := by[m.Repo+"/"+itoa(m.Run)]
 			if l != nil {
-				m.Branch = l.branch
-				m.State, m.What, m.Since = l.does()
+				l.on(m, now)
 			} else if m.Began {
 				m.State = "elsewhere"
 			}
 			if m.Stopping || l != nil && !l.ended.IsZero() {
 				m.State, m.What = "stopping", ""
+				m.Commands, m.Ports, m.Held = 0, nil, nil
 			}
 		}
 	}
+	for _, l := range s.lines.all {
+		if !l.ended.IsZero() && l.leaves() {
+			out.Ended = append(out.Ended, l.after())
+		}
+	}
+	slices.SortFunc(out.Ended, func(a, b Machine) int { return b.Since.Compare(a.Since) })
 	return out, nil
 }
 
@@ -284,6 +301,7 @@ func (s *Server) stopMachine(_ http.ResponseWriter, r *http.Request) (Room, erro
 	for _, l := range s.lines.all {
 		if l.repo == repo && l.run == id && l.ended.IsZero() {
 			l.over("stopped", "the owner ended it on the dashboard")
+			s.lines.remember(l)
 		}
 	}
 	s.lines.mu.Unlock()

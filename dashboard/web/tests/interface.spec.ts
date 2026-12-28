@@ -7,7 +7,7 @@ const INSIDE = [
   `/tests/alex/atlas?test=${encodeURIComponent("unit::import::keeps_the_order")}`,
 ];
 const SETTINGS = ["passcode", "devices", "tokens", "notifications", "github", "merging", "log", "about"].map((p) => `/settings/${p}`);
-const PLACES = ["Home", "Pull requests", "Runs", "Tests", "Metrics", "Repositories", "Standards", "Settings"];
+const PLACES = ["Home", "Pull requests", "Runs", "Tests", "Metrics", "Repositories", "Machines", "Standards", "Settings"];
 /** Goes to a place as a person does: from the side, or on a phone from the bar and what is behind More. */
 async function to(page: Page, name: string) {
   const places = page.getByRole("navigation", { name: "Places" });
@@ -880,4 +880,29 @@ test("a job's bar has the colour of its lamp, however it ended", async ({ page }
     });
   });
   for (const { name, bar, lamp } of colours) expect(bar, name).toBe(lamp);
+});
+
+test("a command gets a machine, and the next one goes to the same", async ({ page }) => {
+  await page.goto("/machines/new?branch=faster-import");
+  await page.getByLabel("Repository").selectOption("alex/atlas");
+  await page.getByLabel("Branch").fill("faster-import");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText("Say what to run.")).toBeVisible();
+  // (a Mac: a test before this one leaves jobs of CI that wait for Linux, and those go first)
+  await page.locator(".pick").getByText("Mac", { exact: true }).click();
+  await page.getByLabel("Command").fill("make fuzz");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "alex/atlas" })).toBeVisible();
+  await expect(page.getByText("Waiting for GitHub")).toBeVisible();
+  await expect(page.getByText("It has not begun yet.")).toBeVisible();
+  const first = new URL(page.url()).pathname;
+  await page.getByRole("link", { name: "Run a command" }).click();
+  await expect(page.getByText("The one that is already there for this branch")).toBeVisible();
+  await page.getByLabel("Command").fill("df -h");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".entry")).toHaveCount(2);
+  expect(new URL(page.url()).pathname).toBe(first);
+  await page.getByRole("button", { name: "Stop machine" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Stop machine" }).click();
+  await expect(page.getByText("It is ending. Whoever used it knows.")).toBeVisible();
 });

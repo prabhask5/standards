@@ -676,6 +676,14 @@ def _options_run(r) -> None:
     r.add_argument("--system", help="with --on ci: which of the suite's systems")
 
 
+def _long(text: str) -> int:
+    """30m, 1h, 90s -> seconds"""
+    m = re.fullmatch(r"(\d+)([smh])", text)
+    if not m or (n := int(m[1]) * {"s": 1, "m": 60, "h": 3600}[m[2]]) > 3600:
+        raise argparse.ArgumentTypeError(f"{text!r} is no time of at most an hour, such as 30m")
+    return n
+
+
 def _options_machine(z) -> None:
     kind = z.add_subparsers(dest="what", required=True, metavar="WHAT")
 
@@ -686,8 +694,15 @@ def _options_machine(z) -> None:
     x = one("run", "runs a command there as if it ran here: starts the machine if there is none, sends the checkout as it is, gives back output and exit code")
     x.add_argument("--no-files", action="store_true", help="leave the files there as they are")
     x.add_argument("--in", dest="within", default="", metavar="NAME", help="as root in a virtual machine that `up` left")
+    x.add_argument("--serve", type=int, default=0, metavar="PORT", help="it is a server at this port: opens it here once it answers, until this is stopped")
+    x.add_argument("--detach", action="store_true", help="do not wait for its end: `follow` does, also from another shell")
+    x.add_argument("--hold", type=_long, metavar="TIME", help="keep the machine this long after each command, also when CI waits for a runner: 30m, at most 1h; 0m lets it go")
+    x.add_argument("--keep", action="append", metavar="PATH", help="a file or folder that stays on the dashboard for a week once the command has ended")
     x.add_argument("command", nargs=argparse.REMAINDER, metavar="COMMAND")
-    one("start", "starts it and waits until it is ready, to have it later without a wait")
+    x = one("follow", "shows what a command that was detached prints, and gives back its exit code")
+    x.add_argument("number", nargs="?", type=int, default=0, metavar="NUMBER", help="which (the last one that runs)")
+    x = one("start", "starts it and waits until it is ready, to have it later without a wait")
+    x.add_argument("--hold", type=_long, metavar="TIME", help="as with `run`")
     x = kind.add_parser("up", help="makes the virtual machines of a suite there and leaves them up, for whoever wants to use what the suite tests")
     x.add_argument("suite")
     x.add_argument("--system", default="", help="one of the suite's systems (its first)")

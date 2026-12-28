@@ -185,7 +185,7 @@ test("the pushes are shown as they look, and links do not leave the demo", async
   const step = (await page.locator(".walks > div > ol > li").first().locator(".steps-of").innerText()).match(/\d+/)![0];
   await walk(page, "The first evening", Number(step) - 5);
   const pushes = page.getByRole("region", { name: "On your phone" }).locator("li");
-  await expect(pushes).toHaveCount(14);
+  await expect(pushes).toHaveCount(15);
   await expect(pushes.first()).toContainText("✅ harbor #41 is ready");
   await expect(pushes.nth(1)).toContainText("❌ atlas: main is red");
   await page.getByRole("button", { name: "The first evening" }).click();

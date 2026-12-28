@@ -72,12 +72,13 @@ type Watcher struct {
 	notify   *Notifier
 	standard string // the standards repository, owner/name; guarded by state.mu
 	queue    *Queue
-	dirty    atomic.Bool // the state is not on the disk as it is
-	telling  sync.Mutex  // one comparison at a time
-	told     told        // guarded by telling
-	rounds   sync.Mutex  // one full round at a time
-	taking   sync.Mutex  // one webhook or action at a time
-	counting sync.Mutex  // the free minutes once at a time
+	dirty    atomic.Bool            // the state is not on the disk as it is
+	telling  sync.Mutex             // one comparison at a time
+	told     told                   // guarded by telling
+	rounds   sync.Mutex             // one full round at a time
+	taking   sync.Mutex             // one webhook or action at a time
+	counting sync.Mutex             // the free minutes once at a time
+	gone     func(repo, run string) // the run of a machine has ended
 
 	// Guarded by state.mu.
 	first   []ReadRepo           // while all of it is read for the first time
