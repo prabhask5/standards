@@ -1,8 +1,7 @@
 """What a change of standards can matter to (ARCHITECTURE.md § The canary).
 
 standards reads its own code: which functions differ between two versions, and from the records of the repositories' runs
-which suites ran them (`uses`). Nothing is kept by hand, here or in a repository; what cannot be told matters to
-everything."""
+which suites ran them (`uses`). Nothing is kept by hand, here or in a repository."""
 
 from __future__ import annotations
 
@@ -16,7 +15,11 @@ from pathlib import Path
 # What of standards runs in a repository. The rest of it is this repository's own.
 PIPELINE = re.compile(r"^(ci/(?!(affects|blame|canary|neighbours|supply)\.py$)|actions/|\.github/workflows/standards\.yml$)")
 MACHINES = "ci/machine/"  # what is put into a virtual machine: for the suites that have some
-PEOPLE = "standards.py:COMMANDS"  # what is only reached from here people do, and the jobs of a release: no suite runs it
+WORKFLOW = ".github/workflows/standards.yml"
+JOB = "matrix.job.id"  # a job of the workflow with this in it is one for each job of the plan; every other one is there once in a run
+# The commands of standards by their names. Who gives one is not in this code, but in the workflow or a person: what only
+# a command leads to that no run was given is run by none.
+COMMANDS = {"standards.py:COMMANDS", "standards.py:STAGES"}
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -31,6 +34,8 @@ class Code:
         self.source: dict[str, str] = {}
         self.names: dict[str, set[str]] = {}  # what a node may lead to, as nodes
         self.loose: dict[str, str] = {}       # code of a module that runs when it is loaded
+        self.starts: dict[str, str] = {}      # and what one does that is a program of its own
+        self.programs = {p.rsplit("/", 1)[-1]: f"{p}:main" for p in files}
         modules = {p.removesuffix(".py").replace("/", ".").removesuffix(".__init__"): p for p in files}
         trees = {p: ast.parse(t) for p, t in files.items()}
         self.methods: dict[str, set[str]] = {}
@@ -68,6 +73,8 @@ class Code:
                 add(name, n)
             if not named:
                 self.loose[path] = self.loose.get(path, "") + ast.dump(n)
+        elif isinstance(n, ast.If) and ast.unparse(n.test) == "__name__ == '__main__'":
+            self.starts[path] = ast.dump(n)
         elif not isinstance(n, (ast.Import, ast.ImportFrom)) and not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)):
             self.loose[path] = self.loose.get(path, "") + ast.dump(n)
 
@@ -93,7 +100,15 @@ class Code:
         return out
 
     def _leads(self, part: ast.AST, path: str, owner: str, imports: dict, raw: dict):
+        for name in self._named(part, path, owner, imports, raw):
+            yield name
+            # Whoever has one of a class may run what Python itself calls of it.
+            yield from (n for n in raw if n.startswith(name + ".__"))
+
+    def _named(self, part: ast.AST, path: str, owner: str, imports: dict, raw: dict):
         for n in ast.walk(part):
+            if isinstance(n, ast.Constant) and n.value in self.programs:
+                yield self.programs[n.value]  # a program of standards' that is started by its file
             if isinstance(n, ast.Name):
                 if f"{path}:{n.id}" in raw:
                     yield f"{path}:{n.id}"
@@ -123,12 +138,14 @@ def at(root: Path, commit: str) -> Code:
 
 class Change:
     """What differs from one version of standards to another: `functions`, `machines` for what is in a virtual machine,
-    and in `everything` the reasons why nothing may be left out."""
+    in `everything` the reasons why nothing may be left out, and in `once` those why each repository is run: what a run
+    does once, whichever suites it has."""
 
     def __init__(self, root: Path, old: str, new: str):
         listed = _git(root, "diff", "--name-status", "--no-renames", old, new)
         self.functions: set[str] = set()
         self.everything: list[str] = []
+        self.once: list[str] = []
         self.machines = False
         self.callers: dict[str, set[str]] = {}
         self.any = True
@@ -144,12 +161,14 @@ class Change:
             name = f.removeprefix("ci/")
             if f.startswith(MACHINES):
                 self.machines = True
+            elif f == WORKFLOW and how == "M":
+                for part, whole in _parts(_git(root, "show", f"{old}:{f}") or "", _git(root, "show", f"{new}:{f}") or ""):
+                    (self.everything if whole else self.once).append(f"the workflow's {part} is part of every {'job' if whole else 'run'}")
             elif not f.endswith(".py"):
                 self.everything.append(f"{f} is part of every job")
-            elif how == "A":
-                self.everything.append(f"{f} is new: no run has shown yet who uses it")
             else:
-                if before.loose.get(name) != after.loose.get(name):
+                # (Who uses a new file has changed, too: one that nothing leads to is used by nobody.)
+                if before.loose.get(name) != after.loose.get(name) or how == "M" and before.starts.get(name) != after.starts.get(name):
                     self.everything.append(f"{f} does something else as it is loaded")
                 both = {n for c in (before, after) for n in c.source if n.startswith(name + ":")}
                 self.functions |= {n for n in both if before.source.get(n) != after.source.get(n)}
@@ -160,32 +179,55 @@ class Change:
                 for n in names:
                     self.callers.setdefault(n, set()).add(node)
 
-    def reach(self, steady: set[str], used: set[str]) -> tuple[set[str], list[str]]:
-        """The functions of `used` through which the change can be felt, and those of which nothing is known.
+    def reach(self, steady: set[str], used: set[str]) -> set[str]:
+        """The functions of `used` through which the change can be felt.
 
         `used` is what any suite of any repository ran lately, `steady` those of them that a suite runs each time. A
         changed function that is steady is felt by who runs it, and by nobody else. One that ran now and then, or never,
         may run at any time where something could call it (a second try after a failure): then whoever steadily runs a
-        caller feels it too."""
-        out: set[str] = set()
-        unknown = []
-        for first in sorted(self.functions):
-            found, people, seen, todo = set(), False, set(), [first]
+        caller feels it too. What neither ran nor has such a caller would not run in a trial of everything either."""
+        # Whose method `x.get()` is cannot be told, so it leads to every class that has one. But only who has a class
+        # made can have one of it, and then its methods can run: `had` grows until there is no such class more.
+        of = lambda n: n.rpartition(".")[0] if "." in n.partition(":")[2] else ""  # noqa: E731
+
+        def up(first: str) -> set[str]:
+            found, seen, todo = set(), set(), [first]
             while todo:
                 n = todo.pop()
-                if n in seen:
+                if n in seen or of(n) and of(n) not in had:
                     continue
                 seen.add(n)
                 if n in used:
                     found.add(n)
-                if n == PEOPLE:
-                    people = True
-                elif n not in steady:
+                if n not in steady and n not in COMMANDS:
                     todo += self.callers.get(n, ())
-            out |= found
-            if not found and not people:
-                unknown.append(first)
-        return out, unknown
+            return found
+
+        classes = {of(n) for n in (*self.functions, *self.callers, *(c for names in self.callers.values() for c in names)) if of(n)}
+        had = {of(n) for n in used if of(n)}
+        while more := {c for c in classes - had if up(c)}:
+            had |= more
+        return set().union(*(up(n) for n in self.functions))
+
+
+def _parts(old: str, new: str) -> list[tuple[str, bool]]:
+    """What of the workflow differs, and whether that is every job's: a job that runs suites, what stands above all of
+    them (its environment, its permissions), but not what the workflow can be given."""
+    def split(text: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        name = ""
+        for line in text.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if top := re.match(r"(\S[^:]*):", line):
+                name = top[1].strip("\"'")
+            elif name.split(".")[0] == "jobs" and (job := re.match(r"  ([\w-]+):", line)):
+                name = f"jobs.{job[1]}"
+            out[name] = out.get(name, "") + line + "\n"
+        return out
+    a, b = split(old), split(new)
+    differs = [n for n in {**a, **b} if a.get(n) != b.get(n)]
+    return [(f"job `{n[5:]}`" if n.startswith("jobs.") else f"`{n}`", JOB in a.get(n, "") + b.get(n, "") if n.startswith("jobs.") else n != "on") for n in differs]
 
 
 @dataclass
@@ -196,6 +238,7 @@ class Seen:
     version: dict[str, str] = field(default_factory=dict)  # of standards, when it was last seen
     stages: set[str] = field(default_factory=set)  # what plan and report ran, which every run has
     now_and_then: set[str] = field(default_factory=set)  # what a job ran one time and not another, with the same version
+    seconds: dict[str, float] = field(default_factory=dict)  # how long a suite's longest job took, the last time
 
 
 def seen(records: list[dict]) -> Seen:
@@ -206,15 +249,18 @@ def seen(records: list[dict]) -> Seen:
         if r.get("uses"):
             runs.setdefault(("", r["mode"], r.get("standards")), []).append(set(r["uses"]))
         fresh: dict[str, str] = {}
+        took: dict[str, float] = {}
         for j in r["jobs"]:
             if not j.get("uses") or not j.get("standards"):
                 continue
             out.uses.setdefault(j["suite"], set()).update(j["uses"])
+            took[j["suite"]] = max(took.get(j["suite"], 0), j.get("runner_seconds") or 0)
             if j["suite"] not in out.version:
                 fresh[j["suite"]] = j["standards"]
             if not j.get("reused"):
                 runs.setdefault((j["id"], r["mode"], j["standards"]), []).append(set(j["uses"]))
         out.version |= fresh
+        out.seconds = took | out.seconds
     for some in runs.values():
         out.now_and_then |= set.union(*some) - set.intersection(*some)
     return out
@@ -236,10 +282,11 @@ class Trial:
             self.changes[since] = Change(self.root, since, self.new)
         return self.changes[since]
 
-    def suites(self, planned: dict[str, dict], lately: Seen) -> tuple[dict[str, str], str]:
+    def suites(self, planned: dict[str, dict], lately: Seen, differs: set[str] | None = None) -> tuple[dict[str, str], str]:
         """({suite: why it is tried}, why all of them are, or nothing) of one repository. `planned` is its suites and a
-        job of each, as the new version plans them. A suite is compared with the version it was last seen with, too: what
-        it uses may have changed since."""
+        job of each, as the new version plans them, and `differs` those it plans in another way than the one before. A
+        suite is compared with the version it was last seen with, too: what it uses may have changed since."""
+        once = ""
         out: dict[str, str] = {}
         if not lately.uses:
             return dict.fromkeys(planned, "all"), "no run has shown yet what its suites use"
@@ -247,18 +294,22 @@ class Trial:
             if name not in lately.uses:
                 out[name] = "no run has shown yet what it uses"
                 continue
+            if name in (differs or ()):
+                out[name] = "it is planned in another way"
             for since in dict.fromkeys((self.old, lately.version[name])):
                 c = self.change(since)
-                felt, unknown = c.reach(self.steady, self.used)
-                core = c.everything + [f"no run has shown who uses {said([n])}" for n in unknown]
-                if shared := felt & (self.core | lately.stages):
-                    core.append(f"every run uses {said(sorted(shared))}")
+                felt = c.reach(self.steady, self.used)
+                core = [*c.everything, *([f"every suite uses {said(sorted(felt & self.core))}"] if felt & self.core else [])]
                 if core:
                     return dict.fromkeys(planned, "all"), core[0] + (f", and {len(core) - 1} more" if len(core) > 1 else "")
+                if stages := [*c.once, *([f"every run uses {said(sorted(felt & lately.stages))}"] if felt & lately.stages else [])]:
+                    once = once or stages[0]
                 if felt & lately.uses[name]:
                     out[name] = f"it uses {said(sorted(felt & lately.uses[name]))}"
                 elif c.machines and job.get("machines"):
                     out[name] = "it has virtual machines"
+        if once and not out and planned:  # its shortest suite shows a run from its plan to its report
+            out[min(planned, key=lambda n: (lately.seconds.get(n, float("inf")), n))] = once
         return out, ""
 
 

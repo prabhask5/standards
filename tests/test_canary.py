@@ -255,13 +255,13 @@ class Chosen(unittest.TestCase):
 
     def setUp(self):
         self.repo = test_affects.Repository()
-        self.lately = {"alex/atlas": affects.seen([test_affects.record(self.repo.old, go=test_affects.GO, rust=test_affects.RUST, vms=test_affects.GO)])}
+        self.lately = {"alex/atlas": affects.seen([test_affects.record(self.repo.old, go=test_affects.GO, rust=test_affects.RUST, vms=test_affects.VMS)])}
         self.repos = [{"full_name": n, "default_branch": "main", "private": p} for n, p in (("alex/atlas", False), ("alex/diary", True))]
         self.lately["alex/diary"] = affects.seen([test_affects.record(self.repo.old, go=test_affects.GO)])
 
     def choose(self, sha, plans=None):
         plans = plans or {"alex/atlas": test_affects.PLANNED, "alex/diary": {"go": {}}}
-        with mock.patch.object(canary, "planned", lambda r: plans[r["full_name"]]), mock.patch.object(canary, "lately", lambda name, base: self.lately[name]):
+        with mock.patch.object(canary, "planned", lambda r, before=None: plans[r["full_name"]] and canary.Plan(plans[r["full_name"]])), mock.patch.object(canary, "lately", lambda name, base: self.lately[name]):
             return canary.choose(self.repo.root, self.repo.old, sha, self.repos)[0]
 
     def test_a_change_to_one_runner(self):
@@ -317,7 +317,7 @@ class Chosen(unittest.TestCase):
         gh, out = GitHub(None), io.StringIO()
         plans = {"alex/atlas": test_affects.PLANNED, "alex/diary": {"go": {}}}
         with mock.patch.multiple(github, every=gh.every, get=gh.get, call=gh.call), mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/standards"}), mock.patch.object(canary, "users", lambda here: self.repos), \
-                mock.patch.object(canary, "planned", lambda r: plans[r["full_name"]]), mock.patch.object(canary, "lately", lambda name, base: self.lately[name]), mock.patch.object(Path, "cwd", lambda: self.repo.root), \
+                mock.patch.object(canary, "planned", lambda r, before=None: plans[r["full_name"]] and canary.Plan(plans[r["full_name"]])), mock.patch.object(canary, "lately", lambda name, base: self.lately[name]), mock.patch.object(Path, "cwd", lambda: self.repo.root), \
                 mock.patch.object(sys, "stdout", out):
             self.assertEqual(canary.main(["--replay", "2000-01-01"]), 0)
         said = [json.loads(line) for line in out.getvalue().splitlines()]
@@ -335,7 +335,14 @@ class Chosen(unittest.TestCase):
         test_affects.git(root, "commit", "-qm", "x")
         with mock.patch.multiple(github, WEB=f"file://{self.repo.root}", token=lambda: "FAKE"):
             got = canary.planned({"full_name": "alex/atlas"})
-            self.assertIn("python-unit", got)
+            self.assertIn("python-unit", got.suites)
+            self.assertEqual(canary.planned({"full_name": "alex/atlas"}, canary.HERE.parent).differs, set(), "the same version plans it the same")
+            other = Path(tempfile.mkdtemp())
+            (other / "ci").mkdir()
+            (other / "ci/standards.py").write_text("import json, sys\njson.dump({'jobs': [{'suite': 'python-unit', 'id': 'x'}]}, open(sys.argv[-1], 'w'))\n")
+            self.assertEqual(canary.planned({"full_name": "alex/atlas"}, other).differs, set(got.suites))
+            (other / "ci/standards.py").write_text("raise SystemExit(1)\n")
+            self.assertEqual(canary.planned({"full_name": "alex/atlas"}, other).differs, set(got.suites), "one that could not plan it")
             (root / "tests/ci.toml").write_text("version = 9\n")
             test_affects.git(root, "add", "-A")
             test_affects.git(root, "commit", "-qm", "y")
