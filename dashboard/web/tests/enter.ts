@@ -11,8 +11,12 @@ export async function tap(page: Page, code: string) {
   for (const digit of code) await pad.getByRole("button", { name: digit, exact: true }).click();
 }
 
+/** The app was started before: it does not open with its film. */
+export const started = (page: Page) => page.addInitScript(() => sessionStorage.setItem("standards-opened", "1"));
+
 /** Signs in, or on the first visit of all sets the passcode with the key the server wrote down. */
 export async function enter(page: Page) {
+  await started(page);
   await page.goto("/");
   const key = page.getByLabel("Setup key");
   await expect(key.or(page.getByRole("group", { name: "Keypad" }))).toBeVisible();

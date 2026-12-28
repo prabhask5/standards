@@ -1,6 +1,6 @@
 # The standards dashboard
 
-One page for everything that happens after a push: what waits for you, every pull request with its conversation, changes and CI, every run live, flaky and quarantined tests, how fast CI answers, releases, and standards itself. It pushes to your phone through ntfy. It is one small container with one data directory, and it is optional: pull requests are checked the same without it, and agents never read it.
+One page for everything that happens after a push: what waits for you, every pull request with its conversation, changes and CI, every run live, flaky and quarantined tests, how fast CI answers, releases, and standards itself. It sends notifications to your phone and your computer, and opens with no signal. It is one small container with one data directory, and it is optional: pull requests are checked the same without it, and agents never read it.
 
 It is for one person. Whoever has the passcode can merge, release and close.
 
@@ -45,7 +45,7 @@ health: /health
 
 1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once. Then it offers a passkey (Face ID, Touch ID or a security key), which you can also add later or never.
 2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself. If you made one before, see [An App you have already](#an-app-you-have-already).
-3. **Your phone** (optional). In Settings, enter an [ntfy](https://ntfy.sh) topic's address, subscribe to the same topic in the app, and press **Send a test push**. The sign before a push says what kind of news it is: ✅ a pull request is ready, main is green again, a release is out; ⚠️ standards or GitHub could not finish something; ❌ something failed, with the tests that did. Its buttons open the page and GitHub. With [iPhone apps](iphone.md), a push says that a version can be installed, that one opens for 30 days or less, and what Apple wants, and its first button leads there; each app can be made quiet on its repository's page.
+3. **Your phone** (optional). On an iPhone, open the dashboard in Safari, press **Share**, then **Add to Home Screen**, and open it from there: only then may it ring. In **Settings, Notifications** switch on **On this device** and allow what the system asks, then press **Send a test**. A computer's browser works the same without the Home Screen. Below it you choose what is told at once, collected or never, and when not. The sign before each says what kind of news it is: ✅ a pull request is ready, main is green again, a release is out; ⚠️ standards or GitHub could not finish something; ❌ something failed, with the tests that did. A tap opens the page it is about. With [iPhone apps](iphone.md) it says that a version can be installed, that one opens for 30 days or less, and what Apple wants, and a tap leads there; each app can be made quiet on its repository's page.
 4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it. Turn it on in Settings, under **Merging by itself**. The reconciler then has every repository's branch rule let the dashboard's App through, on pull requests only, and Settings shows how far it is. Turn it off the same way. Another App needs nothing of you.
 5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
 
@@ -85,7 +85,7 @@ Home says **Live** while what GitHub says and what you press reaches the page as
 | `GITHUB_API` | `https://api.github.com` | Another GitHub's API (GitHub Enterprise) |
 | `RESET_PASSCODE` | | `1` takes the passcode away at the next start, once ([below](#passcode-passkeys-and-devices)) |
 
-Back up `/data`. Everything in it but `settings.json`, `access.json` and `services.json` can be read from GitHub again.
+Back up `/data`. Everything in it but `settings.json`, `access.json`, `services.json` and `push.json` (the key notifications are signed with) can be read from GitHub again.
 
 | Path | Answers |
 |---|---|
@@ -110,17 +110,23 @@ On a phone, add the page to the Home Screen: it opens like an app, and the bar a
 - **The lock** is each device's own and off until you want it: after 0, 1, 5 or 60 minutes out of sight it asks for the passcode or the passkey. It opens with no signal, because the device keeps what 600,000 rounds of PBKDF2 make of the passcode.
 - **Settings, Devices** has every browser that is signed in. One that is signed out is at the door at once.
 
+### With no signal
+
+The dashboard opens with what it showed last, in gray, and says how old that is. Nothing can be pressed then, and nothing is sent later: a merge an hour late would be wrong. When the signal is back, everything is read again by itself. If you sign out meanwhile, this device forgets everything at once and your server is told later. A new version of the dashboard says so, and is loaded when you press **Reload**.
+
 ## The demo
 
-`/demo` is the whole dashboard over a few invented repositories, to show it to somebody or to look at it yourself. Everything can be pressed. It runs in the browser alone: nothing in it reaches your server's data or GitHub, and a reload begins it again.
+`/demo` is the whole dashboard over a few invented repositories, to show it to somebody or to look at it yourself. It runs in the browser alone: nothing in it reaches your server's data or GitHub, and it works with no signal once it was open. A new version of it is loaded by itself as you open it.
 
-It is a mode. **Settings, Demo, Open the demo** turns it on (or `/demo` itself, for somebody who is not signed in). While it is on, every other page opens as its twin under `/demo`, in that browser, until you press **Exit** at the foot of the screen (or **Leave the demo** in the list of journeys), or for a day.
+**Settings, Demo mode, Open** leads there, or the address itself, for somebody who is not signed in. It lasts in that tab until you close it or press **Exit** at the top.
 
-It opens with fifteen **journeys**, each one story from its beginning to its end: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a bad line, machines for agents, a job of your own, more free machines, looking after it all, what follows a failed night, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
+It opens with its **journeys**. Each is one story from its beginning to its end, and plays by itself like a video: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a tunnel, machines for agents, a job of your own, more free machines, looking after it all, what follows a failed night, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
 
-- The guide at the foot says what there is to see, and what comes next is marked on the page. **Next** does it, with a finger you can see, or you do it yourself: that goes on just the same. Nothing moves on without you. While something runs, **Skip ahead** brings it to its end.
-- The arrow goes one step back, the round one shows a step again, and a tap on the journey's name opens the list, where you can go to any step. A journey is kept where you left it.
-- At the foot of the list you choose light or dark, and motion or none. **Look around freely** leaves the guide away: press what you like.
+- The bar at the top says what is happening. Its keys are a music player's: the journey and the part before, pause, the next part and the next journey. Within three seconds of a beginning, back goes to the one before; later it begins this one again.
+- The line below them is the whole journey, cut into its parts. Tap a part to go there, or draw along the line to see their names.
+- The two arrows fold the bar into a small ring at the top right, whose outline is the line. A tap opens it again.
+- Touch the page, and everything stands still; touch it again, and it goes on.
+- The door ends the journey and leaves you where it was: press what you like. **Journeys** at the top has the list again, and goes on where you stopped.
 
 On a phone, add `/demo` to the Home Screen to see it as an app.
 
@@ -157,7 +163,7 @@ It is under **Needs you** until you merge a fix. From then on it goes by itself,
 
 1. Main's own run ends. What passed there, or on the pull request, is proved already.
 2. **Checking the fix**: only what is left runs again, in a run named after it ("Nightly fix: browser, restore@fedora"). The nightly is no longer under Needs you. The repository's Nightly row leads to that run, and the two runs to each other.
-3. **Nightly fixed**, with a link to the run that proved each suite. A push says so, and the issue on GitHub closes. Or something still fails: then the nightly is back under Needs you with only what is left, and a push names the first tests.
+3. **Nightly fixed**, with a link to the run that proved each suite. A notification says so, and the issue on GitHub closes. Or something still fails: then the nightly is back under Needs you with only what is left, and a notification names the first tests.
 
 **A night can fail because of standards itself**: its newest version passed here with some suites left out, and one of those is red now. A few hours after the night it is known, since what failed was run once more with the version of the last green night. Then it is not under Needs you, the Nightly row says *standards has to mend it*, and it counts as held up by standards. It is checked again by itself when that is done.
 
@@ -198,7 +204,7 @@ data: {"names": ["pull:alex/atlas#7", "notice"]}
 | `iphone` | The iPhone apps, their versions, icons and signatures, and what a pull request makes of one (`pulls/owner/name/7/iphone`); home |
 | `notice` | The notices |
 | `settings`, `log`, `standards` | The settings; `audit`; which commit of standards is in use |
-| `devices`, `tokens`, `passkeys` | Who may come in, for the page |
+| `devices`, `tokens`, `passkeys` | Who may come in and which devices ring, for the page |
 | `machines` | GitHub's machines that stay: whose each is and what it does, whether there is room for one more, and what is left of the free minutes ([docs/machines.md](machines.md)) |
 | `github` | How GitHub is read: home's `synced` and `deaf`, and `settings/hooks`. At most once a minute |
 | `first` | How far the first reading of GitHub is (home) |
@@ -217,7 +223,7 @@ After connecting, read once more what you show: what was told while nobody liste
 
 A **gateway** between the dashboard and several phones needs one token and one stream: it reads again what is named and hands on what changed.
 
-**Pushes of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`, `iphone`), its mood (`good`, `caution`, `bad`: how to look), what happened, and the repository, pull request or run it is about. `go` is a button that leads somewhere else, to where an app is installed for example. The rules and quiet hours in Settings are for ntfy only: an app has its own. Leave the ntfy topic empty once an app pushes, or everything comes twice.
+**Notifications of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`, `iphone`), its mood (`good`, `caution`, `bad`: how to look), what happened, and the repository, pull request or run it is about. `go` is a button that leads somewhere else, to where an app is installed for example. The rules and quiet hours in Settings are for the web app's notifications: an app has its own. Turn the web app's off on a phone that has such an app, or everything comes twice.
 
 **Links.** In the HTML of descriptions and comments, a link to something the dashboard has a page for has the dashboard's address: `/pulls/{owner}/{name}/{number}`, `/runs/{owner}/{name}/{id}` or `/repos/{owner}/{name}`. An app that has a screen for it opens that. `pulls` beside a title or a text is the pull requests it names as `#7` that are here too.
 

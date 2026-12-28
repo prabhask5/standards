@@ -226,12 +226,21 @@ func (ls *Lines) write(l *line) {
 	for _, x := range l.all {
 		v.All = append(v.All, savedWork{x.Work, x.taken, x.stopped, x.left, x.ended, x.came})
 	}
+	before := time.Time{}
+	if info, err := os.Stat(ls.at(l.id + ".json")); err == nil {
+		before = info.ModTime()
+	}
 	data, err := json.Marshal(v)
 	if err == nil {
 		err = whole(ls.at(l.id+".json"), data)
 	}
 	if info, err := os.Stat(ls.at(l.id + ".json")); err == nil {
 		l.from = info.ModTime()
+		// (The clock of a file moves every few milliseconds: another who writes it within one tick would not be noticed.)
+		if !l.from.After(before) {
+			l.from = before.Add(time.Microsecond)
+			_ = os.Chtimes(ls.at(l.id+".json"), l.from, l.from)
+		}
 	}
 	if err != nil {
 		slog.Error("a machine is not written down: it ends when this program does", "error", err)

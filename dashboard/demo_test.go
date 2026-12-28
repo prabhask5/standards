@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -27,7 +26,7 @@ const recording = "web/src/demo/story.json"
 type Story struct {
 	At      time.Time                  `json:"at"`
 	Answers map[string]json.RawMessage `json:"answers"` // by path, as the page asks
-	Pushes  []json.RawMessage          `json:"pushes"`  // what ntfy is sent, one of each kind
+	Pushes  []Pushed                   `json:"pushes"`  // what a phone is sent, one of each kind
 }
 
 func record(t *testing.T) Story {
@@ -84,44 +83,22 @@ func record(t *testing.T) Story {
 	return story
 }
 
-// everyPush is one push of each kind there is, as ntfy gets them.
-func everyPush(t *testing.T) []json.RawMessage {
-	var mu sync.Mutex
-	got := []json.RawMessage{}
-	topic := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		defer mu.Unlock()
-		got = append(got, body)
-	}))
-	defer topic.Close()
-	store, err := openStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Change(func(v *Settings) error {
-		v.Notify.URL, v.Notify.Rules = topic.URL+"/topic", map[string]string{"needs": "instant", "ci": "instant", "system": "instant", "iphone": "instant"}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	n := newNotifier(store, "https://ci.example.com")
+// everyPush is one notification of each kind there is, as a phone gets them.
+func everyPush(t *testing.T) []Pushed {
+	store := must(openStore(t.TempDir()))
+	n, phone := ringer(t, store)
+	rules(t, store, func(n *Notify) {
+		n.Rules = map[string]string{"needs": "instant", "ci": "instant", "system": "instant", "iphone": "instant"}
+	})
+	n.waits = func() int { return 3 }
 	next := func(say func()) {
 		t.Helper()
-		mu.Lock()
-		had := len(got)
-		mu.Unlock()
+		had := len(phone.got("iphone"))
 		say()
-		for range 300 {
-			mu.Lock()
-			now := len(got)
-			mu.Unlock()
-			if now > had {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
+		n.sends.Wait()
+		if len(phone.got("iphone")) != had+1 {
+			t.Fatalf("nothing came after %d", had)
 		}
-		t.Fatalf("nothing came after %d pushes", had)
 	}
 	atlas := func(id int64, mode, state, title string) Run {
 		return Run{Repo: "alex/atlas", ID: id, Attempt: 1, Mode: mode, State: state, Title: title, Branch: "main", URL: "https://github.com/alex/atlas/actions/runs/" + itoa(id)}
@@ -183,9 +160,21 @@ func everyPush(t *testing.T) []json.RawMessage {
 		b.Apps[1].Making = &boardMaking{Version: "1.6.0", Trouble: terms}
 	})
 	apps(nil, func(b *phoneBoard) { b.Apple.Membership = time.Now().UTC().AddDate(0, 0, 30).Format(time.DateOnly) })
+	mended := atlas(8, "fix", "passed", "Nightly fix: restore@fedora")
+	mended.Settled, mended.Ended = &Settled{Of: 5}, time.Now()
+	next(func() { n.settled(mended, &After{State: "fixed", Run: 8}) })
+	next(func() {
+		n.ours("alex/atlas", atlas(9, "nightly", "failed", "Nightly"), After{Ours: []string{"restore@fedora"}})
+	})
+	broken := reconcilerNotice("alex/standards", "https://github.com/alex/standards/actions/runs/10", false)
+	broken.Text = "At alex/atlas: its rule for main could not be set. GitHub answered 403."
+	next(func() { n.send(broken) })
+	next(func() { n.send(reconcilerNotice("alex/standards", broken.URL, true)) })
+	next(func() { n.send(githubNotice(false)) })
+	next(func() { n.send(githubNotice(true)) })
 	all := store.notices()
-	next(func() { n.send(must(store.Settings()).Notify, inOne([]Notice{all[7], all[4], all[3]})) })
-	return got
+	next(func() { n.send(inOne([]Notice{all[7], all[4], all[3]})) })
+	return phone.got("iphone")
 }
 
 func must[T any](v T, err error) T {
@@ -258,97 +247,75 @@ func TestTheDemoIsWhatTheProgramAnswers(t *testing.T) {
 }
 
 func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
-	type button struct{ Action, Label, URL string }
-	type message struct {
-		Title, Message, Click string
-		Priority              int
-		Actions               []button
-	}
 	want := []struct {
 		sign, title, says string
-		loud              int
+		silent            bool
 	}{
-		{"✅", "harbor #41 is ready", "Retries wait longer each time", 3},
-		{"❌", "atlas: main is red", "Tiles are read once\n✗ unit: import::keeps_the_order\n✗ unit: import::skips_what_is_empty", 4},
-		{"✅", "atlas: main is green again", "Rows keep their order", 2},
-		{"❌", "atlas #212 failed", "Import rows on every core\n✗ unit: import::keeps_the_order", 3},
-		{"⚠️", "atlas #211 is held up", "Nothing of it failed. standards could not finish: download base images", 3},
-		{"❌", "atlas: the night failed", "✗ unit: restore on ubuntu\nand 2 more", 3},
-		{"❌", "atlas: a release failed", "Release (minor)", 4},
-		{"✅", "atlas v1.5.0 is out", "it is published", 3},
-		{"❌", "atlas: make fuzz", "It failed after 3.4 h, with exit code 2.", 4},
-		{"✅", "Lantern 1.6.0 is ready", "Tap a day in the calendar to write into it, and 2 more.", 3},
-		{"✅", "Your iPhone is added", "Both apps are signed for it.", 3},
-		{"⚠️", "Harbor opens until " + time.Now().UTC().AddDate(0, 0, 24).Format("2 January"), "A new signature is ready", 3},
-		{"❌", "Lantern 1.6.0 couldn’t be signed", "Apple wants new terms accepted. Accept them, and it goes on by itself. 1.5.0 goes on working.", 4},
-		{"⚠️", "Apple’s membership ends on " + time.Now().UTC().AddDate(0, 0, 30).Format("2 January"), "the apps stop opening", 3},
-		{"❌", "3 things from CI", "❌ atlas #212 failed\n⚠️ atlas #211 is held up\n✅ atlas v1.5.0 is out", 3},
+		{"✅", "harbor #41 is ready", "Retries wait longer each time", true},
+		{"❌", "atlas: main is red", "Tiles are read once\n✗ unit: import::keeps_the_order\n✗ unit: import::skips_what_is_empty", false},
+		{"✅", "atlas: main is green again", "Rows keep their order", true},
+		{"❌", "atlas #212 failed", "Import rows on every core\n✗ unit: import::keeps_the_order", false},
+		{"⚠️", "atlas #211 is held up", "Nothing of it failed. standards could not finish: download base images", false},
+		{"❌", "atlas: the night failed", "✗ unit: restore on ubuntu\nand 2 more", false},
+		{"❌", "atlas: a release failed", "Release (minor)", false},
+		{"✅", "atlas v1.5.0 is out", "it is published", true},
+		{"❌", "atlas: make fuzz", "It failed after 3.4 h, with exit code 2.", false},
+		{"✅", "Lantern 1.6.0 is ready", "Tap a day in the calendar to write into it, and 2 more.", true},
+		{"✅", "Your iPhone is added", "Both apps are signed for it.", true},
+		{"⚠️", "Harbor opens until " + time.Now().UTC().AddDate(0, 0, 24).Format("2 January"), "A new signature is ready", false},
+		{"❌", "Lantern 1.6.0 couldn’t be signed", "Apple wants new terms accepted. Accept them, and it goes on by itself. 1.5.0 goes on working.", false},
+		{"⚠️", "Apple’s membership ends on " + time.Now().UTC().AddDate(0, 0, 30).Format("2 January"), "the apps stop opening", false},
+		{"✅", "atlas: the nightly is fixed", "passed since", true},
+		{"⚠️", "atlas: its nightly fails because of standards", "restore@fedora passes with the version of the last green night", false},
+		{"❌", "The reconciler failed", "At alex/atlas: its rule for main could not be set.", false},
+		{"✅", "The reconciler works again", "held to the standard again", true},
+		{"⚠️", "GitHub cannot be read", "Not for 15 minutes.", false},
+		{"✅", "GitHub is read again", "Everything is current.", true},
+		{"❌", "3 things from CI", "❌ atlas #212 failed\n⚠️ atlas #211 is held up\n✅ atlas v1.5.0 is out", false},
 	}
 	got := everyPush(t)
 	if len(got) != len(want) {
 		t.Fatalf("%d pushes, not %d", len(got), len(want))
 	}
 	for i, x := range want {
-		var m message
-		if err := json.Unmarshal(got[i], &m); err != nil {
-			t.Fatal(err)
+		m := got[i]
+		if m.Title != x.sign+" "+x.title || !strings.Contains(m.Text, x.says) || m.Silent != x.silent || m.Badge != 3 || m.Tag == "" || !strings.HasPrefix(m.Link, "/") {
+			t.Errorf("notification %d is %+v", i, m)
 		}
-		if m.Title != x.sign+" "+x.title || !strings.Contains(m.Message, x.says) || m.Priority != x.loud {
-			t.Errorf("push %d is %s", i, got[i])
+		if elsewhere := i >= 9 && i < 14 || x.title == "The reconciler failed"; elsewhere != (m.Go != nil) || elsewhere && strings.HasPrefix(m.Go.URL, "https://ci.example.com/") {
+			t.Errorf("notification %d leads to %+v", i, m.Go)
 		}
-		if i >= 9 && i < 14 { // it is done elsewhere: there first, and here second
-			if len(m.Actions) != 2 || m.Actions[0].URL != m.Click || strings.HasPrefix(m.Click, "https://ci.example.com/") || !strings.HasPrefix(m.Actions[1].URL, "https://ci.example.com/") {
-				t.Errorf("push %d leads to %+v", i, m.Actions)
-			}
-			continue
-		}
-		if len(m.Actions) == 0 || m.Actions[0].URL != m.Click || !strings.HasPrefix(m.Click, "https://ci.example.com/") {
-			t.Errorf("push %d leads to %+v", i, m.Actions)
-		}
-		if i < 9 && (len(m.Actions) != 2 || !strings.HasPrefix(m.Actions[1].URL, "https://github.com/alex/")) {
-			t.Errorf("push %d does not lead to GitHub: %+v", i, m.Actions)
+		if i < 9 && !strings.HasPrefix(m.URL, "https://github.com/alex/") {
+			t.Errorf("notification %d does not lead to GitHub: %q", i, m.URL)
 		}
 	}
 }
 
-func TestTheDemoHasAnAddressOfItsOwnAndIsAModeForTheOthers(t *testing.T) {
+func TestTheDemoHasAnAddressOfItsOwn(t *testing.T) {
 	h := page(http.FS(fstest.MapFS{
 		"index.html":           {Data: []byte(`<html><head><link rel="manifest" href="./manifest.webmanifest"><script src="./assets/a.js"></script></head></html>`)},
 		"assets/a.js":          {Data: []byte("a()")},
 		"manifest.webmanifest": {Data: []byte("{}")},
 		"demo.webmanifest":     {Data: []byte(`{"demo":1}`)},
+		"sw.js":                {Data: []byte("const V = \"__VERSION__\"")},
 	}))
-	get := func(path string, on bool) (int, http.Header, string) {
-		r := httptest.NewRequest("GET", path, nil)
-		if on {
-			r.AddCookie(&http.Cookie{Name: demoCookie, Value: "1"})
-		}
+	get := func(path string) (int, http.Header, string) {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		return w.Code, w.Header(), w.Body.String()
 	}
 	for path, src := range map[string]string{"/": "/assets/a.js", "/pulls/alex/atlas/212": "/assets/a.js", "/demo": "/demo/assets/a.js", "/demo/pulls/alex/atlas/212": "/demo/assets/a.js", "/demonstration": "/assets/a.js"} {
-		if code, _, text := get(path, false); code != 200 || !strings.Contains(text, `src="`+src+`"`) || !strings.Contains(text, `name="version"`) {
+		if code, _, text := get(path); code != 200 || !strings.Contains(text, `src="`+src+`"`) || !strings.Contains(text, `name="version"`) {
 			t.Errorf("%s: %d %s", path, code, text)
 		}
 	}
-	if _, _, text := get("/demo/runs", false); !strings.Contains(text, `href="/demo/demo.webmanifest"`) {
+	if _, _, text := get("/demo/runs"); !strings.Contains(text, `href="/demo/demo.webmanifest"`) {
 		t.Errorf("the demo is installed as %s", text)
 	}
 	for path, says := range map[string]string{"/assets/a.js": "a()", "/demo/assets/a.js": "a()", "/demo/demo.webmanifest": `{"demo":1}`} {
-		for _, on := range []bool{false, true} { // (what a page is made of is served whatever the mode)
-			if code, _, text := get(path, on); code != 200 || text != says {
-				t.Errorf("%s: %d %s", path, code, text)
-			}
+		if code, _, text := get(path); code != 200 || text != says {
+			t.Errorf("%s: %d %s", path, code, text)
 		}
-	}
-	for path, to := range map[string]string{"/": "/demo/", "/runs?state=failed": "/demo/runs?state=failed", "/pair?name=DevRex&back=x%3A%2F%2Fy": "/demo/pair?name=DevRex&back=x%3A%2F%2Fy", "//evil.example.com/x": "/demo/evil.example.com/x"} {
-		if code, head, _ := get(path, true); code != 302 || head.Get("Location") != to {
-			t.Errorf("%s with the demo on: %d to %q, not %q", path, code, head.Get("Location"), to)
-		}
-	}
-	if code, _, _ := get("/demo/runs", true); code != 200 {
-		t.Errorf("the demo sends itself away: %d", code)
 	}
 	// Nothing of the owner's is behind it, whoever asks: there is no API there.
 	res, err := http.Get(signedIn(t).web.URL + "/demo/api/v1/home")
@@ -358,5 +325,11 @@ func TestTheDemoHasAnAddressOfItsOwnAndIsAModeForTheOthers(t *testing.T) {
 	defer res.Body.Close()
 	if body, _ := io.ReadAll(res.Body); regexp.MustCompile(`"needs"|lantern`).Match(body) {
 		t.Errorf("/demo/api/v1/home answers %s", body)
+	}
+	// Each has a service worker of its own, which is of this version.
+	for path, scope := range map[string]string{"/sw.js": "/", "/demo/sw.js": "/demo"} {
+		if code, head, text := get(path); code != 200 || text != `const V = "`+version()+`"` || head.Get("Service-Worker-Allowed") != scope || head.Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: %d %s %v", path, code, text, head)
+		}
 	}
 }

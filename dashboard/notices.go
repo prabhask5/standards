@@ -12,12 +12,12 @@ import (
 	"time"
 )
 
-// Notice is something worth telling the owner. Every one is kept for apps, which push it to a phone by rules
-// of their own; the rules and the quiet hours in Settings are for ntfy (notify.go).
+// Notice is something worth telling the owner. Every one is kept for apps, which show it by rules of their own; the
+// rules and the quiet hours in Settings are for the web app's notifications (notify.go).
 type Notice struct {
 	ID     int64     `json:"id"` // grows with each
 	Kind   string    `json:"kind" one:"needs,ci,system,iphone"`
-	What   string    `json:"what" one:"ready,main,green,release,released,nightly,failed,held,app,phone,ends,trouble,membership,command"`
+	What   string    `json:"what" one:"ready,main,green,release,released,nightly,failed,held,app,phone,ends,trouble,membership,reconciler,github,command"`
 	Mood   string    `json:"mood" one:"good,caution,bad"` // how to look: a check, a warning, a cross
 	Title  string    `json:"title"`
 	Text   string    `json:"text"`
@@ -28,6 +28,7 @@ type Notice struct {
 	Pull   int       `json:"pull,omitempty"`
 	Commit string    `json:"commit,omitempty"` // of the pull request: what a merge from here is about
 	Run    int64     `json:"run,omitempty"`
+	Thing  string    `json:"thing,omitempty"` // what it is about: a later one about the same takes its place
 	At     time.Time `json:"at"`
 }
 

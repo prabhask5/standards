@@ -2,11 +2,27 @@ import DOMPurify from "dompurify";
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ICONS } from "./icons";
-import { EASE, glide, lower, pulls, raise, still } from "./motion";
+import { heardAt } from "./kept";
+import { BASE } from "./mode";
+import { EASE, glide, hurries, lower, pulls, raise, still } from "./motion";
 import { address, back, behind, go, inHere, Link } from "./router";
-import { call, type Detail, type Failure, type Going, type Job, type Run, type State, useData, useNewer } from "./api";
+import {
+  call,
+  type Detail,
+  type Failure,
+  type Going,
+  type Job,
+  type Refused,
+  type Run,
+  type State,
+  useData,
+  useNewer,
+  useReach,
+  hurryUp,
+} from "./api";
 import { Reading } from "./loading";
 import words from "./words.json";
+import { app } from "./worker";
 
 export const short = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
 
@@ -55,39 +71,105 @@ export function Time({ at }: { at: string | undefined }) {
   );
 }
 
-let tell: (text: string) => void = () => undefined;
-export const toast = (text: string) => tell(text);
-/** What the page says by itself, at its foot: what was done, and that a newer version of it is live. */
+/** A message at the foot of the page. */
+export interface Says {
+  t: string;
+  /** One line more, smaller. */
+  s?: string;
+  /** What can be done about it. */
+  a?: string;
+  act?: () => unknown;
+  /** How long it stays; without it, until something is done or it is put away. */
+  ms?: number;
+  /** A line shows how long that is. */
+  line?: boolean;
+  /** It can be put away. */
+  x?: boolean;
+  lamp?: "lost" | "good" | "bad";
+  /** There is one of these at most: a later one takes its place. */
+  key?: string;
+  /** What is said of how things are, and of nothing that was just done: every other one goes before it. */
+  last?: boolean;
+}
+// (kept here: something can be said before there is a place for it)
+let waiting: Said[] = [];
+let draw: (all: Said[]) => void = () => undefined;
+const hear = (change: (now: Said[]) => Said[]) => draw((waiting = change(waiting)));
+interface Said extends Says {
+  n: number;
+}
+let count = 0;
+export const tell = (m: Says) =>
+  hear((now) => {
+    const others = now.filter((x) => (!m.key || x.key !== m.key) && !(hurries() && x.ms));
+    return m.last ? [{ ...m, n: ++count }, ...others] : [...others, { ...m, n: ++count }];
+  });
+export const silence = () => hear(() => []);
+export const untell = (key: string) => hear((now) => now.filter((x) => x.key !== key));
+export const toast = (t: string) => tell({ t, ms: 4000 });
+/** Something was refused, and is as it was. */
+export const refused = (e: unknown, again?: () => unknown) =>
+  tell({
+    t: "That was not done.",
+    s: (e as Refused).status ? (e as Error).message : "Nothing was changed.",
+    lamp: "bad",
+    x: true,
+    key: "refused",
+    ...(again ? { a: "Try again", act: again } : { ms: 6000 }),
+  });
+
+/** One at a time; the next one waits. One that stays until something is done steps aside for one that does not. */
 export function Toast() {
+  const [all, setAll] = useState(waiting);
+  const [leaves, setLeaves] = useState(0);
   const newer = useNewer();
-  const [now, setNow] = useState({ text: "", n: 0, leaves: false });
-  const timer = useRef(0);
-  const leave = () => {
-    window.clearTimeout(timer.current);
-    setNow((it) => ({ ...it, leaves: true }));
-    timer.current = window.setTimeout(() => setNow((it) => ({ ...it, text: "" })), still() ? 0 : 180);
+  useEffect(() => {
+    draw = setAll;
+    setAll(waiting);
+    return () => void (draw = () => undefined);
+  }, []);
+  useEffect(() => {
+    if (newer) tell({ t: "A new version is ready.", a: "Reload", act: app.renew, x: true, key: "version" });
+    else untell("version");
+  }, [newer]);
+  const now = all.find((m) => m.ms) ?? all.at(-1);
+  const gone = (m: Said) => hear((now) => now.filter((x) => x.n !== m.n));
+  const leave = (m: Said) => {
+    setLeaves(m.n);
+    window.setTimeout(() => gone(m), still() ? 0 : 180);
   };
   useEffect(() => {
-    tell = (text) => {
-      window.clearTimeout(timer.current);
-      setNow(({ n }) => ({ text, n: n + 1, leaves: false }));
-      timer.current = window.setTimeout(leave, 6000);
-    };
-  }, []);
+    if (!now?.ms) return;
+    const t = window.setTimeout(() => leave(now), now.ms);
+    return () => window.clearTimeout(t);
+  }, [now?.n]);
   return (
-    <div class="says" role="status" aria-live="polite">
-      {now.text && (
-        <p key={now.n} class={`toast ${now.leaves ? "leaves" : ""}`} onClick={leave}>
-          {now.text}
-        </p>
-      )}
-      {newer && (
-        <p class="toast newer">
-          A new version is live.
-          <button type="button" onClick={() => location.reload()}>
-            Reload
-          </button>
-        </p>
+    <div class="messages" role="status" aria-live="polite">
+      {now && (
+        <div key={now.n} class={`toast ${now.lamp ?? ""} ${leaves === now.n ? "leaves" : ""}`}>
+          <p>
+            {now.t}
+            {now.s && <small>{now.s}</small>}
+          </p>
+          {now.a && (
+            <button
+              type="button"
+              class="act"
+              onClick={() => {
+                leave(now);
+                void now.act?.();
+              }}
+            >
+              {now.a}
+            </button>
+          )}
+          {now.x && (
+            <button type="button" class="off" aria-label="Put it away" onClick={() => leave(now)}>
+              {ICONS["close"]}
+            </button>
+          )}
+          {now.line && <i class="runs-out" style={{ animationDuration: `${now.ms}ms` }} />}
+        </div>
       )}
     </div>
   );
@@ -133,6 +215,106 @@ export function Asking({
   );
 }
 
+/** Once, in Safari on an iPhone: only from the Home Screen can it ring. */
+export function offerHome(): void {
+  const SAID = "standards-home-said";
+  try {
+    if (!BASE && localStorage.getItem(SAID)) return;
+    if (!BASE) localStorage.setItem(SAID, "1");
+    tell({ t: "Keep standards as an app.", s: "Share, then Add to Home Screen.", x: true, key: "home" });
+  } catch {
+    // a browser that keeps nothing would be told every time
+  }
+}
+
+/** What is said while the server is not there, and how old everything is that is shown. */
+export function Away() {
+  const said = useRef<string>("here");
+  const at = () => new Date(heardAt.get()).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const say = (now: string) => {
+    if (now === said.current) return;
+    const before = said.current;
+    said.current = now;
+    untell("server");
+    if (now === "lost")
+      tell({
+        t: "No signal.",
+        s: `You see it as it was ${ago(new Date(heardAt.get()).toISOString()).replace("just now", "a moment ago")}.`,
+        lamp: "lost",
+        ms: 4000,
+        key: "signal",
+      });
+    else if (now === "away")
+      tell({
+        t: "Your server isn’t answering.",
+        s: `Nothing is lost. It keeps trying. This is from ${at()}.`,
+        lamp: "lost",
+        a: "Try now",
+        act: () => {
+          hurryUp();
+          said.current = "asked"; // (still nothing: it is said again)
+          void call("GET", "instance").catch(() => say("away"));
+        },
+        key: "server",
+        last: true,
+      });
+    else if (before !== "asked" || !document.hidden)
+      tell({ t: "Back online.", s: "Everything is new again.", lamp: "good", ms: 4000, key: "signal" });
+  };
+  const reach = useReach();
+  useEffect(() => say(reach), [reach]);
+  useEffect(() => () => untell("server"), []);
+  return reach === "lost" ? <p class="pill">No signal, as of {at()}</p> : null;
+}
+
+/** A list that somebody is reading does not move: what comes on top of it waits, and a message says so. */
+export function useSteady<T>(all: T[] | undefined, id: (x: T) => string, about: string, more: (n: number) => string): T[] | undefined {
+  const held = useRef<{ about: string; ids: string[] } | undefined>(undefined);
+  const [, look] = useState(0);
+  let shown = all;
+  let waits = 0;
+  if (all) {
+    const h = held.current;
+    if (h?.about === about && window.scrollY > TOP) {
+      const now = new Map(all.map((x) => [id(x), x]));
+      const had = new Set(h.ids);
+      const older = all.slice(all.findLastIndex((x) => had.has(id(x))) + 1); // (asked for at the foot of it)
+      shown = [...h.ids.flatMap((i) => now.get(i) ?? []), ...older];
+      waits = all.length - shown.length;
+    }
+    held.current = { about, ids: shown!.map(id) };
+  }
+  const release = () => {
+    held.current = undefined;
+    look((n) => n + 1);
+  };
+  useEffect(() => {
+    if (!waits) return untell("more");
+    tell({
+      t: more(waits),
+      a: "Show",
+      x: true,
+      key: "more",
+      act: () => {
+        window.scrollTo({ top: 0, behavior: still() ? "auto" : "smooth" });
+        release();
+      },
+    });
+    const on = () => window.scrollY <= TOP && release();
+    window.addEventListener("scroll", on, { passive: true });
+    return () => window.removeEventListener("scroll", on);
+  }, [waits]);
+  useEffect(() => () => untell("more"), []);
+  return shown;
+}
+const TOP = 120;
+
+/** Why nothing can be pressed: what is sent later than it was meant is wrong. */
+export function useOff(): string | undefined {
+  const reach = useReach();
+  return reach === "here" ? undefined : reach === "lost" ? "There is no signal." : "Your server isn’t answering.";
+}
+
 /** A button whose work takes a moment: it says so from the press on, and cannot be pressed twice. */
 export function Press({
   go,
@@ -147,17 +329,26 @@ export function Press({
 }) {
   const [busy, setBusy] = useState(false);
   const press = async () => {
+    untell("refused"); // (something else is done now)
     setBusy(true);
     try {
       await go();
     } catch (e) {
-      toast((e as Error).message);
+      refused(e, () => void press());
     } finally {
       setBusy(false);
     }
   };
+  const off = useOff();
   return (
-    <button type="button" class={`button ${kind} ${busy ? "busy" : ""}`} disabled={busy} aria-busy={busy} onClick={() => void press()}>
+    <button
+      type="button"
+      class={`button ${kind} ${busy ? "busy" : ""}`}
+      disabled={busy || !!off}
+      title={off}
+      aria-busy={busy}
+      onClick={() => void press()}
+    >
       {busy ? doing : children}
     </button>
   );
@@ -175,9 +366,11 @@ export function Act<T>({
   ask,
   yes,
   after,
+  undo,
+  by,
   kind = "",
   small,
-  off,
+  off: not,
   children,
 }: {
   path: string;
@@ -195,6 +388,10 @@ export function Act<T>({
   yes?: string;
   /** Gets what the dashboard answered: how the thing is now. */
   after?: (now: T) => void;
+  /** What takes it back, where something does: then it is done at once, and can be undone for a moment. */
+  undo?: { path: string; body?: unknown };
+  /** How it is done, where that is not one call: then it works with no signal, too. */
+  by?: () => Promise<unknown>;
   kind?: "main" | "danger" | "";
   small?: boolean;
   /** Why it cannot be pressed now: it stays in its place, greyed out. */
@@ -202,20 +399,39 @@ export function Act<T>({
   children: ComponentChildren;
 }) {
   const [busy, setBusy] = useState(false);
+  const none = useOff();
+  const off = not ?? (by ? undefined : none);
   const dialog = useRef<HTMLDialogElement>(null);
   // What was asked stays as it was while its sheet goes: the page may know the answer before that.
   const [asked, setAsked] = useState<{ ask: ComponentChildren; yes: ComponentChildren; title: ComponentChildren }>();
   const it = asked ?? { ask, yes: yes ?? children, title: title ?? <>{children}?</> };
   const go = async () => {
+    untell("refused");
     setAsked(it);
     lower(dialog.current);
     setBusy(true);
     try {
-      const now = await call<T>(method, path, body);
-      if (done) toast(done);
+      const now = by ? ((await by()) as T) : await call<T>(method, path, body);
+      acted();
+      if (undo)
+        tell({
+          t: done,
+          a: "Undo",
+          ms: 6000,
+          line: true,
+          act: () =>
+            call<T>("POST", undo.path, undo.body).then(
+              (now) => {
+                acted();
+                after?.(now);
+              },
+              (e) => refused(e),
+            ),
+        });
+      else if (done) toast(done);
       after?.(now);
     } catch (e) {
-      toast((e as Error).message);
+      refused(e, () => void go());
     } finally {
       setBusy(false);
     }
@@ -426,8 +642,10 @@ export function Entry({
   /** Comes last on a phone, below what can be done. */
   when?: ComponentChildren;
 }) {
+  const at = useRef<HTMLLIElement>(null);
+  useGlow(at);
   return (
-    <li class={`entry ${act ? "has-act" : ""}`}>
+    <li ref={at} class={`entry ${act ? "has-act" : ""}`}>
       <div class="what">
         {to ? (
           <Link to={to} class="plain title">
@@ -456,6 +674,23 @@ export function Entry({
       {when && <p class="when narrow-only">{when}</p>}
     </li>
   );
+}
+
+let mine = 0;
+/** What changes on the page now was done here. */
+const acted = () => (mine = Date.now());
+/** What changes somewhere else says so in its place, with a light that goes by. */
+function useGlow(at: { current: HTMLElement | null }) {
+  const was = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const now = at.current?.querySelector(".how")?.textContent ?? undefined;
+    const before = was.current;
+    was.current = now;
+    if (before === undefined || now === before || Date.now() - mine < 4000 || still() || document.hidden) return;
+    at.current!.classList.remove("glows");
+    void at.current!.offsetWidth; // (so that it begins again)
+    at.current!.classList.add("glows");
+  });
 }
 
 const MANY = 60;

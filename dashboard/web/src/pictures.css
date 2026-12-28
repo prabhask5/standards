@@ -1,0 +1,122 @@
+/* The two pictures of pictures.tsx. */
+.moment * {
+  transform-box: view-box;
+}
+.clouds-by {
+  animation: clouds-by 70s linear infinite;
+}
+@keyframes clouds-by {
+  to {
+    transform: translateX(-640px);
+  }
+}
+.rolls-in {
+  animation: rolls-in 3.2s cubic-bezier(0.15, 0.7, 0.2, 1) both;
+}
+@keyframes rolls-in {
+  from {
+    transform: translateX(-330px);
+  }
+}
+.head-lamp {
+  animation: head-lamp 1.6s infinite;
+}
+@keyframes head-lamp {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  56%,
+  100% {
+    opacity: 0.35;
+  }
+}
+.hops {
+  transform: translate(420px, 126px);
+  animation: hops 4.6s infinite;
+}
+@keyframes hops {
+  0%,
+  60%,
+  70%,
+  100% {
+    transform: translate(420px, 126px);
+  }
+  65% {
+    transform: translate(420px, 121px);
+  }
+}
+.falls-to-stop {
+  transform-origin: 0 -72px;
+  animation: falls-to-stop 4.4s infinite;
+}
+@keyframes falls-to-stop {
+  0%,
+  8% {
+    transform: rotate(-34deg);
+  }
+  14% {
+    transform: rotate(5deg);
+  }
+  18% {
+    transform: rotate(-3deg);
+  }
+  22%,
+  100% {
+    transform: none;
+  }
+}
+.brakes {
+  animation: brakes 0.9s cubic-bezier(0.3, 0.6, 0.4, 1) both;
+}
+@keyframes brakes {
+  from {
+    transform: translateX(-60px);
+  }
+  60% {
+    transform: translateX(4px);
+  }
+}
+.blinks {
+  animation: blinks 1.6s infinite;
+}
+@keyframes blinks {
+  0%,
+  55% {
+    opacity: 0.6;
+  }
+  56%,
+  100% {
+    opacity: 0;
+  }
+}
+.rustles {
+  transform-origin: 130px 165px;
+  animation: rustles 2.6s ease-in-out infinite alternate;
+}
+@keyframes rustles {
+  to {
+    transform: rotate(1.8deg);
+  }
+}
+.leaf-falls {
+  animation: leaf-falls 5s linear infinite;
+}
+@keyframes leaf-falls {
+  0% {
+    transform: none;
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-46px, 62px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .moment * {
+    animation: none !important;
+  }
+}

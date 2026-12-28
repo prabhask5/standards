@@ -1,5 +1,7 @@
 // The server's answers (../../model.go and api.go) and how a page gets and keeps them current.
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { dropKept, heardAt, keep, kept } from "./kept";
+import { BASE } from "./mode";
 
 export type State = "queued" | "running" | "passed" | "failed" | "standards" | "cancelled" | "none";
 
@@ -409,8 +411,6 @@ export interface TestLine {
   trail?: { run: number; at: string; mode: string; verdict: string; seconds: number; message?: string }[];
 }
 export interface Notify {
-  url: string;
-  token: string;
   rules: Record<string, "instant" | "batched" | "off">;
   quiet: boolean;
   from: string;
@@ -420,13 +420,21 @@ export interface Notify {
 }
 export interface Prefs {
   notify: Notify;
-  has_token: boolean;
   auto_patch: boolean;
   /** One machine of the agents comes also while CI waits. */
   merge_anyway: boolean;
   app: string;
   app_id: number;
   address: string;
+}
+/** Which devices notifications come to. */
+export interface Ringing {
+  key: string;
+  on: boolean;
+  /** It rang here, until the push service said that the address is no more. */
+  gone: boolean;
+  /** The others. */
+  devices: { id: string; name: string }[];
 }
 /** A browser that is signed in. */
 export interface Device {
@@ -487,6 +495,8 @@ export interface Hears {
 /** How the server is asked, and how it says what changed. The demo puts itself in its place. */
 export const wire = {
   ask: (path: string, how: RequestInit): Promise<Response> => fetch(path, how),
+  /** Whether the device has any signal at all. */
+  signal: () => navigator.onLine,
   /** Listens until what it gives back is called. (Read by hand: an EventSource keeps to itself that the server still
    *  says something, and asks again when it likes.) */
   live: (hears: Hears): (() => void) => {
@@ -520,6 +530,47 @@ export const wire = {
   },
 };
 
+// Whether the server answers. Without it the pages show what they had last, in gray, and nothing can be pressed: what
+// would be sent an hour late is wrong.
+export type Reach = "here" | "lost" | "away"; // lost: this device has no signal. away: it has, and the server does not answer
+let reach: Reach = "here";
+let doubt = 0;
+const watchers = new Set<(now: Reach) => void>();
+function reached(now: Reach): void {
+  window.clearTimeout(doubt);
+  doubt = 0;
+  if (now === "here") heardAt.put();
+  if (now === reach) return;
+  reach = now;
+  watchers.forEach((f) => f(now));
+}
+/** Something was not answered. One that is only being replaced answers again in a moment. */
+export function missed(): void {
+  if (!wire.signal()) reached("lost");
+  else if (reach !== "here") reached("away");
+  else if (doubt) return;
+  else
+    doubt = window.setTimeout(() => {
+      doubt = -1; // (whoever asks now is not told to wait again)
+      call("GET", "instance").catch(() => reached(wire.signal() ? "away" : "lost"));
+    }, 2000);
+}
+export function useReach(on?: (now: Reach) => void): Reach {
+  const [now, setNow] = useState(reach);
+  const tell = useRef(on);
+  tell.current = on;
+  useEffect(() => {
+    const f = (r: Reach) => {
+      setNow(r);
+      tell.current?.(r);
+    };
+    setNow(reach);
+    watchers.add(f);
+    return () => void watchers.delete(f);
+  }, []);
+  return now;
+}
+
 /** Asks the server. `path` is under /api/v1. */
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -530,14 +581,22 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new Refused(0, "The dashboard cannot be reached.");
+    missed();
+    throw new Refused(0, wire.signal() ? "Your server isn’t answering." : "There is no signal.");
   }
-  const said = (await res.json().catch(() => ({}))) as T & { error?: { code: string; message: string } };
+  const said = (await res.json().catch(() => undefined)) as (T & { error?: { code: string; message: string } }) | undefined;
+  if (said === undefined) {
+    // (what stands in front of the server says so in its own words)
+    missed();
+    throw new Refused(0, "Your server isn’t answering.");
+  }
+  reached("here");
   if (!res.ok) {
     const { code = "", message = `The dashboard answered ${res.status}.` } = said.error ?? {};
     if (code === "signed_out") window.dispatchEvent(new Event("signed-out"));
     throw new Refused(res.status, message, code, Number(res.headers.get("Retry-After")) || 0);
   }
+  if (method === "GET") keep(path, said);
   return said;
 }
 
@@ -601,8 +660,42 @@ export function connect(): void {
       if (end !== mine) return;
       say(false);
       retry = window.setTimeout(connect, Math.min(30_000, 1000 * 2 ** tries++));
+      // (a deployment ends it too: whether nobody answers any more shows as soon as something is asked)
+      void call("GET", "instance").catch(() => undefined);
     },
   }));
+}
+/** Asks again now, and not when it would by itself. */
+export function hurryUp(): void {
+  tries = 0;
+  connect();
+}
+
+/** Whoever was here has left with no signal: this device knows nothing any more, and the server is told once it is there. */
+const LEFT = `standards-left${BASE}`;
+export const owes = {
+  put: () => localStorage.setItem(LEFT, "1"),
+  is: () => {
+    try {
+      return !!localStorage.getItem(LEFT);
+    } catch {
+      return false;
+    }
+  },
+  pay: async () => {
+    await call("DELETE", "session").catch((e: Refused) => {
+      if (e.status !== 401) throw e;
+    });
+    localStorage.removeItem(LEFT);
+  },
+};
+export async function signOut(): Promise<void> {
+  try {
+    await call("DELETE", "session");
+  } catch (e) {
+    if ((e as Refused).status) throw e;
+    owes.put();
+  }
 }
 
 /** Listens no more: whoever was here has signed out. */
@@ -613,6 +706,8 @@ export function hush(): void {
   up = false;
 }
 
+const HIDDEN = 30_000; // out of sight for so long, the stream is let go
+const NET = 30_000; // so often an open page asks, in case something was not told
 let watched = false;
 export function listen(): void {
   tries = 0;
@@ -625,16 +720,27 @@ export function listen(): void {
       connect();
     }
   }, 5000);
+  window.setInterval(() => up && !document.hidden && tell("all"), NET);
   let left = 0;
+  let letGo = 0;
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) left = Date.now();
-    else if (!end) return;
+    window.clearTimeout(letGo);
+    if (document.hidden) {
+      left = Date.now();
+      letGo = window.setTimeout(() => {
+        window.clearTimeout(retry);
+        end?.();
+        if (end) end = () => undefined; // (somebody is signed in still)
+        say(false);
+      }, HIDDEN);
+    } else if (!end) return;
     else if (!up || Date.now() - heard > SILENCE / 2) {
       say(false);
-      connect();
+      hurryUp();
     } else if (Date.now() - left > 5000) tell("all");
   });
-  window.addEventListener("online", () => end && connect());
+  window.addEventListener("online", () => end && hurryUp());
+  window.addEventListener("offline", () => end && missed());
 }
 
 /** Whether what changes reaches this page as it does. */
@@ -652,7 +758,13 @@ const known = new Map<string, unknown>();
 /** Everything is read again as if for the first time. */
 export function forget(): void {
   known.clear();
+  dropKept();
   replaced = false;
+}
+/** What was read may be what broke a page: it is asked for anew, and not kept. */
+export function distrust(): void {
+  known.clear();
+  dropKept();
 }
 /** Reads something before the page that shows it is there. */
 export const warm = (path: string) =>
@@ -696,6 +808,17 @@ export function useData<T>(
       }
     } catch (e) {
       if (latest.current !== path) return;
+      if (!(e as Refused).status && !known.has(path)) {
+        const had = await kept<T>(path); // as it was the last time
+        if (latest.current !== path || mine < asked.current) return;
+        if (had) {
+          known.set(path, had.answer);
+          setData(had.answer);
+          setAnswered(path);
+          return;
+        }
+      }
+      if (!(e as Refused).status && known.has(path)) return; // (what is there stays, in gray)
       setError((e as Error).message);
       setGone((e as Refused).status === 404);
     }

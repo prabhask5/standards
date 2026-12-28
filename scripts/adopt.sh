@@ -63,6 +63,6 @@ cat <<NEXT
 Next:
   1. git diff, then commit and push to $repo (public, so your other repositories can call it).
   2. In $repo: add the secrets STANDARDS_TOKEN (a fine-grained token over all your repositories,
-     see README.md "Run your own") and NTFY_URL (optional NTFY_TOKEN).
+     see README.md "Run your own").
   3. Run the Reconcile workflow once with dry_run, read what it would change, then let it run.
 NEXT

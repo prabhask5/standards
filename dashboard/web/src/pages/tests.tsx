@@ -168,6 +168,7 @@ export function TestPage({ repo, test }: { repo: string; test: string }) {
                 doing="Letting go…"
                 done="It decides again from the next run on."
                 after={again}
+                undo={{ path: `tests/${repo}`, body: { test, held: true } }}
               >
                 Let it decide again
               </Act>
@@ -178,7 +179,7 @@ export function TestPage({ repo, test }: { repo: string; test: string }) {
                 doing="Quarantining…"
                 done="Quarantined from the next run on."
                 after={again}
-                ask="It still runs and is still recorded, but its failure no longer stops a pull request. It comes back by itself once it has passed often enough."
+                undo={{ path: `tests/${repo}`, body: { test, held: false } }}
               >
                 Quarantine
               </Act>

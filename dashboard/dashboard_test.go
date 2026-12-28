@@ -16,9 +16,9 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,13 +66,28 @@ func (w *world) replaced() {
 	w.serves()
 }
 
+// folder is one for a dashboard's data. What the dashboard still writes as the test ends is waited for.
+func folder(t *testing.T) string {
+	dir := must(os.MkdirTemp("", "dashboard"))
+	t.Cleanup(func() {
+		for range 50 {
+			if os.RemoveAll(dir) == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Errorf("%s is still written to", dir)
+	})
+	return dir
+}
+
 // start is a dashboard that has read the fake once, with nobody signed in.
 func start(t *testing.T) *world {
 	t.Helper()
 	fake := fakegithub.New(time.Now())
 	api := httptest.NewServer(fake)
 	t.Cleanup(api.Close)
-	s, err := newServer(t.TempDir(), "https://ci.example.com", api.URL, "FAKE", "")
+	s, err := newServer(folder(t), "https://ci.example.com", api.URL, "FAKE", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -659,118 +674,59 @@ func TestTheMetricsSayWhereTheTimeWent(t *testing.T) {
 	}
 }
 
-func TestSettingsNeverShowTheToken(t *testing.T) {
+func TestAPullRequestIsToldOfAsReadyOnce(t *testing.T) {
 	w := signedIn(t)
-	var p Prefs
-	w.ask("GET", "settings", nil, &p)
-	p.Notify.URL, p.Notify.Token = "https://ntfy.example.com/topic", "FAKE-token"
-	status, body := w.ask("PUT", "settings", p, &p)
-	if status != 200 || strings.Contains(body, "FAKE-token") || !p.HasToken {
-		t.Errorf("%d %s", status, body)
-	}
-	p.AutoPatch = true
-	w.must(200, "PUT", "settings", p, `"auto_patch":true`)
-	if v, _ := w.s.store.Settings(); v.Notify.Token != "FAKE-token" {
-		t.Error("saving another setting lost the token")
-	}
-	p.Notify.URL = "javascript:alert(1)"
-	w.must(400, "PUT", "settings", p, "")
-}
-
-func TestPushes(t *testing.T) {
-	var mu sync.Mutex
-	got := []string{}
-	topic := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		defer mu.Unlock()
-		got = append(got, r.Header.Get("Title")+" "+string(body))
-	}))
-	defer topic.Close()
-	w := signedIn(t)
-	if err := w.s.store.Change(func(v *Settings) error {
-		v.Notify.URL = topic.URL + "/topic"
-		v.Notify.Rules = map[string]string{"needs": "instant", "ci": "off", "system": "off"}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// It was failing, and is ready now: told once, however often it is read.
+	w.s.notify.main(Run{Repo: "alex/atlas", ID: 1, State: "failed"}, "passed") // (nobody rings yet: it is not kept for later)
+	p := &phonesOf{t: t}
+	w.s.notify.client.Transport = p
+	rules(t, w.s.store, func(n *Notify) { n.Rules = map[string]string{"needs": "instant", "ci": "off", "system": "off"} })
+	w.must(200, "PUT", "push", p.phone("iphone", must(w.s.notify.pushPublic())), `"on":true`)
 	w.fake.Set(func() { w.fake.Pull("alex/harbor", 41)["draft"] = true })
 	w.s.watch.one(context.Background(), "alex/harbor#41")
 	w.fake.Set(func() { w.fake.Pull("alex/harbor", 41)["draft"] = false })
 	for range 3 {
 		w.s.watch.one(context.Background(), "alex/harbor#41")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		mu.Lock()
-		n := len(got)
-		mu.Unlock()
-		if n > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(got) != 1 || !strings.Contains(got[0], "Retries wait longer each time") {
-		t.Errorf("pushed: %q", got)
+	w.s.notify.sends.Wait()
+	got := p.got("iphone")
+	if len(got) != 1 || got[0].Title != "✅ harbor #41 is ready" || got[0].Text != "Retries wait longer each time" || got[0].Link != "/pulls/alex/harbor/41" || got[0].Badge != len(w.s.needs()) || got[0].Badge == 0 {
+		t.Errorf("it rang with %+v", got)
 	}
 }
 
 func TestTwoCopiesOnOneDirectorySayAThingOnceAndARestartLosesNone(t *testing.T) {
-	var mu sync.Mutex
-	got := []string{}
-	topic := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		defer mu.Unlock()
-		got = append(got, string(body))
-	}))
-	defer topic.Close()
-	store, err := openStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	store := must(openStore(t.TempDir()))
+	before, phone := ringer(t, store)
+	rules(t, store, func(n *Notify) { n.Rules = map[string]string{"needs": "instant", "ci": "batched"} })
+	another := func() *Notifier {
+		n := newNotifier(store, "")
+		n.client.Transport = phone
+		return n
 	}
-	if err := store.Change(func(v *Settings) error {
-		v.Notify.URL, v.Notify.Rules = topic.URL+"/topic", map[string]string{"needs": "instant", "ci": "batched"}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	count := func(want int, why string) {
+	count := func(want int, why string, all ...*Notifier) {
 		t.Helper()
-		for range 200 {
-			mu.Lock()
-			n := len(got)
-			mu.Unlock()
-			if n >= want {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+		for _, n := range all {
+			n.sends.Wait()
 		}
-		time.Sleep(50 * time.Millisecond)
-		mu.Lock()
-		defer mu.Unlock()
-		if len(got) != want {
-			t.Errorf("%s: %d pushes, not %d: %q", why, len(got), want, got)
+		if got := phone.titles("iphone"); len(got) != want {
+			t.Errorf("%s: it rang %d times, not %d: %q", why, len(got), want, got)
 		}
 	}
 	p := &Pull{Repo: "alex/harbor", Number: 41, Commit: "abc", Title: "Retries wait longer each time"}
-	before, after := newNotifier(store, ""), newNotifier(store, "") // the old container and the new
+	after, third := another(), another() // the old container and the new
 	before.ready(p)
 	after.ready(p)
-	newNotifier(store, "").ready(p)
-	count(1, "ready, seen by three")
+	third.ready(p)
+	count(1, "ready, seen by three", before, after, third)
 	before.run(Run{Repo: "alex/atlas", ID: 7, Mode: "pr", State: "failed", Branch: "legend"})
 	later := time.Now().Add(20 * time.Minute)
-	one, two := newNotifier(store, ""), newNotifier(store, "")
+	one, two := another(), another()
 	one.flush(later)
 	two.flush(later)
-	count(2, "what was held back before the restart")
-	newNotifier(store, "").flush(later)
-	count(2, "and once more")
+	count(2, "what was held back before the restart", one, two)
+	third = another()
+	third.flush(later)
+	count(2, "and once more", third)
 }
 
 func TestAWebhookIsTakenOnlyWithGitHubsSignature(t *testing.T) {

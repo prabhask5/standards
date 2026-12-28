@@ -34,7 +34,7 @@ export function Count({ to, as, go }: { to: number; as: (v: number) => string; g
   const at = useRef<HTMLSpanElement>(null);
   // Written straight into the page: nothing else of it has to be worked out for each step.
   useLayoutEffect(() => {
-    const say = (v: number) => (at.current!.textContent = as(v));
+    const say = (v: number) => at.current && (at.current.textContent = as(v)); // (the page may be gone meanwhile)
     if (still()) return void say(to);
     if (!go) return void say(0);
     const began = performance.now();

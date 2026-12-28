@@ -132,7 +132,7 @@ Crates need the secret `CARGO_REGISTRY_TOKEN` (best in an environment named `cra
 
 ## Notifications
 
-The [dashboard](docs/dashboard.md) pushes to your phone through [ntfy](https://ntfy.sh): what needs you, a failed pull request, a red `main` or night, each at once, collected or never. Without it, GitHub's own notifications work: a failure outside a pull request is an issue.
+The [dashboard](docs/dashboard.md) sends notifications to your phone and your computer: what needs you, a failed pull request, a red `main` or night, a reconciler that failed, each at once, collected or never. Without it, GitHub's own notifications work: a failure outside a pull request is an issue, and GitHub mails you about a run that failed, the reconciler's too.
 
 ## For coding agents
 
