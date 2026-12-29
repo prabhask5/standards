@@ -938,10 +938,13 @@ export class World {
     return this.lanes(p)
       .filter((x) => now >= x.started && now < x.ended)
       .map((x) => {
-        const tests = x.like.suites?.flatMap((s) => s.tests) ?? [];
+        const [first, ...others] = x.like.suites?.flatMap((s) => s.tests) ?? [];
+        const wrong = (t: { verdict: string }) => t.verdict === "failed" || t.verdict === "timed-out";
+        // What fails is early among them: there is time to see it said before the suite has ended.
+        const tests = [...(first ? [first] : []), ...others.filter(wrong), ...others.filter((t) => !wrong(t))];
         const done = tests.slice(0, Math.floor(((now - x.started) / (x.ended - x.started)) * (tests.length + 1)));
         const line = (t: (typeof tests)[number]) => ({ name: t.name, verdict: t.verdict, seconds: t.seconds });
-        const bad = done.filter((t) => t.verdict === "failed" || t.verdict === "timed-out");
+        const bad = done.filter(wrong);
         const name = x.like.name.split(" / ").at(-1)!;
         // What it sets up comes one after the other in the time before its first test ends.
         const recorded = x.like.suites?.[0]?.steps ?? [];
