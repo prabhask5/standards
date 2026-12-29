@@ -12,7 +12,7 @@ Python 3.11 or newer; the pipeline uses only its standard library. The tests of 
 git clone https://github.com/prabhask5/standards && cd standards
 git config core.hooksPath .githooks     # `standards check` before every push
 ln -s "$PWD/agents/bin/standards" ~/.local/bin/standards
-pip install pynacl actionlint-py        # the reconciler seals secrets with one; the other checks workflows
+pip install actionlint-py               # checks workflows
 ```
 
 ## Tests
@@ -20,7 +20,6 @@ pip install pynacl actionlint-py        # the reconciler seals secrets with one;
 ```bash
 standards check                                              # what this change can affect
 python3 -m unittest tests.test_runner.Bench                  # one class
-node --test tests/webhook.test.mjs tests/webhook-setup.test.mjs
 echo '{"cwd": ".", "tool_input": {"command": "cargo test"}}' | agents/hooks/tests-stay-in-ci.py; echo $?   # the agents' hook: 2 refuses
 ```
 
@@ -35,11 +34,11 @@ python3 ../standards/ci/standards.py plan --mode pr --out /tmp/plan.json
 ## Trying a standard change
 
 ```bash
-GITHUB_TOKEN=<a token like STANDARDS_TOKEN> python3 reconcile/reconcile.py               # what would change, everywhere
+GITHUB_TOKEN=<a token over all repositories> python3 reconcile/reconcile.py               # what would change, everywhere
 GITHUB_TOKEN=... python3 reconcile/reconcile.py --repo <name> --only ruleset            # one repository, one step
 ```
 
-Without `--apply` nothing changes. Merged changes to `standard.toml` or `reconcile/` run the reconciler at once, and changes to `templates/` once the tag `v2` has moved to them (it brings the tag's files, never main's); it also runs every six hours (from the webhook's Cloudflare cron, with GitHub's cron as a fallback), and on demand from the Actions tab (one repository, or a dry run).
+Without `--apply` nothing changes. Merged changes to `standard.toml` or `reconcile/` run the reconciler at once, and changes to `templates/` once the tag `v2` has moved to them (it brings the tag's files, never main's); it also runs every six hours (from the dashboard, with GitHub's cron as a fallback), and on demand from the Actions tab (one repository, or a dry run).
 
 ## The dashboard
 
@@ -62,7 +61,7 @@ A state the interface did not have gets a step in one of the journeys of `web/sr
 
 ## CI
 
-This repository's CI is the pipeline from the commit under test (`.github/workflows/ci.yml`). When it has passed on `main`, and `neighbours` found nothing it would turn red in the repositories that call it, it deploys the webhook and starts the canary (`canary.yml`), which tries every merge since `v2` with those repositories' own tests and then moves the tag, which every repository follows ([how](../ARCHITECTURE.md#the-canary)). Its summary says what it ran, what it left out and why; what holds a version back is in an issue. The dashboard's image is a workflow of its own (`dashboard.yml`), which does not wait for the canary. To take a bad change back at once, move the tag: the dashboard's Standards page does it, or
+This repository's CI is the pipeline from the commit under test (`.github/workflows/ci.yml`). When it has passed on `main`, and `neighbours` found nothing it would turn red in the repositories that call it, it starts the canary (`canary.yml`), which tries every merge since `v2` with those repositories' own tests and then moves the tag, which every repository and every copy of the framework follows ([how](../ARCHITECTURE.md#the-canary)). Its summary says what it ran, what it left out and why; what holds a version back is in an issue. The dashboard's image is a workflow of its own (`dashboard.yml`), which does not wait for the canary. To take a bad change back at once, move the tag: the dashboard's Standards page does it, or
 
 ```bash
 gh api -X PATCH repos/<owner>/standards/git/refs/tags/v2 -f sha=<an earlier commit of main> -F force=true

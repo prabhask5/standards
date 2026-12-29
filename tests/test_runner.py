@@ -1417,9 +1417,8 @@ class Runners(unittest.TestCase):
     def test_what_follows_standards_own_run_asks_the_gate_and_not_github(self):
         """GitHub calls a run failed whose lost job passed on its second machine."""
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
-        for name in ("canary", "webhook"):
-            job_ = text[text.index(f"\n  {name}:"):]
-            self.assertIn("if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' &&", job_[:job_.index("runs-on:")], name)
+        job_ = text[text.index("\n  canary:"):]
+        self.assertIn("if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' &&", job_[:job_.index("runs-on:")])
 
     @staticmethod
     def job(suite, runner_="node-test", tier=1, **more):

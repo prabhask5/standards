@@ -18,7 +18,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
-from standards_ci import agents, github, hired, pictures, review, tidy, wait  # noqa: E402
+from standards_ci import agents, github, hired, pictures, review, standard, tidy, wait  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("standards_cli", ROOT / "ci/standards.py")
 cli = importlib.util.module_from_spec(spec)
@@ -378,8 +378,9 @@ class Setup(Folder):
 
     def test_the_address_is_the_standards_own(self):
         kit = self.root / "kit"
-        kit.mkdir()
-        with mock.patch.dict(os.environ), mock.patch.object(agents, "KIT", kit):
+        (kit / "templates").mkdir(parents=True)
+        (kit / "templates/ci.yml").write_text("    uses: alex/my-standards/.github/workflows/standards.yml@v2\n")
+        with mock.patch.dict(os.environ, {"STANDARDS_CONFIG": str(self.root / "none")}), mock.patch.object(standard, "KIT", kit), contextlib.chdir(self.root):
             os.environ.pop("STANDARDS_DASHBOARD", None)
             for text, at in (('[dashboard]\naddress = "https://checks.example.org/"\n', "https://checks.example.org"), ('[dashboard]\naddress = ""\n', ""), ("", "")):
                 (kit / "standard.toml").write_text(text)

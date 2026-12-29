@@ -29,8 +29,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - env:
+          STANDARDS_APP_ID: ${{ secrets.STANDARDS_APP_ID }}
+          STANDARDS_APP_KEY: ${{ secrets.STANDARDS_APP_KEY }}
           GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
           OWN_TOKEN: ${{ github.token }}
         run: |
-          [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: nothing to look at."; exit 0; }
+          [ -n "$GH_TOKEN$STANDARDS_APP_KEY" ] || { echo "No App and no STANDARDS_TOKEN: nothing to look at."; exit 0; }
           python3 ci/blame.py

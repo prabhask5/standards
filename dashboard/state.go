@@ -69,7 +69,8 @@ type Watcher struct {
 	state    *State
 	hub      *Hub
 	notify   *Notifier
-	standard string // the standards repository, owner/name; guarded by state.mu
+	standard string          // the standards repository, owner/name; guarded by state.mu
+	called   map[string]bool // every one that a watched repository calls: two, while they move from one to the other
 	queue    *Queue
 	dirty    atomic.Bool            // the state is not on the disk as it is
 	telling  sync.Mutex             // one comparison at a time
@@ -100,15 +101,28 @@ type Watcher struct {
 }
 
 func newWatcher(gh *GitHub, store *Store, state *State, hub *Hub, notify *Notifier, standard string) *Watcher {
+	for name, r := range state.Repos {
+		if r.Framework {
+			standard = name
+		}
+	}
 	return &Watcher{gh: gh, store: store, state: state, hub: hub, notify: notify, standard: standard, queue: newQueue(),
 		gated: map[string]string{}, pressed: map[string]bool{}, touched: map[string]time.Time{}, did: map[string]did{}, tries: map[string]tried{}, jobsSeen: map[string]map[int64]ghJob{}, merging: map[string]*merging{}, pause: 2 * time.Second}
 }
 
-// whose is the standards repository that the watched ones call.
+// whose is the standards repository that the watched ones call: the owner's own, where they have one.
 func (w *Watcher) whose() string {
 	w.state.mu.RLock()
 	defer w.state.mu.RUnlock()
 	return w.standard
+}
+
+// runsOurs says whether a run that GitHub names so ran a workflow of standards.
+func (w *Watcher) runsOurs(ref, file string) bool {
+	w.state.mu.RLock()
+	defer w.state.mu.RUnlock()
+	repo, rest, _ := strings.Cut(ref, "/.github/workflows/")
+	return (w.standard == "" || repo == w.standard || w.called[repo]) && strings.HasPrefix(rest, file+"@")
 }
 
 // ReadRepo is one repository of the first round, and whether it has been read.
@@ -421,6 +435,10 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 				if w.standard == "" {
 					w.standard = m[1] // whose standards these repositories run
 				}
+				if w.called == nil {
+					w.called = map[string]bool{}
+				}
+				w.called[m[1]] = true
 				w.state.mu.Unlock()
 			}
 			if strings.Contains(string(text), "/workflows/standards.yml") {
@@ -428,6 +446,11 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 			}
 		} else if !missing(err) {
 			return err
+		} else if w.gh.Get(ctx, "repos/"+name+"/contents/framework.json", &file) == nil { // it is a copy of standards, of the owner's own
+			w.state.mu.Lock()
+			w.standard = name
+			w.state.mu.Unlock()
+			next.Framework = true
 		}
 		if next.Pipeline == "standards" {
 			var ci struct {

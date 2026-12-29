@@ -6,12 +6,15 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+
+from . import app, standard
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 WEB = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
@@ -25,13 +28,16 @@ class Error(Exception):
 
 
 def token() -> str:
+    if mine := app.given():  # (the App's own word goes before a token: only a job that may do everything has its key)
+        return mine
     for name in ("GH_TOKEN", "GITHUB_TOKEN"):
         if os.environ.get(name):
             return os.environ[name]
-    got = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
-    if got.returncode:
-        raise Error(401, "not signed in: run `gh auth login`")
-    return got.stdout.strip()
+    if shutil.which("gh") and not (got := subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)).returncode:
+        return got.stdout.strip()
+    if said := standard.app():  # `standards setup` was run on this computer
+        return app.token(said["id"], said["key"], said["owner"])
+    raise Error(401, "not signed in: run `gh auth login`, or `standards setup`")
 
 
 class _Bare(urllib.request.HTTPRedirectHandler):
@@ -90,6 +96,13 @@ def every(path: str, key: str | None = None, **query) -> list:
         if len(items) < 100:
             return out
         page += 1
+
+
+def owned() -> list:
+    """Every repository of the owner whose token or App this is."""
+    if app.given():
+        return every("installation/repositories", "repositories")
+    return every("user/repos", affiliation="owner")
 
 
 def artifact(repo: str, ident: int) -> dict[str, bytes]:

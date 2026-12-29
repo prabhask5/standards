@@ -14,6 +14,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import standard as settings
+
 KIT = Path(__file__).resolve().parents[2]
 IOS = "27.0"
 TAG = "iphone-v"
@@ -71,7 +73,7 @@ class App:
 
 
 def standard() -> dict:
-    return tomllib.loads((KIT / "standard.toml").read_text())
+    return settings.here()
 
 
 def prefix() -> str:

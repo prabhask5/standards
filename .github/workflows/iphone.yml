@@ -7,7 +7,7 @@ name: iphone
 on:
   workflow_dispatch: # the dashboard's, when somebody pressed something or added an iPhone
   schedule:
-    - cron: "41 * * * *" # what the webhook starts at once is found here an hour later at most
+    - cron: "41 * * * *" # what the dashboard starts at once is found here an hour later at most
 
 concurrency:
   group: iphone # one after the other: each does everything that is due
@@ -32,6 +32,8 @@ jobs:
           persist-credentials: false
       - id: look
         env:
+          STANDARDS_APP_ID: ${{ secrets.STANDARDS_APP_ID }}
+          STANDARDS_APP_KEY: ${{ secrets.STANDARDS_APP_KEY }}
           GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }} # reads which versions a private repository tagged
         run: python3 ci/standards.py iphone look
 
@@ -50,6 +52,8 @@ jobs:
         with:
           persist-credentials: false
       - env:
+          STANDARDS_APP_ID: ${{ secrets.STANDARDS_APP_ID }}
+          STANDARDS_APP_KEY: ${{ secrets.STANDARDS_APP_KEY }}
           GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }} # tags an earlier version again, reads pull requests
           APPLE_MEMBERSHIP: ${{ vars.APPLE_MEMBERSHIP }} # when it has to go on, for a word a month before
           APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}

@@ -12,6 +12,9 @@ On a developer's machine or an agent's:
     standards suites                   the repository's suites, and what is wrong in tests/ci.toml
     standards tidy [DIR]               remove build output nobody uses, below a folder
     standards agents setup|check       tell the agents of this computer how standards works
+    standards setup [WHAT]             set it up in your GitHub account; then `dashboard`, `iphone`, `agents`, or a repository
+    standards settings | undo N        what your repositories are held to, and a change taken back
+    standards remove [REPOSITORY]      take one out, or all of it
 
 In CI, called by .github/workflows/standards.yml: `plan`, `job`, `report`; by machine.yml: `on-machine`.
 """
@@ -33,7 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import adapters, agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, mymac, night, phones, providers, release, remote, report, review, runner, signing, tidy, uses, wait, worker  # noqa: E402
+from standards_ci import adapters, agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, mymac, night, providers, release, remote, report, review, runner, setup, signing, standard, tidy, uses, wait, worker  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 from standards_ci.adapters import iphone as iphone_suites  # noqa: E402
 
@@ -188,7 +191,7 @@ def cmd_review(args) -> int:
 def cmd_iphone(args) -> int:
     """An iPhone app of the repository (docs/iphone.md)."""
     if args.what == "setup":
-        return phones.setup(args.again)
+        return setup.main("iphone", args.again)
     root = root_of(args.root)
     if args.what == "new":
         ask = lambda question, given, other: given or (input(f"{question} [{other}] ").strip() or other if sys.stdin.isatty() else other)
@@ -281,7 +284,7 @@ def cmd_hello(args) -> int:
     try:
         root = root_of(args.root)
         stub = root / ".github/workflows/ci.yml"
-        if not (root / "tests/ci.toml").is_file() and not (stub.is_file() and "/standards/" in stub.read_text()):
+        if not (root / "tests/ci.toml").is_file() and not (stub.is_file() and standard.CALLS.search(stub.read_text())):
             return 0
         print("This repository's tests and CI are standards': `standards check --cover` before a push, `standards review` for a fresh agent, `standards wait` after the push.")
         print("Suites: " + ", ".join(suites_of(root)) + ".")
@@ -332,15 +335,15 @@ def _backends(path: str | None) -> dict | None:
     return _ci(path).get("backends")
 
 
-def _brought(root: Path, standard: str | None, mode: str, base: str | None, changed: list[str] | None) -> bool:
+def _brought(root: Path, at: str | None, mode: str, base: str | None, changed: list[str] | None) -> bool:
     """Whether a change is only what standards brings every repository (`[files]`), as this version has it. That was
     tried in all of them before the tag moved, with their own tests. On main also: the commit before must have
     passed there, since GitHub drops a run that waits for a newer one, and what it was to test would go untested."""
-    if not standard or mode not in ("pr", "main") or mode == "main" and os.environ.get("GITHUB_EVENT_NAME") != "push":
+    if not at or mode not in ("pr", "main") or mode == "main" and os.environ.get("GITHUB_EVENT_NAME") != "push":
         return False  # (somebody who starts main by hand wants all of it)
     before = base if mode == "pr" else changes.git(root, "rev-parse", "HEAD^").strip()
     touched = changed if mode == "pr" else changes.git(root, "diff", "--name-only", "HEAD^", "HEAD").split() if before else []
-    ours = {to: Path(standard).parent / at for at, to in tomllib.loads(Path(standard).read_text()).get("files", {}).items()}
+    ours = {to: Path(at).parent / f for f, to in standard.read(Path(at)).get("files", {}).items()}
     try:
         if not before or not touched or not all(f in ours and (root / f).read_bytes() == ours[f].read_bytes() for f in touched):
             return False
@@ -351,7 +354,7 @@ def _brought(root: Path, standard: str | None, mode: str, base: str | None, chan
 
 
 def _ci(path: str | None) -> dict:
-    return tomllib.loads(Path(path).read_text()).get("ci", {}) if path else {}
+    return standard.read(Path(path)).get("ci", {}) if path else {}
 
 
 def cmd_release(args) -> int:
@@ -585,6 +588,15 @@ def cmd_on_machine(args) -> int:
     return 0
 
 
+def cmd_remove(args) -> int:
+    def work() -> int:
+        if args.what == "agents":
+            print("\n".join(f"✓ {line}" for line in agents.remove(Path.home())) or "They were told nothing.")
+            return 0
+        return setup.take_out(args.what) if args.what else setup.remove()
+    return setup.guarded(work, f"standards remove{f' {args.what}' if args.what else ''}")
+
+
 def cmd_night(args) -> int:
     """As a run of the default branch or a check of a night ends: what that night's issue says is brought up to date,
     and what is to be checked now is said. Nothing in it can turn a run red."""
@@ -777,6 +789,11 @@ def _options_tidy(t) -> None:
     t.add_argument("--dry-run", action="store_true")
 
 
+def _options_setup(u) -> None:
+    u.add_argument("what", nargs="?", default="", metavar="WHAT", help="dashboard, iphone, agents, or the name of a repository; without one, standards itself")
+    u.add_argument("--again", action="store_true", help="with iphone: ask for everything anew")
+
+
 def _options_agents(a) -> None:
     a.add_argument("what", choices=("setup", "check"), help="put it there, or say what is missing")
     a.add_argument("--dotfiles", metavar="DIR", help="a devbox dotfiles repository to add it to instead")
@@ -861,12 +878,19 @@ COMMANDS = [
     ("tidy", cmd_tidy, _options_tidy, "remove build output nobody uses, below a folder"),
     ("agents", cmd_agents, _options_agents, "tell the agents of this computer how standards works"),
     ("release", cmd_release, _options_release, "release what is on the default branch, once every check passes"),
+    ("setup", lambda args: setup.main(args.what, args.again), _options_setup, "CI for all your repositories, in your GitHub account: asks, and does the rest"),
+    ("settings", lambda args: setup.guarded(setup.choices, "standards settings"), None, "what your repositories are held to, with questions"),
+    ("undo", lambda args: setup.guarded(lambda: setup.undo(args.number), f"standards undo {args.number}"), lambda u: u.add_argument("number", type=int), "take a change back that `setup` or `settings` made, by its number"),
+    ("update", lambda args: setup.guarded(setup.update, "standards update"), None, "the newest version, here and in your repositories"),
+    ("remove", cmd_remove, lambda r: r.add_argument("what", nargs="?", default="", metavar="REPOSITORY", help="only this one; or `agents`; without one, all of standards"), "take a repository out, or all of standards"),
     ("on-machine", cmd_on_machine, _options_on_machine, argparse.SUPPRESS),
 ]
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if not argv:
+        return setup.guarded(setup.overview, "standards")
     ap = argparse.ArgumentParser(prog="standards", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=".", help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")

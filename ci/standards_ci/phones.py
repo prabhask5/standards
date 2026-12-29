@@ -7,12 +7,11 @@ from __future__ import annotations
 import getpass
 import re
 import shlex
-import subprocess
 import sys
 from datetime import date
 from pathlib import Path
 
-from . import agents, appstore, github, iphone, signing
+from . import agents, app, appstore, github, seal, signing, standard
 
 ENVIRONMENT = "iphone"
 KEYS = ("APPLE_ISSUER", "APPLE_KEY_ID", "APPLE_KEY", "APPLE_SIGNING_KEY")
@@ -112,29 +111,33 @@ def renewal(said: str) -> str:
 # ---- All of it --------------------------------------------------------------------------------------------
 
 
-def repository() -> str:
-    """The standards repository this command came from."""
-    m = re.search(r"uses: ([\w.-]+/[\w.-]+)/\.github/workflows/standards\.yml@", (iphone.KIT / "templates/ci.yml").read_text())
-    return m[1] if m else ""
-
-
 def store_in(repo: str):
     def store(name: str, value: str, what: str = "secret") -> None:
-        where = ["--env", ENVIRONMENT] if what == "secret" else []
-        done = subprocess.run(["gh", what, "set", name, "--repo", repo, *where], input=value, text=True, capture_output=True)
-        if done.returncode:
-            raise Stopped(f"GitHub did not take {name}: {done.stderr.strip()[-300:]}")
+        try:
+            if what == "secret":
+                at = f"repos/{repo}/environments/{ENVIRONMENT}/secrets"
+                key = github.get(f"{at}/public-key")
+                github.call("PUT", f"{at}/{name}", {"encrypted_value": seal.seal(key["key"], value), "key_id": key["key_id"]})
+                return
+            try:
+                github.call("PATCH", f"repos/{repo}/actions/variables/{name}", {"name": name, "value": value})
+            except github.Error as e:
+                if e.status != 404:
+                    raise
+                github.call("POST", f"repos/{repo}/actions/variables", {"name": name, "value": value})
+        except github.Error as e:
+            raise Stopped(f"GitHub did not take {name}: {e}") from None
 
     return store
 
 
 def setup(again: bool = False) -> int:
     try:
-        page, repo = agents.dashboard(), repository()
+        page, repo = agents.dashboard(), standard.repository()
         if not page:
             raise Stopped("There is no dashboard yet, from which they are installed: `standards setup dashboard` starts one.")
         about = github.get(f"repos/{repo}")
-        if not about.get("permissions", {}).get("admin"):
+        if not app.given() and not about.get("permissions", {}).get("admin"):
             raise Stopped(f"This is done by whoever owns {repo}: sign in as them with `gh auth login`.")
         store = store_in(repo)
         github.call("PUT", f"repos/{repo}/environments/{ENVIRONMENT}", {"deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}})

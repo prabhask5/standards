@@ -46,6 +46,14 @@ const inRow =
   (title: string, button: string): Find =>
   () =>
     [...(having(".settings > li", title)()?.querySelectorAll<HTMLElement>("button") ?? [])].find((b) => b.textContent === button);
+/** The switch of a repository, in the list below a heading. */
+const inHeld =
+  (title: string, repo: string): Find =>
+  () =>
+    [...document.querySelectorAll<HTMLElement>("main section")]
+      .filter((x) => x.querySelector("h2")?.textContent === title)
+      .flatMap((x) => [...x.querySelectorAll<HTMLElement>("button.setting")])
+      .find((b) => b.textContent?.startsWith(repo));
 const back: Part = narrow ? { tap: ".back" } : { then: () => history.back() };
 /** To one of the places: on a phone some of them are behind More. */
 const place = (name: RegExp): Part => ({ tap: name, among: narrow ? ".bar" : ".rail" });
@@ -2038,6 +2046,66 @@ export const journeys = (): Journey[] => [
       },
       { says: "A new version of this page is live. It waits until you want it.", do: { tap: "Reload" } },
       { says: "Loaded again, and you are where you were." },
+    ],
+  },
+  {
+    id: "own",
+    name: "What your repositories are held to",
+    says: "New versions, which ones, and an App from a terminal.",
+    to: "/settings",
+    first: (w) => w.hold(API),
+    steps: [
+      arrives("Settings, before they are read.", { part: "New versions" }),
+      { says: "What standards does in your repositories is a page of its own.", do: setting("Your repositories") },
+      {
+        says: "A command asks the same in a terminal. New versions come by themselves.",
+        do: { then: (w) => w.newer("2027.01.04") },
+      },
+      { says: "One is on its way. It is tried on all of these before they use it.", do: inSwitch("New versions come by themselves") },
+      { says: "Now one waits until you say so.", do: { tap: "Take it" } },
+      { says: "It is being tried.", plays: true },
+      {
+        part: "Which ones",
+        says: "It broke nothing, and they all use it.",
+        do: [see(heading("Which ones")), { tap: inHeld("Which ones", "harbor") }],
+      },
+      { says: "One that is off has its own CI again. Its code is not touched.", do: { tap: inHeld("Which ones", "harbor") } },
+      {
+        part: "At night",
+        says: "And back. Below, which ones run everything at night.",
+        do: [see(heading("Every night")), { tap: inHeld("Every night", "lantern") }],
+      },
+      {
+        part: "Who else may write",
+        says: "A private one uses fewer of the free minutes so.",
+        do: [{ type: "Their names at GitHub", text: "sam?" }, { tap: "Keep" }],
+      },
+      {
+        says: "That is no name at GitHub, and nothing was changed.",
+        do: [{ type: "Their names at GitHub", text: "sam" }, { tap: "Keep" }],
+      },
+      {
+        part: "An App from a terminal",
+        says: "Kept. Now a terminal wants to give an App, and says a link.",
+        do: [
+          { then: (w) => (w.offers = { app: "standards of alex", from: "mac-of-alex", said: "", now: "alex-standards" }) },
+          visit("/let/7QK2-M4XD"),
+        ],
+      },
+      { says: "It says which computer asks, and which App goes.", do: { tap: "Let it" } },
+      {
+        says: "The key comes from the terminal. Nobody looked for it.",
+        do: [{ then: (w) => (w.offers = { ...w.offers!, said: "" }) }, HOME, visit("/let/7QK2-M4XD")],
+      },
+      { says: "Whoever did not start that says no.", do: { tap: "No" } },
+      { says: "Nothing changed.", do: [{ then: (w) => delete w.offers }, HOME, visit("/let/7QK2-M4XD")] },
+      {
+        part: "The first link",
+        says: "An old link leads nowhere. A new dashboard gets a link as well.",
+        do: [{ then: (w) => w.fresh() }, visit("/first/7QK2-M4XD")],
+      },
+      { says: "It leads straight to a passcode. There was no key to type.", do: { pad: "482615" } },
+      { says: "Once more, and you are in." },
     ],
   },
   {

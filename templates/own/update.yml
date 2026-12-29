@@ -1,0 +1,40 @@
+name: Update
+
+# Takes a new version of the framework into this repository, looks what it would turn red in yours, and has it tried
+# there (canary.yml): they all use it once it broke nothing. The dashboard starts this as soon as there is one; without
+# a dashboard this looks every hour. A change of standard.toml reaches the version your repositories call at once.
+on:
+  schedule:
+    - cron: "41 * * * *"
+  push:
+    branches: [main]
+    paths: [standard.toml]
+  workflow_dispatch:
+    inputs:
+      now:
+        description: Also where the settings say that you want to be asked first
+        type: boolean
+        default: false
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write # the one issue of a version that is held back
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          STANDARDS_APP_ID: ${{ secrets.STANDARDS_APP_ID }}
+          STANDARDS_APP_KEY: ${{ secrets.STANDARDS_APP_KEY }}
+          NOW: ${{ inputs.now && '--now' || '' }}
+        run: python3 ci/update.py $NOW

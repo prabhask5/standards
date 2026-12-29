@@ -4,6 +4,7 @@ import { call, Refused, warm } from "../api";
 import { ICONS } from "../icons";
 import { Door, Keypad, LEAST, MOST, NOTHING, OPENS, type Tried } from "../keypad";
 import { addPasskey, enterWithPasskey, keys, waved } from "../passkey";
+import { BASE } from "../mode";
 import { go } from "../router";
 import { Press } from "../ui";
 
@@ -156,8 +157,10 @@ export function Choose({
 
 /** The first visit of all: the key that shows whose server this is, a passcode, twice, and the offer of a passkey. */
 export function SetUp({ session, done }: { session: Session; done: () => void }) {
-  const [key, setKey] = useState("");
-  const [step, setStep] = useState<"key" | "choose" | "offer">(session.signed_in ? "choose" : "key");
+  // The link `standards setup dashboard` gave has the key in it.
+  const given = /^\/first\/([\w-]+)$/.exec(location.pathname.slice(BASE.length))?.[1] ?? "";
+  const [key, setKey] = useState(given);
+  const [step, setStep] = useState<"key" | "choose" | "offer">(session.signed_in || given ? "choose" : "key");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   if (step === "choose")
@@ -165,7 +168,17 @@ export function SetUp({ session, done }: { session: Session; done: () => void })
       <main class="gate">
         <Choose
           send={async ({ passcode }) => {
-            await call("PUT", "passcode", { key: key.trim(), passcode });
+            try {
+              await call("PUT", "passcode", { key: key.trim(), passcode });
+            } catch (e) {
+              if (!session.signed_in && /key/.test((e as Error).message)) {
+                setError((e as Error).message);
+                setStep("key");
+                return;
+              }
+              throw e;
+            }
+            if (given) go("/", true);
             if (keys.can() && !session.passkey) setStep("offer");
             else done();
           }}
@@ -194,7 +207,10 @@ export function SetUp({ session, done }: { session: Session; done: () => void })
         <label class="field">
           Setup key
           <input required autocomplete="off" autocapitalize="off" value={key} onInput={(e) => setKey(e.currentTarget.value)} />
-          <small>It is in the container's log, on the line that says “no passcode is set yet”.</small>
+          <small>
+            It is in the file .env that <code>standards setup dashboard</code> wrote, as SETUP_KEY. Without that file it is in the
+            container's log, on the line that says “no passcode is set yet”.
+          </small>
         </label>
         <p role="alert" class="refusal">
           {error}

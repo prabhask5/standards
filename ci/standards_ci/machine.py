@@ -21,14 +21,13 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import replace
 from pathlib import Path
 
-from . import apple, config, discover, outside, providers, runner, shell
+from . import apple, config, discover, outside, providers, runner, shell, standard
 from .adapters import Context
 from .adapters import scenario as scenario_suites
 
@@ -61,7 +60,7 @@ def folder() -> Path:
 
 
 def owner() -> str:
-    return tomllib.loads((KIT / "standard.toml").read_text())["owner"]
+    return standard.here().get("owner", "")
 
 
 def checked(address: str) -> str:
@@ -283,7 +282,7 @@ def up(root: Path, name: str, system: str) -> int:
     temp = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
     out = temp / f"standards-up-{name}"
     out.mkdir(parents=True, exist_ok=True)
-    os.environ.update(STANDARDS_STORE=f"ghcr.io/{owner().lower()}/standards-supply", STANDARDS_GATEWAY=str(temp / "gateway"))
+    os.environ.update(STANDARDS_STORE=f"ghcr.io/{standard.FRAMEWORK.split('/')[0]}/standards-supply", STANDARDS_GATEWAY=str(temp / "gateway"))
     ctx = Context(root=root.resolve(), dir=(root / suite.dir).resolve(), out=out, suite=suite, env={"STANDARDS": "2"}, limit=LONGEST, system=system or None)
     ctx.bench = providers.Bench()
     try:
@@ -328,7 +327,7 @@ def program(wanted: dict | None, to: Path) -> list[str]:
             if n == 3:
                 raise Refused(f"no release of {repo} gave {name}: {e}") from None
             time.sleep(5 * n)
-    gh("attestation", "verify", name, "--repo", repo, "--signer-workflow", f"{owner()}/standards/.github/workflows/standards.yml")
+    gh("attestation", "verify", name, "--repo", repo, "--signer-workflow", f"{standard.repository()}/.github/workflows/standards.yml")
     (to / name).chmod(0o755)
     return [str(to / name), *map(str, args)]
 

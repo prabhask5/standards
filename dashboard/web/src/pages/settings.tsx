@@ -25,6 +25,7 @@ import { Act, Empty, Entries, Entry as Line, Press, refused, Status, Time, toast
 import { Choose, Connect, useTries } from "./gate";
 import { Keypad } from "../keypad";
 import { MacSettingsPage, useMac } from "./mac";
+import { StandardPage, useStandard } from "./standard";
 import { SourcePage, SourcesPage, useSources } from "./sources";
 
 const RULES: [string, string, string][] = [
@@ -143,6 +144,7 @@ function List({ github }: { github: boolean }) {
   const tokens = useData<Token[]>("tokens", (w) => w === "tokens").data;
   const version = useData<{ version: string }>("instance", () => false).data?.version;
   const sources = useSources().data;
+  const standard = useStandard().data;
   const mac = useMac().data;
   const bells = useData<Ringing>("push", (w) => w === "push" || w === "devices").data;
   const lock = useLock();
@@ -188,6 +190,15 @@ function List({ github }: { github: boolean }) {
           name="GitHub"
           says={p.app ? `Connected as ${p.app}` : github ? "Connected with a token of the server" : undefined}
           to="/settings/github"
+        />
+        <Row
+          name="Your repositories"
+          says={
+            !standard
+              ? undefined
+              : `${standard.repos.filter((r) => r.held).length} are held to the standard${standard.newer && standard.updates !== "by itself" ? ". A new version is out" : ""}`
+          }
+          to="/settings/repositories"
         />
         <Row
           name="Free machines"
@@ -861,6 +872,8 @@ export function SettingsPage({ at, github }: { at: URL; github: boolean }) {
       return <GitHubPage github={github} />;
     case "/merging":
       return <Merging />;
+    case "/repositories":
+      return <StandardPage />;
     case "/machines":
       return <SourcesPage />;
     case "/machines/freestyle":

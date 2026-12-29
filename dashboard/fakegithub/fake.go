@@ -54,6 +54,9 @@ type GitHub struct {
 	Channel     string
 	Refuse      int                 // so many merges are refused for the moment
 	OldFlow     bool                // every ci.yml is from before a nightly could be checked
+	Own         string              // the owner's settings: standard.toml of their standards repository
+	Framework   string              // framework.json of it, where it is a copy
+	Dispatched  []string            // every workflow that was started: "alex/atlas ci.yml mode=nightly"
 	Calls       []string            // every change that was asked for: "PUT repos/…/merge"
 	Asked       []string            // everything that was read: "GET repos/…/pulls/7"
 	Before      func(path string)   // runs before something is read, as if it happened meanwhile
@@ -209,6 +212,31 @@ func (g *GitHub) routes() {
 		g.files[at] = in.SHA
 		answer(w, 200, M{})
 	})
+	m.HandleFunc("GET /repos/"+Owner+"/standards/contents/framework.json", func(w http.ResponseWriter, _ *http.Request) {
+		if g.Framework == "" {
+			gone(w)
+			return
+		}
+		answer(w, 200, M{"content": base64.StdEncoding.EncodeToString([]byte(g.Framework))})
+	})
+	m.HandleFunc("GET /repos/"+Owner+"/standards/contents/standard.toml", func(w http.ResponseWriter, _ *http.Request) {
+		if g.Own == "" {
+			gone(w)
+			return
+		}
+		answer(w, 200, M{"content": base64.StdEncoding.EncodeToString([]byte(g.Own)), "sha": strconv.Itoa(len(g.Own))})
+	})
+	m.HandleFunc("PUT /repos/"+Owner+"/standards/contents/standard.toml", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Content, SHA string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if in.SHA != strconv.Itoa(len(g.Own)) {
+			answer(w, 409, M{"message": "standard.toml does not match"})
+			return
+		}
+		text, _ := base64.StdEncoding.DecodeString(in.Content)
+		g.Own = string(text)
+		answer(w, 200, M{})
+	})
 	m.HandleFunc("GET "+base+"contents/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		text, ok := g.files[repo(r)+"/"+r.PathValue("path")]
 		if ref := r.URL.Query().Get("ref"); ref != "" && !ok {
@@ -237,6 +265,11 @@ func (g *GitHub) routes() {
 			answer(w, 422, M{"message": "Unexpected inputs provided: [\"night\"]"})
 			return
 		}
+		said := []string{}
+		for _, k := range slices.Sorted(maps.Keys(in.Inputs)) {
+			said = append(said, k+"="+in.Inputs[k])
+		}
+		g.Dispatched = append(g.Dispatched, repo(r)+" "+r.PathValue("file")+" "+strings.Join(said, " "))
 		var started M
 		if name := repo(r); r.PathValue("file") == "ci.yml" {
 			id, title := g.id()+7000, "CI"
@@ -463,6 +496,9 @@ func (g *GitHub) routes() {
 			out = append(out, M{"context": "standards/review", "state": s})
 		}
 		answer(w, 200, M{"statuses": out})
+	})
+	m.HandleFunc("GET "+base+"commits/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		answer(w, 200, M{"sha": r.PathValue("sha"), "commit": M{"committer": M{"date": "2026-11-01T10:00:00Z"}}})
 	})
 	m.HandleFunc("GET "+base+"commits", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("path") == "ios" { // what changed the app

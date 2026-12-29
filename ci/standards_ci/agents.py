@@ -13,17 +13,19 @@ import tomllib
 import urllib.request
 from pathlib import Path
 
+from . import standard
+
 KIT = Path(__file__).resolve().parents[2]
 START, END = "<!-- standards: start -->", "<!-- standards: end -->"
 
 
 def owner() -> str:
-    return tomllib.loads((KIT / "standard.toml").read_text())["owner"]
+    return standard.here().get("owner", "")
 
 
 def dashboard() -> str:
     """Where this standard's dashboard is, or nothing."""
-    return (os.environ.get("STANDARDS_DASHBOARD") or tomllib.loads((KIT / "standard.toml").read_text()).get("dashboard", {}).get("address", "")).rstrip("/")
+    return (os.environ.get("STANDARDS_DASHBOARD") or standard.here().get("dashboard", {}).get("address", "")).rstrip("/")
 
 
 def links(timeout: float = 2) -> str:
@@ -185,6 +187,31 @@ def setup(home: Path) -> list[str]:
     for command in sorted((KIT / kit["commands"]).iterdir()):
         if _link(home / ".local/bin" / command.name, command):
             done.append(f"~/.local/bin/{command.name}")
+    return done
+
+
+def remove(home: Path) -> list[str]:
+    """Takes the kit away again: what it added, and nothing of anybody's own."""
+    done = []
+    for name in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".config/opencode/AGENTS.md"):
+        path = home / name
+        text = path.read_text() if path.is_file() else ""
+        if START in text:
+            left = re.sub(r"\n*" + re.escape(START) + r".*?" + re.escape(END) + r"\n?", "\n", text, flags=re.S).strip("\n")
+            path.write_text(left + "\n") if left else path.unlink()
+            done.append(f"~/{name}: the rules")
+    for folder in (".claude/skills", ".agents/skills"):
+        for link in sorted((home / folder).iterdir()) if (home / folder).is_dir() else []:
+            if link.is_symlink() and str(link.resolve()).startswith(str(KIT / manifest()["skills"])):
+                link.unlink()
+                done.append(f"~/{folder}/{link.name}")
+    for name in (".claude/settings.json", ".codex/hooks.json"):
+        if (home / name).is_file() and _hooks(home / name, []):
+            done.append(f"~/{name}: the hooks")
+    plugin = home / ".config/opencode/plugins/standards.js"
+    if plugin.is_file():
+        plugin.unlink()
+        done.append("~/.config/opencode/plugins/standards.js: the hooks")
     return done
 
 

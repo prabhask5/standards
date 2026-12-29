@@ -1,8 +1,13 @@
 #!/bin/sh
-# `standards`, as the agent kit puts it on the PATH. Follows its own link back to the kit.
+# `standards`, as the installer or the agent kit puts it on the PATH. Follows its own link back to the kit.
 self=$0
 while [ -h "$self" ]; do
   to=$(readlink "$self")
   case $to in /*) self=$to ;; *) self=$(dirname "$self")/$to ;; esac
 done
-exec python3 "$(cd "$(dirname "$self")/../.." && pwd -P)/ci/standards.py" "$@"
+kit=$(cd "$(dirname "$self")/../.." && pwd -P)
+# (The installer wrote down which Python is new enough, where that is not `python3`.)
+python=python3
+[ ! -f "$kit/python" ] || python=$(cat "$kit/python")
+[ -x "$python" ] || python=python3
+exec "$python" "$kit/ci/standards.py" "$@"

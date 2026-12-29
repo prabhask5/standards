@@ -28,8 +28,10 @@ What shaped them:
 - [Where jobs run](#where-jobs-run)
 - [iPhone apps](#iphone-apps)
 - [The reconciler](#the-reconciler)
-- [The webhook](#the-webhook)
+- [Who starts what](#who-starts-what)
 - [The workflow file and the pre-push hook](#the-workflow-file-and-the-pre-push-hook)
+- [A copy of the framework](#a-copy-of-the-framework)
+- [Setting it up](#setting-it-up)
 - [The canary](#the-canary)
 - [Whose night it was](#whose-night-it-was)
 - [The agent kit](#the-agent-kit)
@@ -50,7 +52,7 @@ What shaped them:
 └──────────────────────────┘         │              ▼                                       │
         ▲        ▲                   │          required ─▶ publish (releases)              │
         │        └── comment, check ─┤                                                      │
-        │                            │ .github/workflows/reconcile.yml, webhook/            │
+        │                            │ .github/workflows/reconcile.yml                      │
         └── settings, files ─────────┤   reconcile.py + standard.toml                       │
                                      └──────────────────────────────────────────────────────┘
 ```
@@ -366,7 +368,7 @@ repository ──▶ pipeline, on a Mac ──▶ job `app` ──▶ dashboard:
                      └─ main is green ─▶ job `app version`  │  ci/work, ci/file, ci/signed
                                             │ tag iphone-v1.5.0
                                             ▼               ▼
-                                      GitHub's webhook ─▶ iphone.yml in standards ─▶ App Store Connect
+                                      the dashboard ─▶ iphone.yml    in standards ─▶ App Store Connect
                                             ▲               the one place with Apple's keys
      try, go back, an iPhone was added ─────┘
 ```
@@ -385,7 +387,7 @@ repository ──▶ pipeline, on a Mac ──▶ job `app` ──▶ dashboard:
 
 ### Signing
 
-`.github/workflows/iphone.yml` runs `standards iphone sign` (`signing.py`), started by the webhook for a tag, by the dashboard for what somebody pressed, and every hour. **It decides what is due itself.** What somebody pressed is only written down at the dashboard first. It reads what the dashboard has, which versions the repositories tagged and which iPhones Apple knows, and does what is missing: a version that was tagged, one that came back (a tag on an older version's commit is signed again from that version's file), an iPhone that was added, a signature with 45 days left, a preview somebody wants. So a run that was missed or stopped is done by the next one, runs that wait are one (the `concurrency` group), and nothing about a private repository has to stand in an input. A first job on Linux looks whether anything is due, so a Mac is only taken for work.
+`.github/workflows/iphone.yml` runs `standards iphone sign` (`signing.py`), started by the dashboard for a tag and for what somebody pressed, and every hour. **It decides what is due itself.** What somebody pressed is only written down at the dashboard first. It reads what the dashboard has, which versions the repositories tagged and which iPhones Apple knows, and does what is missing: a version that was tagged, one that came back (a tag on an older version's commit is signed again from that version's file), an iPhone that was added, a signature with 45 days left, a preview somebody wants. So a run that was missed or stopped is done by the next one, runs that wait are one (the `concurrency` group), and nothing about a private repository has to stand in an input. A first job on Linux looks whether anything is due, so a Mac is only taken for work.
 
 One signing: take the app and check its fingerprint; Apple's side; write in the version, the build number, the app's own key and the end; sign every part inside, then the app; check it as an iPhone would (each signature, each right against its profile, each iPhone in it); give it to the dashboard, which shows each step on every open page.
 
@@ -431,12 +433,12 @@ Tests: `tests/test_iphone.py`, `tests/test_phones.py` (the setup, with somebody 
 
 ## The reconciler
 
-`reconcile/reconcile.py` holds every repository of `owner` (from `GET /user/repos?affiliation=owner`; forks and archived repositories excluded) to `standard.toml`. It runs from `reconcile.yml`:
+`reconcile/reconcile.py` holds every repository of `owner` (those the App sees, or `GET /user/repos?affiliation=owner` with a token; forks and archived ones excluded, and those `repositories` leaves out) to the [standard](#a-copy-of-the-framework). It runs from `reconcile.yml`:
 - when `v2` moves to a commit that changed `templates/`. The files it brings are the tag's, not main's: a `ci.yml` that names an input the tag's pipeline does not have cannot start, and GitHub reports no check at all then
-- every six hours (minute 17): from the webhook's Cloudflare cron, and from GitHub's own cron as a fallback. It was hourly: about 40 calls per repository, 480 an hour for twelve, on the owner's token, which their own `gh` and their agents' `gh pr checks --watch` share; what must be at once comes by event
+- every six hours: from [the dashboard](#who-starts-what), and from GitHub's own cron as a fallback. It was hourly: about 40 calls per repository, 480 an hour for twelve, on the owner's token, which their own `gh` and their agents' `gh pr checks --watch` share; what must be at once comes by event
 - on any merge touching the standard, the reconciler or the templates
 - on demand, for one repository or as a dry run
-- from the webhook, for one repository: when it is created, and on each push to its default branch
+- from the dashboard, for one repository: when it is created, and on each push to its default branch
 
 Runs queue per repository (`concurrency: reconcile-<repo>`, and `reconcile-all` for whole runs). GitHub keeps only one pending run per group and drops the older one, so with a single group a burst of pushes in several repositories would lose some of their runs.
 
@@ -449,7 +451,7 @@ Runs queue per repository (`concurrency: reconcile-<repo>`, and `reconcile-all` 
 | `security` | vulnerability alerts, private reporting, `security_and_analysis` | enable each that is off (secret scanning only where free: public repositories) |
 | `start` | the workflows on the default branch | where there are none, one commit on it with the managed files, and a LICENSE if there is none. An empty repository gets its first commit this way. *A pull request would wait for somebody, and there is neither a check it could pass yet nor a rule that asks for one.* A branch that is protected, or other CI, leaves it to `files` |
 | `ruleset` | `GET /rulesets`, then the full ruleset | create or replace `standard: default branch` (below); delete rulesets the standard names as `replaces`; delete classic branch protection |
-| `secrets` | the variable `STANDARD_SECRETS` | seal each value with the repository's public key (libsodium sealed box, PyNaCl) and `PUT` it; then record a 16-hex SHA-256 of the values in the variable. Secrets can't be read back, so the digest is how "unchanged" is known without rewriting them every hour |
+| `secrets` | the variable `STANDARD_SECRETS` | seal each value with the repository's public key (libsodium's sealed box, `seal.py`) and `PUT` it; then record a 16-hex SHA-256 of the values in the variable. Secrets can't be read back, so the digest is how "unchanged" is known without rewriting them every hour |
 | `files` | each managed file on the default branch, content and mode | one commit on branch `standard/files` through git's data API (a tree with each file's content and mode, a commit, the ref), then a pull request: "Use the shared pipeline" when the stub is among the files, else "Keep the standard's files up to date"; once the default branch matches (through that PR or another), close the PR and delete the branch. At a later run the PR is merged when its check passed and it holds nothing but managed files: what it brings was tried on every repository before the tag moved |
 | `leftovers` | the branches `standards/run-…` and `standards/pictures-…` | delete those of a run after a day, and a pull request's pictures two weeks after it ended |
 | `night` | the nightly runs of the last 30 hours, where `ci.yml` calls the pipeline; the issue of a night that failed | start one where there was none; [check what is left](#after-a-failed-night) of a failed one where standards has a newer version, or could not finish the last check |
@@ -462,7 +464,7 @@ Runs queue per repository (`concurrency: reconcile-<repo>`, and `reconcile-all` 
 
 **Whose check it is.** The dashboard writes the variable `STANDARDS_GATE` of the standards repository, `{"app": 123456, "repos": ["alex/atlas"]}`: its App and the repositories it says [the gate](#the-gate-without-a-machine) in. `dashboard_gate()` reads it and asks the dashboard whether it is there (`GET /hooks/gate`, four times in half a minute). If so, the rule of those repositories asks for the dashboard's check, else for the job's, which needs nobody. *A dashboard that is gone would leave every pull request without the check its rule asks for, so the rule goes back by itself, at the reconciler's next run.* The standards repository always has the job's: what mends the dashboard must not need it.
 
-**"Merge anyway"** is a switch in the dashboard's Settings, and the reconciler does what it says. *The dashboard's App may not change a branch rule, so whoever gets hold of it cannot switch the protection off, nor let in an App the owner did not install.*
+**"Merge anyway"** is a switch in the dashboard's Settings, and the reconciler does what it says. *The dashboard asks for no right to change a branch rule, so nothing that goes wrong in it switches the protection off or lets in an App the owner did not install.*
 1. The dashboard writes the variable `STANDARDS_MERGE_ANYWAY` of the standards repository, `{"app": 123456, "on": true}`, and starts `reconcile.yml`.
 2. `merge_anyway()` reads it. What cannot be read changes nothing, and the run fails.
 3. `step_ruleset` lets that App through, or nobody when it is off. GitHub answers 422 for an App that is not installed on the repository, so nobody can name a stranger's; the rule is then kept without it. *Whose App it is cannot be asked: the dashboard's is private, and `GET /apps/{slug}` answers 404 even to a token of its owner (seen 2026-12-25). A private App can be installed by its owner only.* Where the variable was never written, an App that is let through already stays. A person, or a bypass that would allow pushes, never does.
@@ -474,43 +476,19 @@ Comparing a live ruleset with the desired one is done on a normalized form (rule
 
 **Per-repository exceptions** (`[repos.<name>]`): `skip` steps, `leave` settings GitHub doesn't offer that repository (auto-merge on a private repository on the free plan), a different `files` map (the community-files repository), `audit_exempt` entries. GitHub answers `200` to a settings change its plan doesn't allow and quietly keeps the old value; `step_settings()` compares the answer with what it sent and names any such setting, since otherwise every run would send it again.
 
-**Failure handling.** API errors are per step and per repository: one repository's 403 doesn't stop the others. Each is an `::error` annotation, and the run fails with `pipefail`: the dashboard tells the owner once for each time it breaks and once when it works again (`reconciler.go`), and GitHub mails whoever has none. Without a `STANDARDS_TOKEN` (a fresh fork) the run skips with a notice instead of failing hourly.
+**Failure handling.** API errors are per step and per repository: one repository's 403 doesn't stop the others. Each is an `::error` annotation, and the run fails with `pipefail`: the dashboard tells the owner once for each time it breaks and once when it works again (`reconciler.go`), and GitHub mails whoever has none. Where there is no App and no `STANDARDS_TOKEN`, or no `standard.toml` (the framework itself), the run skips with a notice.
 
-## The webhook
+## Who starts what
 
-A personal account has no webhook of its own that fires when a repository is created: only organizations have one, and GitHub Apps. `webhook/worker.js` is the receiver for such an App. It also hears pushes, so a repository is checked again as soon as its default branch changes. And it keeps the schedules, because GitHub's own cron doesn't: GitHub documents that scheduled runs are delayed under load and may be dropped. In this repository's first day not one hourly reconcile ran, and of the 07:23 nightly runs in five repositories, one started, 21 hours late. It is a Cloudflare Worker: a receiver must be reachable at all times, Cloudflare's cron triggers keep time, and Workers are free at this volume and need no server.
+A personal account has no webhook of its own that fires when a repository is created: only organizations have one, and GitHub Apps. And GitHub's own cron keeps no time: scheduled runs are delayed under load and may be dropped. (In this repository's first day not one hourly reconcile ran, and of the nightly runs in five repositories one started, 21 hours late.) The dashboard has the owner's App and is there all day, so it starts what has to be started (`dashboard/keeper.go`):
 
-**A delivery.**
-1. The Worker checks `X-Hub-Signature-256`: an HMAC-SHA256 of the raw body with the webhook secret, compared in constant time. A delivery that fails the check gets `401`, and nothing is called.
-2. `target()` decides what to reconcile. A repository that is `created`, `transferred` in or `unarchived` gets that repository. `installation_repositories.added` gets the one added repository, or every repository when several were added. `installation.created` gets every repository. A `push` to the repository's default branch gets that repository, so the issue and the reconciler's pull request close as soon as the files land; pushes to other branches, tags and branch deletions are ignored. Everything else is ignored with a `200`, so GitHub doesn't retry it. The standards repository itself is skipped.
-3. The Worker signs a JWT for the App: RS256 through Web Crypto, issued a minute in the past for clock drift, nine minutes left. It exchanges the JWT for an installation token that GitHub limits to **Actions: write on the standards repository only**, although the App is installed everywhere.
-4. With that token it dispatches `reconcile.yml` on `main` with `repo=<name>`. That is the same run as *Run workflow* by hand, using the reconciler's own token and its convergence. The Worker answers `202`, or `502` with GitHub's answer when the dispatch is refused, which GitHub shows under the App's *Recent Deliveries*.
+- **the reconciler, for one repository**: one that is `created`, `transferred` in or `unarchived`, one the App was just installed on, and each push to a default branch, so that the reconciler's pull request and its issue close as soon as the files land. Not for the standards repository itself, nor for `standards-line`. For several at once, for all of them;
+- **the reconciler, for all of them**, every six hours;
+- **the nights**, at 07:31 UTC: `ci.yml` with `mode=nightly` in every repository that calls standards, has no night yet and is not left out (`skip = ["nightly"]`). What was started is written down, so a restart starts nothing twice, and a dashboard that was off makes up for it for eight hours;
+- **the run that signs an iPhone app**, when a version of one is tagged;
+- **the update** of a copy of the framework: it looks every ten minutes for a version, and starts it once for each (again after six hours, had it broken off).
 
-**Schedules.** `wrangler.jsonc` gives the Worker two cron triggers, and its `scheduled()` handler tells them apart by `event.cron`. Both ask `GET /app/installations` with the App's JWT and use the installation on `OWNER`'s account (a `--var` at deploy), or the only one.
-- **Every six hours** (`17 */6 * * *`): a token narrowed as for a delivery, then `reconcile.yml` dispatched with `repo` empty, which means every repository.
-- **Nightly** (`23 7 * * *`): a token with `actions: write` and `contents: read` on every repository. One GraphQL query per hundred repositories reads `HEAD:.github/workflows/ci.yml` of each, with its archived flag and default branch, so the run stays far below a Worker's limit of 50 outgoing requests on the free plan. Each repository whose workflow calls standards (`callsStandards()`) gets `ci.yml` dispatched on its default branch with `mode=nightly`, the same as *Run workflow* by hand.
-- Each run logs one line (`sweep: reconcile started`, `nightly: devbox started, moi started`) to the Worker's logs.
-- GitHub's own cron line stays in `reconcile.yml` as a fallback for copies without the webhook. The nights have none: the reconciler starts the night of a repository that had none for 30 hours. *Both files had one, and GitHub's came seven hours after the webhook's, every day: all repositories ran their whole night twice, the second time in the middle of the day, when pull requests waited for the same machines.*
-- `reconcile.yml` sends its failure notification for every run nobody started by hand: GitHub's schedule, and any run whose actor is a bot (the App's).
-
-**Status.** `GET /` asks `GET /app` with the App's JWT and compares the App's events and permissions with `NEEDS`: the `repository` and `push` events, `actions: write` and `contents: read` (a write permission covers a read). The answer is `ready (App <slug>)`, or `the App <slug> lacks …`, kept for five minutes. `setup.mjs` decides on it.
-
-**Setup.** `webhook/setup.mjs` does everything in one run, from a clone of the standards repository. Owner and repository come from `git remote get-url origin`, and `GET /users/{owner}` says whether the owner is an organization.
-1. **Cloudflare.** `wrangler whoami` runs first, then `wrangler login` in the terminal if needed: the deploy captures wrangler's output, and wrangler refuses to log in from a command whose output is captured. The account id comes from `whoami`; with several accounts the script asks which. `wrangler deploy --var OWNER:<owner> --var STANDARDS_REPO:<repository>` deploys, cron triggers included, with that id in `CLOUDFLARE_ACCOUNT_ID`, and the Worker's URL is read from the output.
-2. **The App, by GitHub's manifest flow.** The script listens on `127.0.0.1` at a random port and opens the browser there. Its page posts the manifest to `github.com/settings/apps/new?state=<random>`, or the organization's equivalent.
-   - The manifest holds the Worker's URL as the webhook, the script's own `/done` as the redirect, private visibility, the `repository` and `push` events, and the permissions `actions: write`, `contents: read` (required for push events; the nightly schedule reads each `ci.yml` with it) and `metadata: read`.
-   - GitHub creates the App and redirects the browser to `/done?code=…&state=…`. A different state is refused.
-   - The script exchanges the code at `POST /app-manifests/{code}/conversions`. That endpoint is unauthenticated, and its code is single-use and expires within an hour. The answer holds the id, a PKCS#1 private key and the webhook secret.
-   - The script converts the key to PKCS#8 (Web Crypto imports only that) and stores all three with `wrangler secret put` through standard input.
-   - The answer to the browser is a redirect to the App's install page.
-3. **Installation.** The script polls `GET /app/installations` with the App's own JWT until an installation exists. It says so if `repository_selection` isn't `all`, because the App would miss new repositories. Before all of this, the script reads the Worker's status. A Worker whose App has everything keeps it, unless `--new-app`. One whose App lacks something gets a new App, because GitHub has no API to change an App's permissions, and the script prints the old App's settings page for deleting it. The new App's secrets replace the old one's in the Worker, so the old App's deliveries then fail their signature check, harmlessly.
-4. **Deploys.** The script opens Cloudflare's token template URL, with `workers_scripts: edit` and `account_settings: read` filled in. It reads the pasted token without echoing it and checks it at `GET /user/tokens/verify`, then stores it and the account id as repository secrets with `gh secret set`.
-
-**Deploying.** The standards repository's own `ci.yml` has a `webhook` job in the environment `webhook`, with the two secrets. After CI passes on a push to `main` it runs `wrangler deploy` with the same two `--var`s (`OWNER` from `GITHUB_REPOSITORY_OWNER`), so the cron triggers deploy with it. Secrets set with `wrangler secret put` survive a deploy, so the App keeps working. Each deploy is a GitHub Deployment. In a copy where the webhook isn't set up, the token is missing and the job says so and succeeds.
-
-`tests/webhook-setup.test.mjs` runs the script for real against stand-ins: an HTTP server playing GitHub's and Cloudflare's APIs, and `wrangler`, `gh` and a browser on `PATH` that record what they were given. The browser follows the manifest page, tries a forged state, then takes GitHub's redirect.
-
-**Trust.** The App's private key could mint tokens that run, cancel or re-run workflows in every repository it is installed on. It lives only in the Worker's encrypted secrets. The Worker asks GitHub for less than the App may have: a delivery and the hourly run get a token for running workflows in this repository only; the nightly run gets one that can run workflows and read files everywhere, and uses it for one read-only query and the nightly dispatches. No route or schedule uses a token for anything else. The reconciler's own token, the one with administration rights, never leaves this repository's secrets.
+Without a dashboard GitHub's schedule does it: `reconcile.yml` and `update.yml` have a `cron` of their own, and the reconciler starts the night of a repository that had none for 30 hours. *It was a Worker at Cloudflare with an App of its own, before the dashboard could do it: one more account, one more key and one more place to look at.*
 
 ## The workflow file and the pre-push hook
 
@@ -524,6 +502,38 @@ A personal account has no webhook of its own that fires when a repository is cre
 *A tag instead of `main`: a mistake here would otherwise stop every repository the moment it is merged.*
 
 **`templates/pre-push`** runs `standards check`. It lets a push through that only deletes, and does nothing on a machine without the command. The reconciler keeps its executable bit (`mode_of()`), which is why files are committed through git's data API.
+
+## A copy of the framework
+
+Everybody's repositories call a standards repository of their owner's own, `my-standards`. It holds the framework (`own.py`: the pipeline, the reconciler, the templates, what agents are told, its documents), a file `framework.json` that says of which commit and lists every file of it, and the owner's `standard.toml`. Where a file names the repository that is called, the copy names itself.
+
+*Calling the framework's own repository would be simpler, and would leave everybody on whatever its owner merges next. In a copy, a version is tried on the repositories it is for before they use it, the settings lie beside what reads them, and nothing of an account depends on somebody else's.*
+
+`ci/update.py` runs in the copy (`update.yml`):
+
+1. **A change of the settings alone** takes the tag along at once: nothing in them can break a pipeline, and a switch should count from the next run on.
+2. **The framework's tag has moved**: its files are fetched at that commit, and that version itself writes them over the ones that are there (`own.py --into`). What it no longer has goes, `standard.toml` stays.
+3. **`neighbours.py` looks first.** What would break a plan does not even come in: an issue says why, and the next version is looked at anew.
+4. **It is pushed to `main` as the App**, since a job's own token may not change a workflow, and [the canary](#the-canary) begins. When nothing turned red, `update.py --move` moves the tag, to exactly that commit, or to a later one where only the settings changed meanwhile.
+
+`[updates] when = "when I say so"` stops before step 2 until somebody says so.
+
+**The framework's own tag** moves by the same `--move`, and with it goes what `install.sh` fetches: `standards.tar.gz` and its checksum, on the release `v2` (`--pack`; the same bytes for the same commit).
+
+**The settings are two files.** `defaults.toml` is the framework's and says every key; `standard.toml` is laid over it, table by table (`standard.py`). The command on a computer finds the owner's by what the repository it is run in calls, and fetches it from there for ten minutes at a time. `toml.py`, and `tomlPut` in the dashboard, change one line of it and leave every other as it was written, comments too.
+
+## Setting it up
+
+`standards setup` (`setup.py`, `talk.py`; [for its users](docs/setup.md)) makes all of this from a terminal. *A web page would need a server before there is one, and a guide to follow is a guide to get wrong.* Python's standard library is all there is, so the command signs the App's word itself (`app.py`: RS256 is one modular power) and seals secrets itself (`seal.py`: X25519, XSalsa20 and Poly1305, held to the published vectors and to libsodium).
+
+- **The App** comes from GitHub's manifest flow: a page on `127.0.0.1` posts what the App is to be, GitHub sends the browser back with a code that is good once, and the code becomes the App and its key. Its installation asks who the owner is as well (`request_oauth_on_install`), and that word makes the one thing an App cannot, a repository in a personal account. It is used once and not kept. An App's webhook can be pointed elsewhere later but not switched on, so until there is a dashboard its events go to an address of GitHub's own that wants none.
+- **Nothing is cloned.** The copy is one commit over git's data API, from the files the command came with.
+- **The first reconcile runs here**, for the repositories that were chosen, so that whoever sits there sees it happen.
+- **It goes on where it was cut off** because each step looks first: the App by its installation, the repository by `framework.json`, the secrets by their names, each repository by what it calls.
+- **A dashboard that is there takes the App from the terminal** (`dashboard/give.go`): the terminal asks with a secret word, the owner says yes on a page they are signed in to, and only who knows the word can then bring the App, once, within a quarter of an hour. An App of another account is refused.
+- **What can be undone has a number.** A setting goes back by its difference, so what was changed later stays.
+
+**One App for everything** may do much: branch rules, secrets, workflows. Each part asks for a token with only its own rights. The dashboard's (`less`, `github.go`) has neither `administration` nor `secrets`.
 
 ## The canary
 
@@ -761,8 +771,7 @@ The job `required` takes seconds, but it is a job: while all of the account's ma
 - **Secrets.** A test job sees two secrets, the list of private words and the dashboard's address, and neither opens anything. `CARGO_REGISTRY_TOKEN` reaches the `publish` job alone, best through an environment that has to be approved.
 - **Pinned.** Every third-party action is pinned by commit. The Python has no dependencies.
 - **Releases** have checksums and build provenance attestations.
-- **The reconciler's token** is the most powerful credential involved: administration of every repository. It lives only as a secret of this repository and is used only by `reconcile.yml`. A failed scheduled run notifies, so an expired token is noticed.
-- **The webhook's App** can only run workflows and read files, and the Worker narrows each token further ([The webhook](#the-webhook)).
+- **The owner's App** is the most powerful credential involved: administration of every repository. Its key lies in the secrets of the standards repository, in the dashboard's data and on the computer that set it up. Each part asks GitHub for a token with [only its own rights](#setting-it-up), for an hour. A run of a repository's never sees the key.
 - **The way into `main`** is a pull request and CI, for a stolen session too. With "Merge anyway" on, whoever holds the dashboard's session or its App's key can merge a pull request that has not passed; the dashboard itself refuses one in which something of the change failed. Whoever has a token can turn it on, as the page can. Where the rules ask for [the dashboard's check](#the-gate-without-a-machine), whoever holds the App's key can write that check too, so the key is worth as much as "Merge anyway" there. A session cannot: nothing in the interface or the API writes one.
 
 ## Testing and CI
@@ -786,12 +795,13 @@ The job `required` takes seconds, but it is a job: while all of the account's ma
 | `tests/test_supply.py` | what the supply keeps, a machine started from last night's or prepared anew |
 | `tests/test_neighbours.py` | what of a new version would turn other repositories red, and what was red before |
 | `tests/test_install.py` | `install.sh` as a pipe into `sh` runs it: a first install, an update, what is somebody else's or changed stays, an old Python, a download cut short |
-| `tests/test_adopt.py` | `scripts/adopt.sh` repoints a copy to another account (pipeline, templates, the hook, `standard.toml`), keeps only its own and the `.github` per-repository entries (renamed to the copy), and keeps the license |
-| `tests/webhook.test.mjs` | the Worker in Node with GitHub stubbed: which events reconcile what (pushes included), a signed delivery dispatching the reconciler with a narrowed token, bad signatures, ping, ignored events, the standards repository itself, missing secrets, a refused dispatch; the JWT's header, claims and signature; the status (what an App lacks, the five-minute cache); both schedules (the owner's installation, the narrowed tokens, one GraphQL read, which repositories call standards, dispatches on each default branch) and the `scheduled` handler |
-| `tests/webhook-setup.test.mjs` | `setup.mjs` end to end against stand-ins (GitHub's and Cloudflare's APIs, the Worker's status, `wrangler`, `gh`, a browser): an App that lacks something replaced (with the old one's page to delete it), one that has everything kept; deploy with the account and both `--var`s, the manifest and its forged-state refusal, the App's secrets (key as PKCS#8), waiting for the installation with the App's JWT, the checked Cloudflare token stored with `gh`; remote parsing, account ids, the token page |
+| `tests/test_setup.py`, `tests/fakes/github/account.py` | `standards setup` from the first question to the last in an account made up for it: cut off at each step, a name that is taken, one repository out and in again, all of it gone; the settings with questions and each taken back; the sealed box against published vectors |
+| `tests/test_update.py` | how a copy takes a version, holds one back and moves its tag, with real git |
+| `tests/test_install.py` | `install.sh` from a release made for it, again to update, with a wrong checksum, without Python |
+| `dashboard/keeper_test.go`, `standard_test.go` | what an event and the clock start, and what they do not; the settings as switches; the App from a terminal |
 | `dashboard/dashboard_test.go`, `dashboard/web/tests/` | the dashboard against an invented GitHub with twelve weeks of runs; a client that reads only what the stream names; its interface and every journey of the demo on a desktop and a phone; `qa.py` against it |
 
-This repository's CI is the pipeline **from the commit under test** (`uses: ./.github/workflows/standards.yml`), so a change to it is exercised by itself before it merges. What only other repositories can show is looked for by `ci/neighbours.py` and [the canary](#the-canary) before the tag moves, and the tag can be moved back. It is moved with `STANDARDS_TOKEN`: *with the job's own token GitHub refuses a commit whose workflow files differ from main's by then, and a version that had passed after six hours stayed where it was, because something had been merged meanwhile.*
+This repository's CI is the pipeline **from the commit under test** (`uses: ./.github/workflows/standards.yml`), so a change to it is exercised by itself before it merges. What only other repositories can show is looked for by `ci/neighbours.py` and [the canary](#the-canary) before the tag moves, and the tag can be moved back. It is moved with the App, or `STANDARDS_TOKEN`: *with the job's own token GitHub refuses a commit whose workflow files differ from main's by then, and a version that had passed after six hours stayed where it was, because something had been merged meanwhile.*
 
 ## Limits
 
@@ -799,7 +809,7 @@ This repository's CI is the pipeline **from the commit under test** (`uses: ./.g
 - `standards wait` reads GitHub's API; an outage of GitHub's shows as exit code 3.
 - The history starts empty after a week without a run.
 - Rust reports no uncovered lines yet: instrumented builds would double the build time of every pull request.
-- Without the webhook, the reconciler, and the nights it then starts, depend on GitHub's cron, which runs late or not at all. A delivery GitHub could not make is not repeated; the next sweep catches it.
+- Without a dashboard, the reconciler, and the nights it then starts, depend on GitHub's cron, which runs late or not at all. A delivery GitHub could not make is not repeated; the next sweep catches it.
 - Not Windows.
 
 ## Glossary

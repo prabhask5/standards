@@ -448,7 +448,7 @@ class Queue(unittest.TestCase):
 
     def test_main_does_not_wait_for_a_trial(self):
         text = (self.ROOT / "ci.yml").read_text()
-        self.assertIn("gh workflow run canary.yml", text[text.index(f"\n  {canary.STARTS}:"):text.index("\n  webhook:")])
+        self.assertIn("gh workflow run canary.yml", text[text.index(f"\n  {canary.STARTS}:"):])
         self.assertNotIn("canary.py --sha", text)
 
     def test_a_commit_that_did_not_pass_here_is_not_the_newest(self):

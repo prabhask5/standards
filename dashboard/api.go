@@ -25,6 +25,8 @@ import (
 
 // Server answers the browser, GitHub's webhooks and the uptime monitor.
 type Server struct {
+	giving      giving    // the terminal that wants to give it an App
+	upstream    time.Time // the last look for a new version of the framework, by the keeper alone
 	store       *Store
 	gh          *GitHub
 	watch       *Watcher
@@ -78,9 +80,11 @@ func (s *Server) routes() http.Handler {
 	s.lineRoutes(m)
 	s.macRoutes(m)
 	s.appRoutes(m)
+	s.giveRoutes(m)
 
 	// Who may come in. The page's own: a token can do none of it. Each says for itself who asks, as everything under
 	// /api does, so that nothing else has to be open.
+	codeOf := []param{{name: "code", says: "What the link ends with."}}
 	serve(s, m, open, "GET /api/v1/session", about{id: "session", says: "Whether whoever asks is signed in, and what the way in looks like."}, s.session)
 	serve(s, m, open, "POST /api/v1/session", about{id: "signIn", says: "Signs a browser in with the passcode. After five wrong ones, everybody's together, none is looked at for 30 seconds, then for twice as long each time, up to an hour.", takes: PasscodeIn{}}, s.signIn)
 	serve(s, m, pages, "DELETE /api/v1/session", about{id: "signOut", says: "Signs this browser out."}, s.signOut)
@@ -101,6 +105,8 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/github", about{id: "connectGitHub", says: "The form that has GitHub make the App."}, s.connect)
 	serve(s, m, mine, "POST /api/v1/github", about{id: "useApp", says: "Connects an App that is there already.", takes: KnownApp{}}, s.connectKnown)
 	serve(s, m, mine, "PUT /api/v1/settings/merge-anyway", about{id: "setMergeAnyway", says: "Turns \"Merge anyway\" on or off.", takes: AnywayDo{}}, s.setAnyway)
+	serve(s, m, pages, "GET /api/v1/github/given/{code}", about{id: "givenApp", says: "The App a terminal wants to give the dashboard (`standards setup dashboard`), by the code in its link.", path: codeOf}, s.giveSays)
+	serve(s, m, pages, "POST /api/v1/github/given/{code}", about{id: "takeGivenApp", says: "Lets that terminal give it, or not.", path: codeOf, takes: GiveDo{}}, s.giveSay)
 	m.HandleFunc("GET /setup/github", s.connected)
 
 	// Everything else, for the page and for whoever has a token.
@@ -153,6 +159,9 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, pages, "PUT /api/v1/iphones/{id}", about{id: "changePhone", says: "Names one, or says that this browser is on it.", takes: PhoneNamed{}, path: idOf}, s.phoneChange)
 	serve(s, m, pages, "DELETE /api/v1/iphones/{id}", about{id: "removePhone", says: "Takes one off the list. What is on it goes on opening until its signature ends.", path: idOf}, s.phoneRemove)
 	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}/iphone", about{id: "pullPhone", says: "What it makes of the repository's iPhone app: whether it can be tried, and which screens look different."}, s.pullPhone)
+	serve(s, m, mine, "GET /api/v1/standard", about{id: "standard", says: "What the owner's repositories are held to, as far as it is theirs to choose: `standard.toml` of their standards repository."}, func(_ http.ResponseWriter, r *http.Request) (Standard, error) { return s.standard(r.Context()) })
+	serve(s, m, mine, "PUT /api/v1/standard", about{id: "setStandard", says: "Changes one thing of it, as a commit there, and answers how it is then.", takes: StandardDo{}}, s.setStandard)
+	serve(s, m, mine, "POST /api/v1/standard/take", about{id: "takeStandard", says: "Takes the new version of standards that waits for a yes. It is tried on every repository before any of them uses it."}, s.takeStandard)
 	serve(s, m, mine, "GET /api/v1/standards", about{id: "standards", says: "Which commit of standards every repository runs, and the runs it held up."}, s.standards)
 	serve(s, m, mine, "POST /api/v1/standards/channel", about{id: "moveChannel", says: "Has every repository run another commit of standards.", takes: ChannelDo{}}, s.channelDo)
 	serve(s, m, mine, "GET /api/v1/machines", about{id: "machines", says: "What whoever starts a machine (docs/machines.md) has to know before: whether a runner is to spare, and what is left of the free minutes a private repository's would use. And which are there: who has each, and what it does."}, s.machines)
@@ -418,7 +427,7 @@ func (s *Server) connectKnown(_ http.ResponseWriter, r *http.Request) (Done, err
 	if err := read(r, &in); err != nil {
 		return Done{}, err
 	}
-	err := s.useApp(r.Context(), in.ID, in.Key)
+	err := s.useApp(r.Context(), in.ID, in.Key, false)
 	s.done(r, "connect GitHub", "the dashboard", err)
 	if err != nil {
 		return Done{}, refused(err)
@@ -426,10 +435,17 @@ func (s *Server) connectKnown(_ http.ResponseWriter, r *http.Request) (Done, err
 	return Done{true}, nil
 }
 
-func (s *Server) useApp(ctx context.Context, id int64, key string) error {
+// useApp speaks at GitHub as this App from now on. With `same` it has to be of the account of the one there is: whoever
+// is talked into a yes by a stranger's terminal does not hand the dashboard over.
+func (s *Server) useApp(ctx context.Context, id int64, key string, same bool) error {
 	app, err := s.gh.known(ctx, id, key, s.address)
 	if err != nil {
 		return err
+	}
+	if v, err := s.store.Settings(); err != nil {
+		return err
+	} else if same && v.App != nil && v.App.Owner != "" && !strings.EqualFold(v.App.Owner, app.Owner) {
+		return fmt.Errorf("the App %s is of %s, and this dashboard is of %s", app.Slug, app.Owner, v.App.Owner)
 	}
 	if err := s.store.Change(func(v *Settings) error { v.App = app; return nil }); err != nil {
 		return err
@@ -484,6 +500,7 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		plain(w, 400, "not JSON")
 		return
 	}
+	s.starts(r.Header.Get("X-GitHub-Event"), body)
 	plain(w, 202, "ok")
 }
 

@@ -166,7 +166,8 @@ type Repo struct {
 	Default   string    `json:"default"`
 	Pushed    time.Time `json:"pushed"`
 	Pipeline  string    `json:"pipeline" one:"standards,none"`
-	Main      string    `json:"main"` // the state of the default branch's last run
+	Framework bool      `json:"framework,omitempty"` // it holds the pipeline the others call, and their settings
+	Main      string    `json:"main"`                // the state of the default branch's last run
 	MainRun   int64     `json:"main_run,omitempty"`
 	Nightly   string    `json:"nightly,omitempty"`
 	NightRun  int64     `json:"night_run,omitempty"`

@@ -109,11 +109,10 @@ func (w *Watcher) gate(ctx context.Context, repo string, r Run, said string) {
 	if err := w.gh.Get(ctx, "repos/"+repo+"/actions/runs/"+itoa(r.ID), &from); err != nil {
 		return
 	}
-	pipeline := w.whose() + "/.github/workflows/standards.yml@"
 	if !slices.ContainsFunc(from.Used, func(u struct {
 		Path string `json:"path"`
 	}) bool {
-		return strings.HasPrefix(u.Path, pipeline)
+		return w.runsOurs(u.Path, "standards.yml")
 	}) {
 		return
 	}
