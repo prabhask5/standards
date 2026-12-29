@@ -655,32 +655,7 @@ func TestAnAgentGetsOneOnlyIfItMayWriteToTheRepository(t *testing.T) {
 		t.Fatal("one was made all the same")
 	}
 	// The real command: what it pushes is what GitHub would show the dashboard.
-	hub := filepath.Join(f.dir, "hub", "alex", "atlas")
-	stop := make(chan struct{})
-	var seen sync.WaitGroup
-	seen.Add(1)
-	pushed := map[string]string{}
-	go func() {
-		defer seen.Done()
-		for {
-			out, _ := exec.Command("git", "-C", hub, "for-each-ref", "--format=%(refname) %(objectname)", "refs/standards").Output()
-			w.fake.Set(func() {
-				for line := range strings.Lines(string(out)) {
-					name, at, _ := strings.Cut(strings.TrimSpace(line), " ")
-					if pushed[name] == "" {
-						pushed[name] = at
-						w.fake.Refs = map[string]string{"alex/atlas/" + name: at}
-					}
-				}
-			})
-			select {
-			case <-stop:
-				return
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
-	}()
-	defer func() { close(stop); seen.Wait() }()
+	w.shows(filepath.Join(f.dir, "hub", "alex", "atlas"))
 	run := func(words ...string) (string, string, int) {
 		t.Helper()
 		c := exec.Command("python3", append([]string{must(filepath.Abs("../ci/standards.py")), "machine"}, words...)...)
@@ -708,6 +683,35 @@ func TestAnAgentGetsOneOnlyIfItMayWriteToTheRepository(t *testing.T) {
 	}
 	run("stop")
 	w.eventually("nothing is left there", func() bool { return f.all("") == 0 })
+}
+
+// shows has GitHub know the names that are pushed to a repository, as an agent does to show that it may write there.
+func (w *world) shows(hub string) {
+	stop := make(chan struct{})
+	var seen sync.WaitGroup
+	seen.Add(1)
+	pushed := map[string]string{}
+	go func() {
+		defer seen.Done()
+		for {
+			out, _ := exec.Command("git", "-C", hub, "for-each-ref", "--format=%(refname) %(objectname)", "refs/standards").Output()
+			w.fake.Set(func() {
+				for line := range strings.Lines(string(out)) {
+					name, at, _ := strings.Cut(strings.TrimSpace(line), " ")
+					if pushed[name] == "" {
+						pushed[name] = at
+						w.fake.Refs = map[string]string{"alex/atlas/" + name: at}
+					}
+				}
+			})
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	w.t.Cleanup(func() { close(stop); seen.Wait() })
 }
 
 // aLine is a machine of Freestyle's that is ready and has nothing to do, without a program on it.

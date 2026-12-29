@@ -27,6 +27,16 @@ const its =
   (title: string, button: string): Find =>
   () =>
     [...(having(".entry", title)()?.querySelectorAll<HTMLElement>("button, a.button") ?? [])].find((b) => b.textContent === button);
+/** The same of somebody who waits in line. */
+const inLine =
+  (title: string, button: string): Find =>
+  () =>
+    [...document.querySelectorAll<HTMLElement>("main section")]
+      .filter((s) => s.querySelector("h2")?.textContent === "Waiting")
+      .flatMap((s) => [...s.querySelectorAll<HTMLElement>(".entry")])
+      .filter((e) => e.textContent?.includes(title))
+      .flatMap((e) => [...e.querySelectorAll<HTMLElement>("button")])
+      .find((b) => b.textContent === button);
 /** A row of Settings, and a button in one. */
 const setting = (name: string): Part => ({ tap: new RegExp(`^${name}`), among: ".settings" });
 const inSwitch = (name: string): Part => ({ tap: new RegExp(`^${name}`), among: ".column .settings" });
@@ -1290,7 +1300,7 @@ export const journeys = (): Journey[] => [
         ],
       },
       {
-        says: "A new one has to wait until one of them ends.",
+        says: "A new one is not free. The command would wait in line.",
         do: {
           then: (w) => {
             w.waits.linux = 1;
@@ -1322,6 +1332,96 @@ export const journeys = (): Journey[] => [
         do: [{ then: (w) => w.be({ empty: true }) }, visit("/machines/new")],
       },
       { says: "Where no repository runs standards, there is nothing to run on." },
+    ],
+  },
+  {
+    id: "line",
+    name: "Waiting for a machine",
+    says: "None is free, so everybody gets one in turn.",
+    to: "/machines",
+    first: (w) => {
+      for (const [repo, branch] of [
+        ["alex/lantern", "timer"],
+        ["alex/harbor", "retry-page"],
+        ["alex/atlas", "rows"],
+        ["alex/standards", "main"],
+      ] as const)
+        for (const system of ["linux", "linux", "linux"] as const)
+          w.hires(repo, system, { state: "elsewhere", branch, since: ago(18 * 60_000) });
+      w.machines.splice(10);
+    },
+    steps: [
+      {
+        part: "All in use",
+        says: "All ten are in use, and somebody asks for one.",
+        do: {
+          then: (w) =>
+            void w.queues("alex/harbor", { branch: "retry-page", what: "npx playwright test", for: ["GitHub: 10 of 10 in use"] }),
+        },
+      },
+      { says: "It is not sent away: it has a place in line.", do: see(heading("Waiting")) },
+      {
+        says: "For what, since when, and what it waits for.",
+        do: {
+          then: (w) => {
+            const why = ["GitHub: 10 of 10 in use"];
+            w.queues("alex/atlas", { branch: "faster-import", what: "cargo build --release", for: why, since: ago(60_000) });
+            w.queues("alex/lantern", { branch: "timer", what: "make bench", for: why });
+            w.queues("alex/atlas", { branch: "rows", what: "make fuzz", for: why, since: ago(50_000) });
+          },
+        },
+      },
+      {
+        part: "Fair",
+        says: "More come. Each repository has one turn after the other.",
+        do: [{ tap: inLine("alex/lantern", "To the front") }, see(heading("Waiting"))],
+      },
+      {
+        says: "You can say who is next.",
+        do: {
+          then: (w) => {
+            w.waits.linux = 2;
+            w.lined(["GitHub: 10 of 10 in use, and 2 CI jobs go first"]);
+          },
+        },
+      },
+      {
+        part: "CI goes first",
+        says: "A pull request still goes before all of them.",
+        do: {
+          then: (w) => {
+            w.waits.linux = 0;
+            w.ended(w.machines[0]!);
+            w.unqueued(w.line[0]);
+            w.lined(["GitHub: 10 of 10 in use"]);
+            w.hires("alex/lantern", "linux", { branch: "timer", state: "preparing", what: "Go modules" });
+          },
+        },
+      },
+      {
+        part: "Its turn",
+        says: "One ended. The next in line has a machine, by itself.",
+        do: { tap: inLine("alex/harbor", "Take out") },
+      },
+      { says: "You can take one out of the line. It asks first.", do: { tap: "Take out" } },
+      { says: "Whoever waited there is told, and the others move up.", do: [TOP, { tap: "Run a command" }] },
+      {
+        part: "Your own",
+        says: "A command of yours waits as well, and says so before.",
+        do: [{ choose: "Repository", to: "alex/harbor" }, { type: "Command", text: "npm run soak" }, { tap: "Run" }],
+      },
+      {
+        says: "Its page says which one it is. You can close it.",
+        do: {
+          then: (w) => {
+            const m = w.machines.find((x) => x.state === "queued")!;
+            w.line = [];
+            w.hired(m, { state: "works", url: "https://github.com/alex/harbor/actions/runs/7001" });
+            w.commanded(m, w.done.get(m.run)!.all[0]!, { state: "runs", began: ago(0) }, "soaking for 20 minutes");
+          },
+        },
+      },
+      { says: "Its turn came, and it runs." },
     ],
   },
   {
@@ -1414,12 +1514,12 @@ export const journeys = (): Journey[] => [
       },
       { part: "None to be had", says: "One's hours are used up, and the other is at work.", do: [TOP, { tap: "Run a command" }] },
       {
-        says: "Whoever asks now hears why there is none.",
+        says: "Whoever asks now would wait in line for the second one.",
         do: [{ type: "Branch", text: "rows" }, { tap: "It may take longer than 5 hours" }],
       },
-      { says: "Nobody has a machine for so long just now.", do: { choose: "Machine", to: "freestyle" } },
+      { says: "It starts by itself when its turn comes.", do: { choose: "Machine", to: "freestyle" } },
       {
-        says: "Why not this one.",
+        says: "Not here: no waiting helps until the month is over.",
         do: [
           {
             then: (w) =>

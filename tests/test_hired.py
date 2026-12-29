@@ -55,6 +55,7 @@ class Asked(unittest.TestCase):
     def begin(self, one, say, *_how):
         self.asked += 1
         one.keep(dashboard="https://ci.example.com", id="m2", secret="FAKE", repo="alex/atlas", run=8, sent=[])
+        return True
 
     ready = {"is": "2", "going": [], "stands": {"state": "ready", "tools": {}}}
 

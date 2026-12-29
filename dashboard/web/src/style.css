@@ -426,6 +426,11 @@ main > .plate + .plate {
   position: relative;
   z-index: 1;
 }
+/* Two things to do about one. */
+.entry .both {
+  display: grid;
+  gap: 0.375rem;
+}
 .entry .what > button.title {
   padding: 0;
   border: 0;
@@ -2688,6 +2693,10 @@ html[data-goes="over"]::view-transition-new(root) {
   }
   .entry .under > * + *::before {
     content: none;
+  }
+  .entry .both {
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    gap: 0.5rem;
   }
   .entry .wide-only {
     display: none;

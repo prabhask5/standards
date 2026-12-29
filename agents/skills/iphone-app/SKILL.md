@@ -42,7 +42,7 @@ That is a small app that works. Open its pull request before you change much, so
 4. **What you tried by hand becomes a test**: `Tests/Core` for rules, `Tests/Screens` for a walk through the app. `Tests/App` is for what needs the app and no finger.
 5. `standards check --cover`, a review, the push, `standards wait`, as for every change. The pull request then has a picture of each step, before and after, by day and by night.
 
-**When there is no Mac** (`standards machine` ends with 3 and says why), go on with `Core` and push: CI has a Mac for the pull request, and its pictures show the same. Ask for the Mac early and in the background (`standards machine start --mac`), because GitHub may take minutes to give one. End it with `standards machine stop`.
+**When there is no Mac** (`standards machine` waits in line for one, and ends with 3 where no waiting helps), go on with `Core` and push: CI has a Mac for the pull request, and its pictures show the same. Ask for the Mac early and in the background (`standards machine start --mac`), because GitHub may take minutes to give one. End it with `standards machine stop`.
 
 ## How it gets onto the iPhone
 
