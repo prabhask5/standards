@@ -129,7 +129,7 @@ class Canary(unittest.TestCase):
 
     def test_whoever_waits_for_a_machine_goes_first(self):
         class Busy(GitHub):
-            others, label, branch = 3, "ubuntu-24.04", "a-change"
+            others, label, branch, apps = 3, "ubuntu-24.04", "a-change", 1
 
             def get(self, path, **q):
                 if path.endswith("/actions/runs") and "status" in q:
@@ -138,9 +138,11 @@ class Canary(unittest.TestCase):
                 return super().get(path, **q)
 
             def every(self, path, key=None, **q):
+                if path == "user/repos":
+                    return [{"full_name": f"o/app{n}", "archived": False, "fork": False, "default_branch": "main", "private": True} for n in range(self.apps)]
                 return [{"status": "queued", "labels": [self.label]}] if path.endswith("/runs/9/jobs") else super().every(path, key, **q)
 
-        def slept(**more):
+        def slept(until=1, **more):
             gh, naps = Busy(said("canary"), conclusion="success"), []
             for k, v in more.items():
                 setattr(gh, k, v)
@@ -152,11 +154,13 @@ class Canary(unittest.TestCase):
             with mock.patch.multiple(github, every=gh.every, get=gh.get, call=gh.call, artifact=gh.artifact), mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/standards"}), \
                     mock.patch.object(canary.time, "monotonic", lambda: now[0]):
                 self.assertEqual(canary.main(["--sha", SHA, "--always"], sleep=sleep), 0)
-            return naps.count(0)  # minutes before its first run began
+            return sum(n < until for n in naps)  # minutes before that many of its runs had begun
         self.assertEqual(slept(), 3)
         self.assertEqual(slept(label="xcode-27"), 0, "a Mac is not what it takes")
         self.assertEqual(slept(branch=canary.BRANCH + "abc"), 0, "its own")
-        self.assertEqual(slept(others=10**6), 61, "it begins in the end")
+        self.assertEqual(slept(others=10**6), 60, "it begins in the end")
+        # (Each of the later ones waited an hour of its own once, and the trial ran out of time.)
+        self.assertLess(slept(until=7, apps=7, others=10**6), 66, "an hour is for all of them together")
 
     def test_what_never_runs_in_a_repository_is_not_tried_there(self):
         runs = [f for f in ("ci/canary.py", "ci/affects.py", "ci/neighbours.py", "ci/supply.py", "docs/x.md", "ci/standards_ci/plan.py", "ci/gateway.py", "actions/job/action.yml") if affects.PIPELINE.match(f)]
