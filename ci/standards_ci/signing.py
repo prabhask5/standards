@@ -538,6 +538,22 @@ def waits(page: Page) -> str:
     return ""
 
 
+NO_KEY = {"title": "Apple’s key is missing", "text": "Apple signs apps only for members of its Developer Program, for 99 dollars a year. Join there. Then a terminal asks for the key: standards setup iphone.",
+          "link": {"name": "developer.apple.com", "url": "https://developer.apple.com/programs/enroll"}, "again": False}
+
+
+def looks(page: Page, key: bool) -> str:
+    """The same, and nothing before there is a key of Apple's: then the page says so, and no Mac is asked for."""
+    why, had = waits(page), (page.call("GET", "work").get("apple") or {}).get("trouble") or {}
+    if why and not key:
+        if had.get("title") != NO_KEY["title"]:
+            page.tell(apple={"trouble": NO_KEY})
+        return ""
+    if key and had.get("title") == NO_KEY["title"]:
+        page.tell(apple={"trouble": None})
+    return why
+
+
 def renews(day: str, today: date) -> str:
     """The next time Apple's membership has to go on, from the day it once began or ended on: it is a year long."""
     try:

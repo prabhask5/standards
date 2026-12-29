@@ -276,7 +276,7 @@ export function AppsPage() {
                 <span class="what">
                   <span class="title">{p.name}</span>
                   <span class="under">
-                    {PHONE[p.state] || (
+                    {(p.state === "new" && all.trouble ? "Waits for what is said above" : PHONE[p.state]) || (
                       <>
                         {p.id === all.this ? "This one" : "Added"}
                         {p.ios ? `, iOS ${p.ios}` : ""}
@@ -408,9 +408,11 @@ export function AddPhone() {
     ],
     [
       "The apps are signed for it",
-      it?.state === "checking"
-        ? "Apple looks at a new iPhone first. That can take a day, and nothing is to do meanwhile."
-        : "Apple is told, and each app is signed again. Nothing is to do.",
+      it?.state === "new" && all.trouble
+        ? `${all.trouble.title}. ${all.trouble.text}`
+        : it?.state === "checking"
+          ? "Apple looks at a new iPhone first. That can take a day, and nothing is to do meanwhile."
+          : "Apple is told, and each app is signed again. Nothing is to do.",
     ],
   ];
   return (
