@@ -46,7 +46,7 @@ STARTS = "canary"  # the job of ci.yml that starts a trial, once a commit passed
 HERE = Path(__file__).resolve().parent
 MARK, TITLE = "<!-- standards:canary -->", "The newest version of standards is held back"
 AT_ONCE = 3  # repositories, whatever the machines: more only while none of their jobs waits for one
-GIVES_WAY = 60 * 60  # with nothing of its own running it lets others go first for so long, and then begins one all the same
+GIVES_WAY = 60 * 60  # it lets others go first for so long in all, and then no more
 LOOKED = 12  # runs of a repository that are asked what its suites use
 CI = """name: CI
 run-name: Standards tries a new version
@@ -443,16 +443,18 @@ def main(argv: list[str], sleep=time.sleep) -> int:
     later, broken, began = sorted(tried, key=takes, reverse=True), [], time.monotonic()
     waiting: dict[str, Try] = {}
     everywhere = [here, *(r["full_name"] for r in repos)]
-    idle = began  # since when nothing of the trial runs
+    gave, held, looked = 0.0, False, began  # how long it has given way, and whether it does since it last looked
     try:
         print(f"{len(tried)} repositories, {AT_ONCE} at a time and more while there are machines", flush=True)
         while (waiting or later) and time.monotonic() - began < LIMIT:
-            # Nobody waits for a trial: whoever has a job without a machine goes first.
-            if waiting:
-                idle = time.monotonic()
+            # Whoever has a job without a machine goes first, for an hour in all: on a day that never ends
+            # being busy a trial would run out of time, and the next one after it.
+            last, looked = looked, time.monotonic()
+            gave += looked - last if held else 0
             now = 0 if not later else AT_ONCE - len(waiting) if len(waiting) < AT_ONCE else int(not any(t.waits for t in waiting.values()))
-            if now and others_wait(everywhere):
-                now = int(not waiting and time.monotonic() - idle > GIVES_WAY)
+            held = now > 0 and gave < GIVES_WAY and others_wait(everywhere)
+            if held:
+                now = 0
             for r in later[:now]:
                 later.remove(r)
                 c = choices[r["full_name"]]

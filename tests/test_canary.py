@@ -129,18 +129,31 @@ class Canary(unittest.TestCase):
 
     def test_whoever_waits_for_a_machine_goes_first(self):
         class Busy(GitHub):
-            others, label, branch = 3, "ubuntu-24.04", "a-change"
+            others, label, branch, apps = 3, "ubuntu-24.04", "a-change", 1
+            lasts = 0  # minutes each of its own runs goes on for
 
             def get(self, path, **q):
                 if path.endswith("/actions/runs") and "status" in q:
                     self.others -= 1
                     return {"workflow_runs": [{"id": 9, "status": "in_progress", "head_branch": self.branch}] if self.others >= 0 else []}
-                return super().get(path, **q)
+                got = super().get(path, **q)
+                if path.endswith("/actions/runs"):
+                    asked[path] = asked.get(path, 0) + 1
+                    if asked[path] <= self.lasts:
+                        got["workflow_runs"][0]["status"] = "in_progress"
+                return got
 
             def every(self, path, key=None, **q):
+                if path.endswith("/runs/2/jobs"):
+                    return [{"status": "in_progress"}]
+                if path == "user/repos":
+                    return [{"full_name": f"o/app{n}", "archived": False, "fork": False, "default_branch": "main", "private": True} for n in range(self.apps)]
                 return [{"status": "queued", "labels": [self.label]}] if path.endswith("/runs/9/jobs") else super().every(path, key, **q)
 
-        def slept(**more):
+        asked: dict[str, int] = {}
+
+        def slept(until=1, **more):
+            asked.clear()
             gh, naps = Busy(said("canary"), conclusion="success"), []
             for k, v in more.items():
                 setattr(gh, k, v)
@@ -152,11 +165,13 @@ class Canary(unittest.TestCase):
             with mock.patch.multiple(github, every=gh.every, get=gh.get, call=gh.call, artifact=gh.artifact), mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/standards"}), \
                     mock.patch.object(canary.time, "monotonic", lambda: now[0]):
                 self.assertEqual(canary.main(["--sha", SHA, "--always"], sleep=sleep), 0)
-            return naps.count(0)  # minutes before its first run began
+            return sum(n < until for n in naps)  # minutes before that many of its runs had begun
         self.assertEqual(slept(), 3)
         self.assertEqual(slept(label="xcode-27"), 0, "a Mac is not what it takes")
         self.assertEqual(slept(branch=canary.BRANCH + "abc"), 0, "its own")
-        self.assertEqual(slept(others=10**6), 61, "it begins in the end")
+        self.assertEqual(slept(others=10**6), 60, "it begins in the end")
+        # (Each of the later ones waited an hour of its own once, and the trial ran out of time.)
+        self.assertLess(slept(until=7, apps=7, lasts=20, others=10**6), 90, "an hour is for all of them together")
 
     def test_what_never_runs_in_a_repository_is_not_tried_there(self):
         runs = [f for f in ("ci/canary.py", "ci/affects.py", "ci/neighbours.py", "ci/supply.py", "docs/x.md", "ci/standards_ci/plan.py", "ci/gateway.py", "actions/job/action.yml") if affects.PIPELINE.match(f)]
