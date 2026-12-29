@@ -20,8 +20,7 @@ import { go, Link, useAsked } from "../router";
 import { Act, Dotted, Empty, Entries, Entry, lasted, Press, Status, Time, toast } from "../ui";
 import { dayOf } from "./iphone";
 
-const STANDS: Record<Machine["state"], [lamp: string, text: string]> = {
-  queued: ["queued", "Waiting in line"],
+const STANDS: Record<Exclude<Machine["state"], "queued">, [lamp: string, text: string]> = {
   waits: ["queued", "Waiting for GitHub"],
   preparing: ["running", "Getting ready"],
   works: ["running", "At work"],
@@ -52,7 +51,11 @@ const clock = (at: string) => new Date(at).toLocaleTimeString("en-US", { hour: "
 const place = (m: { repo: string; run: number }) => `/machines/${m.repo}/${m.run}`;
 const minutesTo = (at: string) => Math.max(1, Math.round((new Date(at).getTime() - Date.now()) / 60_000));
 
-const Stands = ({ of: m }: { of: Machine }) => {
+const Stands = ({ of: m }: { of: Machine & { place?: Place } }) => {
+  if (m.state === "queued") {
+    const n = m.place?.number ?? 1;
+    return <Status of="queued" text={n === 1 ? "Next in line" : `Number ${n} in line`} />;
+  }
   const [lamp, text] = STANDS[m.state];
   if (m.rests) return <Status of="queued" text={`Rests until ${clock(m.rests)}`} />;
   if (m.state !== "idle" || !m.held) return <Status of={lamp} text={text} />;
@@ -347,11 +350,7 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
         <div>
           <dt>State</dt>
           <dd>
-            {m.place ? (
-              <Status of="queued" text={m.place.number === 1 ? "Next in line" : `Number ${m.place.number} in line`} />
-            ) : (
-              <Stands of={m} />
-            )}
+            <Stands of={m} />
           </dd>
         </div>
         <div>
@@ -536,9 +535,7 @@ export function RunCommand({ at }: { at: URL }) {
           ? `A new one from ${source.title}. It takes a minute or more to come`
           : `Private repositories do not go to ${source.title}. You can allow it in Settings`
       : long
-        ? sources.length
-          ? "None is free now. It waits in line, and starts by itself"
-          : "None can start: GitHub's machines end after 5 h 50 min, and no other service is connected"
+        ? "None is free now. It waits in line, and starts by itself"
         : places.room && !room.data.line.some((p) => p.system === it.system)
           ? "A new one from GitHub. It takes a minute or more to come"
           : places.waits
@@ -627,7 +624,7 @@ export function RunCommand({ at }: { at: URL }) {
           </select>
           <small>{says}</small>
         </label>
-        {linux && (
+        {linux && sources.length > 0 && (
           <label class="check">
             <input type="checkbox" checked={long} onChange={(e) => set({ long: e.currentTarget.checked })} />
             It may take longer than 5 hours

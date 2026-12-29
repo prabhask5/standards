@@ -1414,6 +1414,15 @@ export const journeys = (): Journey[] => [
         says: "Its page says which one it is. You can close it.",
         do: {
           then: (w) => {
+            w.line = w.line.slice(-1);
+            w.lined();
+          },
+        },
+      },
+      {
+        says: "The others had theirs, and yours is next.",
+        do: {
+          then: (w) => {
             const m = w.machines.find((x) => x.state === "queued")!;
             w.line = [];
             w.hired(m, { state: "works", url: "https://github.com/alex/harbor/actions/runs/7001" });
