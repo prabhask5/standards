@@ -38,7 +38,7 @@ def docker(*args: str, limit: float = 1800) -> subprocess.CompletedProcess:
 def asked() -> set[str]:
     """Every image of Docker Hub that the last runs of the owner's repositories asked for by name."""
     found: set[str] = set()
-    for repo in github.every("user/repos", affiliation="owner"):
+    for repo in github.owned():
         if repo["archived"] or repo["fork"]:
             continue
         name = repo["full_name"]

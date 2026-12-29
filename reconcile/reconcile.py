@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import base64
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -29,7 +30,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
-from standards_ci import night  # noqa: E402  (what a failed night's issue says is read as a run reads it)
+from standards_ci import app, night, standard  # noqa: E402  (what a failed night's issue says is read as a run reads it)
+from standards_ci import seal as sealed  # noqa: E402
 
 # This repository (owner/name): where the pipeline and the standard live. In Actions it is the
 # repository running the reconciler, so a fork needs no edit here.
@@ -59,8 +61,10 @@ class Trouble(Exception):
 class GitHub:
     def __init__(self, token: str, apply: bool):
         self.token, self.apply, self.changes = token, apply, 0
+        self.app = False  # it speaks as the owner's App, which sees the repositories it is installed on
         self.gate: tuple[int, set[str]] | None = None  # whose check the rules ask for (dashboard_gate); None: the job's
         self.anyway: list[int] | None = None  # the Apps "Merge anyway" lets through (merge_anyway); None: as it is
+        self.held = lambda: []  # every repository that is held to the standard, asked for only where one moves
         self.said: list[dict] = []  # what of the repository at hand is as the standard has it, and what is not
 
     def note(self, name: str, ok: bool, says: str = "", **more) -> None:
@@ -258,6 +262,28 @@ def normalize_rules(rules: list[dict]) -> str:
     return json.dumps(sorted(out))
 
 
+def called(gh: GitHub, repo: dict) -> str:
+    """Which standards repository the default branch of this one calls (owner/name), or nothing."""
+    m = standard.CALLS.search(content_of(gh, repo["full_name"], ".github/workflows/ci.yml", repo["default_branch"])[0] or "")
+    return m[1] if m else ""
+
+
+def may_move(gh: GitHub, repo: dict, std: dict, held: list[dict]) -> str:
+    """Why a repository that calls another standards does not come over yet, or nothing: one goes first, and the others
+    follow once its main is green here. What nobody has tried is then tried on one repository and not on all."""
+    ours = [r for r in held if r["name"] != repo["name"] and called(gh, r) == STANDARDS_REPO]
+    for r in ours:
+        runs = (gh.get(f"/repos/{r['full_name']}/actions/workflows/ci.yml/runs?branch={urllib.parse.quote(r['default_branch'])}&status=completed&per_page=5", ok404=True) or {}).get("workflow_runs", [])
+        since = gh.get(f"/repos/{r['full_name']}/commits?path=.github/workflows/ci.yml&sha={urllib.parse.quote(r['default_branch'])}&per_page=1", ok404=True) or []
+        moved = since[0]["commit"]["committer"]["date"] if since else ""
+        if any(x["conclusion"] == "success" and x["created_at"] >= moved for x in runs):
+            return ""
+    first = std.get("move", {}).get("first") or min(held, key=lambda r: (r["private"], r.get("size", 0)))["name"]
+    if repo["name"] == first and not ours:
+        return ""
+    return f"it calls {called(gh, repo)} and comes over once {ours[0]['name'] if ours else first} is green here"
+
+
 def uses_pipeline(workflow: str | None) -> bool:
     return bool(workflow) and re.search(
         r"uses:\s*(\./|" + re.escape(STANDARDS_REPO) + r"/)\.github/workflows/standards\.yml", workflow) is not None
@@ -346,12 +372,6 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
     gh.note(NAMES["ruleset"], True, apps=apps)  # the dashboard shows whether its App is among them
 
 
-def seal(public_key_b64: str, value: str) -> str:
-    from nacl import encoding, public  # PyNaCl: GitHub requires a libsodium sealed box
-    box = public.SealedBox(public.PublicKey(public_key_b64.encode(), encoding.Base64Encoder()))
-    return base64.b64encode(box.encrypt(value.encode())).decode()
-
-
 def step_secrets(gh: GitHub, repo: dict, std: dict) -> None:
     if not std["secrets"]["copy"]:
         return
@@ -366,7 +386,7 @@ def step_secrets(gh: GitHub, repo: dict, std: dict) -> None:
     key = gh.get(f"/repos/{name}/actions/secrets/public-key")
     for k, v in values.items():
         gh.write("PUT", f"/repos/{name}/actions/secrets/{k}",
-                 {"encrypted_value": seal(key["key"], v) if gh.apply else "", "key_id": key["key_id"]},
+                 {"encrypted_value": sealed.seal(key["key"], v) if gh.apply else "", "key_id": key["key_id"]},
                  f"secrets: set {k}")
     body = {"name": "STANDARD_SECRETS", "value": digest}
     if var:
@@ -394,7 +414,7 @@ def mode_of(src: str) -> str:
 
 
 def license_text(std: dict, year: int) -> str:
-    return (ROOT / "reconcile/LICENSE.txt").read_text().format(year=year, holder=std["audit"]["license_holder"])
+    return (ROOT / "reconcile/LICENSE.txt").read_text().format(year=year, holder=std["audit"].get("license_holder") or std["owner"])
 
 
 def step_start(gh: GitHub, repo: dict, std: dict) -> None:
@@ -463,6 +483,10 @@ def merge_ours(gh: GitHub, repo: dict, std: dict, number: int, managed: set[str]
 def step_files(gh: GitHub, repo: dict, std: dict) -> None:
     name, base = repo["full_name"], repo["default_branch"]
     files = std.get("repos", {}).get(repo["name"], {}).get("files") or std["files"]
+    if (now := called(gh, repo)) and now != STANDARDS_REPO and (waits := may_move(gh, repo, std, gh.held() or [repo])):
+        print(f"    files: waits, {waits}")
+        gh.note(NAMES["files"], False, waits)
+        return
     base_modes = file_modes(gh, name, base)
     stale = []  # (dest, content, mode): what the default branch doesn't have as the standard does
     for src, dest in files.items():
@@ -553,7 +577,7 @@ def checkable(name: str, paths: list[str], about: dict) -> dict[str, bool]:
     own = [p for p in paths if not some(about["apart"], [p])]
     is_ = {"screens": some(about["screens"], own)}
     is_["data"] = is_["screens"] and some(about["data"], own)
-    return {w["name"]: some(w["any"], paths) for w in about["wants"] if is_[w["when"]] and name in w.get("only", [name])}
+    return {w["name"]: some(w["any"], paths) for w in about["wants"] if is_[w["when"]] and name in about.get("only", {}).get(w["name"], [name])}
 
 
 def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
@@ -572,9 +596,10 @@ def step_audit(gh: GitHub, repo: dict, std: dict) -> None:
             missing.append(entry.replace(" | ", " or "))
     if "LICENSE" in paths:
         text, _ = content_of(gh, name, "LICENSE", repo["default_branch"])
-        if text and (aud["license_kind"] not in text or aud["license_holder"] not in text):
-            missing.append(f"LICENSE as {aud['license_kind']}, copyright {aud['license_holder']}")
-            gh.note("The licence", False, f"it is not the {aud['license_kind']} of {aud['license_holder']}")
+        holder = aud.get("license_holder", "")
+        if text and (aud["license_kind"] not in text or holder not in text):
+            missing.append(f"LICENSE as {aud['license_kind']}" + (f", copyright {holder}" if holder else ""))
+            gh.note("The licence", False, f"it is not the {aud['license_kind']}" + (f" of {holder}" if holder else ""))
     gh.note("A description", bool(repo.get("description")), "" if repo.get("description") else "one sentence on the repository's page at GitHub (About)")
     if not repo.get("description"):
         missing.append("A description: one sentence on the repository's page at GitHub (About)")
@@ -695,18 +720,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", help="comma-separated steps: " + ",".join(STEPS))
     ap.add_argument("--standard", default=str(ROOT / "standard.toml"))
     args = ap.parse_args(argv)
-    std = tomllib.loads(Path(args.standard).read_text())
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
-    gh = GitHub(token, args.apply)
+    std = standard.read(Path(args.standard))
+    gh = GitHub(app.given() or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "", args.apply)
+    gh.app = bool(app.given())
     steps = args.only.split(",") if args.only else list(STEPS)
 
     owner = std["owner"]
+    mine = (ROOT / "framework.json").is_file()  # somebody's own copy, and not the framework itself
+
+    def everything() -> list[dict]:
+        all_ = gh.pages_of("/installation/repositories?", "repositories") if gh.app else gh.pages("/user/repos?affiliation=owner&sort=full_name")
+        return [r for r in all_ if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived") and r["full_name"] != STANDARDS_REPO and r["name"] != "standards-line"
+                and (std.get("repositories", "all") == "all" or r["name"] in std["repositories"])]
+    gh.held = functools.cache(everything)
     if args.repo:
         repos = [r for r in (still_there(gh, f"{owner}/{name}") for name in args.repo) if r]
     else:
-        repos = gh.pages("/user/repos?affiliation=owner&sort=full_name")
+        repos = gh.pages_of("/installation/repositories?", "repositories") if gh.app else gh.pages("/user/repos?affiliation=owner&sort=full_name")
     # (standards-line only carries what sessions ask, docs/machines.md: it has no code and no files to hold.)
     repos = [r for r in repos if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived") and r["name"] != "standards-line"]
+    held = std.get("repositories", "all")
+    repos = [r for r in repos if held == "all" or r["name"] in held or r["full_name"] == STANDARDS_REPO]
     # The list endpoint returns abbreviated repositories: no merge settings, no
     # security_and_analysis. Compare against the full object, or every run "changes" everything.
     if not args.repo:
@@ -725,9 +759,14 @@ def main(argv: list[str] | None = None) -> int:
             failures += 1
             print(f"::error title=The dashboard's check::{e}. The rules ask for the job's.")
     for repo in repos:
-        skip = set(std.get("repos", {}).get(repo["name"], {}).get("skip", []))
+        skip = {"night" if x == "nightly" else x for x in std.get("repos", {}).get(repo["name"], {}).get("skip", [])}
+        if repo["full_name"] == STANDARDS_REPO and mine:
+            skip |= {"start", "ruleset", "secrets", "files", "night", "audit"}  # it takes its own new versions, and is no project
         print(f"{repo['full_name']} ({'private' if repo['private'] else 'public'})")
         gh.said = []
+        if not mine and (other := called(gh, repo)) and other != STANDARDS_REPO:
+            print(f"    left to {other}, which it calls")  # its owner has a copy of their own by now, and two would undo each other's work
+            continue
         for step in steps:
             if step in skip or step == "start" and "files" in skip:
                 continue

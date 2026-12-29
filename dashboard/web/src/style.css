@@ -3000,6 +3000,9 @@ button.glass {
 section > h3 {
   margin: 1.5rem 0 0.75rem;
 }
+section > p.quiet + .plate {
+  margin-top: 0.75rem;
+}
 .entries + .acts {
   margin-top: 0.75rem;
 }

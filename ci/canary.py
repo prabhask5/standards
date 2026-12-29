@@ -295,7 +295,7 @@ def others_wait(names: list[str]) -> bool:
 def users(here: str) -> list[dict]:
     """Every repository of the owner, private ones too, whose CI is this repository's pipeline."""
     found = []
-    for repo in github.every("user/repos", affiliation="owner"):
+    for repo in github.owned():
         if repo["archived"] or repo["fork"] or repo["full_name"] == here:
             continue
         try:

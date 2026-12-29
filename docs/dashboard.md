@@ -8,7 +8,19 @@ It is for one person. Whoever has the passcode can merge, release and close.
 
 You need a server that GitHub can reach over HTTPS, with a name for the dashboard (`ci.example.com` below).
 
-### With Docker Compose
+### With one command
+
+```bash
+standards setup dashboard
+```
+
+It asks for the address and writes two files, `compose.yml` and `.env`. Take them to your server, by any way you like, and run `docker compose up -d` there. The command sees by itself when the dashboard answers and says what is wrong until then: no DNS, no certificate, nothing behind it. It has your GitHub App from the start, and the command ends with a link to choose your passcode with.
+
+It listens on `127.0.0.1:8080`. Point your reverse proxy at that and let it end the TLS. To listen elsewhere, add `LISTEN=0.0.0.0:8080` to `.env`.
+
+A dashboard that is there already gets the App the same way: the command says a link, and you press *Let it* there.
+
+### With Docker Compose alone
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/prabhask5/standards/main/dashboard/compose.yml
@@ -17,14 +29,12 @@ docker compose up -d
 docker compose logs dashboard | grep 'no passcode'
 ```
 
-It listens on `127.0.0.1:8080`. Point your reverse proxy at that and let it end the TLS. To listen elsewhere, add `LISTEN=0.0.0.0:8080` to `.env`.
-
 ### With Dokploy
 
 Make it an **application**, not a compose service, so it gets Dokploy's health checks, rollbacks and domains:
 
 1. New application, provider **Docker**, image `ghcr.io/prabhask5/standards-dashboard:latest`. (Or your copy of this repository with build type Dockerfile, build path `/dashboard`.)
-2. Environment: `ADDRESS=https://ci.example.com`.
+2. Environment: what is in the `.env` that `standards setup dashboard` wrote, or `ADDRESS=https://ci.example.com` alone.
 3. Volume: a named volume at `/data`.
 4. Domain: `ci.example.com`, container port `8080`, HTTPS on.
 5. Health check path: `/health/live`.
@@ -43,11 +53,11 @@ health: /health
 
 ## Set it up
 
-1. **Passcode.** Open the page. It asks for the setup key, which is in the container's log, then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once. Then it offers a passkey (Face ID, Touch ID or a security key), which you can also add later or never.
-2. **GitHub.** Press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself. If you made one before, see [An App you have already](#an-app-you-have-already).
+1. **Passcode.** Open the link the command gave you. (Without the command the page asks for the setup key, which is in the container's log.) Then for a passcode of your own, 6 to 12 digits, twice. The key proves that you run the server; it works once. Then it offers a passkey (Face ID, Touch ID or a security key), which you can also add later or never.
+2. **GitHub.** With the command it is connected already. Else press **Connect GitHub**. GitHub shows a page that makes an App of your own with the permissions the dashboard uses; press Create, then choose the repositories it may see (all of them is the usual answer). GitHub hands the App's key back by itself. If you made one before, see [An App you have already](#an-app-you-have-already).
 3. **Your phone** (optional). On an iPhone, open the dashboard in Safari, press **Share**, then **Add to Home Screen**, and open it from there: only then may it ring. In **Settings, Notifications** switch on **On this device** and allow what the system asks, then press **Send a test**. A computer's browser works the same without the Home Screen. Below it you choose what is told at once, collected or never, and when not. The sign before each says what kind of news it is: ✅ a pull request is ready, main is green again, a release is out; ⚠️ standards or GitHub could not finish something; ❌ something failed, with the tests that did. A tap opens the page it is about. With [iPhone apps](iphone.md) it says that a version can be installed, that one opens for 30 days or less, and what Apple wants, and a tap leads there; each app can be made quiet on its repository's page.
 4. **"Merge anyway"** (optional). When nothing of a change failed but standards or GitHub could not finish, the dashboard can still merge it. Turn it on in Settings, under **Merging by itself**. The reconciler then has every repository's branch rule let the dashboard's App through, on pull requests only, and Settings shows how far it is. Turn it off the same way. Another App needs nothing of you.
-5. **Tests as they end** (optional). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
+5. **Tests as they end** (optional; the command did it). Add a secret `STANDARDS_DASHBOARD` with the dashboard's address (`https://ci.example.com`) to your standards repository. The reconciler copies it to the others on its next run, and from then on a run's page shows every test the moment it ends, not when its suite does. `/hooks` has to be open for it, as for GitHub.
 
 6. **Green without another machine** (an App from before). The last job of a run only adds up what the others did, and still waits for a machine. The dashboard says it at once where its App may write checks. A new App may; for an older one Settings says so, with a button to GitHub's page: under **Repository permissions** set **Checks** to **Read and write** and press **Save changes**. GitHub then asks you to accept it: [your installed Apps](https://github.com/settings/installations), **Review request**. The reconciler has the branch rules ask for the dashboard's check, `standards / required`, and for the job's again whenever the dashboard does not answer.
 7. **More free machines** (optional). For jobs that are too long for GitHub: **Settings → Free machines** says what [other services](machines.md#other-services) give for nothing and how to come to a key, tries everything there once, and uses them from then on.
@@ -81,6 +91,7 @@ Home says **Live** while what GitHub says and what you press reaches the page as
 | `DATA_DIR` | `/data` | Its settings, the App's key, the records of 90 days, the log |
 | `GITHUB_TOKEN` | | A token to use instead of an App |
 | `GITHUB_APP_ID`, `GITHUB_APP_KEY` | | The App to connect to when the data directory has none |
+| `SETUP_KEY` | made at the first start, and in the log | The key the first passcode is chosen with; `standards setup dashboard` writes one, and gives you a link with it |
 | `STANDARDS_REPOSITORY` | read from the repositories | The standards repository, `owner/name` |
 | `GITHUB_API` | `https://api.github.com` | Another GitHub's API (GitHub Enterprise) |
 | `RESET_PASSCODE` | | `1` takes the passcode away at the next start, once ([below](#passcode-passkeys-and-devices)) |

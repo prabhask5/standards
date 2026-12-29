@@ -211,7 +211,8 @@ class Blame(unittest.TestCase):
 class Workflow(unittest.TestCase):
     def test_the_tag_leaves_a_trace_on_each_version_it_had(self):
         text = (ROOT / ".github/workflows/canary.yml").read_text()
-        self.assertIn(f'-f context="{blame.MOVED}"', text[text.index("  channel:"):])
+        self.assertIn("ci/update.py --move", text[text.index("  channel:"):])
+        self.assertIn('"context": blame.MOVED', (ROOT / "ci/update.py").read_text())
 
 
 if __name__ == "__main__":

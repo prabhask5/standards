@@ -1,10 +1,9 @@
 name: Reconcile
 
-# Holds every repository of the owner to standard.toml: settings, the default-branch ruleset,
+# Holds every repository of the owner to the standard (defaults.toml, and their standard.toml over it): settings, the default-branch ruleset,
 # the notification secrets, the pipeline stub (by pull request) and the standards issue.
-# Every six hours, and at once for a repository that is created or whose default branch changes: the webhook
-# (webhook/, README "Set up new repositories at once") dispatches both, because GitHub's own cron
-# below is late or skipped (ARCHITECTURE.md, The webhook) and stays only as a fallback. On demand
+# Every six hours, and at once for a repository that is created or whose default branch changes: the dashboard
+# starts both, because GitHub's own cron below is late or skipped (ARCHITECTURE.md, Who starts what). On demand
 # for one repository.
 
 on:
@@ -12,7 +11,7 @@ on:
     - cron: "17 */6 * * *"
   push:
     branches: [main]
-    paths: [standard.toml, reconcile/**]
+    paths: [standard.toml, defaults.toml, reconcile/**]
   workflow_dispatch:
     inputs:
       repo:
@@ -46,19 +45,20 @@ jobs:
         run: |
           git fetch --quiet --depth=1 origin refs/tags/v2:refs/tags/v2 || { echo "No tag yet: the templates of this commit."; exit 0; }
           rm -rf templates && git archive v2 templates | tar -x
-      - run: python3 -m pip install --quiet --break-system-packages pynacl==1.5.0
       - name: Reconcile
         env:
-          # A fine-grained token of the owner over all repositories (README.md, "Setup").
+          # The owner's App (`standards setup`), or a fine-grained token of theirs over all repositories.
+          STANDARDS_APP_ID: ${{ secrets.STANDARDS_APP_ID }}
+          STANDARDS_APP_KEY: ${{ secrets.STANDARDS_APP_KEY }}
           GITHUB_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
           STANDARDS_DASHBOARD: ${{ secrets.STANDARDS_DASHBOARD }} # copied: standard.toml, [secrets]
           REPO: ${{ inputs.repo }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -o pipefail
-          if [ -z "$GITHUB_TOKEN" ]; then
-            # A fork that has not been set up yet: nothing to do, and nothing to fail about.
-            echo "::notice title=Reconcile skipped::No STANDARDS_TOKEN secret. Add one to hold your repositories to standard.toml (README.md, Run your own)."
+          if [ -z "$GITHUB_TOKEN$STANDARDS_APP_KEY" ] || [ ! -f standard.toml ]; then
+            # A fork, or the framework itself: there is nobody whose repositories these would be.
+            echo "::notice title=Reconcile skipped::Nobody's repositories are held to anything from here (standards setup)."
             exit 0
           fi
           args=()

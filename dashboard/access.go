@@ -296,6 +296,10 @@ func (s *Server) first() error {
 		if v.Passcode != "" {
 			return nil
 		}
+		if given := os.Getenv("SETUP_KEY"); given != "" { // `standards setup dashboard` wrote it, and gave its owner a link with it
+			v.SetupKey = given
+			return nil
+		}
 		if v.SetupKey == "" {
 			v.SetupKey = random(9)
 		}

@@ -13,6 +13,7 @@ TEXTS = sorted((ROOT / "agents").rglob("*.md"))
 
 sys.path.insert(0, str(ROOT / "ci"))
 from standards_ci import config  # noqa: E402
+from standards_ci import standard as settings  # noqa: E402
 
 
 def slug(heading):
@@ -79,14 +80,14 @@ class Kit(unittest.TestCase):
 
     def test_the_check_they_name_is_the_gate(self):
         pipeline = (ROOT / ".github/workflows/standards.yml").read_text()
-        standard = tomllib.loads((ROOT / "standard.toml").read_text())
+        standard = tomllib.loads((ROOT / "defaults.toml").read_text())
         for text in TEXTS:
             if "ci / required" in text.read_text():
                 self.assertEqual(standard["ruleset"]["required_check"], "ci / required")
                 self.assertRegex(pipeline, r"(?m)^  required:")
 
     def test_the_kit_names_no_owner(self):
-        owner = tomllib.loads((ROOT / "standard.toml").read_text())["owner"]
+        owner = settings.FRAMEWORK.split("/")[0]
         for path in [ROOT / "agent-kit.toml", *(p for p in (ROOT / "agents").rglob("*") if p.suffix in (".md", ".py", ".sh", ".toml"))]:
             with self.subTest(path=str(path.relative_to(ROOT))):
                 self.assertNotIn(owner, path.read_text())

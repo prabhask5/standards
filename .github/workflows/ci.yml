@@ -203,27 +203,3 @@ jobs:
             sleep $((try * 20))
           done
           exit 1
-
-  # The webhook Worker (webhook/), with the Cloudflare token `node webhook/setup.mjs` stored. Without
-  # one the webhook is not set up in this copy, and there is nothing to deploy.
-  webhook:
-    needs: ci
-    if: ${{ !cancelled() && needs.ci.outputs.passed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment: webhook
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - working-directory: webhook
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "No CLOUDFLARE_API_TOKEN: nothing to deploy."; exit 0; }
-          for try in 1 2 3; do
-            npx --yes wrangler@4 deploy --var "OWNER:$GITHUB_REPOSITORY_OWNER" --var "STANDARDS_REPO:${GITHUB_REPOSITORY#*/}" && exit 0
-            sleep $((try * 20))
-          done
-          exit 1

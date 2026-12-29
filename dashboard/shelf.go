@@ -460,7 +460,7 @@ func (s *Server) appRun(r *http.Request) (c *claims, signs bool) {
 		return nil, false
 	case c.Workflow == whose+"/.github/workflows/iphone.yml@refs/heads/main" && c.Repository == whose:
 		return c, true
-	case strings.HasPrefix(c.Workflow, whose+"/.github/workflows/standards.yml@"):
+	case s.watch.runsOurs(c.Workflow, "standards.yml"):
 		return c, false // whichever commit of standards it is at, it says only what its own repository built
 	}
 	return nil, false

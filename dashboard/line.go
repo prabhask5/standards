@@ -400,7 +400,7 @@ func (s *Server) lineHello(w http.ResponseWriter, r *http.Request) {
 	s.watch.state.mu.RUnlock()
 	secret, err := hex.DecodeString(said.Session)
 	switch {
-	case repo == nil, c.Event != "workflow_dispatch", s.watch.whose() != "" && !strings.HasPrefix(c.Workflow, s.watch.whose()+"/.github/workflows/machine.yml@"):
+	case repo == nil, c.Event != "workflow_dispatch", !s.watch.runsOurs(c.Workflow, "machine.yml"):
 		plain(w, 403, "not a machine of standards in a repository that is watched")
 		return
 	case err != nil || len(secret) != sha256.Size || !lineID.MatchString(id) || counts[said.System] == 0:

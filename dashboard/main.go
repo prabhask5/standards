@@ -61,6 +61,7 @@ func run() error {
 	go s.follow(ctx)
 	go s.lines.tend(ctx)
 	go s.tendAway(ctx)
+	go s.tendKeeper(ctx)
 	go s.turns(ctx)
 	go s.phonesAgain(ctx)
 	go s.connectGiven(ctx, os.Getenv("GITHUB_APP_ID"), os.Getenv("GITHUB_APP_KEY"))
@@ -148,7 +149,7 @@ func (s *Server) connectGiven(ctx context.Context, id, key string) {
 		return
 	}
 	for wait := 5 * time.Second; wait < 10*time.Minute; wait *= 3 {
-		if err := s.useApp(ctx, number, key); err == nil {
+		if err := s.useApp(ctx, number, key, false); err == nil {
 			slog.Info("connected to the GitHub App of GITHUB_APP_ID", "app", number)
 			return
 		} else {

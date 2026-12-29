@@ -11,14 +11,13 @@ import base64
 import os
 import sys
 import time
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
-from standards_ci import github  # noqa: E402
+from standards_ci import github, standard  # noqa: E402
 
-STD = tomllib.loads((ROOT / "standard.toml").read_text())
+STD = standard.read(ROOT / "standard.toml")
 PATIENCE = 15 * 60
 CODE = {"README.md": "# Counting\n\nCounts things.\n", "count.py": "def count(xs):\n    return len(xs)\n",
         "tests/test_count.py": "import sys\nimport unittest\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).resolve().parent.parent))\nimport count  # noqa: E402\n\n\nclass Counts(unittest.TestCase):\n    def test_nothing_is_none(self):\n        self.assertEqual(count.count([]), 0)\n"}

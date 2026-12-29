@@ -15,7 +15,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "reconcile"))
 import reconcile  # noqa: E402
 
-STD = tomllib.loads((ROOT / "standard.toml").read_text())
+from standards_ci import standard  # noqa: E402
+
+STD = standard.over(tomllib.loads((ROOT / "defaults.toml").read_text()), {
+    "owner": "prabhask5",
+    "audit": {"license_holder": "Claude Code", "checkable": {"only": {"A demo of every screen and state, on invented data": ["stellar", "cascade", "feed", "devbox", "moi", "standards"]}}},
+    "repos": {"dotfiles": {"skip": ["ruleset", "secret_scanning", "files", "audit", "secrets"], "leave": ["allow_auto_merge"]},
+              "standards": {"skip": ["files"], "audit_exempt": ["Dockerfile | install.sh | deploy | */Dockerfile | wrangler.jsonc | wrangler.toml"]},
+              "compiler-ui": {"audit_exempt": ["An API for everything its screens do, described (OpenAPI)", "Stand-ins for outside services, which can fail on request"]}}})
 
 
 class FakeGitHub(reconcile.GitHub):

@@ -29,6 +29,7 @@ var nameList = []struct{ name, says string }{
 	{"passkeys", "the passkeys"},
 	{"log", "what was done here (`audit`)"},
 	{"standards", "which commit of standards every repository runs"},
+	{"standard", "what the repositories are held to, where it was changed here"},
 	{"machines", "the machines that stay: one came or went or does something else, a job of CI got a runner or waits for one, or a connected service (`sources`) is not as it was"},
 	{"github", "how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`)"},
 	{"first", "how far the first reading of GitHub is (home)"},

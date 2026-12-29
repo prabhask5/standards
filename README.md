@@ -2,13 +2,12 @@
 
 **CI for all your repositories, without any CI in them.** A repository holds its code and its tests. standards finds the tests, sets up what they need, runs what a change can affect, and says what failed in words you or your coding agent can act on.
 
-```yaml
-# .github/workflows/ci.yml: all the CI a repository has
-jobs:
-  ci:
-    uses: prabhask5/standards/.github/workflows/standards.yml@v2
-    secrets: inherit
+```bash
+curl -fsSL https://get.prabhas.io/standards/install.sh | sh
+standards setup
 ```
+
+Three questions, about five minutes, and every repository of yours has one small file that calls your own copy of standards. Everything it can do starts from there. [What it does, step by step](docs/setup.md).
 
 - **It finds your tests.** Rust, Go, TypeScript and JavaScript, Python, C and C++, Playwright, container images; formatters, linters, vulnerable dependencies, secrets, dead links. What it cannot see (a test needs a database, a release has a `.deb`) goes in one short file, [`tests/ci.toml`](docs/ci-toml.md).
 - **Red means your code or your test.** A download that fails, a registry that is down, a runner that dies: standards tries again, on another machine if need be, and the check waits. It never turns red for something that is not in the repository.
@@ -21,7 +20,7 @@ jobs:
 
 There is also a **reconciler**, which keeps the settings of every repository you own the same (squash merges, a protected `main`, security features, these workflow files), and an optional **[dashboard](docs/dashboard.md)** for everything after a push.
 
-These are the tools [prabhask5](https://github.com/prabhask5)'s repositories run on. Use them as they are, or [run your own copy](#run-your-own-copy).
+These are the tools [prabhask5](https://github.com/prabhask5)'s repositories run on. `standards setup` gives you your own.
 
 ## Contents
 
@@ -33,20 +32,20 @@ These are the tools [prabhask5](https://github.com/prabhask5)'s repositories run
 - [Notifications](#notifications)
 - [For coding agents](#for-coding-agents)
 - [The dashboard](#the-dashboard)
-- [Run your own copy](#run-your-own-copy)
+- [Holding your repositories to it](#holding-your-repositories-to-it)
 - [Limits](#limits)
 
 ## Start
 
-1. **Copy [`templates/ci.yml`](templates/ci.yml)** to `.github/workflows/ci.yml` in your repository. It is the same file everywhere.
-2. **See what standards finds**, with the command [below](#on-your-computer): `standards suites`.
-3. **Say what it cannot see**, if anything, in [`tests/ci.toml`](docs/ci-toml.md).
-4. **Open a pull request.** Then make the check `ci / required` required, in a ruleset for your default branch.
-5. Optional: copy [`templates/pre-push`](templates/pre-push) to `.githooks/pre-push`, make it executable, and run `git config core.hooksPath .githooks`. It runs `standards check` before every push.
+1. **Install the command**, on macOS or Linux. Python 3.11 or newer is all it needs; where that is missing it says what to press.
+2. **`standards setup`** asks three things: may it make a GitHub App for you, what your standards repository is to be called, and which of your repositories it is for. Nothing changes before a yes, it goes on where it was cut off, and `standards remove` takes all of it away again.
+3. **Look at a pull request.** Its check `ci / required` says whether everything passed, and a merge waits for it.
 
-You don't need to delete anything first, but afterwards the repository's own CI scripts, setup steps and other test workflows have nothing left to do.
+There is more, a command each: [the dashboard](docs/dashboard.md) (`standards setup dashboard`), [what your coding agents are told](#for-coding-agents) (`standards setup agents`), [iPhone apps](docs/iphone.md) (`standards setup iphone`). `standards` alone says how everything stands.
 
-**Which version.** Repositories call the tag `v2`. It moves to a new commit only after standards' own CI passed on it and it turned nothing red in the repositories that call it. To stay on one commit, name it twice:
+You don't need to delete anything first, but afterwards a repository's own CI scripts, setup steps and other test workflows have nothing left to do. What standards cannot see by itself goes into [`tests/ci.toml`](docs/ci-toml.md).
+
+**One repository, without setting anything up**: copy [`templates/ci.yml`](templates/ci.yml) to `.github/workflows/ci.yml`. It then calls this repository's pipeline, at the tag `v2`. The tag moves only after standards' own CI passed and nothing turned red in the repositories that call it. To stay on one commit, name it twice:
 
 ```yaml
     uses: prabhask5/standards/.github/workflows/standards.yml@<commit>
@@ -56,13 +55,13 @@ You don't need to delete anything first, but afterwards the repository's own CI 
 
 ## On your computer
 
-`standards` runs the tests of any repository, whatever its language, the way CI does. On macOS or Linux, with git and Python 3.11 or newer:
+`standards` runs the tests of any repository, whatever its language, the way CI does. On macOS or Linux, with Python 3.11 or newer:
 
 ```bash
 curl -fsSL https://get.prabhas.io/standards/install.sh | sh
 ```
 
-The same line updates it. [The script](install.sh) needs no root: it keeps the version that repositories call in `~/.local/share/standards` and links the command into `~/.local/bin`; to uninstall, remove both. A [devbox](https://github.com/prabhask5/devbox) whose dotfiles name the agent kit has the command already.
+The same line updates it, and so does `standards update`. [The script](install.sh) needs no root and no Git: it checks that it got what standards' own CI built, keeps it in `~/.local/share/standards` and links the command into `~/.local/bin`; to uninstall, remove both. A [devbox](https://github.com/prabhask5/devbox) whose dotfiles name the agent kit has the command already.
 
 | Command | What it does |
 |---|---|
@@ -74,9 +73,10 @@ The same line updates it. [The script](install.sh) needs no root: it keeps the v
 | `standards machine run [--mac] -- <command>` | Any command on [a machine of GitHub's that stays](docs/machines.md), Linux or Mac, with your checkout: its output and exit code as if it ran here |
 | `standards suites` | What was found to test here |
 | `standards release <patch\|minor\|major\|pre>` | [Starts a release](#releases) |
+| `standards setup`, `settings`, `undo`, `update`, `remove` | [Your own standards](docs/setup.md): made, changed with questions, taken back |
 | `standards tidy <folder>` | Removes build output nobody has used for two weeks, in every repository below a folder |
 
-`wait`, `why` and `release` use the sign-in of [`gh`](https://cli.github.com).
+`wait`, `why` and `release` use the sign-in of [`gh`](https://cli.github.com), or your App's where `standards setup` was run.
 
 ## What runs when
 
@@ -144,7 +144,7 @@ An agent reads the same comment and the same `standards wait` as you. What makes
 - **A review by a fresh agent.** `standards review` says what to give an agent that did not write the change; `standards wait` puts what it found on the pull request and says when it is missing.
 
 ```bash
-standards agents setup      # adds the kit to Claude Code, Codex and opencode on this machine
+standards setup agents      # adds the kit to Claude Code, Codex and opencode on this machine
 standards agents check      # says whether it is there and current
 ```
 
@@ -152,25 +152,13 @@ With [devbox](https://github.com/prabhask5/devbox), it is one line of your dotfi
 
 ## The dashboard
 
-An optional page of your own: what waits for you, every pull request with its conversation, changes and CI, live runs, flaky tests and quarantine, how fast CI answers, releases, and pushes to your phone. One small container, with Docker Compose or on a platform such as Dokploy: [docs/dashboard.md](docs/dashboard.md). CI never depends on it.
+An optional page of your own: what waits for you, every pull request with its conversation, changes and CI, live runs, flaky tests and quarantine, how fast CI answers, releases, and pushes to your phone. One small container, on a server of yours: `standards setup dashboard`, or [docs/dashboard.md](docs/dashboard.md). CI never depends on it.
 
 It is one of a kind: self-hosted, for one person, with a demo and an iPhone app. What apps of that kind have in common is written down in [docs/one-person-apps.md](docs/one-person-apps.md), and a repository follows it by saying so in its `CLAUDE.md`. It is no part of the standard.
 
-## Run your own copy
+## Holding your repositories to it
 
-To hold all *your* repositories to your own standard:
-
-1. **Fork or copy** this repository into your account. Make it public, so that private repositories can call it too.
-2. **Adopt it**: `scripts/adopt.sh <you>/<repository> "Your Name"` points everything at your copy. Review the diff and commit. The first run on `main` that passes makes the tag `v2`.
-3. **Edit [`standard.toml`](standard.toml)**: the settings, the ruleset, the files every repository must have, and exceptions.
-4. **Create a fine-grained personal access token** over *All repositories*, with read and write on Administration, Contents, Pull requests, Workflows, Secrets, Variables and Issues, and read on Actions. Store it as the secret `STANDARDS_TOKEN` of your copy.
-5. **Look before it acts**: *Actions → Reconcile → Run workflow*, with *dry run*, prints every change it would make. Then let its schedule apply them.
-6. Optional, for [iPhone apps](docs/iphone.md): `standards iphone setup`, and `[iphone]` in `standard.toml`. They are installed from the dashboard.
-7. Optional: `node webhook/setup.mjs` ([below](#set-up-new-repositories-at-once)).
-
-After the first night, make the package `standards-supply` public (your GitHub profile, Packages, the package, Package settings, Change visibility): it holds copies of the public images your tests use and prepared virtual machines, and every repository's runs may then start from them. Until you do, they fetch everything from where it comes from.
-
-What the reconciler does to each repository you own (not forks, not archived), every six hours and whenever the standard changes:
+`standards setup` makes a repository of your own, `my-standards` unless you say otherwise. It holds a copy of the framework, which keeps itself up to date, and [`standard.toml`](docs/setup.md#the-settings), which is yours. From there the **reconciler** looks at each repository you own (not forks, not archived), every six hours and whenever the settings change; with a dashboard also the moment one is created or its `main` moves:
 
 | Step | Effect |
 |---|---|
@@ -181,24 +169,14 @@ What the reconciler does to each repository you own (not forks, not archived), e
 | secrets | copies the secrets that `standard.toml` names |
 | start | a repository without any workflow gets the workflow, the pre-push hook and a LICENSE on its default branch at once, an empty one too |
 | files | a pull request when the workflow or the pre-push hook is out of date, which merges by itself once its checks passed |
-| night | starts the nightly run of a repository that had none, where the webhook below is not set up or did not come through; has what is left of a failed one checked again when standards has a newer version |
+| night | starts the nightly run of a repository that had none, where there is no dashboard to start it, or it did not; has what is left of a failed one checked again when standards has a newer version |
 | audit | one issue that lists what the repository lacks (a description, README, ARCHITECTURE.md, …), closed when it is complete |
 
-It changes only what differs. GitHub's Free plan has no rulesets for private repositories; the reconciler says so and goes on. *Actions → New repository* tries all of it with two throwaway repositories, which it deletes again.
-
-### Set up new repositories at once
-
-GitHub starts scheduled workflows late or not at all, and tells only an *App* that a repository was created. [`webhook/`](webhook/) is a small Cloudflare Worker (free plan) for such an App: it starts the reconciler for a repository within seconds of its creation or a push to its default branch, and keeps the six-hourly and nightly schedules on time.
-
-```bash
-node webhook/setup.mjs
-```
-
-This deploys the Worker (`wrangler` asks you to log in), creates the GitHub App in your browser, has you install it on all repositories, and stores the token that lets your copy's CI deploy the Worker from then on. No key is printed or written to disk. Running it again updates what is there.
+It changes only what differs. GitHub's Free plan has no rulesets for private repositories; the reconciler says so and goes on.
 
 ### Your own machines
 
-Jobs run on GitHub's runners. `standard.toml` can send some or all of them to your own: [docs/self-hosting.md](docs/self-hosting.md). A pull request from a fork never leaves GitHub's.
+Jobs run on GitHub's runners. Your `standard.toml` can send some or all of them to your own: [docs/self-hosting.md](docs/self-hosting.md). A pull request from a fork never leaves GitHub's.
 
 ## Limits
 

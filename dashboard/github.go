@@ -142,7 +142,8 @@ func (g *GitHub) credential(ctx context.Context) (string, error) {
 		return "", err
 	}
 	var installs []struct {
-		ID int64 `json:"id"`
+		ID     int64             `json:"id"`
+		Grants map[string]string `json:"permissions"`
 	}
 	if err := g.do(ctx, http.MethodGet, "app/installations", jwt, nil, &installs); err != nil {
 		return "", err
@@ -155,11 +156,35 @@ func (g *GitHub) credential(ctx context.Context) (string, error) {
 		Expires time.Time         `json:"expires_at"`
 		Grants  map[string]string `json:"permissions"`
 	}
-	if err := g.do(ctx, http.MethodPost, "app/installations/"+itoa(installs[0].ID)+"/access_tokens", jwt, nil, &pass); err != nil {
+	if err := g.do(ctx, http.MethodPost, "app/installations/"+itoa(installs[0].ID)+"/access_tokens", jwt, less(installs[0].Grants), &pass); err != nil {
 		return "", err
 	}
 	g.pass, g.until, g.grants = pass.Token, pass.Expires, pass.Grants
 	return g.pass, nil
+}
+
+// rights are what the dashboard uses, and no more: the owner's App may do much besides, for the reconciler.
+var rights = map[string]string{
+	"metadata": "read", "contents": "write", "pull_requests": "write", "issues": "write",
+	"actions": "write", "checks": "write", "statuses": "read", "actions_variables": "write", "workflows": "write",
+}
+
+// less is what a token is asked for: of what the App was granted, only what is used here. A branch rule or a secret is
+// then out of reach of whatever goes wrong in this program. Nothing where GitHub did not say what was granted.
+func less(granted map[string]string) any {
+	ask := map[string]string{}
+	for what, level := range rights {
+		if had := granted[what]; had != "" {
+			ask[what] = level
+			if had == "read" {
+				ask[what] = "read"
+			}
+		}
+	}
+	if len(ask) == 0 {
+		return nil
+	}
+	return map[string]any{"permissions": ask}
 }
 
 // may says whether the App may write something, which the owner grants at GitHub.
@@ -476,13 +501,10 @@ func (g *GitHub) known(ctx context.Context, id int64, key, address string) (*App
 func manifest(address string, name string) map[string]any {
 	return map[string]any{
 		"name": name, "url": address, "public": false,
-		"redirect_url":    address + "/setup/github",
-		"hook_attributes": map[string]any{"url": address + "/hooks/github", "active": true},
-		"default_permissions": map[string]string{
-			"metadata": "read", "contents": "write", "pull_requests": "write", "issues": "write",
-			"actions": "write", "checks": "write", "statuses": "read", "actions_variables": "write", "workflows": "write",
-		},
-		"default_events": hookEvents,
+		"redirect_url":        address + "/setup/github",
+		"hook_attributes":     map[string]any{"url": address + "/hooks/github", "active": true},
+		"default_permissions": rights,
+		"default_events":      hookEvents,
 	}
 }
 

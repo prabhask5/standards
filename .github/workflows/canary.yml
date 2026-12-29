@@ -47,11 +47,13 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: try
         env:
+          STANDARDS_APP_ID: ${{ secrets.STANDARDS_APP_ID }}
+          STANDARDS_APP_KEY: ${{ secrets.STANDARDS_APP_KEY }}
           GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }}
           SHA: ${{ steps.newest.outputs.sha }}
         run: |
           passed() { echo "passed=true" >> "$GITHUB_OUTPUT"; }
-          [ -n "$GH_TOKEN" ] || { echo "No STANDARDS_TOKEN: only what this repository's own CI says was tried."; passed; exit 0; }
+          [ -n "$GH_TOKEN$STANDARDS_APP_KEY" ] || { echo "No App and no STANDARDS_TOKEN: only what this repository's own CI says was tried."; passed; exit 0; }
           python3 ci/canary.py --sha "$SHA" --found "$RUNNER_TEMP/found.json" && passed && exit 0
           [ -s "$RUNNER_TEMP/found.json" ] || exit 1 # it could not try them
           echo "::warning title=v2 stays where it is::What this version turns red in other repositories is in the log and in an issue."
@@ -73,19 +75,25 @@ jobs:
       actions: write # to start the reconciler
       statuses: write # which versions the tag had, for a night that fails because of one (ci/blame.py)
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - env:
           # GitHub refuses the job's own token a commit whose workflows are not those of main any more, and a trial
           # takes a while: something may have been merged since.
+          STANDARDS_APP_ID: ${{ secrets.STANDARDS_APP_ID }}
+          STANDARDS_APP_KEY: ${{ secrets.STANDARDS_APP_KEY }}
           GH_TOKEN: ${{ secrets.STANDARDS_TOKEN || github.token }}
           STARTS: ${{ github.token }}
           SHA: ${{ needs.try.outputs.sha }}
+        run: python3 ci/update.py --move "$SHA"
+      # What get.prabhas.io's one line downloads: the command and all it needs, of the version every repository calls now.
+      - if: ${{ !hashFiles('framework.json') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.try.outputs.sha }}
         run: |
-          ref="repos/$GITHUB_REPOSITORY/git/refs"
-          # (gh prints the answer's body when there is no such tag.)
-          if ! now=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v2" --jq .object.sha 2>/dev/null); then gh api "$ref" -f ref=refs/tags/v2 -f sha="$SHA" --jq .ref; exit; fi
-          ahead=$(gh api "repos/$GITHUB_REPOSITORY/compare/$now...$SHA" --jq .status)
-          [ "$ahead" = ahead ] || { echo "v2 is at $now, which is not behind this commit ($ahead): left there"; exit 0; }
-          gh api -X PATCH "$ref/tags/v2" -f sha="$SHA" -F force=true --jq .ref
-          GH_TOKEN="$STARTS" gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context="standards / v2" -f description="Every repository called this version" --silent
-          # The files every repository has come from the tag, and a night that failed may have failed for what is mended here.
-          GH_TOKEN="$STARTS" gh workflow run reconcile.yml -R "$GITHUB_REPOSITORY" --ref main
+          git fetch -q --depth 1 origin "$SHA"
+          python3 ci/update.py --pack "$RUNNER_TEMP/release" --commit "$SHA"
+          gh release view v2 >/dev/null 2>&1 || gh release create v2 --verify-tag --title "The version in use" --notes "What \`install.sh\` downloads. The tag moves by itself with every version that broke nothing." --latest
+          gh release upload v2 "$RUNNER_TEMP/release/standards.tar.gz" "$RUNNER_TEMP/release/SHA256SUMS" --clobber

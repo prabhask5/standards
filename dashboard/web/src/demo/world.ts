@@ -40,6 +40,7 @@ import {
 import type { FirstRead } from "../loading";
 import type { Home } from "../pages/home";
 import type { Session } from "../pages/gate";
+import type { Standard } from "../pages/standard";
 import type { Way } from "../push";
 import { dayOf } from "../pages/iphone";
 import raw from "./story.json?raw";
@@ -216,6 +217,16 @@ export class World {
   readonly mac = new MacWorld(this);
   /** The iPhone this is on. */
   readonly apps = new AppsWorld(this);
+  /** What the owner's repositories are held to. */
+  held: Standard = {
+    repo: "alex/standards",
+    version: "2026.12.29",
+    updates: "by itself",
+    may_write: [],
+    repos: [],
+  };
+  /** The terminal that wants to give the dashboard an App. */
+  offers?: { app: string; from: string; said: "" | "yes" | "no"; now: string };
   /** The repository over which a chat asks that reaches only GitHub. */
   post: Room["post"];
   sources: Source[] = [
@@ -613,6 +624,47 @@ export class World {
         this.enter();
         this.passkeys = this.passkeys.map((p, i) => (i ? p : { ...p, seen: ago(0) }));
         return this.session();
+      case "GET standard":
+        return this.standard();
+      case "PUT standard": {
+        const s = this.standard();
+        const r = s.repos.find((x) => x.name === body["repo"]);
+        if (body["updates"]) s.updates = body["updates"] as Standard["updates"];
+        if (body["may_write"]) {
+          const wrong = (body["may_write"] as string[]).find((n) => !/^[a-z0-9][a-z0-9-]*(\[bot\])?$/i.test(n));
+          if (wrong) throw new No(400, `"${wrong}" is no name at GitHub.`, "bad_request");
+          s.may_write = body["may_write"] as string[];
+        }
+        if (r && body["held"] !== undefined) r.held = !!body["held"];
+        if (r && body["nightly"] !== undefined) r.nightly = !!body["nightly"];
+        this.held = structuredClone(s);
+        this.writes(
+          r
+            ? `${r.name.split("/")[1]} ${r.held ? (r.nightly ? "is held to the standard" : "has no nightly run") : "is not held to the standard"}`
+            : "change the standard",
+          s.repo,
+        );
+        return this.held;
+      }
+      case "POST standard/take": {
+        const { newer: version, ...now } = this.standard();
+        this.after(4000, () => {
+          this.held = { ...now, version: version ?? now.version! };
+          this.tell("standard");
+        });
+        this.writes("take the new version of standards", now.repo);
+        return { ok: true };
+      }
+      case "GET github/given":
+        if (!this.offers) throw new No(404, "Nobody asks for this any more. Run `standards setup dashboard` again.", "not_found");
+        return this.offers;
+      case "POST github/given":
+        this.offers = { ...this.offers!, said: body["yes"] ? "yes" : "no" };
+        if (body["yes"]) {
+          this.settings = { ...this.settings, app: this.offers.app.replaceAll(" ", "-") };
+          this.after(1500, () => this.tell("settings"));
+        }
+        return this.offers;
       case "GET passkeys":
         return this.passkeys;
       case "POST passkeys":
@@ -689,6 +741,21 @@ export class World {
       }
     }
     return undefined;
+  }
+
+  /** A new version of standards is out. */
+  newer(version: string): void {
+    this.held = { ...this.standard(), newer: version };
+    this.tell("standard");
+  }
+
+  private standard(): Standard {
+    if (!this.held.repos.length)
+      this.held.repos = this.repos
+        .filter((r) => r.name !== this.held.repo)
+        .map((r) => ({ name: r.name, private: r.private, held: r.pipeline !== "none", nightly: true, skips: [] }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    return this.held;
   }
 
   private session(): Session {
@@ -871,10 +938,13 @@ export class World {
     return this.lanes(p)
       .filter((x) => now >= x.started && now < x.ended)
       .map((x) => {
-        const tests = x.like.suites?.flatMap((s) => s.tests) ?? [];
+        const [first, ...others] = x.like.suites?.flatMap((s) => s.tests) ?? [];
+        const wrong = (t: { verdict: string }) => t.verdict === "failed" || t.verdict === "timed-out";
+        // What fails is early among them: there is time to see it said before the suite has ended.
+        const tests = [...(first ? [first] : []), ...others.filter(wrong), ...others.filter((t) => !wrong(t))];
         const done = tests.slice(0, Math.floor(((now - x.started) / (x.ended - x.started)) * (tests.length + 1)));
         const line = (t: (typeof tests)[number]) => ({ name: t.name, verdict: t.verdict, seconds: t.seconds });
-        const bad = done.filter((t) => t.verdict === "failed" || t.verdict === "timed-out");
+        const bad = done.filter(wrong);
         const name = x.like.name.split(" / ").at(-1)!;
         // What it sets up comes one after the other in the time before its first test ends.
         const recorded = x.like.suites?.[0]?.steps ?? [];

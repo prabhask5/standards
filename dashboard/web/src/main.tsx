@@ -11,6 +11,7 @@ import { PullPageView, PullsPage } from "./pages/pulls";
 import { RepoPage, ReposPage } from "./pages/repos";
 import { RunPage, RunsPage } from "./pages/runs";
 import { SettingsPage } from "./pages/settings";
+import { GivenPage } from "./pages/standard";
 import { StandardsPage } from "./pages/standards";
 import { TestPage, TestsPage } from "./pages/tests";
 import { ICONS } from "./icons";
@@ -34,6 +35,7 @@ const CLOSE = ["/", "/pulls", "/runs", "/tests"];
 function Page({ at, github }: { at: URL; github: boolean }) {
   const [kind = "", owner = "", name = "", id = ""] = at.pathname.split("/").slice(1).map(decodeURIComponent);
   const repo = `${owner}/${name}`;
+  if (kind === "let") return <GivenPage key={owner} code={owner} />;
   if (!github && kind !== "settings")
     return (
       <>
@@ -45,6 +47,7 @@ function Page({ at, github }: { at: URL; github: boolean }) {
     );
   switch (kind) {
     case "":
+    case "first": // (the link to choose a passcode with, once there is one)
       return <HomePage />;
     case "pulls":
       return id ? <PullPageView key={at.pathname} repo={repo} number={id} /> : <PullsPage at={at} />;

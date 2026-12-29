@@ -22,6 +22,7 @@ const MOVES = under(SRC)
 const NOT_SHOWN: Record<string, string> = {
   "The dashboard answered": "something in front of the server spoke for it, which the demo has nothing of",
   "It cannot be merged yet": "GitHub has a new word for it that the interface does not know",
+  "when I say so": "the word for it in the API, which a switch shows",
   "This browser does not let the page copy.": "the browser's own refusal",
   "new pull requests.": "“1 new run.” is shown, which is the same sentence",
   "One pull request is": "“3 pull requests are” is shown, which is the same sentence",

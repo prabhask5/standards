@@ -13,10 +13,11 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "ci"), str(ROOT / "tests/fakes/iphone")]
+sys.path[:0] = [str(ROOT / "ci"), str(ROOT / "tests/fakes/iphone"), str(ROOT / "tests/fakes/github")]
 import appstore as fake  # noqa: E402
+from sealed import opens  # noqa: E402
 
-from standards_ci import github, phones  # noqa: E402
+from standards_ci import github, phones, standard  # noqa: E402
 
 ISSUER = "57246542-96fe-1a63-e053-0824d011072a"
 
@@ -34,14 +35,17 @@ class Setup(unittest.TestCase):
         self.file = self.dir / "a folder" / "AuthKey_ABCDE12345.p8"
         self.file.parent.mkdir()
         self.file.write_text(self.key)
+        self.box = opens()
         self.kept, self.asked, self.admin, self.sent = {}, [], True, []
         for p in (mock.patch.object(github, "get", self.get), mock.patch.object(github, "call", self.call),
-                  mock.patch.object(phones.subprocess, "run", self.gh), mock.patch.object(phones, "ask", self.ask),
+                  mock.patch.object(phones, "ask", self.ask),
                   mock.patch.dict(os.environ, {"STANDARDS_APPLE": f"http://127.0.0.1:{at.server_address[1]}", "STANDARDS_DASHBOARD": "https://ci.example.com"})):
             p.start()
             self.addCleanup(p.stop)
 
     def get(self, path, **_):
+        if path.endswith("/secrets/public-key"):
+            return {"key": self.box[0], "key_id": "1"}
         if path.endswith("/secrets"):
             return {"secrets": [{"name": n} for n in self.kept]}
         if path.endswith("deployment-branch-policies"):
@@ -55,17 +59,16 @@ class Setup(unittest.TestCase):
         return {"permissions": {"admin": self.admin}, "default_branch": "main"}
 
     def call(self, method, path, body=None):
-        self.sent.append((method, path, body))
+        if "/secrets/" in path:
+            self.kept[path.rpartition("/")[2]] = self.box[1](body["encrypted_value"])
+            self.asked.append(path)
+        elif "/actions/variables" in path:
+            if method == "PATCH" and body["name"] not in self.kept:
+                raise github.Error(404, "Not Found")
+            self.kept[body["name"]] = body["value"]
+        else:
+            self.sent.append((method, path, body))
         return {}
-
-    real = staticmethod(phones.subprocess.run)
-
-    def gh(self, args, **how):
-        if args[0] != "gh":
-            return self.real(args, **how)
-        self.kept[args[3]] = how["input"]
-        self.asked.append(args)
-        return mock.Mock(returncode=0)
 
     def ask(self, question, hidden=False):
         self.questions.append((question, hidden))
@@ -89,7 +92,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.answers, [])
         self.assertEqual({k: v for k, v in self.kept.items() if k != "APPLE_SIGNING_KEY"}, {"APPLE_ISSUER": ISSUER, "APPLE_KEY_ID": "ABCDE12345", "APPLE_KEY": self.key, "APPLE_MEMBERSHIP": "2027-12-26"})
         self.assertIn("BEGIN PRIVATE KEY", self.kept["APPLE_SIGNING_KEY"])
-        self.assertTrue(all("--env" in a for a in self.asked if a[1] == "secret"))
+        self.assertTrue(all("/environments/iphone/secrets/" in a for a in self.asked))
         self.assertEqual([(m, p.rpartition("/")[2]) for m, p, _ in self.sent], [("PUT", "iphone"), ("POST", "deployment-branch-policies"), ("POST", "dispatches")])
         self.assertIn("https://ci.example.com/apps", self.out)
         for secret in (self.key, self.kept["APPLE_SIGNING_KEY"]):
@@ -129,7 +132,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(date.fromisoformat(phones.renewal("May 1, 2027")).month, 5)
 
     def test_it_knows_whose_standards_it_is(self):
-        self.assertRegex(phones.repository(), r"^[\w-]+/standards$")
+        self.assertRegex(standard.repository(ROOT), r"^[\w-]+/[\w-]*standards$")
 
 
 if __name__ == "__main__":

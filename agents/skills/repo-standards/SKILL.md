@@ -7,7 +7,7 @@ description: Audit a repository against the repository standard and bring it up 
 
 Every repository of an account that follows the standard meets it. This skill is part of the standard's agent kit: the standards repository (below, `<kit>`) is three folders up from this file, and every link below points into it, so what you read is the standard as it is in the kit. The account and the license holder are `owner` and `license_holder` in [`standard.toml`](../../../standard.toml); the standards repository is `<owner>/standards` unless the kit came from a copy with another name (its `origin`). The standard has three layers; the repository owns two, and this skill owns the third:
 
-- **Settings** (squash-only, pull requests by collaborators only, the default-branch ruleset requiring `ci / required`, the secrets every repository gets): applied by the [reconciler](../../../reconcile/reconcile.py), within seconds of creating a repository when its webhook is set up ([README, "Set up new repositories at once"](../../../README.md#set-up-new-repositories-at-once)), otherwise at the next six-hourly run. This skill never changes settings by hand.
+- **Settings** (squash-only, pull requests by collaborators only, the default-branch ruleset requiring `ci / required`, the secrets every repository gets): applied by the [reconciler](../../../reconcile/reconcile.py), within seconds of creating a repository where there is a [dashboard](../../../docs/dashboard.md), otherwise at the next six-hourly run. This skill never changes settings by hand.
 - **CI and releases**: [standards](../../../README.md) itself. A repository has the workflow file [`templates/ci.yml`](../../../templates/ci.yml), the same everywhere, and says in `tests/ci.toml` only what standards cannot see.
 - **Files**: this skill. Written for *this* repository, in public-facing language.
 
@@ -106,7 +106,7 @@ The standard's audit names the first four where the names of the files tell that
 
 ## A new repository
 
-`gh repo create <owner>/<name> --private --description "<one sentence>"` (or `--public`; on GitHub's Free plan a private repository gets no rulesets). Nothing else has to be done or merged: within a minute or two ([the webhook](../../../webhook/); without it at the next six-hourly run, or with `gh workflow run reconcile.yml -R <owner>/standards -f repo=<name>`) its default branch has the workflow file, the pre-push hook and a LICENSE, and the settings and the ruleset are there. An empty repository gets its first commit this way, and one with code keeps all of it.
+`gh repo create <owner>/<name> --private --description "<one sentence>"` (or `--public`; on GitHub's Free plan a private repository gets no rulesets). Nothing else has to be done or merged: within a minute or two (the dashboard starts the reconciler; without one at the next six-hourly run, or with `standards setup <name>`) its default branch has the workflow file, the pre-push hook and a LICENSE, and the settings and the ruleset are there. An empty repository gets its first commit this way, and one with code keeps all of it.
 
 - **Push code you already have first, or start from what is there**: `git pull --rebase` before the first push, and from then on by pull request, because the default branch takes nothing else.
 - What only the repository can say (its description, README, CLAUDE.md, ARCHITECTURE.md) is in its issue "Repository standards". Write it with this skill.

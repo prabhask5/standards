@@ -834,6 +834,40 @@
         ],
         "type": "object"
       },
+      "GiveDo": {
+        "properties": {
+          "yes": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "yes"
+        ],
+        "type": "object"
+      },
+      "Giving": {
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "now": {
+            "type": "string"
+          },
+          "said": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "from",
+          "said",
+          "now"
+        ],
+        "type": "object"
+      },
       "Go": {
         "properties": {
           "name": {
@@ -885,6 +919,36 @@
           "since",
           "clean",
           "needs"
+        ],
+        "type": "object"
+      },
+      "HeldTo": {
+        "properties": {
+          "held": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nightly": {
+            "type": "boolean"
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "skips": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "private",
+          "held",
+          "nightly",
+          "skips"
         ],
         "type": "object"
       },
@@ -3329,6 +3393,9 @@
           "default": {
             "type": "string"
           },
+          "framework": {
+            "type": "boolean"
+          },
           "hands": {
             "additionalProperties": {
               "$ref": "#/components/schemas/Hand"
@@ -4073,6 +4140,83 @@
           },
           "private": {
             "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "Standard": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "may_write": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "newer": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "repos": {
+            "items": {
+              "$ref": "#/components/schemas/HeldTo"
+            },
+            "type": "array"
+          },
+          "updates": {
+            "anyOf": [
+              {
+                "enum": [
+                  "by itself",
+                  "when I say so"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "updates",
+          "may_write",
+          "repos"
+        ],
+        "type": "object"
+      },
+      "StandardDo": {
+        "properties": {
+          "held": {
+            "type": "boolean"
+          },
+          "may_write": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nightly": {
+            "type": "boolean"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "updates": {
+            "type": "string"
           }
         },
         "required": [],
@@ -5009,6 +5153,102 @@
         "summary": "Connects an App that is there already."
       }
     },
+    "/api/v1/github/given/{code}": {
+      "get": {
+        "operationId": "givenApp",
+        "parameters": [
+          {
+            "description": "What the link ends with.",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Giving"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "The App a terminal wants to give the dashboard (`standards setup dashboard`), by the code in its link."
+      },
+      "post": {
+        "operationId": "takeGivenApp",
+        "parameters": [
+          {
+            "description": "What the link ends with.",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiveDo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Giving"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Lets that terminal give it, or not."
+      }
+    },
     "/api/v1/home": {
       "get": {
         "operationId": "home",
@@ -5349,7 +5589,7 @@
             "description": "It goes on until one side ends it."
           }
         },
-        "summary": "One stream (server-sent events) that goes on for as long as you hold it. `ready` comes at once: its data is a `Ready`. `change` comes for whatever changed: its data is a `Changed`, whose names say what to read again. A line `: beat` comes every 20 seconds and says that the connection lives. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `iphone`: the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the browsers that are signed in.\n- `tokens`: the API tokens.\n- `passkeys`: the passkeys.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: the machines that stay: one came or went or does something else, a job of CI got a runner or waits for one, or a connected service (`sources`) is not as it was.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\nWhat was told while nobody listened is not told again: after `ready`, read once more what you show. The stream has no end of its own; a stream ends at once when its token is stopped or its browser is signed out. A client leaves out a name it does not know."
+        "summary": "One stream (server-sent events) that goes on for as long as you hold it. `ready` comes at once: its data is a `Ready`. `change` comes for whatever changed: its data is a `Changed`, whose names say what to read again. A line `: beat` comes every 20 seconds and says that the connection lives. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `iphone`: the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the browsers that are signed in.\n- `tokens`: the API tokens.\n- `passkeys`: the passkeys.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `standard`: what the repositories are held to, where it was changed here.\n- `machines`: the machines that stay: one came or went or does something else, a job of CI got a runner or waits for one, or a connected service (`sources`) is not as it was.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\nWhat was told while nobody listened is not told again: after `ready`, read once more what you show. The stream has no end of its own; a stream ends at once when its token is stopped or its browser is signed out. A client leaves out a name it does not know."
       }
     },
     "/api/v1/mac": {
@@ -7739,6 +7979,98 @@
           }
         },
         "summary": "Tries everything again."
+      }
+    },
+    "/api/v1/standard": {
+      "get": {
+        "operationId": "standard",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Standard"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "What the owner's repositories are held to, as far as it is theirs to choose: `standard.toml` of their standards repository."
+      },
+      "put": {
+        "operationId": "setStandard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StandardDo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Standard"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Changes one thing of it, as a commit there, and answers how it is then."
+      }
+    },
+    "/api/v1/standard/take": {
+      "post": {
+        "operationId": "takeStandard",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Takes the new version of standards that waits for a yes. It is tried on every repository before any of them uses it."
       }
     },
     "/api/v1/standards": {

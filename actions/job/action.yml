@@ -24,9 +24,8 @@ runs:
       env:
         JOB: ${{ inputs.job }}
       run: |
-        # (the owner of this copy of standards, whose store it is)
-        owner=$(sed -n 's/^owner = "\(.*\)"$/\1/p' "$RUNNER_TEMP/standards/standard.toml" | head -n 1)
-        export STANDARDS_GATEWAY="$RUNNER_TEMP/gateway" STANDARDS_STORE="ghcr.io/${owner,,}/standards-supply"
+        # (the framework's own store, also for a copy of it: what it holds is the same for everybody)
+        export STANDARDS_GATEWAY="$RUNNER_TEMP/gateway" STANDARDS_STORE="ghcr.io/prabhask5/standards-supply"
         printf '%s\n' "STANDARDS_GATEWAY=$STANDARDS_GATEWAY" "STANDARDS_STORE=$STANDARDS_STORE" >> "$GITHUB_ENV"
         printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99-standards >/dev/null
         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*

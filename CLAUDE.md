@@ -11,17 +11,16 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 | `ci/standards.py`, `ci/standards_ci/` | The `standards` command: the whole pipeline, on a runner and on a computer |
 | `.github/workflows/standards.yml`, `actions/job/` | What GitHub needs in YAML to run it |
 | `templates/` | The files that are the same in every repository (`ci.yml`, and `pre-push`, which stays executable) |
-| `reconcile/reconcile.py`, `standard.toml` | Repository settings, ruleset, files, the audit issue |
+| `reconcile/reconcile.py`, `defaults.toml` | Repository settings, ruleset, files, the audit issue |
 | `agent-kit.toml`, `agents/` | The agent kit (format: `docs/agent-kit.md`): rules, skills, the command, the hook |
 | `iphone/`, `templates/iphone/` | What every iPhone app gets: the module `Standards`, the budgets' tests, and the small app `standards iphone new` writes ([docs/iphone.md](docs/iphone.md), ARCHITECTURE.md § iPhone apps) |
 | `mac/` | What runs on the owner's own Mac: the bridge with the list of what may be asked for, and the lock around an iPhone app ([docs/mac.md](docs/mac.md), ARCHITECTURE.md § Machines) |
-| `webhook/` | Optional Cloudflare Worker: a GitHub App's events start the reconciler, and Cloudflare's cron starts the nights; `setup.mjs` sets it up |
+| `ci/standards_ci/setup.py`, `own.py`, `ci/update.py`, `templates/own/` | `standards setup`, and the copy of the framework it makes in somebody's account, which takes its new versions itself ([docs/setup.md](docs/setup.md), ARCHITECTURE.md § A copy of the framework) |
 | `dashboard/`, `docs/dashboard.md` | The optional dashboard: one Go program (standard library only) with a Preact interface built in. It reads GitHub and the runs' records, presses GitHub's buttons, and decides nothing |
 | `install.sh` | Installs and updates the command on a computer; get.prabhas.io serves it from `main` |
-| `scripts/adopt.sh` | Repoints a fork at its new owner |
-| `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test, then the tag and the webhook |
+| `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test, then the canary, which moves the tag |
 | `.github/workflows/dashboard.yml` | The dashboard's image, after a merge that changes it |
-| `tests/` | Python's `unittest`, and `node:test` for the webhook |
+| `tests/` | Python's `unittest` |
 
 ## Rules
 
@@ -33,10 +32,12 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 - **What the canary leaves out is known, not listed.** Which suites a change can matter to follows from what their runs used and what leads to it (`ci/affects.py`). Never name a suite, a runner or a file there to make it run less.
 - **Every adapter is tested against its real tool**, in a repository of a few lines made by the test.
 - **On the owner's Mac nothing happens that `LIST` in `mac/bridge.py` does not have.** Whatever runs an app's code there goes through the lock the trial tries, and a new way out that somebody thinks of becomes one of the trial's. It runs with macOS' own Python, 3.9.
-- **The webhook has no dependencies** either. It holds only the App's key, and asks GitHub for tokens narrowed to the job.
+- **Each part asks GitHub for a token with its own rights alone.** The owner's App may do much; the dashboard's token has no `administration` and no `secrets`.
+- **Nothing of an owner's is in the framework.** `defaults.toml` says what everybody gets; whose repositories, addresses, names and exceptions go into the `standard.toml` of their own standards repository. A file a copy needs goes into `own.py`'s lists: `tests/test_setup.py` runs what a copy's workflows name.
+- **What a person sets up is asked for** (`talk.py`: Now, If yes, If no, Undo), looks first at what is there, and has a way back. No message sends anybody to edit a file.
 - **Every third-party action is pinned by commit**, with its version in a comment.
 - **Secrets never reach a job that runs a repository's code**, and a word of the private list is never repeated in a log.
-- **The owner's name appears only where `scripts/adopt.sh` rewrites it.** The reconciler reads its own repository from `GITHUB_REPOSITORY`. `tests/test_adopt.py` fails when a new reference is missed.
+- **The framework's own name appears only where a copy is to find it**: as the repository that is called (`own.py` rewrites those), as where new versions come from, and in links. The reconciler reads its own repository from `GITHUB_REPOSITORY`.
 - **Everything the dashboard can show is in one of its demo's journeys** (`dashboard/web/src/demo/journeys.ts`), in the same pull request and at the place of the story where it would really come: the owner checks the design in `/demo` alone, and everything else is checked by the tests and `dashboard/qa.py`. `journeys.spec.ts` fails for a sentence, a lamp's word or a movement that no journey shows.
 - **The dashboard follows [Apps for one person](docs/one-person-apps.md)**, as one that runs things. Two things are otherwise: a token cannot switch a browser's notifications, because their address is that browser's own; and the demo loads its newest version by itself until somebody touched the page, because nothing in it can be lost and it is where the owner looks at the design.
 - **The agent kit changes with the pipeline**, in the same pull request. `tests/test_agent_kit.py` fails when a file, heading or key it names is gone.
