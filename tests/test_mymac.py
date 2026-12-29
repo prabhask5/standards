@@ -73,6 +73,19 @@ def binary(kind=2, room=200, linker=True, more=b""):
     return struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, kind, 2 + bool(load) + bool(more), len(commands), 0, 0) + commands + b"\0" * room + b"CODE"
 
 
+class TheIPhone(unittest.TestCase):
+    def test_the_newest_on_the_newest_ios_that_has_one(self):
+        kind = lambda name: {"identifier": name.replace(" ", "-"), "name": name}
+        types = [kind(x) for x in ("iPhone 17 Pro", "iPhone 18", "iPhone 18 Pro", "iPhone 18 Pro Max", "iPhone Duo", "iPhone SE", "iPad Air")]
+        ios = lambda version, *names: {"version": version, "supportedDeviceTypes": [kind(n) for n in names]}
+        # (As Xcode 27.2 says it: an iOS for the one iPhone that came with it stands before the one for all.)
+        both = [ios("27.2", "iPhone Duo"), ios("27.2", "iPhone 17 Pro", "iPhone 18", "iPhone 18 Pro"), ios("27.0", "iPhone 17 Pro")]
+        self.assertEqual([x.get("name", x.get("version")) for x in bridge.best(both, types)], ["iPhone 18 Pro", "27.2"])
+        self.assertIs(bridge.best(both, types)[1], both[1])
+        self.assertEqual(bridge.best([ios("26.4")], types)[0]["name"], "iPhone 18 Pro", "an old Xcode does not say which")
+        self.assertIsNone(bridge.best(both[:1], types))
+
+
 class TheLock(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
