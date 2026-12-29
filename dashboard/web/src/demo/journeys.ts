@@ -2062,7 +2062,8 @@ export const journeys = (): Journey[] => [
         do: { then: (w) => w.newer("2027.01.04") },
       },
       { says: "One is on its way. It is tried on all of these before they use it.", do: inSwitch("New versions come by themselves") },
-      { says: "Now one waits until you say so.", do: { tap: "Take it" } },
+      { says: "Now one waits until you say so.", do: visit("/settings") },
+      { says: "Settings say that it is out.", do: [setting("Your repositories"), { tap: "Take it" }] },
       { says: "It is being tried.", plays: true },
       {
         part: "Which ones",
