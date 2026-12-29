@@ -402,6 +402,12 @@ export function needs(w: World): NonNullable<How["needs"]> {
   ];
 }
 
+export const NO_KEY = {
+  title: "Apple’s key is missing",
+  text: "Apple signs apps only for members of its Developer Program, for 99 dollars a year. Join there. Then a terminal asks for the key: standards setup iphone.",
+  link: "https://developer.apple.com/programs/enroll",
+  again: false,
+};
 export const TERMS = {
   title: "Apple wants new terms accepted",
   text: "Nothing can be signed until then.",

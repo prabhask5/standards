@@ -35,6 +35,7 @@ jobs:
           STANDARDS_APP_ID: ${{ secrets.STANDARDS_APP_ID }}
           STANDARDS_APP_KEY: ${{ secrets.STANDARDS_APP_KEY }}
           GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }} # reads which versions a private repository tagged
+          APPLE_MEMBERSHIP: ${{ vars.APPLE_MEMBERSHIP }} # kept last by `standards setup iphone`: without it there is no key of Apple's
         run: python3 ci/standards.py iphone look
 
   sign:

@@ -292,6 +292,15 @@ class Signing(unittest.TestCase):
         self.assertEqual([e["version"] for e in self.sign()], ["1.1.0"])
         self.assertIn({"apple": {"trouble": None}}, self.page.told)
 
+    def test_without_a_key_the_page_says_so_once_and_no_mac_is_asked_for(self):
+        said = lambda: [t["apple"]["trouble"] and t["apple"]["trouble"]["title"] for t in self.page.told if "trouble" in t.get("apple", {})]
+        self.assertEqual((signing.looks(self.page, False), said()), ("", ["Apple’s key is missing"]))
+        self.page.work["apple"] = {"trouble": signing.NO_KEY}
+        self.assertEqual((signing.looks(self.page, False), len(said())), ("", 1))
+        self.assertEqual((signing.looks(self.page, True), said()[1:]), ("an iPhone was added", [None]))
+        self.page.work.update(phones=[], apple=None)
+        self.assertEqual((signing.looks(self.page, False), len(said())), ("", 2), "nobody has an iPhone here, so nobody waits")
+
     def test_the_membership_is_a_year_long(self):
         at = date(2026, 12, 26)
         self.assertEqual([signing.renews(d, at) for d in ("2027-01-19", "2025-12-27", "2025-12-26", "2024-02-29", "", "soon")], ["2027-01-19", "2026-12-27", "2026-12-26", "2027-02-28", "", ""])

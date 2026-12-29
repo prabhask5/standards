@@ -240,7 +240,7 @@ def cmd_iphone(args) -> int:
     elif args.what == "look":
         try:
             page = signing.there()
-            why = signing.waits(page) if page else ""
+            why = signing.looks(page, bool(os.environ.get("APPLE_MEMBERSHIP"))) if page else ""
         except signing.Away as e:
             print(f"::warning title=The dashboard does not answer::{e}")
             why = ""

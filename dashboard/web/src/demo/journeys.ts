@@ -8,7 +8,7 @@ import { go } from "../router";
 import { offerHome } from "../ui";
 import { wear } from "./look";
 import { type Find, having, heading, type Journey, type Part, type Step } from "./play";
-import { hasOlder, needs, pulls, REPO, runs, runsOut, signsNow, TERMS, TOO_LONG } from "./kinds";
+import { hasOlder, needs, NO_KEY, pulls, REPO, runs, runsOut, signsNow, TERMS, TOO_LONG } from "./kinds";
 import { drawn, type World } from "./world";
 
 const narrow = window.matchMedia("(max-width: 56.24rem)").matches;
@@ -1006,15 +1006,19 @@ export const journeys = (): Journey[] => [
         do: {
           then: (w) => {
             w.phones.phones.push({ id: "phone-9", name: "iPhone Air", state: "new", added: ago(HOUR), seen: ago(HOUR), ios: "27.0" });
+            w.phones.trouble = NO_KEY;
             w.apps.this = "";
             w.tell("iphone");
           },
         },
       },
       {
-        says: "A new one is told to Apple. Opened anew, the page asks where it is.",
+        says: "A new one waits for Apple's key, and the page says how to get it.",
+        do: [see(heading("Your iPhones")), { then: (w) => (delete w.phones.trouble, w.tell("iphone")) }],
+      },
+      {
+        says: "Now it is told to Apple. Opened anew, the page asks where it is.",
         do: [
-          see(heading("Your iPhones")),
           { then: (w) => ((w.phones.phones.at(-1)!.state = "checking"), w.tell("iphone")) },
           { then: (w) => ((w.phones.phones.at(-1)!.state = "signing"), w.tell("iphone")) },
           TOP,
