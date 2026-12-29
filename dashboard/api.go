@@ -41,7 +41,8 @@ type Server struct {
 	lines       Lines
 	sources     *Sources
 	proving     sync.Mutex    // an agent shows that it may have a machine of another service (lineAway)
-	hiring      sync.Mutex    // the page asks for one machine at a time
+	hiring      sync.Mutex    // one machine is asked for at a time
+	turn        chan struct{} // it may be somebody's turn (waiting.go)
 	api         []route       // everything routes() serves as JSON
 	looks       time.Duration // between two looks at a run that goes on (follow); as often as at everything else unless a test says
 
@@ -150,6 +151,8 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "POST /api/v1/standards/channel", about{id: "moveChannel", says: "Has every repository run another commit of standards.", takes: ChannelDo{}}, s.channelDo)
 	serve(s, m, mine, "GET /api/v1/machines", about{id: "machines", says: "What whoever starts a machine (docs/machines.md) has to know before: whether a runner is to spare, and what is left of the free minutes a private repository's would use. And which are there: who has each, and what it does."}, s.machines)
 	serve(s, m, mine, "POST /api/v1/machines/{owner}/{name}/{run}/stop", about{id: "stopMachine", says: "Ends one, and answers how it stands from then on. A run of CI is none: that is stopped with `actOnRun`."}, s.stopMachine)
+	serve(s, m, mine, "POST /api/v1/machines/line/{place}/{action}", about{id: "actOnPlace", says: "Moves somebody who waits for a machine to the front of the line, or takes them out of it, and answers how the machines stand from then on. Whoever waits is told.",
+		path: []param{{name: "place"}, {name: "action", one: []string{"front", "out"}}}}, s.placeDo)
 	serve(s, m, mine, "POST /api/v1/machines", about{id: "runCommand", says: "Runs a command on a machine: the one that is there for the repository, the branch and the system, or a new one. It goes on without whoever asked.", takes: CommandIn{}}, s.runCommand)
 	serve(s, m, mine, "GET /api/v1/machines/{owner}/{name}/{run}", about{id: "machine", says: "One machine: its commands, the newest first, the ports of its servers, and the pictures and files that came from it. Also for a while after it has ended."}, s.machine)
 	serve(s, m, mine, "GET /api/v1/machines/{owner}/{name}/{run}/commands/{number}", about{id: "commandOutput", says: "What a command printed, its end where that is long."}, s.commandOutput)

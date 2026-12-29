@@ -61,6 +61,7 @@ func run() error {
 	go s.follow(ctx)
 	go s.lines.tend(ctx)
 	go s.tendAway(ctx)
+	go s.turns(ctx)
 	go s.phonesAgain(ctx)
 	go s.connectGiven(ctx, os.Getenv("GITHUB_APP_ID"), os.Getenv("GITHUB_APP_KEY"))
 	go func() {
@@ -125,7 +126,7 @@ func newServer(dir, address, api, token, standard string) (*Server, error) {
 		return nil, err
 	}
 	notify.whose = watch.whose
-	s := &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), sources: newSources(store), appsKey: &Issuer{}, guard: &Guard{store: store, now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now()}
+	s := &Server{store: store, gh: gh, watch: watch, hub: hub, notify: notify, progress: newProgress(api), sources: newSources(store), appsKey: &Issuer{}, guard: &Guard{store: store, now: time.Now}, address: address, web: page(http.FS(files)), started: time.Now(), turn: make(chan struct{}, 1)}
 	s.lines.dir, s.lines.all, s.lines.say = lines.dir, lines.all, s.commandEnded
 	watch.gone = s.machineGone
 	notify.waits = func() int { return len(s.needs()) }

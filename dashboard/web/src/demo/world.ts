@@ -24,6 +24,7 @@ import {
   type CommandAt,
   type Machine,
   type MachinePage,
+  type Place,
   type Printed,
   type Places,
   type Room,
@@ -229,6 +230,8 @@ export class World {
   /** What was done on each, by its run. */
   readonly done = new Map<number, Pick<MachinePage, "all" | "kept" | "pictures" | "hold_for"> & { said: Map<number, Printed> }>();
   readonly waits = { linux: 0, macos: 0 };
+  /** Who waits for one of them. */
+  line: Place[] = [];
   minutes = 1872;
   private readonly kinds = { runs: new Map<string, Detail>(), pulls: new Map<string, PullPage>() };
   private standards: Standards;
@@ -544,6 +547,14 @@ export class World {
       }
     else {
       if (kind === "machines" && more[0] === "commands") return this.onCommand(repo, Number(id), Number(more[1]), more[2] ?? "");
+      if (kind === "machines" && owner === "line") {
+        const p = this.line.find((x) => x.id === name)!;
+        this.writes(id === "front" ? "move to the front of the line" : "take out of the line", `${p.repo}: ${p.what ?? ""}`);
+        this.line = this.line.filter((x) => x !== p);
+        if (id === "front") this.line = [{ ...p, moved: true }, ...this.line];
+        this.lined();
+        return this.room();
+      }
       if (kind === "machines" && !id) return this.runsCommand(body);
       if (kind === "sources") return this.onSource(method, owner as Source["name"], name ?? "", body);
       const done = this.act(method, kind, owner, repo, id, more[0] ?? "", body);
@@ -1646,7 +1657,7 @@ export class World {
   private room(): Room {
     const now = new Date();
     const places = (system: Machine["system"], most: number): Places => {
-      const going = this.machines.filter((m) => m.system === system && !m.on);
+      const going = this.machines.filter((m) => m.system === system && !m.on && m.state !== "queued");
       const waits = this.waits[system];
       return { going, most, waits, room: !waits && going.length < most };
     };
@@ -1660,6 +1671,7 @@ export class World {
       linux: places("linux", 10),
       macos: places("macos", 3),
       sources: this.sourcesNow().filter((x) => x.ready),
+      line: this.line,
       ended: this.endedMachines,
     };
   }
@@ -1674,6 +1686,23 @@ export class World {
             : undefined;
       return { ...x, going, room: x.ready && !why, why };
     });
+  }
+  /** Somebody finds no machine, and waits for one. */
+  queues(repo: string, more: Partial<Place> = {}): Place {
+    const p: Place = { id: `p${this.next++}`, repo, system: "linux", since: ago(0), number: 0, for: [], moved: false, ...more };
+    this.line = [...this.line, p];
+    this.lined();
+    return p;
+  }
+  /** What they wait for, and which one each is. */
+  lined(why?: string[]): void {
+    this.line = this.line.map((p, i) => ({ ...p, number: i + 1, for: why ?? p.for }));
+    this.tell("machines");
+  }
+  /** One of them goes: it was its turn, or it was taken out. */
+  unqueued(p: Place | undefined): void {
+    this.line = this.line.filter((x) => x.id !== p?.id);
+    this.lined();
   }
   source(name: Source["name"], how: Partial<Source>): void {
     this.sources = this.sources.map((x) => (x.name === name ? { ...x, ...how } : x));
@@ -1729,7 +1758,13 @@ export class World {
     if (!m) throw new No(404, "It is not there, or this dashboard may not see it.");
     const { said: _, ...did } = this.did(m);
     const began = new Date(m.created).getTime();
-    return { ...m, ...did, began: m.created, ends: new Date(began + 350 * 60_000).toISOString() };
+    return {
+      ...m,
+      ...did,
+      place: this.line.find((p) => p.run === run),
+      began: m.created,
+      ends: new Date(began + 350 * 60_000).toISOString(),
+    };
   }
   private did(m: Machine) {
     const had = this.done.get(m.run) ?? { all: [], kept: [], pictures: [], said: new Map<number, Printed>() };
@@ -1779,7 +1814,11 @@ export class World {
     let m = this.machines.find((x) => x.page && x.repo === repo && x.branch === branch && x.system === system && (!long || x.on));
     const fresh = !m || !!body["new"];
     const on = (body["on"] as Source["name"]) || (long ? this.sourcesNow().find((x) => x.room)?.name : undefined);
-    if (fresh) m = this.hires(repo, system, { branch, page: true, ...(on ? { on, url: "" } : {}) });
+    const { linux, macos } = this.room();
+    const none = !on && !(system === "linux" ? linux : macos).room;
+    if (fresh)
+      m = this.hires(repo, system, { branch, page: true, ...(on ? { on, url: "" } : none ? { state: "queued" as const, url: "" } : {}) });
+    if (fresh && none) this.queues(repo, { branch, system, what: run, run: m!.run, for: this.line[0]?.for ?? ["GitHub: 10 of 10 in use"] });
     const asleep = m!.state === "asleep";
     if (asleep) m!.state = "waking";
     const c = this.commands(m!, run, fresh || asleep ? { state: "waits" } : {});

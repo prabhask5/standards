@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -124,6 +125,7 @@ type line struct {
 	fails        time.Time // since when
 	acts         bool      // something is done to it now
 	attempt      int
+	wants        *Wants // it waits, or waited, in line for a machine (waiting.go)
 	stands       Stands
 	all          []*work
 	branch       string
@@ -203,6 +205,9 @@ func (l *line) held(now time.Time) bool {
 
 // does is what it does now, for the owner's page: its state, what of, and since when.
 func (l *line) does() (state, what string, since time.Time) {
+	if l.stands.State == "queued" {
+		return "queued", l.wantsWhat(), l.wants.Since
+	}
 	if l.stands.State != "ready" {
 		return "preparing", l.stands.Doing, l.began
 	}
@@ -249,8 +254,12 @@ func (l *line) works() bool {
 // tidy forgets those that ended a while ago, and ends those that will not say it any more. It holds the lock.
 func (ls *Lines) tidy(now time.Time) {
 	for id, l := range ls.all {
-		if l.ended.IsZero() && l.away == "" && now.Sub(l.began) > lineAlive {
+		if l.ended.IsZero() && l.away == "" && l.stands.State != "queued" && now.Sub(l.began) > lineAlive {
 			l.over("limit", "")
+		}
+		if l.queued() && !l.own && now.Sub(l.last) > placeKept {
+			l.over("left", "nobody asked for it for ten minutes, so the place went to whoever came after")
+			ls.write(l)
 		}
 		if !l.ended.IsZero() && now.Sub(l.ended) > keptAfter {
 			l.shortened()
@@ -267,6 +276,7 @@ func (s *Server) lineRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /hooks/machines", s.lineRoom)
 	m.HandleFunc("POST "+at+"/hello", s.lineHello)
 	m.HandleFunc("POST "+at+"/away", s.lineAway)
+	m.HandleFunc("POST "+at+"/wait", s.lineWaits)
 	// The machine's.
 	m.HandleFunc("POST "+at+"/state", s.lined(false, s.lineState))
 	m.HandleFunc("POST "+at+"/next", s.lined(false, s.lineNext))
@@ -298,24 +308,38 @@ func lettered(w http.ResponseWriter, r *http.Request, into any) bool {
 
 // full says why there should be no machine now, or nothing. `there` is asked of one that has its runner already:
 // what waits for a runner is no reason to send it away again.
-func (s *Server) full(ctx context.Context, system string, private, there bool) (string, error) {
+func (s *Server) full(ctx context.Context, system string, private, there bool) (no notNow, err error) {
 	room, err := s.room(ctx)
 	if err != nil {
-		return "", err
+		return notNow{}, err
 	}
 	places := room.Linux
 	if system == "macos" {
 		places = room.MacOS
 	}
+	no.title = "GitHub"
 	switch {
 	case private && room.Minutes.Left < counts[system]:
-		return "this month's free minutes for private repositories are used up; they begin again on " + room.Minutes.Again.Format("2 January"), nil
+		no.why, no.never = "this month's free minutes for private repositories are used up; they begin again on "+room.Minutes.Again.Format("2 January"), true
 	case !there:
-		return places.Why, nil
+		no.why, no.now = places.Why, places.now()
 	case len(places.Going) > places.Most:
-		return "as many as there may be at once are there", nil
+		no.why = "as many as there may be at once are there"
 	}
-	return "", nil
+	return no, nil
+}
+
+// now is how it stands, for whoever waits.
+func (p Places) now() string {
+	says := fmt.Sprintf("%d of %d in use", len(p.Going), p.Most)
+	switch p.Waits {
+	case 0:
+	case 1:
+		says += ", and a CI job goes first"
+	default:
+		says += fmt.Sprintf(", and %d CI jobs go first", p.Waits)
+	}
+	return says
 }
 
 // lineRoom answers anybody: it says no more than whether to try.
@@ -327,13 +351,17 @@ func (s *Server) lineRoom(w http.ResponseWriter, r *http.Request) {
 	if q.Get("away") == "true" {
 		want.on, want.long = q.Get("on"), q.Get("long") == "true"
 	}
-	on, why, err := s.where(r.Context(), want)
+	on, no, err := s.places(r.Context(), want)
+	if err == nil && len(no) == 0 && s.ahead(want) { // whoever waits goes first
+		no = []notNow{{title: "GitHub", why: "others wait for one"}}
+	}
 	if err != nil {
 		slog.Warn("whether there is room for a machine is not known", "error", err)
 		plain(w, 503, "GitHub cannot be asked now")
 		return
 	}
-	sent(w, map[string]any{"room": why == "", "why": why, "on": on})
+	// (`never`: no waiting helps. An older dashboard has no such word, and nobody can wait in line there.)
+	sent(w, map[string]any{"room": len(no) == 0, "why": whyNot(no), "on": on, "never": hopeless(no)})
 }
 
 // lineHello: a machine is there, and shows by GitHub's word which run it is.
@@ -366,7 +394,7 @@ func (s *Server) lineHello(w http.ResponseWriter, r *http.Request) {
 		plain(w, 400, "its session is no fingerprint of a secret")
 		return
 	}
-	why, err := s.full(r.Context(), said.System, private, true)
+	full, err := s.full(r.Context(), said.System, private, true)
 	if err != nil {
 		slog.Warn("whether there is room for a machine is not known", "error", err)
 	}
@@ -398,9 +426,9 @@ func (s *Server) lineHello(w http.ResponseWriter, r *http.Request) {
 	l.key, l.attempt, l.stands, l.last, l.began = fingerprint(key), said.Attempt, Stands{State: "preparing"}, now, now
 	l.told = s.lines.say
 	defer func() { s.lines.write(l); s.lineShows(l) }()
-	if why != "" {
-		l.over("full", why)
-		plain(w, 410, why)
+	if full.why != "" {
+		l.over("full", full.why)
+		plain(w, 410, full.why)
 		return
 	}
 	sent(w, map[string]string{"key": key})
@@ -450,6 +478,7 @@ func (s *Server) lineShows(l *line) {
 			ended++
 		}
 	}
+	s.mayTurn()
 	if now := strings.Join([]string{state, what, l.branch, strconv.FormatBool(l.ended.IsZero()), l.hold.String(), strconv.Itoa(len(l.all)), strconv.Itoa(ended), strconv.Itoa(len(l.kept)), strconv.Itoa(len(l.pictures))}, "\n"); now != l.shown {
 		l.shown = now
 		s.hub.tell("machines")
@@ -611,7 +640,9 @@ func (s *Server) lineCame(w http.ResponseWriter, r *http.Request, l *line) {
 func (s *Server) lineStands(w http.ResponseWriter, r *http.Request, l *line) {
 	was := r.URL.Query().Get("was")
 	now := func() string { return l.stands.State + " " + l.stands.Doing }
+	l.asked(s)
 	s.until(r, l, func() bool { return now() != was })
+	l.asked(s)
 	going, commands := []int{}, []int{}
 	for _, x := range l.all {
 		if x.came == nil {
@@ -621,11 +652,14 @@ func (s *Server) lineStands(w http.ResponseWriter, r *http.Request, l *line) {
 			}
 		}
 	}
-	sent(w, map[string]any{"stands": l.stands, "is": now(), "repository": l.repo, "system": l.system, "run": l.run, "began": l.began, "on": l.away, "asleep": l.asleep, "going": going, "commands": commands})
+	sent(w, map[string]any{"stands": l.stands, "is": now(), "repository": l.repo, "system": l.system, "run": l.run, "began": l.began, "on": l.away, "title": l.title(), "asleep": l.asleep, "going": going, "commands": commands, "place": s.placeOf(l)})
 }
 
 func (s *Server) lineEnd(w http.ResponseWriter, _ *http.Request, l *line) {
 	l.matters = true
+	if run, err := strconv.ParseInt(l.run, 10, 64); err == nil && l.wants != nil && l.stands.State == "asked" && l.run != l.wants.Run {
+		go s.unhires(l.repo, run)
+	}
 	l.over("exit", "")
 	sent(w, map[string]bool{})
 }

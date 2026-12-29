@@ -58,8 +58,9 @@ type MachinePage struct {
 	Began    time.Time     `json:"began"`
 	Ends     time.Time     `json:"ends"` // at the latest
 	HoldFor  int           `json:"hold_for,omitempty"`
-	Why      string        `json:"why,omitempty"` // it has ended
-	All      []Command     `json:"all"`           // the newest first
+	Why      string        `json:"why,omitempty"`   // it has ended
+	Place    *Place        `json:"place,omitempty"` // it waits in line for its machine
+	All      []Command     `json:"all"`             // the newest first
 	Kept     []Kept        `json:"kept"`
 	Pictures []MachineShot `json:"pictures"`
 }
@@ -111,7 +112,7 @@ func (l *line) on(m *Machine, now time.Time) {
 
 // url is its run at GitHub. One of another service has none.
 func (l *line) url() string {
-	if l.away != "" {
+	if l.away != "" || l.stands.State == "queued" || l.wants != nil && l.run == l.wants.Run {
 		return ""
 	}
 	return "https://github.com/" + l.repo + "/actions/runs/" + l.run
@@ -130,7 +131,7 @@ func (l *line) after() Machine {
 // theLine is the line of a run. It holds the lock.
 func (ls *Lines) theLine(repo, run string) *line {
 	for id, l := range ls.all {
-		if l.repo == repo && l.run == run {
+		if l.repo == repo && (l.run == run || l.wants != nil && l.wants.Run == run && run != "") {
 			return ls.get(id)
 		}
 	}
@@ -152,6 +153,9 @@ func (s *Server) pageOf(l *line) MachinePage {
 	out := MachinePage{Machine: l.after(), Began: l.began, Ends: l.began.Add(machineLasts), HoldFor: int(l.hold.Seconds()), All: []Command{}, Kept: append([]Kept{}, l.kept...), Pictures: append([]MachineShot{}, l.pictures...)}
 	if l.ended.IsZero() {
 		out.State, out.Since, out.Until = "waits", l.began, nil
+		if l.queued() {
+			out.Place, out.Ends = s.placeOf(l), time.Time{}
+		}
 		if l.away != "" {
 			out.Ends = time.Time{} // it sleeps between two jobs, for days
 		}
@@ -315,15 +319,25 @@ func (s *Server) runCommand(_ http.ResponseWriter, r *http.Request) (CommandAt, 
 		s.done(r, "run a command", fmt.Sprintf("%s run %d: %s", in.Repo, at.Run, firstLine(in.Command)), nil)
 		return at, nil
 	}
-	on, why, err := s.where(r.Context(), wanted{system: in.System, private: repo.Private, on: in.On, long: in.Long})
+	want := wanted{system: in.System, private: repo.Private, on: in.On, long: in.Long}
+	on, no, err := s.places(r.Context(), want)
 	if err != nil {
 		return CommandAt{}, err
 	}
-	if why != "" {
-		return CommandAt{}, say{status: 409, text: "There is no machine now: " + why + "."}
+	if hopeless(no) {
+		return CommandAt{}, say{status: 409, text: "There is no machine now: " + whyNot(no) + "."}
 	}
 	var at CommandAt
-	if on == "github" {
+	if len(no) > 0 || s.ahead(want) {
+		s.lines.mu.Lock()
+		l := s.lines.new(strings.TrimLeft(random(24), "-_")+"0", fingerprint(random(32)), in.Repo, in.System, in.Branch)
+		l.own = true
+		n := l.adds(x)
+		s.waitsInLine(l, Wants{On: in.On, Long: in.Long, Private: repo.Private, Since: l.began.UTC()})
+		run, _ := strconv.ParseInt(l.run, 10, 64)
+		at = CommandAt{Repo: in.Repo, Run: run, Number: n, New: true}
+		s.lines.mu.Unlock()
+	} else if on == "github" {
 		at, err = s.hire(r.Context(), in, x)
 	} else {
 		x.From = in.Branch
@@ -374,39 +388,31 @@ func (s *Server) hire(ctx context.Context, in CommandIn, x Work) (CommandAt, err
 		return CommandAt{}, err
 	}
 	id, secret := strings.TrimLeft(random(24), "-_")+"0", fingerprint(random(32))
-	var began struct {
-		Run int64 `json:"workflow_run_id"`
-	}
-	if err := s.gh.Send(ctx, http.MethodPost, "repos/"+in.Repo+"/actions/workflows/ci.yml/dispatches", map[string]any{"ref": repo.Default, "return_run_details": true,
-		"inputs": map[string]string{"system": in.System, "address": s.address + "/hooks/machines/" + id, "session": secret}}, &began); err != nil {
+	run, err := s.dispatches(ctx, repo, in.System, id, secret)
+	if err != nil {
 		return CommandAt{}, err
 	}
-	if began.Run == 0 {
-		return CommandAt{}, say{status: 502, text: "GitHub did not say which run becomes the machine."}
-	}
 	x.From = in.Branch
-	now := time.Now()
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
-	l := &line{id: id, own: true, told: s.lines.say, secret: secret, repo: in.Repo, system: in.System, branch: in.Branch, run: itoa(began.Run), stands: Stands{State: "asked"}, files: map[string]string{}, last: now, began: now, changed: make(chan struct{})}
+	l := s.lines.new(id, secret, in.Repo, in.System, in.Branch)
+	l.own, l.run, l.stands = true, itoa(run), Stands{State: "asked"}
+	l.wants = &Wants{On: in.On, Long: in.Long, Private: repo.Private, Since: l.began.UTC()} // (should GitHub drop it)
 	n := l.adds(x)
-	s.lines.all[id] = l
 	s.lines.write(l)
-	s.watch.state.mu.Lock()
-	if key := in.Repo + "/" + l.run; s.watch.state.Machines[key].Run == 0 { // GitHub's own word of it comes a moment later
-		s.watch.state.Machines[key] = machineRun{Repo: in.Repo, Run: began.Run, System: in.System, Created: now.UTC()}
-	}
-	s.watch.state.mu.Unlock()
-	s.watch.dirty.Store(true)
+	s.expects(in.Repo, run, in.System)
 	s.lineShows(l)
-	return CommandAt{Repo: in.Repo, Run: began.Run, Number: n, New: true}, nil
+	return CommandAt{Repo: in.Repo, Run: run, Number: n, New: true}, nil
 }
 
 // machineGone: GitHub says that the run of a machine has ended. One that could still say so itself has.
 func (s *Server) machineGone(repo, run string) {
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
-	if l := s.lines.theLine(repo, run); l != nil && l.ended.IsZero() {
+	if l := s.lines.theLine(repo, run); l != nil && l.run == run && l.ended.IsZero() {
+		if s.dropped(l) {
+			return
+		}
 		l.over("lost", "GitHub ended it")
 		s.lines.write(l)
 		s.lineShows(l)

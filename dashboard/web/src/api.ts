@@ -284,7 +284,7 @@ export interface Machine {
   run: number;
   system: "linux" | "macos";
   created: string;
-  state: "waits" | "preparing" | "works" | "idle" | "elsewhere" | "asleep" | "waking" | "stopping" | "ended";
+  state: "queued" | "waits" | "preparing" | "works" | "idle" | "elsewhere" | "asleep" | "waking" | "stopping" | "ended";
   /** The service it is of; nothing for GitHub's. */
   on?: Source["name"];
   /** It is to wake up, and its service lets it do so then. */
@@ -316,6 +316,22 @@ export interface Command {
   again: boolean;
 }
 /** One machine and all that was done on it. */
+/** Somebody who waits for a machine. */
+export interface Place {
+  id: string;
+  repo: string;
+  branch?: string;
+  system: "linux" | "macos";
+  what?: string;
+  since: string;
+  number: number;
+  /** Why there is none now, one line for each of those that have machines. */
+  for: string[];
+  /** The owner put it to the front. */
+  moved: boolean;
+  /** It has a page: the owner asked for it here. */
+  run?: number;
+}
 export interface MachinePage extends Machine {
   began: string;
   ends: string;
@@ -324,6 +340,8 @@ export interface MachinePage extends Machine {
   all: Command[];
   kept: { of: number; paths: string[]; files: number; size: number; at: string; says?: string }[];
   pictures: { path: string; src: string; at: string }[];
+  /** It waits in line. */
+  place?: Place;
 }
 export interface CommandAt {
   repo: string;
@@ -369,6 +387,8 @@ export interface Room {
   macos: Places;
   /** The other services that are connected. */
   sources: Source[];
+  /** Who waits for one, the next one first. */
+  line: Place[];
   /** Those that left something to look at. */
   ended: Machine[];
 }

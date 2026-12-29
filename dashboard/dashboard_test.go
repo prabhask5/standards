@@ -35,6 +35,7 @@ type world struct {
 
 	answers   *atomic.Pointer[http.Handler]
 	serviceAt func(name, key string) service // where the services other than GitHub are
+	jobs      int                            // of CI that waited (waiting_test.go)
 }
 
 func (w *world) serves() {

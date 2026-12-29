@@ -707,6 +707,7 @@ def _options_machine(z) -> None:
 
     def where(q):
         q.add_argument("--long", action="store_true", help="it may take longer than the 5 hours 50 a machine of GitHub's stays: one of another service, where the owner connected any")
+        q.add_argument("--no-wait", action="store_true", help="where none is free, end with 3 at once and do not wait in line")
         q.add_argument("--on", default="", metavar="SERVICE", help="where a new one comes from: github, freestyle or instabox (GitHub, else what has room)")
     x = one("run", "runs a command there as if it ran here: starts the machine if there is none, sends the checkout as it is, gives back output and exit code")
     x.add_argument("--no-files", action="store_true", help="leave the files there as they are")

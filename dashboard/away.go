@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,17 +41,54 @@ type wanted struct {
 	private, long bool
 }
 
+// notNow is why one of those that have machines gives none.
+type notNow struct {
+	title, why string
+	never      bool   // waiting changes nothing about it
+	now        string // how it stands there, for whoever waits
+}
+
 // where says on what a new machine comes, or why there is none now. GitHub's goes first: it has no end of hours.
 func (s *Server) where(ctx context.Context, x wanted) (on, why string, err error) {
+	on, no, err := s.places(ctx, x)
+	return on, whyNot(no), err
+}
+
+func whyNot(no []notNow) (why string) {
+	for i, n := range no {
+		switch {
+		case i > 0 && n.title == "":
+			why += ", "
+		case i > 0:
+			why += "; "
+		}
+		if n.title != "" && n.title != "GitHub" {
+			why += n.title + ": "
+		}
+		why += n.why
+	}
+	return why
+}
+
+// hopeless says whether no waiting helps.
+func hopeless(no []notNow) bool {
+	return len(no) > 0 && !slices.ContainsFunc(no, func(n notNow) bool { return !n.never })
+}
+
+func (s *Server) places(ctx context.Context, x wanted) (on string, no []notNow, err error) {
 	if x.on == "" || x.on == "github" {
 		switch {
 		case x.long && x.on == "" && x.system != "linux":
-			return "", "a Mac comes from GitHub alone, and ends after 5 hours 50", nil
+			return "", []notNow{{"GitHub", "a Mac comes from GitHub alone, and ends after 5 hours 50", true, ""}}, nil
 		case x.long && x.on == "":
-			why = "GitHub's machines end after 5 hours 50"
+			no = append(no, notNow{"GitHub", "GitHub's machines end after 5 hours 50", true, ""})
 		default:
-			if why, err = s.full(ctx, x.system, x.private, false); err != nil || why == "" || x.on != "" {
-				return "github", why, err
+			full, err := s.full(ctx, x.system, x.private, false)
+			if full.why != "" {
+				no = append(no, full)
+			}
+			if err != nil || full.why == "" || x.on != "" {
+				return "github", no, err
 			}
 		}
 	}
@@ -60,64 +98,94 @@ func (s *Server) where(ctx context.Context, x wanted) (on, why string, err error
 		if x.on != "" && x.on != o.name {
 			continue
 		}
-		no := s.closedTo(o, x)
-		if no == "" {
-			return o.name, "", nil
+		closed := s.closedTo(o, x)
+		if closed.why == "" {
+			return o.name, nil, nil
 		}
 		if x.on != "" {
-			return o.name, o.title + ": " + no, nil
+			return o.name, []notNow{closed}, nil
 		}
 		if s.sources.account(o.name) != nil && x.system == "linux" { // (nobody has to hear of what the owner does not use)
-			why, other = why+"; "+o.title+": "+no, true
+			no, other = append(no, closed), true
 		}
 	}
-	if x.long && !other {
-		why += ", and no other service is connected (Settings, Free machines)"
-	}
 	if x.on != "" {
-		return "", "there is no service " + strconv.Quote(x.on), nil
+		return "", []notNow{{"", "there is no service " + strconv.Quote(x.on), true, ""}}, nil
 	}
-	return "", why, nil
+	if x.long && !other {
+		no = append(no, notNow{"", "and no other service is connected (Settings, Free machines)", true, ""})
+	}
+	return "", no, nil
 }
 
-func (s *Server) closedTo(o *offer, x wanted) string {
+func (s *Server) closedTo(o *offer, x wanted) notNow {
 	a := s.sources.account(o.name)
 	if x.system != "linux" {
-		return "it has Linux only"
+		return notNow{o.title, "it has Linux only", true, ""}
 	}
 	if why := a.closed(o); why != "" {
-		return why
+		return notNow{o.title, why, !s.sources.tries(o.name), ""} // (one that is tried now may be there in a minute)
 	}
 	if x.private && !a.Private {
-		return "private repositories do not go there (Settings, Free machines)"
+		return notNow{o.title, "private repositories do not go there (Settings, Free machines)", true, ""}
 	}
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
 	if s.lines.fullAway(o, s.sources.tries(o.name)) {
-		return "as many as there may be at once are there"
+		return notNow{o.title, "as many as there may be at once are there", false, s.lines.hasIt(o)}
 	}
-	return ""
+	return notNow{title: o.title}
+}
+
+// hasIt says who has the machines of a service. It holds the lock.
+func (ls *Lines) hasIt(o *offer) string {
+	who := []string{}
+	for _, l := range ls.of(o.name) {
+		if l.ended.IsZero() && (!l.asleep || l.works()) && !slices.Contains(who, l.repo) {
+			who = append(who, l.repo)
+		}
+	}
+	if len(who) == 0 {
+		return ""
+	}
+	slices.Sort(who)
+	return "in use by " + strings.Join(who, " and ")
 }
 
 // goesAway has a service make a machine. Its line is there at once, so whoever asked can leave work already.
 func (s *Server) goesAway(o *offer, repo Repo, branch, system, id, secret string, own bool, x *Work) *line {
-	now, key := time.Now(), random(32)
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
-	run := now.UnixMilli() // (a number as a run of GitHub's has, and larger than any of those)
-	for s.lines.theLine(repo.Name, itoa(run)) != nil {
-		run++
-	}
-	l := &line{id: id, own: own, told: s.lines.say, secret: secret, key: fingerprint(key), repo: repo.Name, system: system, branch: branch, run: itoa(run), attempt: 1, away: o.name,
-		stands: Stands{State: "preparing", Doing: o.title + " starts it"}, files: map[string]string{}, last: now, began: now, changed: make(chan struct{})}
+	l := s.lines.new(id, secret, repo.Name, system, branch)
+	l.own = own
 	if x != nil {
 		l.adds(*x)
 	}
-	s.lines.all[id] = l
+	s.madeBy(o, l, repo)
+	return l
+}
+
+// new is a line nobody is at yet. It holds the lock.
+func (ls *Lines) new(id, secret, repo, system, branch string) *line {
+	now := time.Now()
+	run := now.UnixMilli() // (a number as a run of GitHub's has, and larger than any of those)
+	for ls.theLine(repo, itoa(run)) != nil {
+		run++
+	}
+	l := &line{id: id, told: ls.say, secret: secret, repo: repo, system: system, branch: branch, run: itoa(run), files: map[string]string{}, last: now, began: now, changed: make(chan struct{})}
+	ls.all[id] = l
+	return l
+}
+
+// madeBy has a service make the machine of a line. It holds the lock.
+func (s *Server) madeBy(o *offer, l *line, repo Repo) {
+	key, now := random(32), time.Now()
+	l.key, l.attempt, l.away, l.last, l.began = fingerprint(key), 1, o.name, now, now
+	l.stands = Stands{State: "preparing", Doing: o.title + " starts it"}
+	l.tell()
 	s.lines.write(l)
 	s.lineShows(l)
-	go s.bringsUp(o, l, key, repo, cmp.Or(branch, repo.Default))
-	return l
+	go s.bringsUp(o, l, key, repo, cmp.Or(l.branch, repo.Default))
 }
 
 // bringsUp makes it and has it begin. Whatever goes wrong is said to whoever waits, and nothing is left behind.
@@ -467,17 +535,16 @@ func (s *Server) stopAway(r *http.Request, repo, run string) bool {
 	return true
 }
 
-// lineAway: an agent wants a machine of a service. It shows that it may write to the repository by a name it left
-// there, with nothing behind it, which says the machine and the secret's fingerprint; GitHub lets nobody else do that.
-func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	var said struct {
-		Repository, Session, System, Branch, On string
-		Long                                    bool
-	}
-	if !lettered(w, r, &said) {
-		return
-	}
+// asksFor is what an agent says that wants a machine this program asks for.
+type asksFor struct {
+	Repository, Session, System, Branch, On string
+	Long                                    bool
+}
+
+// may says whether whoever asks may have a machine for a repository. It shows that it may write there by a name it
+// left, with nothing behind it, which says the machine and the secret's fingerprint; GitHub lets nobody else do that.
+// Where the machine is there already (the answer before this one was lost), it is given. What is no is answered here.
+func (s *Server) may(w http.ResponseWriter, r *http.Request, id string, said *asksFor) (repo Repo, had *line, ok bool) {
 	said.Session = strings.ToLower(said.Session)
 	repo, err := s.known(said.Repository)
 	switch {
@@ -495,15 +562,14 @@ func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.proving.Unlock()
 	s.lines.mu.Lock()
-	had := s.lines.get(id)
+	had = s.lines.get(id)
 	s.lines.mu.Unlock()
 	if had != nil {
-		if had.secret != said.Session || had.away == "" { // (the same one again: its answer was lost)
+		if had.secret != said.Session || had.away == "" && had.wants == nil {
 			plain(w, 409, "this machine is there already")
 			return
 		}
-		sent(w, map[string]string{"on": had.away, "title": offered(had.away).title})
-		return
+		return repo, had, true
 	}
 	name := "standards/machines/" + id + "-" + said.Session
 	var ref struct{ Ref string }
@@ -524,6 +590,25 @@ func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
 		plain(w, 403, "whoever asks has not shown that they may write to the repository")
 		return
 	}
+	return repo, nil, true
+}
+
+// lineAway: an agent wants a machine of a service.
+func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var said asksFor
+	if !lettered(w, r, &said) {
+		return
+	}
+	repo, had, ok := s.may(w, r, id, &said)
+	switch {
+	case !ok:
+		return
+	case had != nil:
+		sent(w, map[string]string{"on": had.away, "title": had.title()})
+		return
+	}
+	name := "standards/machines/" + id + "-" + said.Session
 	again := false // whoever asks is to ask once more, and shows the same name then
 	defer func() {
 		if !again {

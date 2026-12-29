@@ -43,12 +43,12 @@ type machineRun struct {
 // Machine is one as the owner sees it: who has it and what it does.
 type Machine struct {
 	machineRun
-	State  string    `json:"state" one:"waits,preparing,works,idle,elsewhere,asleep,waking,stopping,ended"` // elsewhere: a program of its own hosts it, and tells nothing here
-	Branch string    `json:"branch,omitempty"`                                                              // of the checkout that has it
-	What   string    `json:"what,omitempty"`                                                                // the step it is at, or its command: the last one where it is idle
-	Since  time.Time `json:"since"`                                                                         // when that began
-	URL    string    `json:"url"`                                                                           // of its run at GitHub; one of another service has none
-	On     string    `json:"on,omitempty"`                                                                  // that service (sources.go)
+	State  string    `json:"state" one:"queued,waits,preparing,works,idle,elsewhere,asleep,waking,stopping,ended"` // elsewhere: a program of its own hosts it, and tells nothing here
+	Branch string    `json:"branch,omitempty"`                                                                     // of the checkout that has it
+	What   string    `json:"what,omitempty"`                                                                       // the step it is at, or its command: the last one where it is idle
+	Since  time.Time `json:"since"`                                                                                // when that began
+	URL    string    `json:"url"`                                                                                  // of its run at GitHub; one of another service has none
+	On     string    `json:"on,omitempty"`                                                                         // that service (sources.go)
 
 	Commands int        `json:"commands,omitempty"` // how many go on there, servers left out
 	Ports    []int      `json:"ports,omitempty"`    // of the servers that run there
@@ -186,6 +186,7 @@ type Room struct {
 
 	Sources []Source `json:"sources"` // the other services that are connected, with the machines there
 
+	Line  []Place   `json:"line"`  // who waits for one, the next one first
 	Ended []Machine `json:"ended"` // those that left something to look at: what a command said, files, pictures
 }
 
@@ -247,10 +248,11 @@ func (s *Server) room(ctx context.Context) (Room, error) {
 		}
 		return p
 	}
-	out := Room{Minutes: spent, Linux: places("linux"), MacOS: places("macos"), Sources: s.sourceList(true), Ended: []Machine{}}
+	out := Room{Minutes: spent, Linux: places("linux"), MacOS: places("macos"), Sources: s.sourceList(true), Line: []Place{}, Ended: []Machine{}}
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
 	s.lines.tidy(now)
+	out.Line = s.lines.places()
 	by := map[string]*line{}
 	for _, l := range s.lines.all {
 		by[l.repo+"/"+l.run] = l

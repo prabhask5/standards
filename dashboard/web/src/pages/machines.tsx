@@ -7,6 +7,7 @@ import {
   type CommandAt,
   type Machine,
   type MachinePage,
+  type Place,
   type Places,
   type Printed,
   type Repo,
@@ -19,7 +20,7 @@ import { go, Link, useAsked } from "../router";
 import { Act, Dotted, Empty, Entries, Entry, lasted, Press, Status, Time, toast } from "../ui";
 import { dayOf } from "./iphone";
 
-const STANDS: Record<Machine["state"], [lamp: string, text: string]> = {
+const STANDS: Record<Exclude<Machine["state"], "queued">, [lamp: string, text: string]> = {
   waits: ["queued", "Waiting for GitHub"],
   preparing: ["running", "Getting ready"],
   works: ["running", "At work"],
@@ -31,6 +32,7 @@ const STANDS: Record<Machine["state"], [lamp: string, text: string]> = {
   ended: ["none", "Ended"],
 };
 const SINCE: Record<Machine["state"], string> = {
+  queued: "Requested",
   waits: "Requested",
   preparing: "Requested",
   works: "Began",
@@ -49,7 +51,11 @@ const clock = (at: string) => new Date(at).toLocaleTimeString("en-US", { hour: "
 const place = (m: { repo: string; run: number }) => `/machines/${m.repo}/${m.run}`;
 const minutesTo = (at: string) => Math.max(1, Math.round((new Date(at).getTime() - Date.now()) / 60_000));
 
-const Stands = ({ of: m }: { of: Machine }) => {
+const Stands = ({ of: m }: { of: Machine & { place?: Place } }) => {
+  if (m.state === "queued") {
+    const n = m.place?.number ?? 1;
+    return <Status of="queued" text={n === 1 ? "Next in line" : `Number ${n} in line`} />;
+  }
   const [lamp, text] = STANDS[m.state];
   if (m.rests) return <Status of="queued" text={`Rests until ${clock(m.rests)}`} />;
   if (m.state !== "idle" || !m.held) return <Status of={lamp} text={text} />;
@@ -96,6 +102,50 @@ const MachineRow = ({ of: m, after }: { of: Machine; after: () => void }) => (
           Stop
         </Stop>
       )
+    }
+  />
+);
+
+/** Which one it is, as one says it. */
+const turn = ({ number }: Place) => (number === 1 ? "Next" : `Number ${number}`);
+
+/** Whoever waits for a machine: who that is, what for, and what the owner may do about it. */
+export const PlaceEntry = ({ of: p, after }: { of: Place; after: () => void }) => (
+  <Entry
+    {...(p.run ? { to: place({ repo: p.repo, run: p.run }) } : {})}
+    title={p.repo}
+    lines={[
+      <Dotted>
+        {SYSTEM[p.system]}
+        {p.branch && <code>{p.branch}</code>}
+      </Dotted>,
+      p.what && <code>{p.what}</code>,
+      ...p.for,
+    ]}
+    when={
+      <>
+        Requested <Time at={p.since} />
+      </>
+    }
+    state={<Status of="queued" text={turn(p)} />}
+    act={
+      <span class="both">
+        {p.number > 1 && (
+          <Act path={`machines/line/${p.id}/front`} doing="Moving…" done={`${p.repo} is next.`} after={after}>
+            To the front
+          </Act>
+        )}
+        <Act
+          path={`machines/line/${p.id}/out`}
+          kind="danger"
+          doing="Taking out…"
+          done="It does not wait any more."
+          after={after}
+          ask="Whoever waits is told that you took them out, and may ask again."
+        >
+          Take out
+        </Act>
+      </span>
     }
   />
 );
@@ -165,7 +215,7 @@ export function MachinesPage() {
         </div>
       </header>
       <section>
-        {all.length === 0 ? (
+        {all.length === 0 && !data.line.length ? (
           <Empty title="No machine is in use">
             Run a command, and one starts for it. An agent gets one with <code>standards machine run</code>. It ends by itself when nobody
             uses it.
@@ -178,6 +228,16 @@ export function MachinesPage() {
           </Entries>
         )}
       </section>
+      {data.line.length > 0 && (
+        <section>
+          <h2>Waiting</h2>
+          <Entries>
+            {data.line.map((p) => (
+              <PlaceEntry of={p} after={again} key={p.id} />
+            ))}
+          </Entries>
+        </section>
+      )}
       <section>
         <h2>Free time left</h2>
         <div class="plate">
@@ -262,6 +322,7 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
   const now = (to: MachinePage) => put(() => to);
   const shown = m.all.find((c) => String(c.number) === asked) ?? m.all.find((c) => c.state === "runs" && !c.port) ?? m.all[0];
   const over = m.state === "ended";
+  const queued = m.state === "queued";
   return (
     <>
       <header class="head">
@@ -280,7 +341,7 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
           </Link>
           {!over && (
             <Stop of={m} after={again}>
-              Stop machine
+              {queued ? "Stop waiting" : "Stop machine"}
             </Stop>
           )}
         </div>
@@ -293,8 +354,8 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
           </dd>
         </div>
         <div>
-          <dt>{over ? "Ran for" : "Running for"}</dt>
-          <dd>{lasted((new Date(over ? m.since : Date.now()).getTime() - new Date(m.began).getTime()) / 1000)}</dd>
+          <dt>{over ? "Ran for" : queued ? "Waiting for" : "Running for"}</dt>
+          <dd>{lasted(Math.max(1, (new Date(over ? m.since : Date.now()).getTime() - new Date(m.began).getTime()) / 1000))}</dd>
         </div>
         {!!m.hold_for && (
           <div>
@@ -306,6 +367,17 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
           <div>
             <dt>Kept until</dt>
             <dd>{dayOf(m.until!)}</dd>
+          </div>
+        ) : queued ? (
+          <div>
+            <dt>What it waits for</dt>
+            <dd>
+              {m.place?.for.map((x) => (
+                <span key={x} style={{ display: "block" }}>
+                  {x}
+                </span>
+              ))}
+            </dd>
           </div>
         ) : m.on ? (
           <div>
@@ -456,17 +528,19 @@ export function RunCommand({ at }: { at: URL }) {
       : "The one that is already there for this branch"
     : source
       ? !source.room
-        ? `None can start now: ${source.why}`
+        ? source.why?.startsWith("this month")
+          ? `None can start: ${source.why}`
+          : "None is free now. It waits in line, and starts by itself"
         : open(source)
           ? `A new one from ${source.title}. It takes a minute or more to come`
           : `Private repositories do not go to ${source.title}. You can allow it in Settings`
       : long
-        ? "None can start now: GitHub's machines end after 5 h 50 min, and no other service has one"
-        : places.room
+        ? "None is free now. It waits in line, and starts by itself"
+        : places.room && !room.data.line.some((p) => p.system === it.system)
           ? "A new one from GitHub. It takes a minute or more to come"
           : places.waits
-            ? "None can start now: a CI job waits, and goes first"
-            : "None can start now: all of them are in use";
+            ? "CI goes first now. It waits in line, and starts by itself"
+            : "None is free now. It waits in line, and starts by itself";
   const run = async () => {
     if (!it.command.trim()) return toast("Say what to run.");
     const to = await call<CommandAt>("POST", "machines", {
@@ -550,7 +624,7 @@ export function RunCommand({ at }: { at: URL }) {
           </select>
           <small>{says}</small>
         </label>
-        {linux && (
+        {linux && sources.length > 0 && (
           <label class="check">
             <input type="checkbox" checked={long} onChange={(e) => set({ long: e.currentTarget.checked })} />
             It may take longer than 5 hours

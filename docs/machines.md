@@ -17,8 +17,9 @@ The command is what you ask for; the machine comes with it. The first command of
 | `… run --keep PATH …` | The files, packed at most 90 MB, stay on the dashboard for a week once the command has ended, also when the machine is gone. The command ends here once they are there |
 | `… run --long` | It may take longer than the 5 hours 50 a machine of GitHub's stays: it goes to one of [another service](#other-services), where the owner connected any |
 | `… run --on SERVICE` | Where a new machine comes from: `github`, `freestyle` or `instabox`. Without it GitHub, and another where GitHub has no room |
+| `… run --no-wait` | Where no machine is free it ends with 3 at once, and does not wait in line |
 | `… run --hold TIME` | The machine stays this long after each command, at most an hour (`30m`), also when CI waits for a runner. `0m` lets it go |
-| `standards machine start [--mac] [--long] [--on SERVICE]` | Starts it and waits until it is ready, to have it later without a wait |
+| `standards machine start [--mac] [--long] [--on SERVICE] [--no-wait]` | Starts it and waits until it is ready, to have it later without a wait |
 | `standards machine open [--mac] PORT` | A port of it at `http://127.0.0.1:PORT` here, until it is stopped: the page or the API of what runs there. `--at` takes another port here, and `--host NAME` asks by a name where a program answers to its own alone |
 | `standards machine up SUITE [--system NAME]` | Makes the [virtual machines](ci-toml.md#scenarios) of a suite there, goes through its steps and leaves them up. A step that fails ends it, and they stand as they were then |
 | `standards machine get [--mac] [--to DIR] PATH …` | Files and folders from there: pictures, a build |
@@ -28,12 +29,14 @@ The command is what you ask for; the machine comes with it. The first command of
 
 - **What git ignores is not sent**, so no secret in an `.env` leaves this computer. Over there it stays between commands: the second build is quick. What a command changes in files of the repository is there until the next command brings the checkout again; `get` fetches it.
 - **It ends** ten minutes after its last command (a server that runs is none, a request to it is), after 5 hours 50 at the latest, and at once with `stop`.
-- **A pull request comes first.** While CI waits for a runner no machine is started, and one that has had no work for a minute goes; one that took longer to get ready is left for as long as that took, ten minutes at most. The command says so and ends with 3: run it here, or later.
+- **Where none is free, the command waits its turn** and starts by itself: it says which one it is in line, what it waits for and since when. An agent's time limit may cut it off meanwhile: the place is kept for ten minutes, and the same command goes on with it, or finds the machine ready. With `--no-wait` it ends with 3 at once instead.
+- **A pull request comes first.** While CI waits for a runner no machine is started, and one that has had no work for a minute goes; one that took longer to get ready is left for as long as that took, ten minutes at most. After CI, each repository has one turn after the other, so ten commands of one hold up nobody. What GitHub drops is asked for again and keeps its place.
+- **What no waiting helps is said at once**, and the command ends with 3: this month's free minutes are used up, a service is not connected, the repository's workflow file is an older one.
 - **A new version of the dashboard ends nothing.** What runs goes on, and what it prints meanwhile comes afterwards.
 - **To try an app** on it, `--hold 30m` with the first command: you look at a picture or think, and the machine with everything that runs there is still yours. One machine can be held at a time, because it is a runner CI does not get.
 - **Nothing costs money.** A public repository's machines are free. A private one's use the 2,000 free minutes a month, a Mac's ten times as fast; with none left, none is started.
 - **It works for its own repository alone**, as GitHub's terms ask, and it has no secret of it.
-- **Only the owner sees what runs there**, on the dashboard's page *Machines*: whose it is, by repository and branch, each command and what it printed, the pictures that were fetched from it, and buttons that end a command or the machine. The owner can run commands there too, or on a machine of their own ([docs/dashboard.md](dashboard.md)). The run's log, which anybody can read where the repository is public, says only that there was a machine. So a secret does not belong in a command.
+- **Only the owner sees what runs there**, on the dashboard's page *Machines*: whose it is, by repository and branch, each command and what it printed, the pictures that were fetched from it, buttons that end a command or the machine, and who waits in line: there anybody can be moved to the front or taken out. The owner can run commands there too, or on a machine of their own ([docs/dashboard.md](dashboard.md)). The run's log, which anybody can read where the repository is public, says only that there was a machine. So a secret does not belong in a command.
 
 ## Other services
 
@@ -69,7 +72,7 @@ Whoever starts one from a checkout shows that they may write to the repository b
 - **Ask for it before you need it.** `standards machine start` in the background, and go on meanwhile: GitHub may take minutes, for a Mac above all. Whoever has a time limit for its commands may be cut off while it waits; the same command again goes on with the machine that was asked for.
 - **Put what belongs together into one command**, in quotes: `standards machine run -- 'make && ./try.sh'`. Each command is a shell of its own; files, containers and what was started in the background stay.
 - **On a Linux machine you are root** (`sudo` without a password), under systemd, and the machine is thrown away afterwards. So a program that changes the system it runs on can be tried there as on a server, as long as it is this repository's own. It cannot be restarted: for that, and for other distributions, a suite has virtual machines, which `up` leaves to you.
-- **When it ends with 3 there is none now**, and it says why. That is no failure: do it here, or leave it to CI.
+- **When it waits, let it wait**, or go on with something else and ask again: the place is kept. When it ends with 3, no waiting helps or the owner took it out of the line, and it says why: do it here, or leave it to CI.
 - **`stop` when you are done**, so that a pull request has the runner.
 
 For one suite of `tests/ci.toml`, `standards run <suite> --on ci` is simpler: it needs no machine that stays.
@@ -119,7 +122,7 @@ First ask the dashboard whether there is room. `GET /api/v1/machines` says it to
 - **`waits`** above 0 while a machine of yours has had no command for a minute: end it, because a pull request waits for its runner.
 - **`minutes`** matter to a private repository only; a public one's machines cost nothing. A minute of Linux counts one, a Mac's `mac_is`. With none left, start none: GitHub would refuse it or, where the account allows spending, charge for it. `again` is when the count starts anew. They are counted from the jobs of the private repositories, at most five minutes old.
 
-`GET /hooks/machines?system=linux&private=false` says only `{"room": true, "why": "", "on": "github"}`, to anybody.
+`GET /hooks/machines?system=linux&private=false` says only `{"room": true, "why": "", "on": "github", "never": false}`, to anybody. `never`: no waiting helps. (`standards machine` waits in the dashboard's line where there is none; a host of its own asks again.)
 
 Then start it at GitHub:
 

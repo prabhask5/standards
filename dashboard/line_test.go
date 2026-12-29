@@ -555,7 +555,7 @@ func TestACommandRunsOnAMachine(t *testing.T) {
 		w.s.watch.state.Machines[itoa(int64(n))] = machineRun{Repo: "alex/atlas", Run: int64(n), System: "macos", Created: time.Now()}
 	}
 	w.s.watch.state.mu.Unlock()
-	if _, bad, code = run(here, "run", "--mac", "true"); code != 3 || !strings.Contains(bad, "no machine now: as many as there may be") || len(w.fake.Machines) != 1 {
+	if _, bad, code = run(here, "run", "--no-wait", "--mac", "true"); code != 3 || !strings.Contains(bad, "no machine now: as many as there may be") || len(w.fake.Machines) != 1 {
 		t.Errorf("code %d: %s", code, bad)
 	}
 }
