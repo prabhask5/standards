@@ -1,0 +1,185 @@
+"""The owner's own Mac: what may be asked for there, and what of the bridge needs no Mac. All of it on one is
+TestTheMac in dashboard/mac_test.go."""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE / "ci"))
+from standards_ci import hired, mymac  # noqa: E402
+
+bridge = mymac.bridge()
+
+
+class TheList(unittest.TestCase):
+    def test_what_may_be_asked_for(self):
+        for line in ("iphone on", "iphone open http://localhost:3000/a?b=c", "iphone open https://example.com", "iphone open lantern://lamp/3", "iphone tap Add", "iphone tap #draft", "iphone tap 201 771.5",
+                     "iphone type hello", "iphone swipe up", "iphone swipe 2 400 300 400", "iphone home", "iphone night", "iphone text accessibility-large", "iphone motion less", "iphone signal off", "iphone picture a.png",
+                     "iphone record a.mp4", "iphone record a.mp4 12", "iphone screen", "iphone app build", "iphone app open", "iphone app open three-lamps --still", "iphone app close", "iphone app log", "iphone app crashes",
+                     "iphone app notice Title Text", "iphone app notice Title Text lantern://x", "iphone app tests", "iphone app tests ScreenTests/Walk/test()", "pnpm install", "npm run build -- --x", "node server.js", "up 3000", "show 3000", "open 3000", "get dist .qa/a.png"):
+            self.assertEqual(bridge.wrong(line.split(" ")), "", line)
+
+    def test_nothing_else(self):
+        for line in ("bash -c ls", "sh", "/bin/ls", "python3 x.py", "iphone", "iphone erase", "iphone open", "iphone open file:///etc/passwd", "iphone open http://example.com", "iphone open http://192.168.1.1", "iphone open https://192.168.1.1",
+                     "iphone open https://router.local", "iphone open https://nas.home", "iphone open http://localhost.example.com", "iphone open http://localhost@192.168.1.1/", "iphone open javascript:alert(1)", "iphone open tel:911", "iphone tap",
+                     "iphone tap 1 2 3", "iphone swipe around", "iphone text huge", "iphone picture ../a.png", "iphone picture /tmp/a.png", "iphone record a.mp4 999", "iphone record a.mov", "iphone app", "iphone app run", "iphone app open ../x",
+                     "iphone app tests ; ls", "iphone app notice only", "up 80", "up 3000 4000", "show 22", "open x", "get /etc/passwd", "get ../other", "get -T/etc/passwd", "reach github.com", "reach registry.npmjs.org", "xcodebuild", "xcrun simctl list"):
+            self.assertNotEqual(bridge.wrong(line.split(" ")), "", line)
+        for odd in (None, [], "iphone on", ["iphone", 3], ["pnpm", "a\0b"], ["node", "x" * 5000], ["pnpm"] * 50):
+            self.assertNotEqual(bridge.wrong(odd), "")
+
+    def test_a_new_word_waits_for_the_owner(self):
+        self.assertIn("not said yes", bridge.wrong(["get", "dist"], allowed=[w for w in bridge.LIST if w != "get"]))
+
+    def test_variables(self):
+        self.assertEqual(bridge.wrong(["pnpm", "dev"], {"PORT": "3000", "NEXT_PUBLIC_API": "http://localhost:4000"}), "")
+        for name in ("DYLD_INSERT_LIBRARIES", "HTTPS_PROXY", "STANDARDS_FOLDER", "path", "A B"):
+            self.assertNotEqual(bridge.wrong(["pnpm", "dev"], {name: "x"}), "", name)
+        self.assertNotEqual(bridge.wrong(["iphone", "on"], {"A": "x"}), "")
+
+
+class Tools(unittest.TestCase):
+    def test_the_version_a_checkout_names(self):
+        for version, wanted, does in (("24.13.0", "24", True), ("24.13.0", "v24.13.0", True), ("24.13.0", ">=22", True), ("24.13.0", ">=22 <24", False), ("24.13.0", "22.x || 24.x", True), ("24.13.0", "^24.14.0", False), ("24.13.0", "~24.13", True), ("23.1.0", "^22.0.0", False),
+                                      ("24.13.0", "24.1", False), ("10.2.0", ">10.1.9", True)):
+            self.assertEqual(bridge.fits(version, wanted), does, f"{version} {wanted}")
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(bridge.named(d), ("", ""))
+            Path(d, "package.json").write_text(json.dumps({"packageManager": "pnpm@12.21.0+sha512.abc", "engines": {"node": ">=22", "pnpm": "9"}}))
+            self.assertEqual(bridge.named(d), (">=22", "12.21.0"))
+            Path(d, ".node-version").write_text("24.13.0\n")
+            self.assertEqual(bridge.named(d), ("24.13.0", "12.21.0"))
+            Path(d, "package.json").write_text("[")
+            self.assertEqual(bridge.named(d), ("24.13.0", ""))
+
+
+def binary(kind=2, room=200, linker=True, more=b""):
+    """The smallest thing with the shape of a Mach-O binary: a segment with one section, a loader and one library."""
+    lib = struct.pack("<IIIIII", 0xC, 56, 24, 2, 0, 0) + b"/usr/lib/libSystem.B.dylib\0".ljust(32, b"\0")
+    load = struct.pack("<III", 0xE, 32, 12) + b"/usr/lib/dyld\0".ljust(20, b"\0") if linker else b""
+    size = 152 + len(load) + len(lib) + len(more)
+    section = b"__text".ljust(16, b"\0") + b"__TEXT".ljust(16, b"\0") + struct.pack("<QQIIIIIIII", 0, 4, 32 + size + room, 0, 0, 0, 0, 0, 0, 0)
+    segment = struct.pack("<II", 0x19, 152) + b"__TEXT".ljust(16, b"\0") + struct.pack("<QQQQIIII", 0, 0, 0, 0, 5, 5, 1, 0) + section
+    commands = segment + load + lib + more
+    return struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, kind, 2 + bool(load) + bool(more), len(commands), 0, 0) + commands + b"\0" * room + b"CODE"
+
+
+class TheLock(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d)
+
+    def libraries(self, data, at=0):
+        n, _ = struct.unpack_from("<II", data, at + 16)
+        out, seen = [], at + 32
+        for _ in range(n):
+            cmd, length = struct.unpack_from("<II", data, seen)
+            if cmd == 0xC:
+                out.append(data[seen + 24:seen + length].rstrip(b"\0").decode())
+            seen += length
+        return out
+
+    def test_a_binary_loads_it(self):
+        for kind in (2, 6, 8):
+            f = self.d / "App"
+            f.write_bytes(binary(kind))
+            self.assertTrue(bridge.with_lock(f))
+            once = f.read_bytes()
+            self.assertEqual(self.libraries(once), ["/usr/lib/libSystem.B.dylib", "@executable_path/standards-lock.dylib"])
+            self.assertTrue(once.endswith(b"CODE") and len(once) == len(binary(kind)))
+            bridge.with_lock(f)
+            self.assertEqual(f.read_bytes(), once)  # (twice is once)
+
+    def test_each_part_of_one_for_two_processors(self):
+        one = binary()
+        first, second = 4096, 8192
+        f = self.d / "App"
+        f.write_bytes((struct.pack(">II", 0xCAFEBABE, 2) + struct.pack(">IIIII", 0x0100000C, 0, first, len(one), 12) + struct.pack(">IIIII", 0x01000007, 3, second, len(one), 12)).ljust(first, b"\0") + one.ljust(second - first, b"\0") + one)
+        self.assertTrue(bridge.with_lock(f))
+        for at in (first, second):
+            self.assertIn("@executable_path/standards-lock.dylib", self.libraries(f.read_bytes(), at))
+
+    def test_what_it_cannot_be_put_into_is_refused(self):
+        f = self.d / "App"
+        for data, why in ((binary(room=8), "no room"), (binary(linker=False), "without macOS's loader"), (b"\xce\xfa\xed\xfe" + b"\0" * 40, "cannot be put into")):
+            f.write_bytes(data)
+            with self.assertRaisesRegex(bridge.Bad, why):
+                bridge.with_lock(f)
+
+    def test_other_files_are_let_alone(self):
+        f = self.d / "Info.plist"
+        for data in (b"<?xml", b"", b"\xca\xfe\xba\xbe\0\0\0\x34" + b"\0" * 60):
+            f.write_bytes(data)
+            self.assertFalse(bridge.with_lock(f))
+            self.assertEqual(f.read_bytes(), data)
+
+    def test_the_rules_close_a_link_where_the_folder_was(self):
+        home = self.d / "home"
+        home.mkdir()
+        os.symlink("/etc", self.d / "session")
+        self.assertIn(f'(subpath "{self.d}/session")', bridge.rules([str(self.d / "session")]))
+        self.assertNotIn('(subpath "/etc")', bridge.rules([str(self.d / "session")]))
+
+
+class TheCommand(unittest.TestCase):
+    def test_its_options_come_before_the_command(self):
+        self.assertEqual(mymac._apart(["run", "mymac", "--serve", "3000", "--", "pnpm", "dev"]), (["run", "mymac", "--serve", "3000"], ["pnpm", "dev"]))
+        self.assertEqual(mymac._apart(["run", "mymac", "node", "--version"]), (["run", "mymac"], ["node", "--version"]))
+        self.assertTrue(mymac.asked(["machine", "run", "mymac", "--", "x"]) and mymac.asked(["machine", "show", "mymac", "3000"]))
+        self.assertFalse(mymac.asked(["machine", "run", "--", "mymac"]))
+
+    def test_nothing_goes_there_without_its_word_and_a_wrong_one_goes_nowhere(self):
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.assertEqual(mymac.guarded(lambda: mymac.run(HERE, ["bash", "-c", "ls"])), 3)
+        self.assertIn("not on the list", said.getvalue())
+
+    def test_the_mac_gets_the_files_and_no_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, sent = Path(d, "it"), []
+            git = lambda *a, at=root: subprocess.run(["git", "-c", "user.name=alex", "-c", "user.email=alex@example.com", *a], cwd=at, check=True, capture_output=True, text=True).stdout.strip()
+            root.mkdir()
+            git("init", "-q", "-b", "main")
+            Path(root, "old").write_text("a secret of long ago")
+            git("add", "-A"), git("commit", "-qm", "one")
+            Path(root, "old").unlink()
+            Path(root, "a").write_text("1")
+            git("add", "-A"), git("commit", "-qm", "two")
+            Path(root, "b").write_text("not committed")
+            Path(root, ".gitignore").write_text(".env\n")
+            Path(root, ".env").write_text("FAKE")
+
+            class One:
+                is_ = {"sent": []}
+                def __init__(self): self.root = root
+                def ask(self, method, path, data, **_): sent.append(Path(data).read_bytes())
+                def work(self, **x): self.commit = x["commit"]; return 1
+                def keep(self, **more): self.is_.update(more)
+            was, hired.finished = hired.finished, lambda *_: {"code": 0}
+            self.addCleanup(setattr, hired, "finished", was)
+            one, there = One(), Path(d, "there")
+            subprocess.run(["git", "init", "-q", "--bare", there], check=True)
+            for n, want in enumerate([[".gitignore", "a", "b"], [".gitignore", "a", "b", "c"]]):
+                mymac.send(one)
+                Path(d, "bundle").write_bytes(sent[-1])
+                ref = git("bundle", "list-heads", "../bundle").split()[1]
+                git("fetch", "-q", "../bundle", f"{ref}:refs/x{n}", at=there)
+                self.assertEqual(git("ls-tree", "--name-only", one.commit, at=there).split(), want)
+                Path(root, "c").write_text("later")
+            self.assertEqual(git("rev-list", "--count", one.commit, at=there), "2")
+            self.assertNotIn("old", git("log", "--name-only", "--format=", one.commit, at=there).split())
+            mymac.send(one), mymac.send(one)
+            self.assertEqual(len(sent), 2)  # (nothing new is not sent)
+
+
+if __name__ == "__main__":
+    unittest.main()

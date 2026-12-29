@@ -95,6 +95,16 @@ class CannotRun(unittest.TestCase):
             r = self.of(providers.Failed("the iPhone did not start"))
         self.assertEqual((job.state(r), r["tests"], r["steps"][-1]["error"]), ("broken", [], "the iPhone did not start"))
 
+    def test_a_crate_nobody_published_is_the_repositorys(self):
+        # Whoever asks for a release before it is out held eighteen machines for an hour, each asking again and again.
+        said = "error: failed to select a version for the requirement `cestmoi = \"^3.0.0\"`\ncandidate versions found which didn't match: 2.7.0, 2.6.0\nlocation searched: crates.io index\n"
+        ctx = mock.Mock(dir=repo({"Cargo.toml": ""}), shell=lambda *_, **__: mock.Mock(ok=False, output=said))
+        with self.assertRaises(providers.Theirs) as e:
+            providers.crates(ctx)
+        self.assertIn("nobody has published", str(e.exception))
+        ctx.shell = lambda *_, **__: mock.Mock(ok=False, output="error: failed to download from `https://index.crates.io/3/f/foo`\n")
+        self.assertRaises(providers.Failed, providers.crates, ctx)
+
     def test_what_the_first_run_said_stands_when_the_second_cannot_run(self):
         with mock.patch.object(job.providers, "provide", lambda *_: None):
             r = self.of(adapters.Outcome([adapters.Test("a", "a", 1, "failed"), adapters.Test("b", "b", 1)]), providers.Failed("it is off"))

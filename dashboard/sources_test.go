@@ -588,8 +588,8 @@ func TestAPrivateRepositoryGoesToAServiceOnlyWhereTheOwnerSaysSo(t *testing.T) {
 		t.Errorf("a strange branch: %d", code)
 	}
 	ask["branch"] = "mine"
-	w.fake.Set(func() {
-		w.fake.Refs = map[string]string{"alex/recipes/refs/standards/machines/" + strings.TrimPrefix(aLine, "/hooks/machines/") + "-" + fingerprint("FAKE-secret"): "abc"}
+	w.fake.Set(func() { // (a branch, as of a session that may push nothing else)
+		w.fake.Refs = map[string]string{"alex/recipes/refs/heads/standards/run-machine-" + strings.TrimPrefix(aLine, "/hooks/machines/") + "-" + fingerprint("FAKE-secret"): "abc"}
 	})
 	if code, text := w.line("POST", aLine+"/away", "", ask, nil); code != 200 {
 		t.Fatalf("%d %s", code, text)
@@ -602,6 +602,7 @@ func TestAPrivateRepositoryGoesToAServiceOnlyWhereTheOwnerSaysSo(t *testing.T) {
 	if is.Stands.State != "ready" {
 		t.Errorf("it is %+v", is.Stands)
 	}
+	w.eventually("the branch is gone again", func() (gone bool) { w.fake.Set(func() { gone = len(w.fake.Refs) == 0 }); return })
 	// What is not allowed any more ends.
 	w.ask("POST", "sources/freestyle", M{"private": false}, nil)
 	w.eventually("nothing is left there", func() bool { return f.all("") == 0 })

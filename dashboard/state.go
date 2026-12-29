@@ -49,6 +49,7 @@ type State struct {
 
 	Machines map[string]machineRun `json:"machines"`        // those of sessions that are there, by run
 	Spent    *Spent                `json:"spent,omitempty"` // of this month's free minutes
+	Post     string                `json:"post,omitempty"`  // "private" or "public": the repository questions come over (post.go), where there is one
 
 	// iPhone apps (iphone.go). Each is made anew for every change, and never changed where it is.
 	AppsPage   string           `json:"apps_page,omitempty"` // where they are installed from
@@ -365,12 +366,17 @@ func (w *Watcher) repos(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := []string{}
+	names, post := []string{}, false
 	defer w.show()
 	w.state.mu.Lock()
 	defer w.state.mu.Unlock()
 	for _, r := range all {
 		if r.Fork || r.Archived {
+			continue
+		}
+		if short(r.Full) == postRepo { // it carries what sessions say, and has nothing to show
+			w.state.Post = map[bool]string{true: "private", false: "public"}[r.Private]
+			post = true
 			continue
 		}
 		names = append(names, r.Full)
@@ -380,6 +386,9 @@ func (w *Watcher) repos(ctx context.Context) ([]string, error) {
 			w.state.Repos[r.Full] = have
 		}
 		have.Private, have.Default, have.Pushed = r.Private, r.Default, r.Pushed
+	}
+	if !post {
+		w.state.Post = ""
 	}
 	slices.Sort(names)
 	return names, nil

@@ -14,6 +14,7 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 | `reconcile/reconcile.py`, `standard.toml` | Repository settings, ruleset, files, the audit issue |
 | `agent-kit.toml`, `agents/` | The agent kit (format: `docs/agent-kit.md`): rules, skills, the command, the hook |
 | `iphone/`, `templates/iphone/` | What every iPhone app gets: the module `Standards`, the budgets' tests, and the small app `standards iphone new` writes ([docs/iphone.md](docs/iphone.md), ARCHITECTURE.md § iPhone apps) |
+| `mac/` | What runs on the owner's own Mac: the bridge with the list of what may be asked for, and the lock around an iPhone app ([docs/mac.md](docs/mac.md), ARCHITECTURE.md § Machines) |
 | `webhook/` | Optional Cloudflare Worker: a GitHub App's events start the reconciler, and Cloudflare's cron starts the nights; `setup.mjs` sets it up |
 | `dashboard/`, `docs/dashboard.md` | The optional dashboard: one Go program (standard library only) with a Preact interface built in. It reads GitHub and the runs' records, presses GitHub's buttons, and decides nothing |
 | `install.sh` | Installs and updates the command on a computer; get.prabhas.io serves it from `main` |
@@ -31,6 +32,7 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 - **`tests/ci.toml`, the workflow's inputs and the run record are interfaces** of repositories that are not here. Add; never rename or change a meaning. A new key goes into `docs/ci-toml.md` in the same pull request.
 - **What the canary leaves out is known, not listed.** Which suites a change can matter to follows from what their runs used and what leads to it (`ci/affects.py`). Never name a suite, a runner or a file there to make it run less.
 - **Every adapter is tested against its real tool**, in a repository of a few lines made by the test.
+- **On the owner's Mac nothing happens that `LIST` in `mac/bridge.py` does not have.** Whatever runs an app's code there goes through the lock the trial tries, and a new way out that somebody thinks of becomes one of the trial's. It runs with macOS' own Python, 3.9.
 - **The webhook has no dependencies** either. It holds only the App's key, and asks GitHub for tokens narrowed to the job.
 - **Every third-party action is pinned by commit**, with its version in a comment.
 - **Secrets never reach a job that runs a repository's code**, and a word of the private list is never repeated in a log.

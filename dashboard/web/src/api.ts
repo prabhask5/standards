@@ -287,6 +287,8 @@ export interface Machine {
   state: "queued" | "waits" | "preparing" | "works" | "idle" | "elsewhere" | "asleep" | "waking" | "stopping" | "ended";
   /** The service it is of; nothing for GitHub's. */
   on?: Source["name"];
+  /** It is the owner's own Mac, and this a session on it. */
+  mac?: boolean;
   /** It is to wake up, and its service lets it do so then. */
   rests?: string;
   branch?: string;
@@ -382,6 +384,8 @@ export interface Source {
 }
 export type SourceState = "waits" | "running" | "passed" | "failed" | "without" | "skipped";
 export interface Room {
+  /** The repository standards-line, over which whoever reaches only GitHub asks. A public one is not used. */
+  post?: "private" | "public";
   minutes: { used: number; included: number; left: number; again: string };
   linux: Places;
   macos: Places;
@@ -391,6 +395,61 @@ export interface Room {
   line: Place[];
   /** Those that left something to look at. */
   ended: Machine[];
+}
+/** The owner's own Mac. */
+export interface Mac {
+  connected: boolean;
+  name?: string;
+  since?: string;
+  state: "none" | "idle" | "works" | "paused" | "asleep" | "off" | "broken";
+  /** Since when it is so, where that says something. */
+  when?: string;
+  set: MacSettings;
+  says: {
+    version: string;
+    chip: string;
+    macos: string;
+    xcode: string;
+    ios: string;
+    memory: number;
+    used: number;
+    load: number;
+    free: number;
+    ours: number;
+    /** In percent; -1 where it has none. */
+    battery: number;
+    plugged: boolean;
+    list: string[];
+    /** What a new version adds, and does not do yet. */
+    wants?: string[];
+    apps: boolean;
+    trouble?: string;
+    do?: string;
+    tried: { at: string; ways: number; worked: string[] };
+    checks: { name: string; ok: boolean; says?: string }[];
+    checking?: boolean;
+  };
+  phones: { repo: string; run: number; name: string; shows: string; since: string }[];
+  works: MacCommand[];
+  line: Place[];
+  /** Of the last seven days, the newest first. */
+  past: MacCommand[];
+  week: { repo: string; commands: number; seconds: number; part: number }[];
+  /** A line to paste is good until then. */
+  asked?: string;
+  repos: string[];
+  suggested: number;
+}
+export interface MacSettings {
+  phones: number;
+  battery: boolean;
+  off: string[];
+}
+export interface MacCommand extends Command {
+  repo: string;
+  branch?: string;
+  /** Whose page has what it printed. */
+  session: number;
 }
 export interface Week {
   start: string;
@@ -618,6 +677,20 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   }
   if (method === "GET") keep(path, said);
   return said;
+}
+
+/** A picture that is not kept anywhere, as an address for `src`; undefined where there is none yet. */
+export async function shot(path: string): Promise<string | undefined> {
+  try {
+    const res = await wire.ask(`/api/v1/${path}`, { method: "GET" });
+    if (!res.ok) return undefined;
+    const reader = new FileReader();
+    const read = new Promise<string>((done) => (reader.onload = () => done(reader.result as string)));
+    reader.readAsDataURL(await res.blob());
+    return await read;
+  } catch {
+    return undefined;
+  }
 }
 
 // One connection for the whole page. Whoever shows something listens for its name. The server says something every

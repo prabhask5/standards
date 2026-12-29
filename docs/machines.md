@@ -9,6 +9,8 @@ standards machine run --mac -- xcodebuild …         # a Mac: Xcode, an iPhone 
 
 The command is what you ask for; the machine comes with it. The first command of a checkout starts one and takes a minute or more; the next ones go to the same machine and begin at once, also beside each other. The machine has the repository's toolchains, packages and browsers, as its CI has them. It needs nothing but the sign-in of [`gh`](https://cli.github.com) and a repository of the standard: no agent, editor or server in particular.
 
+**Your own Mac** can be used too, for what needs an iPhone and for nothing else: [docs/mac.md](mac.md), with the word `mymac`.
+
 | Command | |
 |---|---|
 | `standards machine run [--mac] [--no-files] -- COMMAND` | Sends the checkout as it is, committed or not, and runs the command in the same folder there. Its output comes as it is printed, and its exit code is the command's. Several can run beside each other |
@@ -55,7 +57,7 @@ GitHub ends a job after six hours, has no machine to spare while CI waits, and c
 - **Everything is tried before one is used.** With a new key the dashboard starts a machine on the real service, sees whether it reaches the dashboard and has Git, Python, Docker and an administrator, puts it to sleep, wakes it and removes it, and shows how each went. **Check again** does it anew.
 - **There may be no KVM**, so no Android emulator and no `up`; the check says so. A repository's Node, Go, Rust, packages and browsers are put on the machine when it starts, which takes some minutes the first time.
 
-Whoever starts one from a checkout shows that they may write to the repository by pushing a name there, `refs/standards/machines/…`, with an empty commit. The dashboard looks at it and takes it away; no workflow starts for it, and nobody sees it among the branches.
+Whoever starts one from a checkout shows that they may write to the repository by pushing a name there, `refs/standards/machines/…`, with an empty commit; where a session may push branches alone, a branch `standards/run-machine-…`. The dashboard looks at it and takes it away; no workflow starts for it, and nobody sees it among the branches.
 
 ## When to use one
 
@@ -64,7 +66,8 @@ Whoever starts one from a checkout shows that they may write to the repository b
 | To know whether a change is good | A push. CI does all of it, on more machines than one |
 | One suite this computer cannot run | `standards run <suite> --on ci`: nothing to start or stop |
 | A whole build, an app with its services, an emulator, a program that needs root or could break something | `standards machine run -- …` |
-| Xcode, an iPhone that is tapped | `standards machine run --mac -- …`; for the repository's own app `standards iphone open` |
+| A page or an app on an iPhone, tapped and photographed | `standards machine run mymac -- iphone …`, where the owner [connected a Mac](mac.md) |
+| Xcode with commands of your own | `standards machine run --mac -- …`; for the repository's own app `standards iphone open` |
 | To use what an end-to-end suite tests: a whole server, to break, reboot or cut off from the network | `standards machine up <suite>`, then `run --in` and `open --in`. The machine around it stays within reach |
 | Work of many hours: a fuzzer, a benchmark, a large migration | `standards machine run --long --detach --keep <results> -- …`, then `follow` |
 | Something small, or many short commands in a row | This computer. Each command on a machine sends the checkout first, and `--no-files` leaves that out |
@@ -103,6 +106,14 @@ sequenceDiagram
 **Who may use a machine**: the agent makes a secret and starts the run with that secret's SHA-256 as `session`. GitHub lets only somebody start it who may write to the repository, and signs for the machine which run it is. The dashboard then lets in whoever shows the secret. Nobody signs in anywhere else, and nothing in the inputs is secret.
 
 The dashboard keeps what passes in its data directory, and a file on its way until it is fetched, so a machine goes on when the dashboard is replaced. An hour after a machine has ended all of it is gone; a week after, where it left files or pictures or the owner started it.
+
+## Where the dashboard cannot be reached
+
+A command and a machine meet at the dashboard. A session that may go only to some addresses, as a chat on claude.ai, has to be let there: on claude.ai under *Settings → Capabilities → Allow network egress*, add the dashboard's host (`ci.example.com`) to the allowed domains, and begin a new chat. Nothing else is needed.
+
+Until then GitHub can carry it. Make a **private** repository `standards-line` in your account, empty (the dashboard's *Settings → Free machines* has a button for it), and give the session access to it like to the one it works in. `standards machine` finds by itself that the dashboard cannot be reached, says so, and goes on over GitHub: a question is a commit on a branch there, and the dashboard answers with another. Each takes two or three seconds more, and at most 20 MB go at once; `show` needs the network. The branches go away two hours after the last word.
+
+It gives nobody more than they had: a question over GitHub needs the same proof as one over the network, and whoever cannot push to that repository cannot ask.
 
 # A host of your own
 

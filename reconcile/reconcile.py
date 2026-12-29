@@ -705,7 +705,8 @@ def main(argv: list[str] | None = None) -> int:
         repos = [r for r in (still_there(gh, f"{owner}/{name}") for name in args.repo) if r]
     else:
         repos = gh.pages("/user/repos?affiliation=owner&sort=full_name")
-    repos = [r for r in repos if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived")]
+    # (standards-line only carries what sessions ask, docs/machines.md: it has no code and no files to hold.)
+    repos = [r for r in repos if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived") and r["name"] != "standards-line"]
     # The list endpoint returns abbreviated repositories: no merge settings, no
     # security_and_analysis. Compare against the full object, or every run "changes" everything.
     if not args.repo:

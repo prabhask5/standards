@@ -1,0 +1,142 @@
+package main
+
+import (
+	"io"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// A pipe between a session and the owner's Mac (docs/mac.md): a port here is a port there, whatever is spoken over it.
+// Neither can be called, so both ask here, with what they have to say and for what the other said. What is in it is
+// theirs (ci/standards_ci/pipe.py and mac/bridge.py say what); here are only two heaps of letters, which are gone when
+// this program ends. Each answer names the heap, so both sides notice when it is another one.
+
+const (
+	pipeLetter = 1 << 20
+	pipeHeap   = 8 << 20 // that nobody has fetched: whoever writes waits
+	pipeStale  = 2 * time.Minute
+)
+
+type pipe struct {
+	name    string
+	heaps   [2][][]byte // to the Mac, to the session
+	sizes   [2]int
+	changed chan struct{}
+	last    time.Time
+}
+
+// Pipes are all of them, by their line.
+type Pipes struct {
+	mu  sync.Mutex
+	all map[string]*pipe
+}
+
+func (ps *Pipes) of(id string) *pipe {
+	if ps.all == nil {
+		ps.all = map[string]*pipe{}
+	}
+	for old, p := range ps.all {
+		if time.Since(p.last) > pipeStale {
+			delete(ps.all, old)
+		}
+	}
+	p := ps.all[id]
+	if p == nil {
+		p = &pipe{name: random(6), changed: make(chan struct{}), last: time.Now()}
+		ps.all[id] = p
+	}
+	return p
+}
+
+// waits says whether something lies there for the Mac.
+func (ps *Pipes) waits(id string) bool {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	return ps.all[id] != nil && ps.all[id].sizes[0] > 0
+}
+
+// linePipe takes a letter to the other side and gives those for this one. The Mac and the session ask the same.
+func (s *Server) linePipe(w http.ResponseWriter, r *http.Request) {
+	s.lines.mu.Lock()
+	id, mine := r.PathValue("id"), -1
+	if l := s.lines.get(id); l != nil && l.mine && l.ended.IsZero() {
+		switch has := fingerprint(bearer(r)); {
+		case same(has, l.key):
+			mine = 0
+		case same(has, l.secret):
+			mine = 1
+		}
+	}
+	s.lines.mu.Unlock()
+	if mine < 0 {
+		plain(w, 404, "there is no such session, or not any more")
+		return
+	}
+	letter, err := io.ReadAll(http.MaxBytesReader(w, r.Body, pipeLetter))
+	if err != nil {
+		plain(w, 413, "a letter is 1 MB at most")
+		return
+	}
+	secs, _ := strconv.Atoi(r.URL.Query().Get("wait"))
+	end := time.NewTimer(min(time.Duration(secs)*time.Second, waitsAtMost))
+	defer end.Stop()
+	ps := &s.lines.pipes
+	ps.mu.Lock()
+	p := ps.of(id)
+	if len(letter) > 0 {
+		to := 1 - mine
+		if p.sizes[to] > pipeHeap {
+			ps.mu.Unlock()
+			plain(w, 429, "the other side has much to read")
+			return
+		}
+		p.heaps[to], p.sizes[to] = append(p.heaps[to], letter), p.sizes[to]+len(letter)
+		close(p.changed)
+		p.changed = make(chan struct{})
+		if to == 0 {
+			defer func() { s.mac.mu.Lock(); s.mac.rings(); s.mac.mu.Unlock() }()
+		}
+	}
+	if r.URL.Query().Has("put") { // whoever writes reads by another question alone: two answers can pass each other
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Pipe", p.name)
+		ps.mu.Unlock()
+		return
+	}
+	for over := false; len(p.heaps[mine]) == 0 && !over; {
+		p.last = time.Now()
+		changed := p.changed
+		ps.mu.Unlock()
+		select {
+		case <-changed:
+		case <-end.C:
+			over = true
+		case <-r.Context().Done():
+			return
+		}
+		ps.mu.Lock()
+	}
+	p.last = time.Now()
+	out, n := [][]byte{}, 0
+	for len(p.heaps[mine]) > 0 && n < 4<<20 {
+		out, n = append(out, p.heaps[mine][0]), n+len(p.heaps[mine][0])
+		p.heaps[mine] = p.heaps[mine][1:]
+	}
+	p.sizes[mine] -= n
+	name := p.name
+	if n > 0 {
+		close(p.changed)
+		p.changed = make(chan struct{})
+	}
+	ps.mu.Unlock()
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Length", strconv.Itoa(n))
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Pipe", name)
+	for _, part := range out {
+		_, _ = w.Write(part)
+	}
+}

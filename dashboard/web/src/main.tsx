@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preac
 import { call, distrust, forget, hush, listen, owes, type Refused, useReach } from "./api";
 import { Connect, type Session, SetUp, SignIn } from "./pages/gate";
 import { HomePage, useHome } from "./pages/home";
+import { MacPage } from "./pages/mac";
 import { MachinesPage, MachineView, RunCommand } from "./pages/machines";
 import { MetricsPage } from "./pages/metrics";
 import { PullPageView, PullsPage } from "./pages/pulls";
@@ -55,7 +56,15 @@ function Page({ at, github }: { at: URL; github: boolean }) {
     case "repos":
       return name ? <RepoPage key={at.pathname} repo={repo} /> : <ReposPage />;
     case "machines":
-      return id ? <MachineView key={at.pathname} repo={repo} run={id} /> : owner === "new" ? <RunCommand at={at} /> : <MachinesPage />;
+      return id ? (
+        <MachineView key={at.pathname} repo={repo} run={id} />
+      ) : owner === "new" ? (
+        <RunCommand at={at} />
+      ) : owner === "mac" ? (
+        <MacPage />
+      ) : (
+        <MachinesPage />
+      );
     case "standards":
       return <StandardsPage />;
     case "settings":

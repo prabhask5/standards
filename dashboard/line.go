@@ -66,6 +66,12 @@ type Work struct {
 	// For the owner's page (machines.go): on which branch it is done, and what it is called where its command says little.
 	Branch string `json:"branch,omitempty"`
 	Name   string `json:"name,omitempty"`
+
+	// For the owner's own Mac (mac.go).
+	Args  []string          `json:"args,omitempty"`
+	Vars  map[string]string `json:"vars,omitempty"`  // what the command finds in its environment
+	Stays bool              `json:"stays,omitempty"` // it waits also where nobody asks for it
+	Front time.Time         `json:"front,omitzero"`
 }
 
 // Came is how a piece of work ended.
@@ -83,6 +89,7 @@ type work struct {
 	gap     bool // this program began anew meanwhile: what the disk has of its output may not be all of it
 	ended   time.Time
 	left    time.Time // when it was left here
+	asked   time.Time // somebody waited for it
 	output  []byte
 	from    int // where output begins: what came before was let go
 	came    *Came
@@ -108,6 +115,7 @@ type line struct {
 	matters      bool                   // it must be there before anybody is answered
 	told         func(l *line, x *work) // as Lines.say, for the commands that end with the machine
 	own          bool                   // the owner had it started, on the page
+	mine         bool                   // it is the owner's Mac (mac.go)
 	hold         time.Duration
 	moved        int // the command that last brought the branch's newest commit (command.go)
 	kept         []Kept
@@ -139,10 +147,11 @@ type line struct {
 
 // Lines are all of them.
 type Lines struct {
-	mu  sync.Mutex
-	dir string
-	all map[string]*line
-	say func(l *line, x *work) // a command the owner waits for has ended
+	mu    sync.Mutex
+	dir   string
+	all   map[string]*line
+	say   func(l *line, x *work) // a command the owner waits for has ended
+	pipes Pipes
 }
 
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
@@ -215,10 +224,10 @@ func (l *line) does() (state, what string, since time.Time) {
 		return "waking", "", l.last
 	}
 	for _, x := range slices.Backward(l.all) {
-		if x.Do != "run" || x.Serve > 0 {
+		if x.Do != "run" && !x.ofMac() || x.Serve > 0 {
 			continue
 		}
-		what = cmp.Or(x.Name, firstLine(x.Run))
+		what = x.said()
 		if x.came == nil {
 			return "works", what, x.left
 		}
@@ -254,8 +263,11 @@ func (l *line) works() bool {
 // tidy forgets those that ended a while ago, and ends those that will not say it any more. It holds the lock.
 func (ls *Lines) tidy(now time.Time) {
 	for id, l := range ls.all {
-		if l.ended.IsZero() && l.away == "" && l.stands.State != "queued" && now.Sub(l.began) > lineAlive {
+		if l.ended.IsZero() && l.away == "" && !l.mine && l.stands.State != "queued" && now.Sub(l.began) > lineAlive {
 			l.over("limit", "")
+		}
+		if l.mine && l.ended.IsZero() {
+			ls.tidyMac(l, now)
 		}
 		if l.queued() && !l.own && now.Sub(l.last) > placeKept {
 			l.over("left", "nobody asked for it for ten minutes, so the place went to whoever came after")
@@ -290,6 +302,7 @@ func (s *Server) lineRoutes(m *http.ServeMux) {
 	// Both ways: what the one puts there, the other gets.
 	m.HandleFunc("PUT "+at+"/files", s.lineFiles)
 	m.HandleFunc("GET "+at+"/files", s.lineFiles)
+	m.HandleFunc("POST "+at+"/pipe", s.linePipe)
 }
 
 func sent(w http.ResponseWriter, v any) {
@@ -463,6 +476,10 @@ func (s *Server) lined(agent bool, h func(http.ResponseWriter, *http.Request, *l
 			plain(w, 410, "nobody needs this machine any more")
 			return
 		}
+		if last := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]; l.mine && !agent && (last == "next" || last == "state") {
+			plain(w, 400, "the Mac is given its work by /hooks/mac/next alone") // (which looks whether it may begin)
+			return
+		}
 		h(w, r, l)
 		s.lines.remember(l)
 		s.lineShows(l)
@@ -631,6 +648,12 @@ func (s *Server) lineCame(w http.ResponseWriter, r *http.Request, l *line) {
 		if x.Tell {
 			s.lines.say(l, x)
 		}
+		if l.mine {
+			s.mac.mu.Lock()
+			s.mac.rings()
+			s.mac.mu.Unlock()
+			s.hub.tell("mac")
+		}
 		l.tell()
 	}
 	sent(w, map[string]bool{})
@@ -645,9 +668,13 @@ func (s *Server) lineStands(w http.ResponseWriter, r *http.Request, l *line) {
 	l.asked(s)
 	going, commands := []int{}, []int{}
 	for _, x := range l.all {
+		if l.mine && x.ofMac() && x.came != nil && x.Args[0] != "up" { // (what the last one said can be asked for again)
+			commands = append(commands, x.N)
+			continue
+		}
 		if x.came == nil {
 			going = append(going, x.N)
-			if x.Do == "run" && x.Serve == 0 && !x.passes() {
+			if (x.Do == "run" && !x.passes() || x.ofMac()) && x.Serve == 0 {
 				commands = append(commands, x.N)
 			}
 		}
@@ -669,15 +696,31 @@ func (s *Server) lineWork(w http.ResponseWriter, r *http.Request, l *line) {
 	if !lettered(w, r, &x) {
 		return
 	}
-	ok := map[string]bool{"run": x.Run != "", "take": x.Commit != "" && l.files["in"] != "", "give": len(x.Paths) > 0, "stop": x.Of > 0 && x.Of <= len(l.all), "hold": x.Hold >= 0}
+	ok := map[string]bool{"run": x.Run != "", "take": x.Commit != "" && l.files["in"] != "", "give": len(x.Paths) > 0, "stop": x.Of > 0 && x.Of <= len(l.all), "hold": x.Hold >= 0 && !l.mine}
 	if !l.ended.IsZero() {
 		plain(w, 410, "the machine is gone: "+cmp.Or(l.stands.Says, l.stands.Why))
 		return
+	}
+	if l.mine {
+		ok["run"], ok["mac"] = false, x.Do == "mac"
 	}
 	if !ok[x.Do] {
 		plain(w, 400, "nothing a machine does")
 		return
 	}
+	if x.Do == "mac" {
+		s.mac.mu.Lock()
+		why := "no Mac is connected any more"
+		if s.mac.connected() {
+			why = s.mac.is.may(x.Args)
+		}
+		s.mac.mu.Unlock()
+		if why != "" {
+			plain(w, 422, why)
+			return
+		}
+	}
+	x.Front, x.Stays = time.Time{}, false
 	for _, had := range l.all {
 		if x.ID != "" && had.ID == x.ID {
 			sent(w, map[string]int{"n": had.N})
@@ -694,6 +737,12 @@ func (s *Server) lineWork(w http.ResponseWriter, r *http.Request, l *line) {
 		l.branch = x.Branch
 	}
 	l.matters = l.matters || !l.all[n-1].passes()
+	if l.mine {
+		s.mac.mu.Lock()
+		s.mac.rings()
+		s.mac.mu.Unlock()
+		s.hub.tell("mac")
+	}
 	sent(w, map[string]int{"n": n})
 }
 
@@ -749,8 +798,22 @@ func (s *Server) lineRead(w http.ResponseWriter, r *http.Request, l *line) {
 		plain(w, 404, "no such work")
 		return
 	}
+	x.asked = time.Now()
+	place := func() (p *Place) {
+		if l.mine && !x.taken && x.came == nil {
+			s.mac.mu.Lock()
+			p = s.macPlaceOf(l, x, time.Now())
+			s.mac.mu.Unlock()
+		}
+		return p
+	}
+	if p := place(); p != nil && r.URL.Query().Get("place") != fmt.Sprint(p.Number, p.For) { // (whoever waits hears so at once)
+		sent(w, map[string]any{"output": nil, "next": from, "lost": 0, "came": nil, "place": p, "is": fmt.Sprint(p.Number, p.For)})
+		return
+	}
 	// (it has ended once what it was to keep is here: whoever hears of the end may end the machine)
 	s.until(r, l, func() bool { return x.came != nil && !l.packs(x) || x.from+len(x.output) > from })
+	x.asked = time.Now()
 	lost := max(0, x.from-from)
 	from = min(max(from, x.from), x.from+len(x.output))
 	part := x.output[from-x.from:]
@@ -759,7 +822,7 @@ func (s *Server) lineRead(w http.ResponseWriter, r *http.Request, l *line) {
 	if l.packs(x) || from+len(part) < x.from+len(x.output) {
 		came = nil // the rest of it first
 	}
-	sent(w, map[string]any{"output": part, "next": from + len(part), "lost": lost, "came": came})
+	sent(w, map[string]any{"output": part, "next": from + len(part), "lost": lost, "came": came, "place": place(), "begun": x.taken})
 }
 
 // lineFiles: a file on its way from one to the other. It lies here until the other has it, or the next takes its place.
@@ -781,7 +844,16 @@ func (s *Server) lineFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet {
 		s.lines.mu.Lock()
-		f, err := os.Open(l.files[theirs])
+		from := l.files[theirs]
+		if n, _ := strconv.Atoi(r.URL.Query().Get("n")); n > 0 && theirs == "out" { // what one command made, though another has made more since
+			from = ""
+			for _, k := range l.kept {
+				if k.Of == n && k.Name != "" {
+					from = s.lines.at(k.Name)
+				}
+			}
+		}
+		f, err := os.Open(from)
 		s.lines.mu.Unlock()
 		if err != nil {
 			plain(w, 404, "nothing lies here")
@@ -820,6 +892,9 @@ func (s *Server) lineFiles(w http.ResponseWriter, r *http.Request) {
 	n, _ := strconv.Atoi(r.URL.Query().Get("n"))
 	if mine == "out" && n > 0 && n <= len(l.all) && l.all[n-1].For > 0 {
 		s.lines.keep(l, l.all[n-1], f.Name(), found.files)
+	} else if mine == "out" && n > 0 && n <= len(l.all) && l.all[n-1].ofMac() {
+		names := l.all[n-1].Args
+		s.lines.keep(l, &work{Work: Work{For: n, Paths: names[min(2, len(names)):min(3, len(names))]}}, f.Name(), found.files)
 	} else {
 		l.files[mine] = f.Name()
 	}

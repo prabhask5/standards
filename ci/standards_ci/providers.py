@@ -303,6 +303,8 @@ def crates(ctx: Context) -> None:
         return
     if re.search(r"needs to be updated but --locked|cannot update the lock file", done.output):
         raise Theirs("Cargo.lock does not match Cargo.toml", shell.tail(done.output), "cargo update --workspace")
+    if re.search(r"candidate versions found which didn't match", done.output):  # (the registry answered, and has no such version: waiting makes none)
+        raise Theirs("Cargo.toml asks for a version nobody has published", shell.tail(done.output), "cargo fetch")
     if re.search(r"failed to parse manifest|failed to load manifest|invalid type|no matching package named", done.output):
         raise Theirs("Cargo cannot read the manifest", shell.tail(done.output), "cargo metadata")
     raise Failed(shell.tail(done.output, 30, 3000))

@@ -2,7 +2,7 @@
 // page that says what one gets, what to do for it, and, once there is a key, what was tried there and how it went.
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
-import { call, type Source, type SourceState, useData } from "../api";
+import { call, type Room, type Source, type SourceState, useData } from "../api";
 import { Waiting } from "../loading";
 import { Act, Press, Status, toast } from "../ui";
 import { dayOf } from "./iphone";
@@ -118,7 +118,55 @@ export function SourcesPage() {
           );
         })}
       </ul>
+      <Chats />
     </Part>
+  );
+}
+
+/** For a session that may go to GitHub and nowhere else, as a chat on claude.ai until it is let. */
+function Chats() {
+  const { data, again } = useData<Room>("machines", (w) => w === "machines");
+  const [owner = ""] = (useData<{ repository: string }>("standards").data?.repository ?? "").split("/");
+  if (!data) return null;
+  const name = `${owner}/standards-line`;
+  return (
+    <section>
+      <h2>Chats that reach only GitHub</h2>
+      <p class="quiet">
+        A chat on claude.ai goes only where you let it. Let it come here: on claude.ai under Settings, Capabilities, Allow network egress,
+        add <b>{location.host}</b> to the allowed domains, and begin a new chat.
+      </p>
+      <ul class="plate settings">
+        <Row
+          name="Until then, over GitHub"
+          says={
+            data.post === "private" ? (
+              <Status of="passed" text={`Through ${name}, some seconds slower`} />
+            ) : data.post === "public" ? (
+              <Status of="failed" text={`${name} is public, so it is not used. Make it private`} />
+            ) : (
+              "A private repository of yours carries what is asked for, some seconds slower. Nothing is ever read from it but that"
+            )
+          }
+        >
+          {data.post !== "private" && (
+            <a
+              class="button small"
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => setTimeout(again, 20_000)}
+              href={
+                data.post === "public"
+                  ? `https://github.com/${name}/settings`
+                  : `https://github.com/new?name=standards-line&visibility=private&description=${encodeURIComponent("what sessions ask of standards")}`
+              }
+            >
+              {data.post === "public" ? "Its settings" : "Make it"}
+            </a>
+          )}
+        </Row>
+      </ul>
+    </section>
   );
 }
 

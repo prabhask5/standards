@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"math/rand/v2"
 	"net/http"
@@ -169,8 +170,51 @@ func (g *GitHub) routes() {
 	})
 	m.HandleFunc("GET /app/hook/deliveries", func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, append([]M{}, g.Sent...)) })
 	const base = "/repos/{o}/{n}/"
+	// git's own objects, as far as a commit is made of them without git: a commit's files are kept under its name.
+	m.HandleFunc("POST "+base+"git/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Content, Tree, Ref, SHA string
+		}
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &in)
+		sha := g.sha()
+		switch r.PathValue("kind") {
+		case "blobs":
+			text, _ := base64.StdEncoding.DecodeString(in.Content)
+			g.files["blob "+sha] = string(text)
+		case "trees":
+			var t struct{ Tree []struct{ Path, SHA string } }
+			_ = json.Unmarshal(raw, &t)
+			for _, f := range t.Tree {
+				g.files[sha+"/"+f.Path] = g.files["blob "+f.SHA]
+			}
+		case "commits":
+			for k, v := range g.files {
+				if name, ok := strings.CutPrefix(k, in.Tree+"/"); ok {
+					g.files[sha+"/"+name] = v
+				}
+			}
+		case "refs":
+			g.files[repo(r)+" "+in.Ref] = in.SHA
+		}
+		answer(w, 201, M{"sha": sha})
+	})
+	m.HandleFunc("PATCH "+base+"git/refs/heads/{branch...}", func(w http.ResponseWriter, r *http.Request) {
+		at := repo(r) + " refs/heads/" + r.PathValue("branch")
+		if g.files[at] == "" {
+			answer(w, 422, M{"message": "Reference does not exist"})
+			return
+		}
+		var in struct{ SHA string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		g.files[at] = in.SHA
+		answer(w, 200, M{})
+	})
 	m.HandleFunc("GET "+base+"contents/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		text, ok := g.files[repo(r)+"/"+r.PathValue("path")]
+		if ref := r.URL.Query().Get("ref"); ref != "" && !ok {
+			text, ok = g.files[ref+"/"+r.PathValue("path")]
+		}
 		if !ok {
 			gone(w)
 			return
@@ -457,18 +501,20 @@ func (g *GitHub) routes() {
 		gone(w)
 	})
 	m.HandleFunc("GET "+base+"issues", func(w http.ResponseWriter, r *http.Request) { answer(w, 200, page(r, g.issues[repo(r)])) })
-	m.HandleFunc("GET "+base+"git/ref/standards/machines/{which}", func(w http.ResponseWriter, r *http.Request) {
-		name := "refs/standards/machines/" + r.PathValue("which")
-		if at := g.Refs[repo(r)+"/"+name]; at != "" {
-			answer(w, 200, M{"ref": name, "object": M{"sha": at}})
-			return
-		}
-		gone(w)
-	})
-	m.HandleFunc("DELETE "+base+"git/refs/standards/machines/{which}", func(w http.ResponseWriter, r *http.Request) {
-		delete(g.Refs, repo(r)+"/refs/standards/machines/"+r.PathValue("which"))
-		answer(w, 204, nil)
-	})
+	for _, at := range []string{"standards/machines/{which}", "heads/standards/{which}"} {
+		m.HandleFunc("GET "+base+"git/ref/"+at, func(w http.ResponseWriter, r *http.Request) {
+			name := "refs/" + strings.Replace(at, "{which}", r.PathValue("which"), 1)
+			if at := cmp.Or(g.Refs[repo(r)+"/"+name], g.Branches[repo(r)+"/"+strings.TrimPrefix(name, "refs/heads/")]); at != "" {
+				answer(w, 200, M{"ref": name, "object": M{"sha": at}})
+				return
+			}
+			gone(w)
+		})
+		m.HandleFunc("DELETE "+base+"git/refs/"+at, func(w http.ResponseWriter, r *http.Request) {
+			delete(g.Refs, repo(r)+"/refs/"+strings.Replace(at, "{which}", r.PathValue("which"), 1))
+			answer(w, 204, nil)
+		})
+	}
 	m.HandleFunc("GET "+base+"tarball/{branch...}", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("branch") != "main" {
 			gone(w)
@@ -503,6 +549,25 @@ func (g *GitHub) Did(call string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return slices.Contains(g.Calls, call)
+}
+
+// Push puts a commit with these files there, as git would, and answers its name.
+func (g *GitHub) Push(files map[string]string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	sha := g.sha()
+	for name, text := range files {
+		g.files[sha+"/"+name] = text
+	}
+	return sha
+}
+
+// Branch is what a branch leads to, and one file of it.
+func (g *GitHub) Branch(repo, branch, file string) (sha, text string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	sha = g.files[repo+" refs/heads/"+branch]
+	return sha, g.files[sha+"/"+file]
 }
 
 // Set changes what is held, under the lock.
@@ -661,3 +726,6 @@ func (g *GitHub) Merged(repo string, number int) (is bool) {
 	g.Set(func() { is, _ = g.Pull(repo, number)["merged"].(bool) })
 	return is
 }
+
+// Repository adds one that has nothing in it.
+func (g *GitHub) Repository(r M) { g.Set(func() { g.repos = append(g.repos, r) }) }

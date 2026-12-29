@@ -40,6 +40,7 @@ type Server struct {
 	asked       Questions
 	lines       Lines
 	sources     *Sources
+	mac         theMac
 	proving     sync.Mutex    // an agent shows that it may have a machine of another service (lineAway)
 	hiring      sync.Mutex    // one machine is asked for at a time
 	turn        chan struct{} // it may be somebody's turn (waiting.go)
@@ -76,6 +77,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("POST /hooks/iphone", s.hookPhone)
 	m.HandleFunc("GET /hooks/gate", s.gateUp)
 	s.lineRoutes(m)
+	s.macRoutes(m)
 
 	// Who may come in. The page's own: a token can do none of it. Each says for itself who asks, as everything under
 	// /api does, so that nothing else has to be open.
@@ -151,6 +153,16 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "POST /api/v1/standards/channel", about{id: "moveChannel", says: "Has every repository run another commit of standards.", takes: ChannelDo{}}, s.channelDo)
 	serve(s, m, mine, "GET /api/v1/machines", about{id: "machines", says: "What whoever starts a machine (docs/machines.md) has to know before: whether a runner is to spare, and what is left of the free minutes a private repository's would use. And which are there: who has each, and what it does."}, s.machines)
 	serve(s, m, mine, "POST /api/v1/machines/{owner}/{name}/{run}/stop", about{id: "stopMachine", says: "Ends one, and answers how it stands from then on. A run of CI is none: that is stopped with `actOnRun`."}, s.stopMachine)
+	// Your Mac (mac.go). Who may use it, and that there is one, is the owner's alone to say, in a browser.
+	serve(s, m, mine, "GET /api/v1/mac", about{id: "mac", says: "The owner's own Mac: how it stands, what runs there, which iPhones are on, who waits, and what was done in seven days."}, s.macIs)
+	serve(s, m, pages, "POST /api/v1/mac/connect", about{id: "connectMac", says: "A line to paste into the Mac's Terminal. It connects one, once, within ten minutes."}, s.macConnect)
+	serve(s, m, pages, "PUT /api/v1/mac/settings", about{id: "setMac", says: "How many iPhones at once, whether on battery, and which repositories may not use it.", takes: MacSettings{}}, s.macSet)
+	serve(s, m, pages, "POST /api/v1/mac/allow", about{id: "allowMac", says: "Says yes to what a new version of the bridge adds to its list."}, s.macAllow)
+	serve(s, m, mine, "DELETE /api/v1/mac", about{id: "disconnectMac", says: "Its key opens nothing from now on, and what runs there ends."}, s.macDrop)
+	serve(s, m, mine, "POST /api/v1/mac/{action}", about{id: "actOnMac", says: "pause: new commands wait, and with `now` what runs ends. resume: they go on. stop: what runs ends. check: everything is tried again. clean: what sessions left goes.",
+		path: []param{{name: "action", one: names(macDoes)}}, takes: MacDo{}, may: true}, s.macAct)
+	serve(s, m, mine, "POST /api/v1/mac/phones/{owner}/{name}/{run}/off", about{id: "turnPhoneOff", says: "Turns the iPhone of a session off."}, s.macPhoneOff)
+	m.HandleFunc("GET /api/v1/mac/phones/{owner}/{name}/{run}/picture", s.macLooks)
 	serve(s, m, mine, "POST /api/v1/machines/line/{place}/{action}", about{id: "actOnPlace", says: "Moves somebody who waits for a machine to the front of the line, or takes them out of it, and answers how the machines stand from then on. Whoever waits is told.",
 		path: []param{{name: "place"}, {name: "action", one: []string{"front", "out"}}}}, s.placeDo)
 	serve(s, m, mine, "POST /api/v1/machines", about{id: "runCommand", says: "Runs a command on a machine: the one that is there for the repository, the branch and the system, or a new one. It goes on without whoever asked.", takes: CommandIn{}}, s.runCommand)
@@ -458,6 +470,10 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 	v, err2 := s.store.Settings()
 	if err != nil || err2 != nil || v.App == nil || !signed(v.App.WebhookSecret, body, r.Header.Get("X-Hub-Signature-256")) {
 		plain(w, 401, "not signed by GitHub")
+		return
+	}
+	if r.Header.Get("X-GitHub-Event") == "push" && s.posted(body) {
+		plain(w, 202, "ok")
 		return
 	}
 	if s.watch.take(r.Header.Get("X-GitHub-Event"), body) != nil {

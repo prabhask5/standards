@@ -25,7 +25,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from . import agents, config, door, github, machine, machines, remote, worker
+from . import agents, config, door, github, machine, machines, post, remote, worker
 
 COMES = 25 * 60     # seconds a machine may take to be there: GitHub gives up on a Mac after 15 minutes
 WAIT = 20
@@ -56,8 +56,42 @@ def dashboard() -> str:
     return at
 
 
+over: post.Post | None = None  # GitHub, once it was found that the dashboard itself cannot be reached from here
+
+
+def _posted(method: str, url: str, secret: str, data, timeout: float, to: Path | None):
+    """The same over GitHub (post.py)."""
+    at = urllib.parse.urlsplit(url)
+    status, said = over.call(method, at.path + (f"?{at.query}" if at.query else ""), secret, data.read_bytes() if isinstance(data, Path) else data, timeout)
+    if status in (404, 410):
+        raise Lost(said.decode(errors="replace").strip()[:300])
+    if status >= 400:
+        raise (No if status < 500 else Refused)(f"the dashboard answered {status}: {said.decode(errors='replace').strip()[:300]}")
+    if to:
+        to.write_bytes(said)
+        return {}
+    return json.loads(said or b"{}")
+
+
+def _over_github(url: str, reason) -> None:
+    """Where this computer may not reach the dashboard, GitHub carries it, if the owner made the repository for that."""
+    global over
+    host, owner = urllib.parse.urlsplit(url).netloc, agents.owner()
+    try:
+        over = post.Post(f"{owner}/{post.NAME}")
+    except (post.Away, OSError, subprocess.SubprocessError):
+        raise Refused(f"this session may not reach {host} ({reason}). Whoever runs it allows that in the session's network settings: on claude.ai under Settings, Capabilities, Allow network egress, "
+                      f"add {host} to the allowed domains, and begin a new chat. Until then GitHub can carry it, over a private repository {owner}/{post.NAME} that this session has too; the dashboard says under Settings, Free machines, how to make it") from None
+    print(f"{host} cannot be reached from here, so GitHub carries it, over {over.repo}. Everything takes some seconds longer", file=sys.stderr, flush=True)
+
+
 def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60, to: Path | None = None, tries: int = 6):
     for n in range(1, tries + 1):
+        if over:
+            try:
+                return _posted(method, url, secret, data, timeout, to)
+            except post.Away as e:
+                raise Refused(f"GitHub did not carry it: {e}") from None
         body = data.open("rb") if isinstance(data, Path) else data
         head = {"User-Agent": "standards-machine", **({"Authorization": f"Bearer {secret}"} if secret else {}), **({"Content-Type": "application/octet-stream"} if data is not None else {})}
         if isinstance(data, Path):
@@ -80,8 +114,12 @@ def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60,
             elif e.code < 500 or n == tries:
                 raise (No if e.code < 500 else Refused)(f"the dashboard answered {e.code}: {said}") from None
         except (OSError, ValueError) as e:
+            reason = str(getattr(e, "reason", e))
+            if post.unreachable(reason):
+                _over_github(url, reason)
+                continue
             if n == tries:
-                raise Refused(f"the dashboard does not answer ({getattr(e, 'reason', e)})") from None
+                raise Refused(f"the dashboard does not answer ({reason})") from None
         finally:
             if isinstance(data, Path):
                 body.close()
@@ -235,11 +273,15 @@ def _shows(one: One, repo: str) -> tuple[str, str, str]:
     session = hashlib.sha256(secret.encode()).hexdigest()
     nothing = subprocess.run(["git", "mktree"], cwd=one.root, input=b"", capture_output=True).stdout.decode().strip()
     who = {f"GIT_{w}_{k}": v for w in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "standards"), ("EMAIL", "standards@example.com"))}
-    commit = remote._git(one.root, "commit-tree", nothing, "-m", "A machine is asked for", env=who)
-    try:
-        remote._git(one.root, "push", "--quiet", "--no-verify", "origin", f"{commit}:refs/standards/machines/{id_}-{session}")
-    except remote.Refused as e:
-        raise Refused(f"this needs the right to push to {repo}, and the push was refused ({e})") from None
+    commit = remote._git(one.root, "commit-tree", nothing, "-m", "A machine is asked for [skip ci]", env=who)
+    for name in (f"refs/standards/machines/{id_}-{session}", f"refs/heads/standards/run-machine-{id_}-{session}"):  # (some sessions may push branches and nothing else)
+        try:
+            remote._git(one.root, "push", "--quiet", "--no-verify", "origin", f"{commit}:{name}")
+            break
+        except remote.Refused as e:
+            no = e
+    else:
+        raise Refused(f"this needs the right to push to {repo}, and the push was refused ({no})")
     return secret, id_, session
 
 

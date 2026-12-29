@@ -1,5 +1,6 @@
 // The server of the demo: the answers of the real one over an invented GitHub (story.json, which a Go test
 // records), moved to the present, and what follows when something is pressed. Runs go by in a quarter of a minute.
+import { MacWorld } from "./mac";
 import {
   from,
   type Detail,
@@ -210,6 +211,10 @@ export class World {
   readonly previews = new Map<string, PullPhone>();
   /** Those agents have, the jobs of CI that wait for one, and the minutes that are left. */
   readonly machines: Machine[] = [];
+  /** The owner's own. */
+  readonly mac = new MacWorld(this);
+  /** The repository over which a chat asks that reaches only GitHub. */
+  post: Room["post"];
   sources: Source[] = [
     { name: "freestyle", title: "Freestyle", most: 3 },
     { name: "instabox", title: "InstaBox", most: 1 },
@@ -481,6 +486,7 @@ export class World {
         throw new No(502, "GitHub did not answer in time. It is asked again by itself.");
       if (method !== "GET" && how.refuse && !at.pathname.startsWith("/api/v1/session")) throw new No(422, how.refuse);
       if (method === "GET" && how.odd?.test(at.pathname)) return answered(200, { odd: true });
+      if (at.pathname.endsWith("/picture")) return this.mac.picture(at.pathname);
       return answered(200, await this.answer(method, at, body));
     } catch (e) {
       if (e instanceof No) return answered(e.status, { error: { code: e.code, message: e.message } }, e.wait);
@@ -532,6 +538,8 @@ export class World {
           if (!id) return this.room();
           if (more[0] === "commands") return this.done.get(Number(id))?.said.get(Number(more[1])) ?? { text: "", lost: false };
           return this.machinePage(repo, Number(id));
+        case "mac":
+          return this.mac.page();
         case "sources":
           return this.sourcesNow();
         case "standards":
@@ -548,6 +556,7 @@ export class World {
     else {
       if (kind === "machines" && more[0] === "commands") return this.onCommand(repo, Number(id), Number(more[1]), more[2] ?? "");
       if (kind === "machines" && owner === "line") {
+        if (name.startsWith("mac")) return (this.mac.moves(name, id === "front"), this.room());
         const p = this.line.find((x) => x.id === name)!;
         this.writes(id === "front" ? "move to the front of the line" : "take out of the line", `${p.repo}: ${p.what ?? ""}`);
         this.line = this.line.filter((x) => x !== p);
@@ -556,6 +565,7 @@ export class World {
         return this.room();
       }
       if (kind === "machines" && !id) return this.runsCommand(body);
+      if (kind === "mac") return this.mac.does(method, at.pathname, body);
       if (kind === "sources") return this.onSource(method, owner as Source["name"], name ?? "", body);
       const done = this.act(method, kind, owner, repo, id, more[0] ?? "", body);
       if (done !== undefined) return done;
@@ -563,7 +573,7 @@ export class World {
     throw new No(404, "It is not there, or this dashboard may not see it.");
   }
 
-  private writes(action: string, target: string): void {
+  writes(action: string, target: string): void {
     this.audit = [{ at: ago(0), action, target }, ...this.audit];
   }
 
@@ -1673,6 +1683,7 @@ export class World {
       sources: this.sourcesNow().filter((x) => x.ready),
       line: this.line,
       ended: this.endedMachines,
+      ...(this.post ? { post: this.post } : {}),
     };
   }
   private sourcesNow(): Source[] {
@@ -1754,7 +1765,7 @@ export class World {
     return this.sourcesNow();
   }
   private machinePage(repo: string, run: number): MachinePage {
-    const m = [...this.machines, ...this.endedMachines].find((x) => x.repo === repo && x.run === run);
+    const m = [...this.machines, ...this.mac.sessions, ...this.endedMachines].find((x) => x.repo === repo && x.run === run);
     if (!m) throw new No(404, "It is not there, or this dashboard may not see it.");
     const { said: _, ...did } = this.did(m);
     const began = new Date(m.created).getTime();
@@ -1796,7 +1807,7 @@ export class World {
     this.tell("machines");
   }
   private onCommand(repo: string, run: number, number: number, what: string): MachinePage {
-    const m = this.machines.find((x) => x.repo === repo && x.run === run);
+    const m = [...this.machines, ...this.mac.sessions].find((x) => x.repo === repo && x.run === run);
     const c = m && this.did(m).all.find((x) => x.number === number);
     if (!m || !c) throw new No(404, "It is not there any more.");
     if (what === "again") this.commands(m, c.run, { port: c.port });

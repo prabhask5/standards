@@ -320,6 +320,7 @@ setsid nohup bash begin.sh >begin.log 2>&1 </dev/null &
 // ---- Looking after them ---------------------------------------------------------------------------
 
 func (s *Server) tendAway(ctx context.Context) {
+	posts := time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -327,6 +328,10 @@ func (s *Server) tendAway(ctx context.Context) {
 		case <-time.After(awayEvery):
 			s.tendsAway(time.Now())
 			go s.sweeps(ctx, time.Now())
+			if time.Since(posts) > time.Hour {
+				posts = time.Now()
+				go s.tidyPost(ctx, posts)
+			}
 		}
 	}
 }
@@ -523,7 +528,7 @@ func (s *Server) stopAway(r *http.Request, repo, run string) bool {
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
 	l := s.lines.theLine(repo, run)
-	if l == nil || l.away == "" {
+	if l == nil || l.away == "" && !l.mine {
 		return false
 	}
 	if l.ended.IsZero() {
@@ -531,7 +536,11 @@ func (s *Server) stopAway(r *http.Request, repo, run string) bool {
 		s.lines.write(l)
 		s.lineShows(l)
 	}
-	s.done(r, "stop a machine", fmt.Sprintf("%s at %s", repo, offered(l.away).title), nil)
+	at := "the owner's Mac"
+	if !l.mine {
+		at = offered(l.away).title
+	}
+	s.done(r, "stop a machine", repo+" at "+at, nil)
 	return true
 }
 
@@ -565,20 +574,23 @@ func (s *Server) may(w http.ResponseWriter, r *http.Request, id string, said *as
 	had = s.lines.get(id)
 	s.lines.mu.Unlock()
 	if had != nil {
-		if had.secret != said.Session || had.away == "" && had.wants == nil {
+		if had.secret != said.Session || had.away == "" && had.wants == nil && !had.mine {
 			plain(w, 409, "this machine is there already")
 			return
 		}
 		return repo, had, true
 	}
-	name := "standards/machines/" + id + "-" + said.Session
 	var ref struct{ Ref string }
+	name := ""
+looks:
 	for n := range 3 { // (it was pushed this moment, and GitHub may need another to say so)
 		if n > 0 {
 			time.Sleep(time.Second)
 		}
-		if err = s.gh.Get(r.Context(), "repos/"+repo.Name+"/git/ref/"+name, &ref); !missing(err) {
-			break
+		for _, name = range shownAs(id, said.Session) {
+			if err = s.gh.Get(r.Context(), "repos/"+repo.Name+"/git/ref/"+name, &ref); !missing(err) {
+				break looks
+			}
 		}
 	}
 	if err != nil || ref.Ref != "refs/"+name {
@@ -608,11 +620,10 @@ func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
 		sent(w, map[string]string{"on": had.away, "title": had.title()})
 		return
 	}
-	name := "standards/machines/" + id + "-" + said.Session
 	again := false // whoever asks is to ask once more, and shows the same name then
 	defer func() {
 		if !again {
-			go s.unnames(repo.Name, name)
+			go s.unnames(repo.Name, id, said.Session)
 		}
 	}()
 	s.hiring.Lock()
@@ -635,13 +646,24 @@ func (s *Server) lineAway(w http.ResponseWriter, r *http.Request) {
 	sent(w, map[string]string{"on": o.name, "title": o.title})
 }
 
+// shownAs is what whoever asks for a machine pushes, to show that they may write to the repository: a name that shows
+// up nowhere, or a branch, where all a session may push are branches.
+func shownAs(id, session string) []string {
+	return []string{"standards/machines/" + id + "-" + session, "heads/standards/run-machine-" + id + "-" + session}
+}
+
 // unnames takes a machine's name out of a repository again.
-func (s *Server) unnames(repo, name string) {
+func (s *Server) unnames(repo, id, session string) {
 	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
 	defer stop()
+	left := shownAs(id, session)
 	for n := range 4 {
 		time.Sleep(time.Duration(n*n) * 2 * time.Second)
-		if err := s.gh.Send(ctx, http.MethodDelete, "repos/"+repo+"/git/refs/"+name, nil, nil); err == nil || missing(err) {
+		left = slices.DeleteFunc(left, func(name string) bool {
+			err := s.gh.Send(ctx, http.MethodDelete, "repos/"+repo+"/git/refs/"+name, nil, nil)
+			return err == nil || missing(err)
+		})
+		if len(left) == 0 {
 			return
 		}
 	}

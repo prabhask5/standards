@@ -226,7 +226,7 @@ def uid(*parts: str) -> str:
     return hashlib.sha256("/".join(parts).encode()).hexdigest()[:24].upper()
 
 
-def project(app: App, at: Path) -> dict:
+def project(app: App, at: Path, budgets: bool = True) -> dict:
     """project.pbxproj as a property list: folders that Xcode reads by itself, so no file is named in it."""
     rel = lambda p: os.path.relpath(p, at)
     objects: dict[str, dict] = {}
@@ -275,7 +275,8 @@ def project(app: App, at: Path) -> dict:
         target("AppTests", "bundle.unit-test", [app.ios / "Tests/App"], {**tests, "PRODUCT_BUNDLE_IDENTIFIER": app.bundle() + ".tests", "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/App.app/App", "BUNDLE_LOADER": "$(TEST_HOST)"}, ["App"], True)
     if any((app.ios / "Tests/Screens").rglob("*.swift")):
         target("ScreenTests", "bundle.ui-testing", [app.ios / "Tests/Screens"], {**tests, "PRODUCT_BUNDLE_IDENTIFIER": app.bundle() + ".screens", "TEST_TARGET_NAME": "App"}, ["App"], False)
-    target("Budgets", "bundle.ui-testing", [KIT / "iphone/Budgets"], {**tests, "PRODUCT_BUNDLE_IDENTIFIER": app.bundle() + ".budgets", "TEST_TARGET_NAME": "App"}, ["App"], False)
+    if budgets:
+        target("Budgets", "bundle.ui-testing", [KIT / "iphone/Budgets"], {**tests, "PRODUCT_BUNDLE_IDENTIFIER": app.bundle() + ".budgets", "TEST_TARGET_NAME": "App"}, ["App"], False)
 
     made = add("PBXGroup", "products", children=products, name="Products", sourceTree="<group>")
     main = add("PBXGroup", "main", children=[*groups, made], sourceTree="<group>")
@@ -317,8 +318,9 @@ def _words(x):
     return {k: _words(v) for k, v in x.items()} if isinstance(x, dict) else [_words(v) for v in x] if isinstance(x, list) else str(x)
 
 
-def write(app: App, at: Path, preview: bool = False) -> Path:
-    """The project of an app in a folder of its own, beside nothing of the repository's."""
+def write(app: App, at: Path, preview: bool = False, budgets: bool = True) -> Path:
+    """The project of an app in a folder of its own, beside nothing of the repository's. Without the budgets' tests it
+    needs nothing outside the repository."""
     shutil.rmtree(at, ignore_errors=True)
     if preview and (app.root / app.icon).is_relative_to(app.ios / "App"):
         shutil.copytree(app.ios / "App", at / "App")
@@ -333,7 +335,7 @@ def write(app: App, at: Path, preview: bool = False) -> Path:
     shutil.copytree(KIT / "iphone/Standards", kit / "Sources/Standards")
     (kit / "Package.swift").write_text(package(app, tests))
     here = at / "App.xcodeproj"
-    made = project(app, at)
+    made = project(app, at, budgets)
     names = [o["name"] for o in made["objects"].values() if o["isa"] == "PBXNativeTarget" and "bundle" in o["productType"]]
     (here / "xcshareddata/xcschemes").mkdir(parents=True)
     (here / "project.pbxproj").write_bytes(plistlib.dumps(_words(made)))
