@@ -100,9 +100,16 @@ def every(path: str, key: str | None = None, **query) -> list:
 
 def owned() -> list:
     """Every repository of the owner whose token or App this is."""
-    if app.given():
-        return every("installation/repositories", "repositories")
-    return every("user/repos", affiliation="owner")
+    return every("installation/repositories", "repositories") if app.given() else every("user/repos", affiliation="owner")
+
+
+def hides(repos: list) -> None:
+    """The runs of the standards repository can be read by everybody, and the names of private repositories are not
+    theirs to read: GitHub puts stars where one would stand in the log, in a message of its own too."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        for r in repos:
+            if r["private"]:
+                print(f"::add-mask::{r['full_name']}\n::add-mask::{r['name']}", flush=True)
 
 
 def artifact(repo: str, ident: int) -> dict[str, bytes]:

@@ -150,7 +150,7 @@ func (s *Server) repoAction(ctx context.Context, repo Repo, what string, args Re
 	case "suite":
 		return s.oneSuite(ctx, repo, args.Suite, args.System, args.Ref)
 	case "reconcile":
-		return s.dispatch(ctx, s.watch.whose(), "reconcile.yml", "main", map[string]string{"repo": short(repo.Name)})
+		return s.dispatch(ctx, s.watch.whose(), "reconcile.yml", "main", map[string]string{"repo": s.unnamed(ctx, s.watch.whose(), short(repo.Name))})
 	case "release":
 		if !slices.Contains(releaseKinds, args.Kind) {
 			return errors.New("a release is a patch, a minor, a major or a pre-release")

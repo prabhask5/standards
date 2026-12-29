@@ -85,6 +85,18 @@ func TestACopyOfTheFrameworkIsUpdatedOnceThereIsAVersion(t *testing.T) {
 	}
 }
 
+func TestAPrivateRepositoryIsAskedForByItsNumber(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	w.startedAt()
+	w.fake.Set(func() { w.fake.Secret = "harbor" })
+	repo := func(name string) M { return M{"name": name, "full_name": "alex/" + name, "default_branch": "main"} }
+	w.webhook("push", M{"ref": "refs/heads/main", "repository": repo("harbor")})
+	w.starts("a private one", "alex/standards reconcile.yml repo=id:77")
+	w.webhook("push", M{"ref": "refs/heads/main", "repository": repo("atlas")})
+	w.starts("a public one", "alex/standards reconcile.yml repo=atlas")
+}
+
 func TestTheNightsBeginByThemselvesAndOnce(t *testing.T) {
 	w := signedIn(t)
 	w.connected()

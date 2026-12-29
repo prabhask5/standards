@@ -30,7 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
-from standards_ci import app, night, standard  # noqa: E402  (what a failed night's issue says is read as a run reads it)
+from standards_ci import app, github, night, standard  # noqa: E402  (what a failed night's issue says is read as a run reads it)
 from standards_ci import seal as sealed  # noqa: E402
 
 # This repository (owner/name): where the pipeline and the standard live. In Actions it is the
@@ -653,7 +653,7 @@ def keep_checklist(gh: GitHub, repo: dict) -> None:
 def still_there(gh: GitHub, name: str) -> dict | None:
     """The whole repository; None for one that was deleted since the run was asked for, which leaves nothing to do."""
     try:
-        return gh.get(f"/repos/{name}")
+        return gh.get(f"/repositories/{number}" if (number := name.split("/")[1].removeprefix("id:")) != name.split("/")[1] else f"/repos/{name}")
     except GitHubError as e:
         if e.status != 404:
             raise
@@ -716,7 +716,7 @@ def check_night(gh: GitHub, repo: dict, now: float) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--repo", action="append", help="only these repositories (by name)")
+    ap.add_argument("--repo", action="append", help="only these repositories (by name, or id:NUMBER)")
     ap.add_argument("--only", help="comma-separated steps: " + ",".join(STEPS))
     ap.add_argument("--standard", default=str(ROOT / "standard.toml"))
     args = ap.parse_args(argv)
@@ -741,6 +741,7 @@ def main(argv: list[str] | None = None) -> int:
     repos = [r for r in repos if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived") and r["name"] != "standards-line"]
     held = std.get("repositories", "all")
     repos = [r for r in repos if held == "all" or r["name"] in held or r["full_name"] == STANDARDS_REPO]
+    github.hides(repos)
     # The list endpoint returns abbreviated repositories: no merge settings, no
     # security_and_analysis. Compare against the full object, or every run "changes" everything.
     if not args.repo:
@@ -762,7 +763,7 @@ def main(argv: list[str] | None = None) -> int:
         skip = {"night" if x == "nightly" else x for x in std.get("repos", {}).get(repo["name"], {}).get("skip", [])}
         if repo["full_name"] == STANDARDS_REPO and mine:
             skip |= {"start", "ruleset", "secrets", "files", "night", "audit"}  # it takes its own new versions, and is no project
-        print(f"{repo['full_name']} ({'private' if repo['private'] else 'public'})")
+        print(f"{repo['full_name']} ({f"private, id:{repo['id']}" if repo['private'] else 'public'})")
         gh.said = []
         if not mine and (other := called(gh, repo)) and other != STANDARDS_REPO:
             print(f"    left to {other}, which it calls")  # its owner has a copy of their own by now, and two would undo each other's work
