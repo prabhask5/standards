@@ -50,8 +50,8 @@ def built(folder: Path, **about) -> bytes:
 
 
 class Page:
-    """get, as far as signing sees it."""
-    origin = "https://get.example.com"
+    """The dashboard, as far as signing sees it."""
+    origin = "https://ci.example.com"
 
     def __init__(self, app: bytes):
         self.files = {"new": app}
@@ -178,7 +178,7 @@ class Signing(unittest.TestCase):
         self.assertEqual(about["ends"], (datetime.now(timezone.utc).date() + timedelta(days=365)).isoformat())
         info, rights = self.inside(ipa)
         self.assertEqual((info["CFBundleIdentifier"], info["CFBundleShortVersionString"], info["CFBundleVersion"], info["StandardsPreview"], info["StandardsKey"], info["StandardsUpdates"]),
-                         (f"{iphone.prefix()}.notes", "1.0.0", "1", 0, about["key"], "https://get.example.com/u/notes"))
+                         (f"{iphone.prefix()}.notes", "1.0.0", "1", 0, about["key"], "https://ci.example.com/hooks/apps/u/notes"))
         self.assertEqual([g["CFBundleURLSchemes"] for g in info["CFBundleURLTypes"]], [[f"{iphone.prefix()}.notes"], ["notes"]])
         self.assertEqual((rights["aps-environment"], rights["application-identifier"]), ("production", f"{fake.TEAM}.{iphone.prefix()}.notes"))
         widget, its = self.inside(ipa, "Widgets")
@@ -296,15 +296,6 @@ class Signing(unittest.TestCase):
         at = date(2026, 12, 26)
         self.assertEqual([signing.renews(d, at) for d in ("2027-01-19", "2025-12-27", "2025-12-26", "2024-02-29", "", "soon")], ["2027-01-19", "2026-12-27", "2026-12-26", "2027-02-28", "", ""])
 
-    def test_what_is_pressed_on_the_dashboard(self):
-        said = []
-        get = mock.Mock(call=lambda _m, _p, body: said.append(json.loads(body)))
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            for words in ("try 3 41", "back 3 1.4.0", "gone 3 1.5.0", "", "back 3 41", "try 3 1.4.0", "try 3 41; rm"):
-                signing.want(get, words)
-        self.assertEqual(said, [{"number": 3, "pull": 41}, {"number": 3, "back": "1.4.0"}, {"number": 3, "gone": "1.5.0"}])
-        self.assertEqual(out.getvalue().count("Nothing like that"), 3)
-
     def test_what_fails_for_a_moment_is_tried_three_times(self):
         runs, waits = [], []
 
@@ -315,7 +306,7 @@ class Signing(unittest.TestCase):
             return 1
 
         env = {k: "FAKE" for k in ("APPLE_ISSUER", "APPLE_KEY_ID", "APPLE_KEY", "APPLE_SIGNING_KEY")}
-        with mock.patch.dict(os.environ, {**env, "APPLE_MEMBERSHIP": "2020-01-19"}), mock.patch.object(signing.Signer, "run", run), mock.patch.object(signing, "Get", return_value=self.page), \
+        with mock.patch.dict(os.environ, {**env, "APPLE_MEMBERSHIP": "2020-01-19"}), mock.patch.object(signing.Signer, "run", run), mock.patch.object(signing, "there", return_value=self.page), \
                 mock.patch.object(signing.time, "sleep", waits.append), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(signing.main(), 0)
         self.assertEqual((len(runs), waits), (3, [0, 60, 300]))

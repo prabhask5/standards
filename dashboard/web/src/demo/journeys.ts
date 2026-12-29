@@ -20,7 +20,7 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 /** Opens the entry of a list with this title. */
 const open = (title: string): Part => ({
   tap: () => {
-    const all = [...document.querySelectorAll<HTMLElement>("#app .entry .what > a")].filter((a) => a.checkVisibility());
+    const all = [...document.querySelectorAll<HTMLElement>("#app .entry .what a.title")].filter((a) => a.checkVisibility());
     return all.find((a) => a.textContent === title) ?? all.find((a) => a.textContent?.includes(title));
   },
 });
@@ -645,7 +645,10 @@ export const journeys = (): Journey[] => [
     name: "An app on your iPhone",
     says: "Trying it, installing it, and what Apple wants.",
     to: "/pulls/alex/harbor/41",
-    first: (w) => void (w.previews.get("alex/harbor/41")!.state = "none"),
+    first: (w) => {
+      w.previews.get("alex/harbor/41")!.state = "none";
+      w.apps.iphone = true;
+    },
     steps: [
       { part: "A pull request with an app", says: "A pull request that changes an iPhone app has one more tab.", do: { tap: "iPhone" } },
       { says: "The app is not built yet, but its screens were photographed.", do: see(heading("What looks different")) },
@@ -668,28 +671,22 @@ export const journeys = (): Journey[] => [
       { part: "Trying it", says: "It is signed for your iPhone, and says how far it is.", plays: true },
       {
         says: "Ready, beside the app you have.",
-        do: [
-          { tap: "Install preview" },
-          {
-            then: (w) => {
-              w.previews.get("alex/harbor/41")!.state = "installed";
-              w.tell("iphone");
-            },
-          },
-        ],
+        do: { tap: "Install" },
       },
+      { says: "iOS asks, as it does for every app from outside its store.", do: { tap: "Install" } },
+      { says: "It goes onto the Home Screen.", plays: true },
       { says: "On the iPhone. It is good, so it goes in.", do: [{ tap: "Merge" }, HOME, see(heading("Running now"))] },
       { part: "The new version", says: "Main runs with it. Then the next version is signed.", plays: true, do: TOP },
       {
         says: "The new version is there, and says which one you have.",
         do: rings("Lantern 1.6.0 is ready", { title: "✅ Harbor 1.5.0 is ready", text: "Retries wait longer each time." }),
       },
-      { says: "This one opens the page where it is installed.", do: RUNG },
+      { says: "This one opens your apps. What is new stands first.", do: RUNG },
+      { says: "One press more, and iOS asks.", do: [{ tap: its("Harbor", "Update") }, { tap: "Install" }] },
+      { says: "It takes the place of the one before, and what is in it stays.", plays: true },
       {
-        says: "The demo stays here. On Home it is one press as well.",
+        says: "That was all: from the merge to the iPhone.",
         do: [
-          { tap: its("is ready", "Install") },
-          { then: (w) => w.installs("alex/harbor") },
           PULLS,
           { tap: "Merged and closed" },
           open("Retries wait longer"),
@@ -698,7 +695,7 @@ export const journeys = (): Journey[] => [
         ],
       },
       {
-        says: "Installed. A day later there is nothing to try any more.",
+        says: "A day later there is nothing to try any more.",
         do: HOME,
       },
       {
@@ -714,18 +711,17 @@ export const journeys = (): Journey[] => [
           },
           see(heading("Main, everywhere")),
           open("lantern"),
-          see(having(".row", "iPhone app")),
+          see(heading("Versions")),
         ],
       },
-      { says: "Its version, how long it opens, and what is on your iPhone.", do: { tap: "Go back" } },
-      { says: "Back to an earlier version. Which one?", do: { choose: "To which version", to: "1.3.0" } },
+      { says: "Every version that is kept. Back to an earlier one.", do: { tap: its("1.3.0", "Go back to it") } },
       { says: "It gets a new number: an iPhone never installs an older one.", do: { tap: "Go back" } },
       { says: "It is signed.", plays: true },
       {
         says: "It is the newest now, and your iPhone has an older one.",
-        do: [{ tap: "Go back" }, { choose: "To which version", to: "none" }],
+        do: { tap: "Withdraw" },
       },
-      { says: "Or it is only not offered any more.", do: { tap: "Withdraw" } },
+      { says: "Or one is only not offered any more.", do: { tap: "Withdraw" } },
       { says: "Then the one before is the newest again.", plays: true },
       {
         says: "The page follows by itself.",
@@ -740,7 +736,11 @@ export const journeys = (): Journey[] => [
           { tap: "Release" },
         ],
       },
-      { part: "By hand", says: "A version comes by itself with every merge. This asks for one now.", do: { tap: "Release" } },
+      {
+        part: "By hand",
+        says: "A version comes by itself with every merge. This asks for one now.",
+        do: { tap: "Release" },
+      },
       { says: "Main is tested first, and then it is signed.", plays: true },
       {
         says: "There it is.",
@@ -778,7 +778,7 @@ export const journeys = (): Journey[] => [
       { says: "What could not be signed is told with why.", do: [RUNG, HOME, TOP] },
       {
         says: "That needs you, so it is on the first page, too.",
-        do: [more("Repositories"), open("lantern"), see(having(".row", "iPhone app"))].flat(),
+        do: [more("Repositories"), open("lantern")].flat(),
       },
       {
         says: "It stays until a version could be signed.",
@@ -802,12 +802,13 @@ export const journeys = (): Journey[] => [
         },
       },
       { part: "Two iPhones", says: "Two iPhones, each with what it has.", do: rings("Your iPhone is added") },
-      { says: "It can have the apps now.", do: [RUNG, { tap: /^Notifications about this app/ }] },
+      { says: "It can have the apps now.", do: [RUNG, open("Lantern"), { tap: /^Notifications about this app/ }] },
       {
         says: "No more notifications about this one.",
         do: {
           then: (w) => {
             Object.assign(w.app("alex/lantern"), { installed: [], earlier: [] });
+            delete w.app("alex/lantern").newest!.notes;
             w.tell("iphone");
           },
         },
@@ -881,12 +882,180 @@ export const journeys = (): Journey[] => [
               w.tell("iphone");
             },
           },
+          HOME,
         ],
       },
       { says: "The last one. And below, two are being signed.", do: see(heading("Running now")) },
       { says: "Two versions are made at once.", do: rings("membership ends on") },
       { says: "The one thing that costs money, a month before it runs out.", do: RUNG },
       { says: "That was the app." },
+    ],
+  },
+  {
+    id: "apps",
+    name: "All your iPhone apps",
+    says: "Installing them, adding an iPhone, and what runs out.",
+    to: "/apps",
+    first: (w) => {
+      w.apps.iphone = true;
+      hasOlder(w, "alex/lantern");
+    },
+    steps: [
+      {
+        part: "All of them",
+        says: "Your own apps, without the App Store. One has a new version.",
+        do: { tap: its("Lantern", "Update") },
+      },
+      { says: "iOS asks. First, no.", do: { tap: "Cancel" } },
+      { says: "Nothing has changed.", do: [{ tap: its("Lantern", "Update") }, { tap: "Install" }] },
+      { says: "Now yes. It says how far it is, and when iOS puts it on the Home Screen.", plays: true },
+      {
+        says: "It is the newest one.",
+        do: { then: (w) => (hasOlder(w, "alex/harbor"), w.apps.stuck("alex/harbor")) },
+      },
+      {
+        says: "Now and then iOS fetches nothing, and says nothing. Here it is said, with why.",
+        do: [{ tap: its("Harbor", "Install again") }, { tap: "Install" }],
+      },
+      { says: "Once more is enough.", plays: true },
+      {
+        says: "It is there.",
+        do: {
+          then: (w) => {
+            runsOut(w, "alex/harbor", 20);
+            w.app("alex/lantern").installed = [];
+            w.tell("iphone");
+          },
+        },
+      },
+      {
+        part: "What runs out",
+        says: "Apple's signature lasts a year. It is made again in time, and one press puts it on.",
+        do: { then: (w) => (runsOut(w, "alex/harbor", -2), w.tell("iphone")) },
+      },
+      {
+        says: "After its last day it opens no more. What is in it is still there.",
+        do: [{ tap: its("Harbor", "Renew") }, { tap: "Install" }],
+      },
+      { says: "And it opens again.", plays: true },
+      {
+        says: "The other one is not on this iPhone at all.",
+        do: {
+          then: (w) => {
+            w.phones.trouble = TERMS;
+            w.app("alex/lantern").trouble = { ...TERMS, title: "Another account has its identifier" };
+            w.phones.membership = new Date(Date.now() + 12 * 24 * HOUR).toISOString().slice(0, 10);
+            w.tell("iphone");
+          },
+        },
+      },
+      {
+        says: "What Apple wants stands above them, and what cannot be signed says so.",
+        do: see(heading("Your iPhones")),
+      },
+      {
+        says: "The membership is named a month before it ends. Without it nothing new is signed.",
+        do: [
+          {
+            then: (w) => {
+              delete w.phones.trouble;
+              delete w.app("alex/lantern").trouble;
+              w.phones.membership = "2027-12-01";
+              w.app("alex/lantern").making = { version: "1.6.0", state: "signing", step: 9, of: 26, at: ago(40_000) };
+              w.tell("iphone");
+            },
+          },
+          TOP,
+        ],
+      },
+      { says: "That is over, and a new version is being signed.", do: open("Harbor") },
+      {
+        part: "A pull request of one",
+        says: "An app opens on its repository's page, with what can be tried.",
+        do: [see(heading("Pull requests to try")), { tap: "Try it" }],
+      },
+      { says: "It is signed for this iPhone.", plays: true },
+      {
+        says: "It goes beside the app, with a band on its icon.",
+        do: [{ tap: its("#41", "Install") }, { tap: "Install" }],
+      },
+      { says: "The app itself stays as it is.", plays: true, do: more("iPhone apps") },
+      { says: "It is among the others until it is merged.", do: [see(heading("Your iPhones")), { tap: /^iPhone 18 Pro/ }] },
+      {
+        part: "Your iPhones",
+        says: "Each has a name.",
+        do: [{ type: "Its name", text: "Alex's iPhone" }, { tap: "Save" }],
+      },
+      { says: "And can go off the list.", do: [{ tap: /^Alex's iPhone/ }, { tap: "Remove" }] },
+      { says: "What was on it goes on opening.", do: TOP },
+      { says: "Now the page does not know which iPhone it is on.", do: { tap: "Add this iPhone" } },
+      { part: "Adding one", says: "Three steps. The first is a profile, which only asks for the iPhone's number.", do: { tap: "Begin" } },
+      { says: "iOS asks whether to download it.", do: { tap: "Allow" } },
+      { says: "The page goes on by itself after each step.", plays: true },
+      { says: "It is ready, and nothing had to be typed.", do: { tap: "Show them" } },
+      {
+        says: "None of them is on it yet.",
+        do: {
+          then: (w) => {
+            w.phones.phones.push({ id: "phone-9", name: "iPhone Air", state: "new", added: ago(HOUR), seen: ago(HOUR), ios: "27.0" });
+            w.apps.this = "";
+            w.tell("iphone");
+          },
+        },
+      },
+      {
+        says: "Another one is new, and Apple is told. Opened anew, the page asks where it is.",
+        do: [
+          see(heading("Your iPhones")),
+          { then: (w) => ((w.phones.phones.at(-1)!.state = "checking"), w.tell("iphone")) },
+          { then: (w) => ((w.phones.phones.at(-1)!.state = "signing"), w.tell("iphone")) },
+          TOP,
+          {
+            then: (w) => {
+              w.phones.phones = w.phones.phones.slice(0, 1);
+              w.tell("iphone");
+            },
+          },
+          { tap: "iPhone 18 Pro", among: ".notice" },
+        ],
+      },
+      {
+        says: "Said once, and it knows what is there.",
+        do: [
+          {
+            then: (w) => {
+              w.apps.iphone = false;
+              w.phones.phones.push({ id: "phone-9", name: "iPhone Air", state: "ready", added: ago(HOUR), seen: ago(HOUR), ios: "27.0" });
+              w.app("alex/harbor").installed = [];
+              w.tell("iphone");
+            },
+          },
+          TOP,
+        ],
+      },
+      {
+        part: "On a computer",
+        says: "On a computer it says how many iPhones have it.",
+        do: { tap: its("Harbor", "Send to my iPhone") },
+      },
+      { says: "Nothing can be installed from there. So it goes to the iPhone, as a notification.", do: RUNG },
+      {
+        says: "Pressed there, it opens this page. Without the other iPhone it speaks of yours alone.",
+        do: [
+          ...more("iPhone apps"),
+          { then: (w) => ((w.phones.phones = w.phones.phones.slice(0, 1)), delete w.app("alex/lantern").newest, w.tell("iphone")) },
+          open("Harbor"),
+        ],
+      },
+      { says: "Adding an iPhone begins on the iPhone, too.", do: [...more("iPhone apps"), { tap: /^Add an iPhone/ }] },
+      {
+        says: "This address, once.",
+        do: { then: (w) => (w.apps.adds("iPhone 17"), w.phones.phones.forEach((p) => p.state === "new" && (p.state = "checking"))) },
+      },
+      { says: "And it shows here, too, how far that is.", plays: true, do: more("iPhone apps") },
+      { says: "Before there is any app, it says how one begins.", do: [{ then: (w) => w.be({ noApps: true }) }, visit("/apps")] },
+      { says: "That one is not made here.", do: visit("/apps/none") },
+      { says: "And a link to an app that has ended says so." },
     ],
   },
   {
@@ -2002,7 +2171,7 @@ export const journeys = (): Journey[] => [
       },
       {
         says: "They come in one after the other and run beside each other.",
-        do: { tap: () => having(".entry", "A search in the map")()?.querySelector(".what > a"), soon: true },
+        do: { tap: () => having(".entry", "A search in the map")()?.querySelector(".what a.title"), soon: true },
       },
       { says: "Each as it goes.", do: HOME },
       { says: "Home counts down as they end.", plays: true },
@@ -2018,7 +2187,7 @@ export const journeys = (): Journey[] => [
       {
         part: "Main breaks",
         says: "Main runs with it. Look at it while it does.",
-        do: { tap: () => having(".entry", "Tiles are read twice")()?.querySelector(".what > a"), soon: true },
+        do: { tap: () => having(".entry", "Tiles are read twice")()?.querySelector(".what a.title"), soon: true },
       },
       {
         says: "It is planned, and its suites begin.",

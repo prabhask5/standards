@@ -218,7 +218,7 @@ func New(now time.Time) *GitHub {
 		}
 	}
 	g.files[Owner+"/atlas/tests/ci.toml"] = "[release]\npackages = [\"crates\"]\n"
-	g.files[Owner+"/standards/standard.toml"] = "[iphone]\nprefix = \"com.example\"\nget = \"" + AppsPage + "\"\n\n[iphone.budgets]\nsize_mb = 100\n"
+	g.files[Owner+"/standards/standard.toml"] = "[iphone]\nprefix = \"com.example\"\ndomain = \"example.com\"\n\n[iphone.budgets]\nsize_mb = 100\n"
 	g.Branches[Owner+"/harbor/standards/pictures-iphone-41"] = strings.Repeat("4", 40)
 	g.files[Owner+"/harbor/pictures.json"] = Looks
 	for name, shot := range shots() {

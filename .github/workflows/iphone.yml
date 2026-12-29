@@ -1,16 +1,11 @@
 name: iphone
 
-# Signs the owner's iPhone apps and gives them to the page they are installed from (ARCHITECTURE.md § iPhone apps).
+# Signs the owner's iPhone apps and gives them to the dashboard, from which they are installed (ARCHITECTURE.md § iPhone apps).
 # It is the one place with Apple's keys, and runs nothing of any app. It is told nothing: it looks at what is due.
 # This run may be read by everybody: an app has a number here, and its name nowhere.
 
 on:
-  workflow_dispatch:
-    inputs:
-      wanted:
-        description: "From the dashboard: try <app's number> <pull request>, back <app's number> <version>, or gone <app's number> <version>"
-        type: string
-        default: ""
+  workflow_dispatch: # the dashboard's, when somebody pressed something or added an iPhone
   schedule:
     - cron: "41 * * * *" # what the webhook starts at once is found here an hour later at most
 
@@ -28,7 +23,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      id-token: write # shows the page which run this is
+      id-token: write # shows the dashboard which run this is
     outputs:
       due: ${{ steps.look.outputs.due }}
     steps:
@@ -38,8 +33,7 @@ jobs:
       - id: look
         env:
           GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }} # reads which versions a private repository tagged
-          WANTED: ${{ inputs.wanted }}
-        run: python3 ci/standards.py iphone look --wanted "$WANTED"
+        run: python3 ci/standards.py iphone look
 
   sign:
     name: sign

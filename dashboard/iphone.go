@@ -3,11 +3,9 @@ package main
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -18,26 +16,27 @@ import (
 	"time"
 )
 
-// The owner's iPhone apps, as the page they are installed from has them (get, ARCHITECTURE.md § iPhone apps).
-// That page says all of it whenever something changes, with a word it signs itself; nothing of it is decided
-// here. What is pressed here starts standards' `iphone` workflow, like what is pressed there.
+// What the dashboard shows of the owner's iPhone apps, and what can be pressed. The apps themselves, their files and
+// the iPhones are in shelf.go; what signs them is standards' `iphone` workflow.
 
-// phoneBoard is what the page says, and phonesFile where it is kept.
+// phoneBoard is how the apps stand, without what only signing and installing need.
 type phoneBoard struct {
-	Phones []struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		State string `json:"state"`
-		Added int64  `json:"added"`
-	} `json:"phones"`
-	Apple struct {
+	Phones []boardPhone `json:"phones"`
+	Apple  struct {
 		Trouble    *phoneTrouble `json:"trouble"`
 		Membership string        `json:"membership"`
 	} `json:"apple"`
 	Apps []boardApp `json:"apps"`
 }
 
-const phonesFile = "iphone.json"
+type boardPhone struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	State string `json:"state"`
+	Added int64  `json:"added"`
+	IOS   string `json:"ios"`
+	Seen  int64  `json:"seen"`
+}
 
 type phoneTrouble struct {
 	Title string `json:"title"`
@@ -61,51 +60,61 @@ type boardMaking struct {
 }
 
 type boardApp struct {
-	ID     string `json:"id"`
-	Number int    `json:"number"`
-	Name   string `json:"name"`
-	Repo   string `json:"repo"`
-	Icon   int64  `json:"icon"` // when it changed
-	Ended  bool   `json:"ended"`
-	Newest *struct {
-		Version string `json:"version"`
-		Build   int    `json:"build"`
-		At      int64  `json:"at"`
-		Ends    string `json:"ends"`
-		Size    int64  `json:"size"`
-		Notes   []struct {
-			Text string `json:"text"`
-			Pull int    `json:"pull"`
-		} `json:"notes"`
-	} `json:"newest"`
-	Earlier []struct {
-		Version string `json:"version"`
-		At      int64  `json:"at"`
-	} `json:"earlier"`
+	ID       string         `json:"id"`
+	Number   int            `json:"number"`
+	Name     string         `json:"name"`
+	Repo     string         `json:"repo"`
+	Icon     int64          `json:"icon"` // when it changed
+	Ended    bool           `json:"ended"`
+	Bundle   string         `json:"bundle"`
+	Newest   *boardVersion  `json:"newest"`
+	Earlier  []boardEarlier `json:"earlier"`
+	Making   *boardMaking   `json:"making"`
+	Here     []boardHere    `json:"here"`
+	Previews []boardPreview `json:"previews"`
+}
+
+type boardVersion struct {
+	Version string      `json:"version"`
+	Build   int         `json:"build"`
+	At      int64       `json:"at"`
+	Ends    string      `json:"ends"`
+	Size    int64       `json:"size"`
+	Notes   []shelfNote `json:"notes"`
+}
+
+type boardEarlier struct {
+	Version string `json:"version"`
+	At      int64  `json:"at"`
+}
+
+type boardHere struct {
+	Phone   string `json:"phone"`
+	Pull    int    `json:"pull"`
+	Version string `json:"version"`
+	Build   int    `json:"build"`
+	At      int64  `json:"at"`
+	Ends    string `json:"ends"`
+}
+
+type boardPreview struct {
+	Pull   int          `json:"pull"`
+	Title  string       `json:"title"`
+	State  string       `json:"state"`
+	Ready  bool         `json:"ready"`
+	Build  int          `json:"build"`
+	Bundle string       `json:"bundle"`
+	At     int64        `json:"at"`
+	Size   int64        `json:"size"`
 	Making *boardMaking `json:"making"`
-	Here   []struct {
-		Phone   string `json:"phone"`
-		Pull    int    `json:"pull"`
-		Version string `json:"version"`
-		Build   int    `json:"build"`
-		At      int64  `json:"at"`
-		Ends    string `json:"ends"`
-	} `json:"here"`
-	Previews []struct {
-		Pull   int          `json:"pull"`
-		State  string       `json:"state"`
-		Ready  bool         `json:"ready"`
-		At     int64        `json:"at"`
-		Size   int64        `json:"size"`
-		Making *boardMaking `json:"making"`
-	} `json:"previews"`
 }
 
 // ---- What the API says of it ------------------------------------------------------------------------
 
 // Phones is all there is to know of the owner's iPhone apps.
 type Phones struct {
-	Page       string     `json:"page"` // where they are installed from; nothing until there is one
+	Page       string     `json:"page"`           // where they are installed from; nothing until there is an app or an iPhone
+	This       string     `json:"this,omitempty"` // which of the iPhones the browser that asks is on
 	Phones     []Phone    `json:"phones"`
 	Apps       []PhoneApp `json:"apps"`
 	Trouble    *Trouble   `json:"trouble,omitempty"`    // Apple's own, which holds up every app
@@ -117,6 +126,8 @@ type Phone struct {
 	Name  string    `json:"name"`
 	State string    `json:"state" one:"new,checking,signing,ready"`
 	Added time.Time `json:"added"`
+	IOS   string    `json:"ios,omitempty"`
+	Seen  time.Time `json:"seen,omitzero"` // when it was last heard of: an app that opened, or that it was added
 }
 
 type PhoneApp struct {
@@ -125,6 +136,9 @@ type PhoneApp struct {
 	Repo      string       `json:"repo"`
 	Icon      string       `json:"icon,omitempty"` // takes the same token
 	Page      string       `json:"page"`           // its own there
+	Open      string       `json:"open,omitempty"` // a link that opens it, on an iPhone that has it
+	Here      *OnThis      `json:"here,omitempty"` // how it stands on the iPhone that asks
+	Previews  []AppPreview `json:"previews"`       // what open pull requests make of it, to try beside it
 	Newest    *AppVersion  `json:"newest,omitempty"`
 	Earlier   []AppVersion `json:"earlier"` // that can come back, the newest first
 	Changes   int          `json:"changes"` // on the default branch that no version has yet
@@ -140,6 +154,19 @@ type AppVersion struct {
 	Ends     string    `json:"ends,omitempty"` // the last day it opens
 	Size     int64     `json:"size,omitempty"`
 	Notes    []string  `json:"notes,omitempty"`
+}
+
+// AppPreview is what one pull request makes of an app.
+type AppPreview struct {
+	Pull    int       `json:"pull"`
+	Title   string    `json:"title"`
+	At      time.Time `json:"at"`
+	Ready   bool      `json:"ready"` // signed as it is now; else it can be asked for
+	Size    int64     `json:"size,omitempty"`
+	Making  *Making   `json:"making,omitempty"`
+	Trouble *Trouble  `json:"trouble,omitempty"`
+	Open    string    `json:"open,omitempty"`
+	Here    *OnThis   `json:"here,omitempty"`
 }
 
 // Making is a signature that is being made.
@@ -242,29 +269,61 @@ func (s *Server) phones() Phones {
 	v, _ := s.store.Settings()
 	s.watch.state.mu.RLock()
 	defer s.watch.state.mu.RUnlock()
-	return s.watch.state.phonesNow(v.Silent)
+	return s.watch.state.phonesNow(s.address, v.Silent)
 }
 
-func (st *State) phonesNow(silent []string) Phones {
-	out := Phones{Page: st.AppsPage, Phones: []Phone{}, Apps: []PhoneApp{}}
-	b := st.Board
-	if b == nil || st.AppsPage == "" {
+// phonesFor is the same as one browser sees it: with what the iPhone it is on has.
+func (s *Server) phonesFor(r *http.Request) Phones {
+	out := s.phones()
+	me, err := s.who(r)
+	if err != nil || me.browser == nil {
 		return out
 	}
-	out.Page, out.Trouble, out.Membership = st.AppsPage+"/apps", b.Apple.Trouble.said(), b.Apple.Membership
+	s.shelf.mu.Lock()
+	defer s.shelf.mu.Unlock()
+	h, now := &s.shelf.is, time.Now()
+	out.This = h.On[me.browser.ID]
+	if out.This == "" {
+		return out
+	}
+	for i := range out.Apps {
+		if a := h.app(out.Apps[i].ID); a != nil {
+			out.Apps[i].Here = h.onThis(a, 0, out.This, now)
+			for j := range out.Apps[i].Previews {
+				out.Apps[i].Previews[j].Here = h.onThis(a, out.Apps[i].Previews[j].Pull, out.This, now)
+			}
+		}
+	}
+	return out
+}
+
+func opens(bundle string) string {
+	if bundle == "" {
+		return ""
+	}
+	return bundle + "://"
+}
+
+func (st *State) phonesNow(address string, silent []string) Phones {
+	out := Phones{Phones: []Phone{}, Apps: []PhoneApp{}}
+	b := st.Board
+	if b == nil || len(b.Apps)+len(b.Phones) == 0 {
+		return out
+	}
+	out.Page, out.Trouble, out.Membership = address+"/apps", b.Apple.Trouble.said(), b.Apple.Membership
 	names := map[string]string{}
 	for _, p := range b.Phones {
 		names[p.ID] = p.Name
-		out.Phones = append(out.Phones, Phone{p.ID, p.Name, p.State, at(p.Added)})
+		out.Phones = append(out.Phones, Phone{p.ID, p.Name, p.State, at(p.Added), p.IOS, at(p.Seen)})
 	}
 	for _, a := range b.Apps {
 		if a.Ended {
 			continue
 		}
-		one := PhoneApp{ID: a.ID, Name: a.Name, Repo: a.Repo, Page: out.Page + "/" + a.ID, Earlier: []AppVersion{}, Installed: []Installed{},
+		one := PhoneApp{ID: a.ID, Name: a.Name, Repo: a.Repo, Page: out.Page + "/" + a.ID, Earlier: []AppVersion{}, Installed: []Installed{}, Previews: []AppPreview{}, Open: opens(a.Bundle),
 			Making: a.Making.said(), Trouble: a.Making.trouble(), Changes: st.AppChanges[a.Repo], Pushes: !slices.Contains(silent, a.ID)}
-		if drawn := st.Icons[a.ID]; drawn != 0 {
-			one.Icon = fmt.Sprintf("/api/v1/iphone/%s/icon?%d", a.ID, drawn)
+		if a.Icon != 0 {
+			one.Icon = fmt.Sprintf("/api/v1/iphone/%s/icon?%d", a.ID, a.Icon)
 		}
 		if n := a.Newest; n != nil {
 			one.Newest = &AppVersion{Version: n.Version, Released: at(n.At), Ends: n.Ends, Size: n.Size, Notes: []string{}}
@@ -278,6 +337,11 @@ func (st *State) phonesNow(silent []string) Phones {
 		for _, h := range a.Here {
 			if h.Pull == 0 && names[h.Phone] != "" {
 				one.Installed = append(one.Installed, Installed{h.Phone, names[h.Phone], h.Version, at(h.At), h.Ends, a.Newest != nil && a.Newest.Build > h.Build})
+			}
+		}
+		for _, p := range a.Previews {
+			if p.State == "open" {
+				one.Previews = append(one.Previews, AppPreview{Pull: p.Pull, Title: p.Title, At: at(p.At), Ready: p.Ready, Size: p.Size, Making: p.Making.said(), Trouble: p.Making.trouble(), Open: opens(p.Bundle)})
 			}
 		}
 		out.Apps = append(out.Apps, one)
@@ -294,81 +358,28 @@ func (p Phones) of(repo string) *PhoneApp {
 	return nil
 }
 
-// ---- What the page says ------------------------------------------------------------------------------
-
 const appID = `[a-z][a-z0-9-]{1,29}`
 
 var anApp = regexp.MustCompile(`^` + appID + `$`)
 
 func iconName(id string) string { return filepath.Join("icons", id+".png") }
 
-// hookPhone is the page: everything it has, or an icon that was asked for in the answer to that.
-func (s *Server) hookPhone(w http.ResponseWriter, r *http.Request) {
-	s.watch.state.mu.RLock()
-	page := s.watch.state.AppsPage
-	s.watch.state.mu.RUnlock()
-	if page == "" {
-		plain(w, 503, "standard.toml names no page for iPhone apps, or it has not been read yet")
-		return
-	}
-	if _, err := s.appsKey.by(page).signedBy(r.Context(), bearer(r), time.Now()); err != nil {
-		plain(w, 401, "not signed by "+page)
-		return
-	}
-	if id := r.URL.Query().Get("icon"); id != "" {
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 300_000))
-		if err != nil || !anApp.MatchString(id) || !strings.HasPrefix(string(data), "\x89PNG\r\n\x1a\n") {
-			plain(w, 400, "not an icon")
-			return
-		}
-		if err := s.store.write(iconName(id), data); err != nil {
-			plain(w, 503, "the data directory cannot be written")
-			return
-		}
-		s.watch.state.mu.Lock()
-		if a := s.watch.state.Board.app(id); a != nil {
-			icons := maps.Clone(s.watch.state.Icons)
-			icons[id] = a.Icon
-			s.watch.state.Icons = icons
-		}
-		s.watch.state.mu.Unlock()
-		s.watch.dirty.Store(true)
-		s.watch.show()
-		reply(w, map[string]any{})
-		return
-	}
-	var b phoneBoard
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&b); err != nil {
-		plain(w, 400, "not what the page has")
-		return
-	}
-	for _, a := range b.Apps {
-		if !anApp.MatchString(a.ID) {
-			plain(w, 400, "not an app")
-			return
-		}
-	}
-	missing := []string{}
+// phonesSaid: something about the apps has changed. It is shown, and what is new in it goes to the phone.
+func (s *Server) phonesSaid(b *phoneBoard) {
 	s.watch.state.mu.Lock()
 	had := s.watch.state.Board
-	s.watch.state.Board = &b
-	for _, a := range b.Apps {
-		if a.Icon != 0 && s.watch.state.Icons[a.ID] != a.Icon {
-			missing = append(missing, a.ID)
-		}
-	}
+	s.watch.state.Board = b
 	s.watch.state.mu.Unlock()
 	s.watch.dirty.Store(true)
 	s.watch.show()
 	if v, err := s.store.Settings(); err == nil {
-		s.notify.phones(had, &b, page+"/apps", v.Silent, time.Now())
+		s.notify.phones(had, b, v.Silent, time.Now())
 	}
 	for _, a := range b.Apps { // a version that is new here has some of main's changes
 		if was := had.app(a.ID); a.Newest != nil && (was == nil || was.Newest == nil || was.Newest.Version != a.Newest.Version) {
 			s.watch.poke(a.Repo + keyAbout)
 		}
 	}
-	reply(w, map[string]any{"icons": missing})
 }
 
 func reply(w http.ResponseWriter, v any) {
@@ -386,32 +397,6 @@ func (b *phoneBoard) app(id string) *boardApp {
 		}
 	}
 	return nil
-}
-
-var pageOf = regexp.MustCompile(`(?ms)^\[iphone\]\s*$(.*?)(?:^\[|\z)`)
-var getOf = regexp.MustCompile(`(?m)^get\s*=\s*"(https://[^"/]+|http://localhost:\d+)"`)
-
-// appsPage reads in standard.toml where the owner's apps are installed from.
-func (w *Watcher) appsPage(ctx context.Context, name string) {
-	if name == "" || name != w.whose() {
-		return
-	}
-	var file struct {
-		Content string `json:"content"`
-	}
-	if err := w.gh.Get(ctx, "repos/"+name+"/contents/standard.toml", &file); err != nil {
-		return // (what was read before still holds)
-	}
-	text, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
-	page := ""
-	if m := pageOf.FindSubmatch(text); m != nil {
-		if g := getOf.FindSubmatch(m[1]); g != nil {
-			page = string(g[1])
-		}
-	}
-	w.state.mu.Lock()
-	defer w.state.mu.Unlock()
-	w.state.AppsPage = page
 }
 
 // appChanges is how many commits of the default branch changed the app and are in no version of it.
@@ -462,8 +447,8 @@ func (w *Watcher) appChanges(ctx context.Context, name, branch string) {
 
 // ---- Pages -------------------------------------------------------------------------------------------
 
-func (s *Server) phoneList(http.ResponseWriter, *http.Request) (Phones, error) {
-	return s.phones(), nil
+func (s *Server) phoneList(_ http.ResponseWriter, r *http.Request) (Phones, error) {
+	return s.phonesFor(r), nil
 }
 
 func (s *Server) phoneIcon(w http.ResponseWriter, r *http.Request) {
@@ -494,7 +479,7 @@ func (s *Server) pullPhone(_ http.ResponseWriter, r *http.Request) (PullPhone, e
 	if err != nil {
 		return PullPhone{}, err
 	}
-	all := s.phones()
+	all := s.phonesFor(r)
 	out := PullPhone{State: "none", App: all.of(repo.Name)}
 	number := r.PathValue("number")
 	s.watch.state.mu.RLock()
@@ -594,13 +579,13 @@ func (s *Server) pictures(ctx context.Context, repo, number string) (*Pictures, 
 
 // PhoneDo comes with what is done to an app.
 type PhoneDo struct {
-	Pull    int    `json:"pull,omitempty"`                   // to try
+	Pull    int    `json:"pull,omitempty"`                   // to try, or to send
 	Version string `json:"version,omitempty"`                // to go back to or to withdraw
 	Kind    string `json:"kind,omitempty" one:"minor,patch"` // of a release
 	On      bool   `json:"on,omitempty"`                     // whether its pushes come
 }
 
-var phoneActions = []string{"back", "pushes", "release", "try", "withdraw"}
+var phoneActions = []string{"back", "pushes", "release", "send", "try", "withdraw"}
 
 var appVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
@@ -628,32 +613,38 @@ func (s *Server) phoneDo(_ http.ResponseWriter, r *http.Request) (*PhoneApp, err
 	if err != nil {
 		return nil, refused(err)
 	}
-	return s.phones().of(app.Repo), nil
+	return s.phonesFor(r).of(app.Repo), nil
 }
 
 func (s *Server) phoneAction(ctx context.Context, app PhoneApp, what string, in PhoneDo) error {
-	s.watch.state.mu.RLock()
-	number := s.watch.state.Board.app(app.ID).Number
-	s.watch.state.mu.RUnlock()
-	// Runs of a public repository can be read by everybody: an app is named by its number.
-	want := func(words string, pull int, version string) error {
-		if err := s.dispatch(ctx, s.watch.whose(), "iphone.yml", "main", map[string]string{"wanted": words}); err != nil {
-			return err
+	want := func(what shelfWant) error {
+		err := s.shelves(func(h *shelf) error {
+			a := h.app(app.ID)
+			if a == nil || what.Pull > 0 && a.preview(what.Pull) == nil {
+				return errNotThere
+			}
+			if !slices.Contains(a.Wanted, what) {
+				a.Wanted = append(a.Wanted, what)
+			}
+			a.Making[what.Pull] = &boardMaking{Version: what.Back, Of: 26, Word: "waiting", At: time.Now().UnixMilli()}
+			return nil
+		})
+		if err == nil {
+			s.signs()
 		}
-		s.watch.phoneWaits(app.ID, pull, version)
-		return nil
+		return err
 	}
 	switch what {
 	case "try":
 		if in.Pull < 1 {
 			return errors.New("it does not say which pull request")
 		}
-		return want(fmt.Sprintf("try %d %d", number, in.Pull), in.Pull, "")
+		return want(shelfWant{Pull: in.Pull})
 	case "back":
 		if !slices.ContainsFunc(app.Earlier, func(v AppVersion) bool { return v.Version == in.Version }) {
 			return errors.New("that version is not kept any more")
 		}
-		return want(fmt.Sprintf("back %d %s", number, in.Version), 0, in.Version)
+		return want(shelfWant{Back: in.Version})
 	case "withdraw":
 		if app.Newest == nil || app.Newest.Version != in.Version || !appVersion.MatchString(in.Version) {
 			return errors.New("that is not the newest version any more")
@@ -661,7 +652,14 @@ func (s *Server) phoneAction(ctx context.Context, app PhoneApp, what string, in 
 		if len(app.Earlier) == 0 {
 			return errors.New("there is no version before it that its page could offer")
 		}
-		return s.dispatch(ctx, s.watch.whose(), "iphone.yml", "main", map[string]string{"wanted": fmt.Sprintf("gone %d %s", number, in.Version)})
+		return s.shelves(func(h *shelf) error {
+			for _, v := range h.app(app.ID).Versions {
+				v.Gone = v.Gone || v.Version == in.Version
+			}
+			return nil
+		})
+	case "send":
+		return s.sendToPhone(ctx, app, in.Pull)
 	case "release":
 		if in.Kind != "minor" && in.Kind != "patch" {
 			return errors.New("a release of an app is a minor or a patch")
@@ -697,31 +695,6 @@ func (s *Server) phoneAction(ctx context.Context, app PhoneApp, what string, in 
 	return errNotThere
 }
 
-// phoneWaits shows at once what was pressed, until the page says how it goes on.
-func (w *Watcher) phoneWaits(id string, pull int, version string) {
-	w.state.mu.Lock()
-	b := *w.state.Board
-	b.Apps = slices.Clone(b.Apps)
-	for i := range b.Apps {
-		if a := &b.Apps[i]; a.ID == id {
-			waits := &boardMaking{Version: version, Of: 26, Word: "waiting", At: time.Now().UnixMilli()}
-			if pull == 0 {
-				a.Making = waits
-			}
-			a.Previews = slices.Clone(a.Previews)
-			for j := range a.Previews {
-				if a.Previews[j].Pull == pull {
-					a.Previews[j].Making = waits
-				}
-			}
-		}
-	}
-	w.state.Board = &b
-	w.state.mu.Unlock()
-	w.dirty.Store(true)
-	w.show()
-}
-
 // ---- What waits for the owner -------------------------------------------------------------------------
 
 const appleAccount = "https://developer.apple.com/account"
@@ -754,7 +727,7 @@ func phoneNeeds(all Phones, now time.Time) []Need {
 				return
 			}
 		}
-		out = append(out, Need{Kind: "apple", Repo: repo, Title: t.Title, Text: t.Text, Link: "/", URL: cmp.Or(t.Link, all.Page), At: t.Since})
+		out = append(out, Need{Kind: "apple", Repo: repo, Title: t.Title, Text: t.Text, Link: cmp.Or(map[bool]string{true: "/repos/" + repo}[repo != ""], "/apps"), URL: t.Link, At: t.Since})
 	}
 	if all.Trouble != nil {
 		apple(all.Trouble, "")
@@ -766,7 +739,7 @@ func phoneNeeds(all Phones, now time.Time) []Need {
 		if a.Newest == nil {
 			continue
 		}
-		need := Need{Kind: "app", Repo: a.Repo, Title: a.Name + " " + a.Newest.Version + " is ready", Link: "/repos/" + a.Repo, URL: a.Page, At: a.Newest.Released}
+		need := Need{Kind: "app", Repo: a.Repo, Title: a.Name + " " + a.Newest.Version + " is ready", Link: "/apps", URL: a.Page, At: a.Newest.Released}
 		if len(a.Installed) == 0 && len(all.Phones) > 0 && now.Sub(a.Newest.Released) < 7*24*time.Hour {
 			need.Text = "It is on no iPhone yet."
 			out = append(out, need)
@@ -823,7 +796,7 @@ func (st *State) signing() []Signing {
 var daysLeft = []int{1, 3, 7, 14, 30}
 
 // phones says what is new in what the page has. Each thing is said once, however often it is told.
-func (n *Notifier) phones(had, now *phoneBoard, page string, silent []string, at time.Time) {
+func (n *Notifier) phones(had, now *phoneBoard, silent []string, at time.Time) {
 	names := map[string]string{}
 	for _, p := range now.Phones {
 		names[p.ID] = p.Name
@@ -837,7 +810,7 @@ func (n *Notifier) phones(had, now *phoneBoard, page string, silent []string, at
 						called = p.Name
 					}
 					n.say("phone "+p.ID, Notice{Kind: "iphone", What: "phone", Mood: "good", Title: "Your " + called + " is added",
-						Text: signedFor(len(now.Apps)), Link: "/", Go: &Go{"Install", page}, Thing: "phone " + p.ID})
+						Text: signedFor(len(now.Apps)), Link: "/apps", Thing: "phone " + p.ID})
 				}
 			}
 		}
@@ -866,7 +839,7 @@ func (n *Notifier) phones(had, now *phoneBoard, page string, silent []string, at
 				said = append(said, x.Text)
 			}
 			n.say("app "+a.ID+" "+v.Version, Notice{Kind: "iphone", What: "app", Mood: "good", Title: a.Name + " " + v.Version + " is ready", Text: andMore(said),
-				Link: link, Repo: a.Repo, Go: &Go{"Install", page + "/" + a.ID}, Thing: "app " + a.ID})
+				Link: "/apps", Repo: a.Repo, Thing: "app " + a.ID})
 		}
 		still := ""
 		if a.Newest != nil {
@@ -893,7 +866,7 @@ func (n *Notifier) phones(had, now *phoneBoard, page string, silent []string, at
 					text = "A new signature is ready. Installing it takes a minute."
 				}
 				n.say(fmt.Sprintf("ends %s %s %s %d", a.ID, h.Phone, h.Ends, d), Notice{Kind: "iphone", What: "ends", Mood: "caution", Title: a.Name + " opens until " + spokenDay(h.Ends, at), Text: text,
-					Link: link, Repo: a.Repo, Go: &Go{"Install", page + "/" + a.ID}, Thing: "app " + a.ID})
+					Link: "/apps", Repo: a.Repo, Thing: "app " + a.ID})
 				break
 			}
 		}
@@ -935,13 +908,14 @@ func andMore(all []string) string {
 // phonesAgain looks every hour at what only time changes: how many days are left.
 func (s *Server) phonesAgain(ctx context.Context) {
 	for {
+		s.tidyApps(time.Now())
 		s.watch.state.mu.RLock()
-		b, page := s.watch.state.Board, s.watch.state.AppsPage
+		b := s.watch.state.Board
 		s.watch.state.mu.RUnlock()
 		if v, err := s.store.Settings(); err != nil {
 			slog.Error("the settings cannot be read", "error", err)
-		} else if b != nil && page != "" {
-			s.notify.phones(b, b, page+"/apps", v.Silent, time.Now())
+		} else if b != nil {
+			s.notify.phones(b, b, v.Silent, time.Now())
 		}
 		select {
 		case <-ctx.Done():

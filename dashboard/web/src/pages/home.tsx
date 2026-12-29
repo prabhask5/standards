@@ -94,9 +94,13 @@ export function HomePage() {
               state={<Status of={KIND[n.kind]} text={n.text} />}
               when={n.days === undefined && <Time at={n.at} />}
               act={
-                n.url ? (
-                  <a class={`button ${n.kind === "app" ? "main" : ""}`} href={n.url}>
-                    {n.kind !== "apple" ? "Install" : /\.apple\.com\//.test(n.url) ? "Open Apple" : "Open its page"}
+                n.kind === "app" || n.kind === "renew" ? (
+                  <Link to="/apps" class={`button ${n.kind === "app" ? "main" : ""}`}>
+                    Install
+                  </Link>
+                ) : n.url ? (
+                  <a class="button" href={n.url}>
+                    Open Apple
                   </a>
                 ) : n.kind === "merge" && n.pull ? (
                   <Act

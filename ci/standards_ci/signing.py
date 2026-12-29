@@ -26,7 +26,7 @@ import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import appstore, github, iphone
+from . import agents, appstore, github, iphone
 from .appstore import Away, Refused
 
 RENEW_DAYS = 45
@@ -45,15 +45,15 @@ def number(version: str) -> tuple[int, ...]:
 # ---- The page it is installed from ----------------------------------------------------------------------
 
 
-class Get:
-    """get's side of a run (its `/ci/…`), which knows the run by GitHub's word."""
+class Page:
+    """Where the apps are installed from: the dashboard (`/hooks/apps/ci/…`), which knows a run by GitHub's word."""
 
     def __init__(self, origin: str):
         self.origin, self.word, self.at = origin.rstrip("/"), "", 0.0
 
     def signed_in(self) -> str:
         if time.time() - self.at > 4 * 60:  # GitHub's word is good for five minutes
-            self.word, self.at = proof(self.origin), time.time()
+            self.word, self.at = proof("standards-dashboard"), time.time()
         return self.word
 
     def call(self, method: str, path: str, body: bytes | None = None, about: dict | None = None, to: Path | None = None) -> dict:
@@ -62,7 +62,7 @@ class Get:
             headers["X-About"] = base64.b64encode(json.dumps(about).encode()).decode()
         for n in range(1, appstore.TRIES + 1):
             try:
-                with urllib.request.urlopen(urllib.request.Request(f"{self.origin}/ci/{path}", data=body, method=method, headers=headers), timeout=300) as r:
+                with urllib.request.urlopen(urllib.request.Request(f"{self.origin}/hooks/apps/ci/{path}", data=body, method=method, headers=headers), timeout=300) as r:
                     if to:
                         with to.open("wb") as f:
                             shutil.copyfileobj(r, f)
@@ -84,6 +84,12 @@ class Get:
 
     def tell(self, **said) -> None:
         self.call("POST", "told", json.dumps(said).encode())
+
+
+def there() -> Page | None:
+    """This standard's dashboard, where it has one."""
+    at = agents.dashboard()
+    return Page(at) if at else None
 
 
 def proof(audience: str) -> str:
@@ -347,8 +353,8 @@ def pack(at: Path, to: Path) -> bytes:
 
 
 class Signer:
-    def __init__(self, get: Get, store: appstore.Apple, key: str, folder: Path, today: date | None = None, say=print):
-        self.get, self.store, self.folder, self.say = get, store, folder, say
+    def __init__(self, page: Page, store: appstore.Apple, key: str, folder: Path, today: date | None = None, say=print):
+        self.page, self.store, self.folder, self.say = page, store, folder, say
         self.keys = Keys(folder, key)
         self.today = today or datetime.now(timezone.utc).date()
         self.events: list[dict] = []
@@ -356,7 +362,7 @@ class Signer:
 
     def run(self) -> int:
         """Everything that is due. An app that cannot be signed never holds up another."""
-        work = self.get.call("GET", "work")
+        work = self.page.call("GET", "work")
         self.had = work.get("apple")
         phones = self.phones(work["phones"])
         ready = [p for p in phones if p["state"] == "ready"]
@@ -369,12 +375,12 @@ class Signer:
                 for w in [w for w in work["wanted"] if w["app"] == app["id"]]:
                     if w.get("back"):
                         self.back(app, tags, w["back"])
-                        self.get.tell(unwanted={"app": app["id"], "what": {"back": w["back"]}}, made={"app": app["id"]})
+                        self.page.tell(unwanted={"app": app["id"], "what": {"back": w["back"]}}, made={"app": app["id"]})
                     b = next((b for b in app["built"] if b["pull"] and b["pull"] == w.get("pull")), None)
                     if b and ready:
                         todo.append({"why": "try", "pull": b["pull"], "commit": b["commit"], "file": b["file"], "sha": b["sha"], "title": b["title"], "notes": b["notes"]})
                     elif w.get("pull") and not b:
-                        self.get.tell(unwanted={"app": app["id"], "what": {"pull": w["pull"]}}, made={"app": app["id"], "pull": w["pull"]})
+                        self.page.tell(unwanted={"app": app["id"], "what": {"pull": w["pull"]}}, made={"app": app["id"], "pull": w["pull"]})
                 todo += due(app, tags, [p["id"] for p in ready], self.today)
             except (github.Error, Away) as e:
                 self.trouble(app, {}, e)
@@ -399,22 +405,22 @@ class Signer:
             self.failed += 1
             self.say(f"The iPhones: {e.title}")
             self.events.append({"is": "refused", "title": e.title})
-            self.get.tell(apple={"trouble": {"title": e.title, "text": e.text, **_link(e.link)}})
+            self.page.tell(apple={"trouble": {"title": e.title, "text": e.text, **_link(e.link)}})
             return []
         if (self.had or {}).get("trouble"):
-            self.get.tell(apple={"trouble": None})
+            self.page.tell(apple={"trouble": None})
         out = [{**p, "apple": at_apple[p["udid"]]["id"], "state": at_apple[p["udid"]]["state"]} for p in listed]
-        self.get.tell(phones=[{"id": p["id"], "state": "signing" if p["state"] == "ready" and was["state"] != "ready" else p["state"]} for p, was in zip(out, listed, strict=True)])
+        self.page.tell(phones=[{"id": p["id"], "state": "signing" if p["state"] == "ready" and was["state"] != "ready" else p["state"]} for p, was in zip(out, listed, strict=True)])
         self.new = [p for p, was in zip(out, listed, strict=True) if p["state"] == "ready" and was["state"] != "ready"]
         return out
 
     new: list[dict] = []
-    had: dict | None = None  # what get knows of Apple itself
+    had: dict | None = None  # what the dashboard knows of Apple itself
 
     def done(self) -> None:
         """The iPhones that were new can open everything there is."""
         if self.new and not self.failed:
-            self.get.tell(phones=[{"id": p["id"], "state": "ready"} for p in self.new])
+            self.page.tell(phones=[{"id": p["id"], "state": "ready"} for p in self.new])
             self.events.append({"is": "phone", "phones": [p["name"] for p in self.new]})
 
     def pulls(self, app: dict) -> None:
@@ -425,7 +431,7 @@ class Signer:
             now = github.get(f"repos/{app['repo']}/pulls/{p['pull']}")
             if now["state"] == "closed":
                 version = next((v["version"] for v in sorted(app["versions"], key=lambda v: number(v["version"])) if any(n.get("pull") == p["pull"] for n in v["notes"])), None)
-                self.get.tell(pull={"app": app["id"], "pull": p["pull"], "state": "merged" if now.get("merged_at") else "closed", **({"version": version} if version else {})})
+                self.page.tell(pull={"app": app["id"], "pull": p["pull"], "state": "merged" if now.get("merged_at") else "closed", **({"version": version} if version else {})})
 
     def back(self, app: dict, tags: dict[str, str], to: str) -> None:
         """An earlier version comes out again under a higher number: a tag on its commit, like any version."""
@@ -441,13 +447,13 @@ class Signer:
 
         def at(step: str) -> None:
             cells = sum(n for s, n in STEPS[:[s for s, _ in STEPS].index(step) + 1])
-            self.get.tell(making={**called, "word": "signing", "step": cells, "of": CELLS, "left": max(5, round(SECONDS * (1 - cells / CELLS)))})
+            self.page.tell(making={**called, "word": "signing", "step": cells, "of": CELLS, "left": max(5, round(SECONDS * (1 - cells / CELLS)))})
 
-        self.get.tell(making={**called, "word": "signing", "step": 1, "of": CELLS, "left": SECONDS})
+        self.page.tell(making={**called, "word": "signing", "step": 1, "of": CELLS, "left": SECONDS})
         folder = Path(tempfile.mkdtemp(dir=self.folder))
         try:
             zipped = folder / "app.zip"
-            self.get.call("GET", f"file/{what['file']}", to=zipped)
+            self.page.call("GET", f"file/{what['file']}", to=zipped)
             if hashlib.sha256(zipped.read_bytes()).hexdigest() != what["sha"]:
                 raise Away("the app did not arrive whole")
             bundle = unpack(zipped, folder / "app")
@@ -465,9 +471,9 @@ class Signer:
             at("apple")
 
             ends = min(of_profile(p)["ExpirationDate"].date() for p in profiles.values()).isoformat()
-            build = self.get.call("POST", "number", json.dumps({"app": app["id"]}).encode())["build"]
+            build = self.page.call("POST", "number", json.dumps({"app": app["id"]}).encode())["build"]
             key = secrets.token_urlsafe(24)
-            names = dress(bundle, declared, {**what, "build": build, "updates": f"{self.get.origin}/u/{app['id']}", "key": key, "ends": ends})
+            names = dress(bundle, declared, {**what, "build": build, "updates": f"{self.page.origin}/hooks/apps/u/{app['id']}", "key": key, "ends": ends})
             at("named")
             sign(bundle, names, declared, profiles, identity, self.keys.chain, preview, iphone.standard()["iphone"]["domain"], folder)
             at("signed")
@@ -479,15 +485,15 @@ class Signer:
                 since = max((v for v in tags if number(v) < number(what["version"])), key=number, default=None)
                 notes = [{"text": f"{what['from']} again"}] if what["why"] == "back" else notes_of(app["repo"], tags.get(since), what["commit"])
             ipa = pack(bundle, folder / "app.ipa")
-            said = self.get.call("POST", "signed", ipa, {**called, "build": build, "commit": what["commit"], "ends": ends, "bundle": names[bundle], "key": key, "notes": notes, "phones": [p["id"] for p in phones], "sha": hashlib.sha256(ipa).hexdigest()})
+            said = self.page.call("POST", "signed", ipa, {**called, "build": build, "commit": what["commit"], "ends": ends, "bundle": names[bundle], "key": key, "notes": notes, "phones": [p["id"] for p in phones], "sha": hashlib.sha256(ipa).hexdigest()})
             if said.get("refused"):
                 raise Away(said["refused"])
             if preview:
-                self.get.tell(unwanted={"app": app["id"], "what": {"pull": what["pull"]}})
+                self.page.tell(unwanted={"app": app["id"], "what": {"pull": what["pull"]}})
             if what["why"] == "version":
                 for n in notes:
                     if n.get("pull"):
-                        self.get.tell(pull={"app": app["id"], "pull": n["pull"], "state": "merged", "version": what["version"]})
+                        self.page.tell(pull={"app": app["id"], "pull": n["pull"], "state": "merged", "version": what["version"]})
             self.events.append({"is": what["why"], **called, "name": app["name"], "repo": app["repo"], "number": app["number"], "ends": ends, "notes": [n["text"] for n in notes], "commit": what["commit"], "size": len(ipa)})
             self.say(f"App {app['number']}: {'preview' if preview else what['version']} signed ({what['why']}), {time.monotonic() - began:.0f} s, opens until {ends}")
         finally:
@@ -506,7 +512,7 @@ class Signer:
         if what:
             trouble = {"title": title, "text": text, "again": not isinstance(e, (Refused, Broken)), **_link(link)}
             try:
-                self.get.tell(making={"app": app["id"], "pull": what.get("pull"), "version": what.get("version"), "word": "signing", "step": 0, "of": CELLS, "trouble": trouble})
+                self.page.tell(making={"app": app["id"], "pull": what.get("pull"), "version": what.get("version"), "word": "signing", "step": 0, "of": CELLS, "trouble": trouble})
             except Away:
                 pass
             self.events.append({"is": "trouble", "app": app["id"], "name": app["name"], "repo": app["repo"], "number": app["number"], "pull": what.get("pull"), "version": what.get("version"), **trouble})
@@ -516,9 +522,9 @@ def _link(url: str) -> dict:
     return {"link": {"name": re.sub(r"^https://([^/]+).*", r"\1", url), "url": url}} if url else {}
 
 
-def waits(get: Get) -> str:
+def waits(page: Page) -> str:
     """Why the signing has something to do, or nothing: asked every hour, without a Mac and without Apple's keys."""
-    work = get.call("GET", "work")
+    work = page.call("GET", "work")
     if any(p["state"] != "ready" for p in work["phones"]):
         return "an iPhone was added"
     if work["wanted"] and work["phones"]:
@@ -530,16 +536,6 @@ def waits(get: Get) -> str:
         except github.Error as e:
             print(f"App {app['number']}: its versions cannot be read ({e.status}).")
     return ""
-
-
-def want(get: Get, words: str) -> None:
-    """What was pressed on the dashboard: `try <number> <pull request>`, `back <number> <version>`, or
-    `gone <number> <version>`, which its page no longer offers."""
-    m = re.fullmatch(r"(try) (\d+) (\d+)|(back|gone) (\d+) (\d+\.\d+\.\d+)", words.strip())
-    if m:
-        get.call("POST", "want", json.dumps({"number": int(m[2]), "pull": int(m[3])} if m[1] else {"number": int(m[5]), m[4]: m[6]}).encode())
-    elif words.strip():
-        print("::warning::Nothing like that can be wanted.")
 
 
 def renews(day: str, today: date) -> str:
@@ -554,15 +550,14 @@ def renews(day: str, today: date) -> str:
 
 
 def main() -> int:
-    std = iphone.standard()["iphone"]
     secrets_ = [os.environ.get(k, "") for k in ("APPLE_ISSUER", "APPLE_KEY_ID", "APPLE_KEY", "APPLE_SIGNING_KEY")]
-    if not std.get("get") or not all(secrets_):
+    page = there()
+    if not page or not all(secrets_):
         print("Nothing is signed yet: `standards iphone setup` stores Apple's keys.")
         return 0
     folder = Path(tempfile.mkdtemp(dir=os.environ.get("RUNNER_TEMP")))
     folder.chmod(0o700)
-    get = Get(std["get"])
-    signer = Signer(get, appstore.Apple(*secrets_[:3]), secrets_[3], folder)
+    signer = Signer(page, appstore.Apple(*secrets_[:3]), secrets_[3], folder)
     try:
         for wait in WAITS:
             time.sleep(wait)
@@ -574,7 +569,7 @@ def main() -> int:
                 break
         membership = renews(os.environ.get("APPLE_MEMBERSHIP", ""), signer.today)
         if membership and membership != (signer.had or {}).get("membership"):
-            get.tell(apple={"membership": membership})
+            page.tell(apple={"membership": membership})
         return 0
     except Away as e:
         print(f"::warning title=Signing waits::{e}")
@@ -593,13 +588,13 @@ def give(folder: Path, commit: str, pull: int | None, title: str, body: str, tes
     about = json.loads((folder / "about.json").read_text())
     icon = folder / "icon.png"
     lines = [re.sub(r"[*_`]|\[([^\]]*)\]\([^)]*\)", r"\1", m).strip() for m in re.findall(r"(?m)^[-*] +(?!\[[ x]\])(.+)$", body or "")] if pull else []
-    get = Get(iphone.standard()["iphone"]["get"])
-    said = get.call("POST", "built", (folder / "app.zip").read_bytes(), {
+    page = there()
+    said = page.call("POST", "built", (folder / "app.zip").read_bytes(), {
         **about, "commit": commit, **({"pull": pull, "title": title[:200], "tests": tests, "notes": [{"text": x[:200]} for x in lines[:6]]} if pull else {})})
     if said.get("refused"):
         raise Broken(f"[iphone] id: {said['refused']}. Give this app an id of its own.")
     if icon.is_file():
-        get.call("POST", f"icon/{about['app']}{'?pull' if pull else ''}", icon.read_bytes())
+        page.call("POST", f"icon/{about['app']}{'?pull' if pull else ''}", icon.read_bytes())
     return f"{about['name']} is on its page, {'as pull request ' + str(pull) if pull else 'to be signed'}."
 
 

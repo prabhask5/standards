@@ -43,6 +43,12 @@ export const ICONS: Record<string, ComponentChildren> = {
       <path d="M4 20h16M6 20V10l6-5 6 5v10M10 20v-5h4v5" />
     </Icon>
   ),
+  "/apps": (
+    <Icon>
+      <rect x="6.5" y="2.5" width="11" height="19" rx="3" />
+      <path d="M10.5 5h3M9.75 13l2.25 2.25L14.25 13M12 15V9.5" />
+    </Icon>
+  ),
   "/pulls": (
     <Icon>
       <circle cx="6.5" cy="5.5" r="2.25" />

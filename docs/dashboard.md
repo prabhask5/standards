@@ -95,7 +95,7 @@ Back up `/data`. Everything in it but `settings.json`, `access.json`, `services.
 | `/hooks/github` | GitHub's webhooks. Each is checked against the App's secret, so it needs no sign-in in front of it. |
 | `/hooks/gate` | `ok`. The reconciler asks here whether the dashboard is there to say the gate, so a sign-in must not be in front of it. |
 | `/demo` | [The demo](#the-demo). It has nothing of yours, so it may be open to the internet. |
-| `/hooks/iphone` | What the page your [iPhone apps](iphone.md) are installed from has. It shows a token it signed itself, with the key it publishes. |
+| `/hooks/apps` | Your [iPhone apps](iphone.md), for whoever cannot sign in: runs of standards, by GitHub's word; iOS, by a link that is good for ten minutes; an app that asks for a newer version, by the key signed into it; an iPhone that is being added, by an address that is good once. |
 | `/hooks/run`, `/hooks/progress` | What the tests of a running CI run did so far. Each run shows a token GitHub signed for it. |
 | `/hooks/machines` | The [machines](machines.md) that `standards machine` hires. A machine shows a token GitHub signed for its run, and who hired it the secret it was started with. |
 

@@ -6,6 +6,7 @@ export const PLACES: [string, string][] = [
   ["/tests", "Tests"],
   ["/metrics", "Metrics"],
   ["/repos", "Repositories"],
+  ["/apps", "iPhone apps"],
   ["/machines", "Machines"],
   ["/standards", "Standards"],
   ["/settings", "Settings"],

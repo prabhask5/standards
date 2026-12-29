@@ -58,7 +58,6 @@ func (w *world) replaced() {
 	if !next.watch.everything(context.Background()) {
 		w.t.Fatal("the fake could not be read")
 	}
-	next.appsKey = was.appsKey
 	time.Sleep(300 * time.Millisecond)
 	if w.serviceAt != nil {
 		next.sources.open = w.serviceAt
@@ -104,8 +103,7 @@ func start(t *testing.T) *world {
 	jar, _ := cookiejar.New(nil)
 	w := &world{t: t, fake: fake, s: s, web: web, c: &http.Client{Jar: jar}, answers: answers}
 	w.serves()
-	s.appsKey.by(fakegithub.AppsPage).keys["k1"] = fakegithub.Key()
-	w.board(nil)
+	w.shelf(nil)
 	return w
 }
 

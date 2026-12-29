@@ -215,7 +215,7 @@ def cmd_iphone(args) -> int:
     elif args.what == "give":
         jobs = report.gather(Path(args.results))
         about = sorted(Path(args.results).rglob("app/about.json"), key=lambda p: report.SECOND in str(p))
-        if not about or not iphone.standard()["iphone"].get("get"):
+        if not about or not signing.there():
             print("There is no app to hand over.")
             return 0
         bad = sum(job.state(r) == "failed" for r in jobs)
@@ -236,12 +236,10 @@ def cmd_iphone(args) -> int:
         print(f"{iphone.TAG}{version}" if version else "This commit has its version already.")
     elif args.what == "look":
         try:
-            why, get = "", iphone.standard()["iphone"].get("get")
-            if get:
-                signing.want(signing.Get(get), args.wanted)
-                why = signing.waits(signing.Get(get))
+            page = signing.there()
+            why = signing.waits(page) if page else ""
         except signing.Away as e:
-            print(f"::warning title=The page does not answer::{e}")
+            print(f"::warning title=The dashboard does not answer::{e}")
             why = ""
         print(f"To sign: {why}." if why else "Nothing is due.")
         with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
@@ -756,7 +754,7 @@ def _options_iphone(o) -> None:
     op.add_argument("--still", action="store_true", help="nothing in it moves, as for CI's pictures")
     op.add_argument("--on", default="", choices=[mymac.WORD], help="on the owner's own Mac")
     op.add_argument("--picture", default="", metavar="FILE", help="also photograph it, into this file of the repository")
-    phone.add_parser("setup", help="once for all apps: Apple's key, and the sign-in of the page they are installed from").add_argument("--again", action="store_true", help="ask for everything anew")
+    phone.add_parser("setup", help="once for all apps: Apple's key, with which they are signed for your iPhones").add_argument("--again", action="store_true", help="ask for everything anew")
     b = phone.add_parser("before", help=argparse.SUPPRESS)
     b.add_argument("--to", required=True)
     k = phone.add_parser("pictures", help=argparse.SUPPRESS)
@@ -770,7 +768,7 @@ def _options_iphone(o) -> None:
     version = phone.add_parser("version", help=argparse.SUPPRESS)
     version.add_argument("--commit", required=True)
     version.add_argument("--kind", choices=["minor", "patch"], default="minor")
-    phone.add_parser("look", help=argparse.SUPPRESS).add_argument("--wanted", default="")
+    phone.add_parser("look", help=argparse.SUPPRESS)
     phone.add_parser("sign", help=argparse.SUPPRESS)
 
 

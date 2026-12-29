@@ -5,8 +5,9 @@ import { registration } from "./worker";
 /** What stands in the way of notifications here. */
 export type Way = "ready" | "home" | "refused" | "none";
 
-const iPhone = () => /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const fromHome = () => matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
+export const iPhone = () => /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+export const fromHome = () =>
+  matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 export const inSafari = () => iPhone() && !fromHome() && !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
 
 const key = (text: string) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));

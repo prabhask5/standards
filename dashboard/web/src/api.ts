@@ -239,6 +239,12 @@ export interface PhoneApp {
   repo: string;
   icon?: string;
   page: string;
+  /** A link that opens it, on an iPhone that has it. */
+  open?: string;
+  /** How it stands on the iPhone this browser is on. */
+  here?: OnThis;
+  /** What open pull requests make of it, to try beside it. */
+  previews: AppPreview[];
   newest?: AppVersion;
   /** That can come back, the newest first. */
   earlier: AppVersion[];
@@ -249,10 +255,44 @@ export interface PhoneApp {
   installed: { phone: string; name: string; version: string; since: string; ends?: string; newer: boolean }[];
   pushes: boolean;
 }
+/** What this iPhone has of an app, or gets now. */
+export interface OnThis {
+  state: "none" | "asked" | "stuck" | "sending" | "finishing" | "has";
+  version?: string;
+  ends?: string;
+  /** There is a newer version, or a newer signature. */
+  newer: boolean;
+  /** How much of it is there, up to 1. */
+  share?: number;
+  since?: string;
+}
+export interface AppPreview {
+  pull: number;
+  title: string;
+  at: string;
+  /** It is signed as it is now; else it can be asked for. */
+  ready: boolean;
+  size?: number;
+  making?: Making;
+  trouble?: Trouble;
+  open?: string;
+  here?: OnThis;
+}
+export interface Phone {
+  id: string;
+  name: string;
+  state: "new" | "checking" | "signing" | "ready";
+  added: string;
+  ios?: string;
+  /** When it was last heard of. */
+  seen?: string;
+}
 export interface Phones {
-  /** Where they are installed from; empty until there is such a page. */
+  /** Where they are installed from; empty until there is an app or an iPhone. */
   page: string;
-  phones: { id: string; name: string; state: "new" | "checking" | "signing" | "ready"; added: string }[];
+  /** Which of the iPhones this browser is on. */
+  this?: string;
+  phones: Phone[];
   apps: PhoneApp[];
   trouble?: Trouble;
   membership?: string;

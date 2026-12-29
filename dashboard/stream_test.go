@@ -407,18 +407,18 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 			a.gets(200, "POST", "standards/channel", M{"commit": s.Channel.Past[1].SHA}, s.Channel.Past[1].SHA)
 		}},
 		{"an app is signed", func() {
-			w.board(func(b M) {
-				appOf(b, 0)["making"] = M{"version": "1.4.0", "step": 9, "of": 26, "word": "signing", "at": time.Now().UnixMilli()}
-			})
+			w.told(M{"making": M{"app": "harbor", "version": "1.4.0", "step": 9, "of": 26, "word": "signing"}})
 		}},
-		{"its icon comes", func() { w.icon("harbor") }},
+		{"its icon comes", func() {
+			w.brings("icon/harbor", w.appWord(M{"repository": "alex/harbor", "repository_id": "801"}), nil, fakegithub.Icon(2), 200)
+		}},
 		{"what changed it is merged", func() {
 			w.fake.Set(func() { w.fake.App["alex/lantern"] = []M{{"sha": "one"}} })
 			w.webhook("push", M{"ref": "refs/heads/main", "repository": M{"full_name": "alex/lantern"}})
 		}},
 		{"an app is quiet", func() { a.gets(200, "POST", "iphone/lantern/pushes", M{"on": false}, `"pushes":false`) }},
 		{"a pull request is wanted on the iPhone", func() {
-			w.board(nil)
+			w.shelf(nil)
 			a.gets(200, "POST", "iphone/harbor/try", M{"pull": 41}, "harbor")
 		}},
 		{"a setting", func() {

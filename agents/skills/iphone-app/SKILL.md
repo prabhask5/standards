@@ -5,7 +5,7 @@ description: How to build an iPhone app in a repository of the standard, from an
 
 # An iPhone app
 
-The repository holds `ios/` and `[iphone]` in `tests/ci.toml`. standards does the rest: the Xcode project, the builds and tests on GitHub's Macs, pictures of every screen, signing, versions, and the page it is installed from. [The guide](../../../docs/iphone.md) is the reference for every key, folder and rule named here: **read it whole before the first line of Swift.**
+The repository holds `ios/` and `[iphone]` in `tests/ci.toml`. standards does the rest: the Xcode project, the builds and tests on GitHub's Macs, pictures of every screen, signing, versions, and the dashboard, from which it is installed. [The guide](../../../docs/iphone.md) is the reference for every key, folder and rule named here: **read it whole before the first line of Swift.**
 
 ## Start
 

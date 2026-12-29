@@ -22,7 +22,7 @@ export default defineConfig({
       timeout: 180_000,
     },
     {
-      command: `rm -rf ${data} && npm --prefix web run build && go run .`,
+      command: `rm -rf ${data} && SHELF=${data} go run ./fakegithub/serve && npm --prefix web run build && go run .`,
       cwd: "..",
       env: { PORT: "8092", DATA_DIR: data, GITHUB_API: "http://localhost:8093", GITHUB_TOKEN: "FAKE" },
       url: "http://localhost:8092/health/live",
