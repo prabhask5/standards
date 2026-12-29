@@ -106,7 +106,7 @@ class Account:
         self.server.server_close()
 
     def about(self, r: Repo) -> dict:
-        return {"name": r.name, "full_name": f"{self.login}/{r.name}", "private": r.private, "fork": False, "archived": False, "default_branch": "main", "size": 0 if not r.refs else 40,
+        return {"id": 100 + sorted(self.repos).index(r.name), "name": r.name, "full_name": f"{self.login}/{r.name}", "private": r.private, "fork": False, "archived": False, "default_branch": "main", "size": 0 if not r.refs else 40,
                 "owner": {"login": self.login, "type": "User"}, "html_url": f"https://github.com/{self.login}/{r.name}", "permissions": {"admin": True}, **r.set}
 
     def answer(self, how: str, path: str, q: dict, body: bytes, headers):
