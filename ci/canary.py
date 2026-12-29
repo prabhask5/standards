@@ -463,12 +463,14 @@ def main(argv: list[str], sleep=time.sleep) -> int:
                 called = "a private repository" if hidden else name
                 try:
                     runs = github.get(f"repos/{name}/actions/runs", head_sha=t.commit)["workflow_runs"]
-                    if not runs or runs[0]["status"] != "completed":
-                        if not runs and time.monotonic() - t.since > 1200:
-                            raise github.Error(404, "GitHub started no run in 20 minutes")
+                    none = not runs and time.monotonic() - t.since > 1200
+                    if none and before(name, base, t.head, {}) is not None:
+                        raise github.Error(404, "GitHub started no run in 20 minutes")
+                    if not none and (not runs or runs[0]["status"] != "completed"):
                         t.waits = not runs or waits(name, runs[0])
                         continue
-                    found = verdict(name, base, runs[0], t.head)
+                    # (Where GitHub starts none and never ran anything green, somebody is setting a repository up.)
+                    found = None if none else verdict(name, base, runs[0], t.head)
                     if found and t.first is None:
                         # A test that now and then fails must not look like this version's fault: only its suites, once more.
                         print(f"{called}: {len(found)} failed; run once more" + ("" if hidden else ": " + "; ".join(found)), flush=True)
