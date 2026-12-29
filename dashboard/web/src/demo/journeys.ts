@@ -914,7 +914,7 @@ export const journeys = (): Journey[] => [
         do: { then: (w) => (hasOlder(w, "alex/harbor"), w.apps.stuck("alex/harbor")) },
       },
       {
-        says: "Now and then iOS fetches nothing, and says nothing. Here it is said, with why.",
+        says: "Now and then iOS fetches nothing, silently. Here you are told why.",
         do: [{ tap: its("Harbor", "Install again") }, { tap: "Install" }],
       },
       { says: "Once more is enough.", plays: true },
@@ -930,7 +930,7 @@ export const journeys = (): Journey[] => [
       },
       {
         part: "What runs out",
-        says: "Apple's signature lasts a year. It is made again in time, and one press puts it on.",
+        says: "Apple's signature lasts a year. A new one is there in time: press Renew.",
         do: { then: (w) => (runsOut(w, "alex/harbor", -2), w.tell("iphone")) },
       },
       {
@@ -954,7 +954,7 @@ export const journeys = (): Journey[] => [
         do: see(heading("Your iPhones")),
       },
       {
-        says: "The membership is named a month before it ends. Without it nothing new is signed.",
+        says: "The membership ends soon. Without it nothing new is signed.",
         do: [
           {
             then: (w) => {
@@ -989,7 +989,7 @@ export const journeys = (): Journey[] => [
       { says: "And can go off the list.", do: [{ tap: /^Alex's iPhone/ }, { tap: "Remove" }] },
       { says: "What was on it goes on opening.", do: TOP },
       { says: "Now the page does not know which iPhone it is on.", do: { tap: "Add this iPhone" } },
-      { part: "Adding one", says: "Three steps. The first is a profile, which only asks for the iPhone's number.", do: { tap: "Begin" } },
+      { part: "Adding one", says: "Three steps. The first asks the iPhone for its number, no more.", do: { tap: "Begin" } },
       { says: "iOS asks whether to download it.", do: { tap: "Allow" } },
       { says: "The page goes on by itself after each step.", plays: true },
       { says: "It is ready, and nothing had to be typed.", do: { tap: "Show them" } },
@@ -1004,7 +1004,7 @@ export const journeys = (): Journey[] => [
         },
       },
       {
-        says: "Another one is new, and Apple is told. Opened anew, the page asks where it is.",
+        says: "A new one is told to Apple. Opened anew, the page asks where it is.",
         do: [
           see(heading("Your iPhones")),
           { then: (w) => ((w.phones.phones.at(-1)!.state = "checking"), w.tell("iphone")) },
@@ -1038,9 +1038,9 @@ export const journeys = (): Journey[] => [
         says: "On a computer it says how many iPhones have it.",
         do: { tap: its("Harbor", "Send to my iPhone") },
       },
-      { says: "Nothing can be installed from there. So it goes to the iPhone, as a notification.", do: RUNG },
+      { says: "It can only be installed there. So the iPhone gets a notification.", do: RUNG },
       {
-        says: "Pressed there, it opens this page. Without the other iPhone it speaks of yours alone.",
+        says: "Pressed there, it opens this page. With one iPhone, it speaks of that.",
         do: [
           ...more("iPhone apps"),
           { then: (w) => ((w.phones.phones = w.phones.phones.slice(0, 1)), delete w.app("alex/lantern").newest, w.tell("iphone")) },
