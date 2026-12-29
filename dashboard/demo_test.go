@@ -172,6 +172,10 @@ func everyPush(t *testing.T) []Pushed {
 	next(func() { n.send(reconcilerNotice("alex/standards", broken.URL, true)) })
 	next(func() { n.send(githubNotice(false)) })
 	next(func() { n.send(githubNotice(true)) })
+	next(func() {
+		n.send(*macNotice(MacSays{Trouble: "the lock does not hold: code of an app could read a file of yours"}))
+	})
+	next(func() { n.send(*macNotice(MacSays{Wants: []string{"iphone turn"}})) })
 	all := store.notices()
 	next(func() { n.send(inOne([]Notice{all[7], all[4], all[3]})) })
 	return phone.got("iphone")
@@ -271,6 +275,8 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		{"✅", "The reconciler works again", "held to the standard again", true},
 		{"⚠️", "GitHub cannot be read", "Not for 15 minutes.", false},
 		{"✅", "GitHub is read again", "Everything is current.", true},
+		{"❌", "Your Mac does nothing", "The lock does not hold", false},
+		{"⚠️", "A new version may do more on your Mac", "It waits for your yes.", false},
 		{"❌", "3 things from CI", "❌ atlas #212 failed\n⚠️ atlas #211 is held up\n✅ atlas v1.5.0 is out", false},
 	}
 	got := everyPush(t)

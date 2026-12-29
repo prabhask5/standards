@@ -48,6 +48,7 @@ type Machine struct {
 	What   string    `json:"what,omitempty"`                                                                       // the step it is at, or its command: the last one where it is idle
 	Since  time.Time `json:"since"`                                                                                // when that began
 	URL    string    `json:"url"`                                                                                  // of its run at GitHub; one of another service has none
+	Mac    bool      `json:"mac,omitempty"`                                                                        // it is the owner's own (mac.go)
 	On     string    `json:"on,omitempty"`                                                                         // that service (sources.go)
 
 	Commands int        `json:"commands,omitempty"` // how many go on there, servers left out
@@ -188,6 +189,8 @@ type Room struct {
 
 	Line  []Place   `json:"line"`  // who waits for one, the next one first
 	Ended []Machine `json:"ended"` // those that left something to look at: what a command said, files, pictures
+
+	Post string `json:"post,omitempty" one:"private,public"` // the owner's repository standards-line, over which whoever reaches only GitHub asks. A public one is not used
 }
 
 // Minutes are GitHub's free ones, which only private repositories use.
@@ -248,7 +251,7 @@ func (s *Server) room(ctx context.Context) (Room, error) {
 		}
 		return p
 	}
-	out := Room{Minutes: spent, Linux: places("linux"), MacOS: places("macos"), Sources: s.sourceList(true), Line: []Place{}, Ended: []Machine{}}
+	out := Room{Minutes: spent, Linux: places("linux"), MacOS: places("macos"), Sources: s.sourceList(true), Line: []Place{}, Ended: []Machine{}, Post: s.posts()}
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
 	s.lines.tidy(now)
@@ -273,7 +276,7 @@ func (s *Server) room(ctx context.Context) (Room, error) {
 		}
 	}
 	for _, l := range s.lines.all {
-		if !l.ended.IsZero() && l.leaves() {
+		if !l.ended.IsZero() && l.leaves() && !l.mine {
 			out.Ended = append(out.Ended, l.after())
 		}
 	}

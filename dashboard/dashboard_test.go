@@ -688,6 +688,7 @@ func TestAPullRequestIsToldOfAsReadyOnce(t *testing.T) {
 	for range 3 {
 		w.s.watch.one(context.Background(), "alex/harbor#41")
 	}
+	w.eventually("it rang", func() bool { return len(p.got("iphone")) > 0 }) // (it is told beside the reading)
 	w.s.notify.sends.Wait()
 	got := p.got("iphone")
 	if len(got) != 1 || got[0].Title != "✅ harbor #41 is ready" || got[0].Text != "Retries wait longer each time" || got[0].Link != "/pulls/alex/harbor/41" || got[0].Badge != len(w.s.needs()) || got[0].Badge == 0 {

@@ -12,6 +12,8 @@ import { hasOlder, needs, pulls, REPO, runs, runsOut, signsNow, TERMS, TOO_LONG 
 import { drawn, type World } from "./world";
 
 const narrow = window.matchMedia("(max-width: 56.24rem)").matches;
+/** What the Mac says of itself where the last thing it tries does not work. */
+const NO_TAP = { name: "Safari, and a tap", says: "the page was opened, and a tap did nothing" };
 const HOUR = 3600_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
@@ -1434,6 +1436,186 @@ export const journeys = (): Journey[] => [
     ],
   },
   {
+    id: "mac",
+    name: "Your own Mac",
+    says: "Agents try their work on its iPhones, and you see all of it.",
+    to: "/machines",
+    first: (w) => void (w.mac.good = 4500),
+    steps: [
+      { part: "Connecting it", says: "It stands below the other machines.", do: { tap: /^Your Mac/, among: "main" } },
+      { says: "No Mac is connected yet, and what it would be for.", do: { tap: "Connect a Mac" } },
+      { says: "One line to paste, good once. This one gets too old.", do: see(having(".note", "too old")), plays: true },
+      { says: "Then there is a new one.", do: { tap: "Make a new line" } },
+      { says: "It was pasted. The Mac says what it gives away, and asks there.", do: { then: (w) => w.mac.connects(false) } },
+      { says: "Everything it needs is tried first.", do: [setting("What happens on it"), TOP] },
+      { says: "Also every way out of the lock, before anything runs.", do: { then: (w) => w.mac.checks(4) } },
+      { says: "None worked. The rest is an iPhone, a page and a tap.", do: { then: (w) => w.mac.checks(7) } },
+      {
+        part: "At work",
+        says: "It is ready, and nobody uses it yet.",
+        do: {
+          then: (w) => {
+            const notes = w.mac.uses("alex/atlas", "new-note", { shows: "localhost:3000", of: "notes" });
+            w.mac.runs(
+              notes,
+              "pnpm install",
+              { state: "passed", seconds: 12, began: ago(20 * 60_000) },
+              "Done in 6.2s using pnpm v12.31.0",
+            );
+            w.mac.runs(notes, "pnpm dev", { port: 3000, began: ago(9 * 60_000) }, "Local: http://localhost:3000/");
+            w.mac.runs(notes, 'iphone tap "New"', { began: ago(3000) });
+            const lamp = w.mac.uses("alex/lantern", "three-lamps", { shows: "com.example.lantern, at three-lamps", of: "lamp" });
+            w.mac.runs(lamp, "iphone app build", { state: "passed", seconds: 74, began: ago(6 * 60_000) }, "");
+            w.mac.runs(
+              lamp,
+              "iphone app tests",
+              { began: ago(128_000) },
+              "Test LampScreen.dim() passed (1.2 s)\nTest Timer.untilAsleep() passed (4.1 s)",
+            );
+            w.mac.runs(
+              w.mac.uses("alex/harbor", "timetable", { shows: "localhost:4000", of: "ferry" }),
+              "npm start",
+              { port: 4000, began: ago(12 * 60_000) },
+              "listening on 4000",
+            );
+          },
+        },
+      },
+      { says: "Three agents at once, each with an iPhone of its own, live.", do: see(heading("iPhones that are on")) },
+      {
+        says: "One of them, large. You see what it taps.",
+        do: [{ tap: ".phones .glass" }, { then: (w) => w.mac.taps(w.mac.sessions[0]!) }],
+      },
+      {
+        says: "It added a note. You can only look, or turn the iPhone off.",
+        do: { tap: "Turn it off" },
+      },
+      { says: "Below: every command, who gave it, and how long it runs.", do: see(heading("At work")) },
+      { says: "What one of them prints, as it comes.", do: open("alex/lantern") },
+      { says: "The same page a hired machine has. You can stop it.", do: { tap: "Stop" } },
+      {
+        part: "When it is full",
+        says: "Whoever asked is told that you did.",
+        do: [
+          { then: () => go("/machines/mac", true, "over") },
+          {
+            then: (w) => {
+              w.mac.waiting("alex/recipes", "iphone open http://localhost:5173", "Your Mac: 3 of 3 iPhones are in use", 120_000);
+              w.mac.waiting("alex/almanac", "iphone app open", "Your Mac: 3 of 3 iPhones are in use", 50_000);
+            },
+          },
+          see(heading("Waiting")),
+        ],
+      },
+      { says: "No iPhone is free: these two wait, and begin by themselves.", do: { tap: inLine("alex/almanac", "To the front") } },
+      {
+        part: "Pausing it",
+        says: "You need your Mac for yourself for a while.",
+        do: [TOP, { tap: "Pause" }],
+      },
+      { says: "It asks one thing: whether what runs may finish.", do: { tap: "Let it finish" } },
+      { says: "It may. Whoever waits is told why it waits.", do: { tap: "Go on" } },
+      {
+        says: "And on. This time all of it is to stop at once.",
+        do: [{ tap: "Stop everything" }, { tap: "Stop everything" }],
+      },
+      {
+        says: "Now nothing runs, and a pause has nothing to ask. Or it ends what runs.",
+        do: [
+          { tap: "Pause" },
+          { tap: "Go on" },
+          { then: (w) => w.mac.runs(w.mac.sessions[0]!, "pnpm test", { began: ago(4000) }, "") },
+          { tap: "Pause" },
+          { tap: "End it now" },
+          { tap: "Go on" },
+        ],
+      },
+      {
+        part: "Asleep",
+        says: "The lid is closed. That is no fault, and nobody is notified.",
+        do: { then: (w) => (w.mac.says({ plugged: false, battery: 64 }, { state: "asleep", when: ago(0) }), w.mac.why("Your Mac sleeps")) },
+      },
+      {
+        says: "What is asked for waits until it wakes up. Or it is turned off.",
+        do: { then: (w) => (w.mac.says({}, { state: "off", when: ago(0) }), w.mac.why("")) },
+      },
+      {
+        part: "Something is wrong",
+        says: "After an update of macOS one of the ways out is open.",
+        do: {
+          then: (w) => {
+            w.mac.says(
+              {
+                plugged: true,
+                battery: 65,
+                macos: "27.3",
+                tried: { at: ago(0), ways: 16, worked: ["read a file of yours"] },
+                trouble: "the lock does not hold: code of an app could read a file of yours",
+                do: "Look for a new version of standards, or ask an agent to look at it.",
+              },
+              { state: "broken" },
+            );
+            w.rings("Your Mac does nothing");
+          },
+        },
+      },
+      { says: "So it does nothing at all, says so, and rings.", do: [hush, { tap: "Check again" }] },
+      {
+        says: "It looks for a new version, and tries everything again.",
+        do: { then: (w) => (w.mac.says({ trouble: "", do: "" }, { state: "idle" }), w.mac.checks(7)) },
+      },
+      {
+        says: "That one closed it. Another day, one wants to do more.",
+        do: {
+          then: (w) => {
+            w.mac.says({ wants: ["iphone turn"] });
+            w.rings("A new version may do more on your Mac");
+          },
+        },
+      },
+      { says: "The Mac waits for your yes, and names what is new.", do: [hush, { tap: "Allow it" }] },
+      {
+        part: "The week",
+        says: "Whose time it was. A repository shows what was done for it.",
+        do: [
+          see(heading("The past week")),
+          { tap: () => [...document.querySelectorAll<HTMLElement>("button.row")].find((b) => b.textContent?.startsWith("alex/lantern")) },
+        ],
+      },
+      { says: "Every command is kept for a week, with what it printed.", do: [TOP, { tap: "Its settings" }] },
+      {
+        part: "Its settings",
+        says: "How many iPhones at once, and whether on battery.",
+        do: [
+          { tap: () => document.querySelector<HTMLElement>('[aria-label="One more"]') },
+          { tap: () => document.querySelector<HTMLElement>('[aria-label="One less"]') },
+          inSwitch("Only when plugged in"),
+        ],
+      },
+      { says: "iPhone apps have a switch of their own, only at the Mac.", do: { tap: "How" } },
+      {
+        says: "It says what that means. It was turned on there.",
+        do: [{ tap: "Close" }, { then: (w) => w.mac.says({ apps: true }) }],
+      },
+      { says: "It is on now. And the same way off again.", do: [{ tap: "How" }, { tap: "Close" }] },
+      { says: "One repository may not use it any more.", do: inSwitch("alex/harbor") },
+      { says: "The list of what may happen there. The Mac has it itself.", do: see(heading("What may happen on it")) },
+      {
+        says: "What was checked. Here with something that does not work.",
+        do: [see(heading("What was checked")), { then: (w) => w.mac.checks(7, NO_TAP) }],
+      },
+      {
+        says: "It can be tried again, and cleaned up.",
+        do: [{ tap: "Check again" }, { then: (w) => w.mac.checks(7) }, { tap: "Clean up" }, { tap: "Clean up" }],
+      },
+      {
+        says: "And disconnected: the Mac takes everything away itself.",
+        do: [{ tap: "Disconnect" }, { tap: "Disconnect" }],
+      },
+      { says: "As if it had never been there." },
+    ],
+  },
+  {
     id: "services",
     name: "More free machines",
     says: "Two other services have some for nothing, too.",
@@ -1494,7 +1676,7 @@ export const journeys = (): Journey[] => [
         says: "It took eleven hours.",
         do: { then: (w) => w.hired(w.machines[0], { state: "asleep", what: "make fuzz-all", since: ago(120_000) }) },
       },
-      { part: "It sleeps", says: "Without work it sleeps, and keeps what was built.", do: { tap: "Run a command" } },
+      { says: "Without work it sleeps, and keeps what was built.", do: { tap: "Run a command" } },
       { says: "The next command wakes it.", do: [{ type: "Command", text: "make report" }, { tap: "Run" }] },
       {
         says: "It takes seconds.",
@@ -1544,7 +1726,17 @@ export const journeys = (): Journey[] => [
       { part: "The end of it", says: "The key still works.", do: { tap: "Check again" } },
       { says: "Whenever something seems wrong, all of it can be tried again.", plays: true, do: { tap: "Disconnect" } },
       { says: "It asks first, because what runs there ends.", do: { tap: "Disconnect" } },
-      { says: "It is as it was, and the key is forgotten." },
+      { says: "It is as it was, and the key is forgotten.", do: [back, see(heading("Chats that reach only GitHub"))] },
+      {
+        part: "A chat on claude.ai",
+        says: "Such a chat goes only where you let it. This is the one sentence for it.",
+        do: { then: (w) => ((w.post = "public"), w.tell("machines")) },
+      },
+      {
+        says: "Until then a repository can carry what it asks. Only a private one.",
+        do: { then: (w) => ((w.post = "private"), w.tell("machines")) },
+      },
+      { says: "Now it works from there, too, some seconds slower." },
     ],
   },
   {

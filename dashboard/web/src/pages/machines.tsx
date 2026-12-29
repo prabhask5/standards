@@ -12,13 +12,16 @@ import {
   type Printed,
   type Repo,
   type Room,
+  type Mac,
   type Source,
   useData,
 } from "../api";
 import { Waiting } from "../loading";
 import { go, Link, useAsked } from "../router";
 import { Act, Dotted, Empty, Entries, Entry, lasted, Press, Status, Time, toast } from "../ui";
+import { ICONS } from "../icons";
 import { dayOf } from "./iphone";
+import { MacStands, macSays } from "./mac";
 
 const STANDS: Record<Exclude<Machine["state"], "queued">, [lamp: string, text: string]> = {
   waits: ["queued", "Waiting for GitHub"],
@@ -46,9 +49,10 @@ const SINCE: Record<Machine["state"], string> = {
 const hears = (what: string) => what === "machines";
 const SYSTEM = { linux: "Linux", macos: "Mac" };
 export const SERVICE: Record<Source["name"], string> = { freestyle: "Freestyle", instabox: "InstaBox" };
-const what = (m: Machine) => (m.on ? `${SYSTEM[m.system]}, ${SERVICE[m.on]}` : SYSTEM[m.system]);
-const clock = (at: string) => new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-const place = (m: { repo: string; run: number }) => `/machines/${m.repo}/${m.run}`;
+const what = (m: Machine) => (m.mac ? "Your Mac" : m.on ? `${SYSTEM[m.system]}, ${SERVICE[m.on]}` : SYSTEM[m.system]);
+export const clock = (at: string) => new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+export const place = (m: { repo: string; run: number }) => `/machines/${m.repo}/${m.run}`;
+const MAC_HEARS = (what: string) => what === "mac";
 const minutesTo = (at: string) => Math.max(1, Math.round((new Date(at).getTime() - Date.now()) / 60_000));
 
 const Stands = ({ of: m }: { of: Machine & { place?: Place } }) => {
@@ -197,9 +201,11 @@ const SourceRow = ({ of: x }: { of: Source }) => (
 
 export function MachinesPage() {
   const { data, error, again } = useData<Room>("machines", hears);
+  const yours = useData<Mac>("mac", MAC_HEARS);
   if (!data) return <Waiting like="machines" error={error} again={again} />;
   const going = [data.linux, data.macos, ...data.sources].flatMap((p) => p.going).sort((a, b) => b.created.localeCompare(a.created));
   const all = [...going, ...data.ended];
+  const mac = yours.data;
   const { left, included, again: anew } = data.minutes;
   return (
     <>
@@ -262,6 +268,15 @@ export function MachinesPage() {
               <Status of="failed" text="No free minutes left" />
             )}
           </div>
+          <Link to={mac?.connected ? "/machines/mac" : "/settings/mac"} class="row plain">
+            <div>
+              <p class="title">Your Mac</p>
+              <p class="under">
+                <span>{mac?.connected ? macSays(mac) : "Agents can try things on its iPhones"}</span>
+              </p>
+            </div>
+            {mac?.connected ? <MacStands of={mac} /> : ICONS["after"]}
+          </Link>
           {data.sources.length < Object.keys(SERVICE).length && (
             <div class="row">
               <div>
@@ -281,7 +296,7 @@ export function MachinesPage() {
   );
 }
 
-const WENT: Record<Command["state"], [lamp: string, text: string]> = {
+export const WENT: Record<Command["state"], [lamp: string, text: string]> = {
   waits: ["queued", "Waiting"],
   runs: ["running", "Running"],
   passed: ["passed", "Passed"],
@@ -336,12 +351,14 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
           </p>
         </div>
         <div class="acts">
-          <Link to={`/machines/new?repo=${repo}&branch=${encodeURIComponent(m.branch ?? "")}&system=${m.system}`} class="button main">
-            Run a command
-          </Link>
+          {!m.mac && (
+            <Link to={`/machines/new?repo=${repo}&branch=${encodeURIComponent(m.branch ?? "")}&system=${m.system}`} class="button main">
+              Run a command
+            </Link>
+          )}
           {!over && (
             <Stop of={m} after={again}>
-              {queued ? "Stop waiting" : "Stop machine"}
+              {queued ? "Stop waiting" : m.mac ? "End all of it" : "Stop machine"}
             </Stop>
           )}
         </div>
@@ -378,6 +395,11 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
                 </span>
               ))}
             </dd>
+          </div>
+        ) : m.mac ? (
+          <div>
+            <dt>Without work</dt>
+            <dd>What it left there goes after a day</dd>
           </div>
         ) : m.on ? (
           <div>

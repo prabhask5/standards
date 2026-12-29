@@ -24,6 +24,7 @@ import { back, go, Link } from "../router";
 import { Act, Empty, Entries, Entry as Line, Press, refused, Status, Time, toast, useOff } from "../ui";
 import { Choose, Connect, useTries } from "./gate";
 import { Keypad } from "../keypad";
+import { MacSettingsPage, useMac } from "./mac";
 import { SourcePage, SourcesPage, useSources } from "./sources";
 
 const RULES: [string, string, string][] = [
@@ -142,6 +143,7 @@ function List({ github }: { github: boolean }) {
   const tokens = useData<Token[]>("tokens", (w) => w === "tokens").data;
   const version = useData<{ version: string }>("instance", () => false).data?.version;
   const sources = useSources().data;
+  const mac = useMac().data;
   const bells = useData<Ringing>("push", (w) => w === "push" || w === "devices").data;
   const lock = useLock();
   const p = prefs.data;
@@ -192,6 +194,7 @@ function List({ github }: { github: boolean }) {
           says={["GitHub", ...(sources ?? []).filter((x) => x.ready).map((x) => x.title)].join(", ")}
           to="/settings/machines"
         />
+        <Row name="Your Mac" says={mac?.connected ? `${mac.name}, connected` : "Agents can try things on its iPhones"} to="/settings/mac" />
         <Row
           name="Merging by itself"
           says={`${p.auto_patch ? "Only patch updates" : "Nothing"}${p.merge_anyway ? ", and Merge anyway is on" : ""}`}
@@ -864,6 +867,8 @@ export function SettingsPage({ at, github }: { at: URL; github: boolean }) {
       return <SourcePage name="freestyle" />;
     case "/machines/instabox":
       return <SourcePage name="instabox" />;
+    case "/mac":
+      return <MacSettingsPage />;
     case "/log":
       return <Log />;
     case "/about":

@@ -69,7 +69,7 @@ type savedLine struct {
 	Asleep                                 bool
 	Counted, Rests                         time.Time
 	Attempt                                int
-	Own                                    bool
+	Own, Mine                              bool
 	Wants                                  *Wants
 	Hold                                   time.Duration
 	Moved                                  int
@@ -141,7 +141,7 @@ func (ls *Lines) read(id string) *line {
 		slog.Warn("a machine that was here is not known any more", "error", err)
 		return nil
 	}
-	l := &line{id: id, secret: v.Secret, key: v.Key, repo: v.Repo, system: v.System, run: v.Run, branch: v.Branch, attempt: v.Attempt, own: v.Own, wants: v.Wants, hold: v.Hold, moved: v.Moved, stands: v.Stands,
+	l := &line{id: id, secret: v.Secret, key: v.Key, repo: v.Repo, system: v.System, run: v.Run, branch: v.Branch, attempt: v.Attempt, own: v.Own, mine: v.Mine, wants: v.Wants, hold: v.Hold, moved: v.Moved, stands: v.Stands,
 		ready: v.Ready, last: v.Last, began: v.Began, ended: v.Ended, files: map[string]string{}, changed: make(chan struct{}), from: info.ModTime(), away: v.Away, vm: v.VM, asleep: v.Asleep, counted: v.Counted, rests: v.Rests}
 	for side, name := range v.Files {
 		l.files[side] = ls.at(name)
@@ -155,7 +155,7 @@ func (ls *Lines) read(id string) *line {
 		l.pictures = append(l.pictures, x.MachineShot)
 	}
 	for _, s := range v.All {
-		x := &work{Work: s.Work, taken: s.Taken, stopped: s.Stopped, left: s.Left, ended: s.Ended, came: s.Came, gap: s.Came == nil}
+		x := &work{Work: s.Work, taken: s.Taken, stopped: s.Stopped, left: s.Left, asked: time.Now(), ended: s.Ended, came: s.Came, gap: s.Came == nil}
 		if said, err := os.ReadFile(ls.at(saidName(id, x.N))); err == nil && len(said) >= 8 {
 			x.from, x.output = int(binary.BigEndian.Uint64(said)), said[8:]
 		}
@@ -213,7 +213,7 @@ func (ls *Lines) remember(l *line) {
 }
 
 func (ls *Lines) write(l *line) {
-	v := savedLine{Secret: l.secret, Key: l.key, Repo: l.repo, System: l.system, Run: l.run, Branch: l.branch, Attempt: l.attempt, Own: l.own, Wants: l.wants, Hold: l.hold, Moved: l.moved, Stands: l.stands,
+	v := savedLine{Secret: l.secret, Key: l.key, Repo: l.repo, System: l.system, Run: l.run, Branch: l.branch, Attempt: l.attempt, Own: l.own, Mine: l.mine, Wants: l.wants, Hold: l.hold, Moved: l.moved, Stands: l.stands,
 		Ready: l.ready, Last: l.last, Began: l.began, Ended: l.ended, Files: map[string]string{}, Away: l.away, VM: l.vm, Asleep: l.asleep, Counted: l.counted, Rests: l.rests}
 	for side, f := range l.files {
 		v.Files[side] = filepath.Base(f)
@@ -303,7 +303,7 @@ func (ls *Lines) tend(ctx context.Context) {
 
 func (ls *Lines) going() (n int) {
 	for _, l := range ls.all {
-		if l.ended.IsZero() && l.stands.State != "queued" {
+		if l.ended.IsZero() && l.stands.State != "queued" && !l.mine {
 			n++
 		}
 	}
@@ -311,7 +311,7 @@ func (ls *Lines) going() (n int) {
 }
 
 // leaves says whether there is something of it to look at once it has ended.
-func (l *line) leaves() bool { return l.own || len(l.kept) > 0 || len(l.pictures) > 0 }
+func (l *line) leaves() bool { return l.own || l.mine || len(l.kept) > 0 || len(l.pictures) > 0 }
 
 func (l *line) keptFor() time.Duration {
 	if l.leaves() {

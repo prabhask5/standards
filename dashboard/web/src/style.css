@@ -2839,3 +2839,112 @@ html[data-goes="over"]::view-transition-new(root) {
     transition: none !important;
   }
 }
+/* ---- Your Mac --------------------------------------------------------------------------------------- */
+.note {
+  display: grid;
+  gap: 0.625rem;
+  justify-items: start;
+  margin-bottom: 1rem;
+}
+.note.bad {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+.note.caution {
+  box-shadow: inset 3px 0 0 var(--caution);
+}
+.phones {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  gap: 1.25rem 1rem;
+}
+.phones figure {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+  margin: 0;
+}
+.glass {
+  display: grid;
+  place-items: center;
+  margin: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 1.35rem;
+  overflow: hidden;
+  aspect-ratio: 402 / 874;
+  color: #fff;
+  background: #000;
+  box-shadow:
+    0 0 0 3px var(--ink),
+    0 0 0 4px var(--rule);
+}
+button.glass {
+  cursor: pointer;
+}
+.glass img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.glass .quiet {
+  padding: 1rem;
+  color: #fff;
+  font-size: 0.875rem;
+}
+.glass.large {
+  height: min(60dvh, 34rem);
+  margin: 1rem auto;
+  border-radius: 1.75rem;
+}
+.phones figcaption {
+  display: grid;
+  gap: 0.125rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.phones figcaption span {
+  color: var(--soft);
+}
+.count {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.count b {
+  min-width: 1.5rem;
+  text-align: center;
+  font-size: 1.125rem;
+}
+section > h3 {
+  margin: 1.5rem 0 0.75rem;
+}
+.entries + .acts {
+  margin-top: 0.75rem;
+}
+.count .button {
+  width: 2.75rem;
+  padding: 0;
+  font-size: 1.25rem;
+}
+button.row {
+  width: 100%;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+button.row[aria-pressed="true"] {
+  background: var(--sunk);
+}
+.share {
+  flex: 1;
+}
+.share .fuel {
+  max-width: none;
+}
+@media (max-width: 56.24rem) {
+  .phones {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

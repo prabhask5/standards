@@ -363,7 +363,7 @@ func (s *Server) lineWaits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if had == nil {
-		defer func() { go s.unnames(repo.Name, "standards/machines/"+id+"-"+said.Session) }()
+		defer func() { go s.unnames(repo.Name, id, said.Session) }()
 		want := wanted{said.System, said.On, repo.Private, said.Long}
 		if counts[said.System] == 0 {
 			plain(w, 400, "there is no such system")
@@ -394,9 +394,40 @@ func (s *Server) lineWaits(w http.ResponseWriter, r *http.Request) {
 }
 
 // placeDo is what the owner does with somebody who waits.
+var placeDoes = map[string]string{"front": "move to the front of the line", "out": "take out of the line"}
+
+// macPlaceDo is the same for a command that waits for the Mac. It gives the lines' lock back.
+func (s *Server) macPlaceDo(r *http.Request, id, number, action string) (Room, error) {
+	for _, w := range s.lines.macWaits() {
+		if w.l.called() != id || strconv.Itoa(w.x.N) != number {
+			continue
+		}
+		if action == "front" {
+			w.x.Front = time.Now().UTC()
+		} else {
+			w.x.came, w.x.ended, w.x.stopped = &Came{Code: 3, Says: "the owner took it out of the line. Ask before you try again"}, time.Now(), true
+		}
+		w.l.tell()
+		s.lines.write(w.l)
+		s.lineShows(w.l)
+		s.lines.mu.Unlock()
+		s.mac.mu.Lock()
+		s.mac.rings()
+		s.mac.mu.Unlock()
+		s.hub.tell("mac", "machines")
+		s.done(r, placeDoes[action], w.l.repo+": "+w.x.said(), nil)
+		return s.room(r.Context())
+	}
+	s.lines.mu.Unlock()
+	return Room{}, say{status: 409, text: "It does not wait any more."}
+}
+
 func (s *Server) placeDo(_ http.ResponseWriter, r *http.Request) (Room, error) {
 	action := r.PathValue("action")
 	s.lines.mu.Lock()
+	if id, n, of := strings.Cut(r.PathValue("place"), "-"); of {
+		return s.macPlaceDo(r, id, n, action)
+	}
 	all := s.lines.inLine()
 	i := slices.IndexFunc(all, func(l *line) bool { return l.called() == r.PathValue("place") })
 	if i < 0 {
@@ -414,7 +445,7 @@ func (s *Server) placeDo(_ http.ResponseWriter, r *http.Request) (Room, error) {
 	s.lineShows(l)
 	s.hub.tell("machines")
 	s.lines.mu.Unlock()
-	s.done(r, map[string]string{"front": "move to the front of the line", "out": "take out of the line"}[action], fmt.Sprintf("%s: %s", l.repo, l.wantsWhat()), nil)
+	s.done(r, placeDoes[action], fmt.Sprintf("%s: %s", l.repo, l.wantsWhat()), nil)
 	s.mayTurn()
 	return s.room(r.Context())
 }

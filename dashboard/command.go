@@ -112,7 +112,7 @@ func (l *line) on(m *Machine, now time.Time) {
 
 // url is its run at GitHub. One of another service has none.
 func (l *line) url() string {
-	if l.away != "" || l.stands.State == "queued" || l.wants != nil && l.run == l.wants.Run {
+	if l.away != "" || l.mine || l.stands.State == "queued" || l.wants != nil && l.run == l.wants.Run {
 		return ""
 	}
 	return "https://github.com/" + l.repo + "/actions/runs/" + l.run
@@ -121,7 +121,7 @@ func (l *line) url() string {
 // after is one that has ended, as the list has it.
 func (l *line) after() Machine {
 	id, _ := strconv.ParseInt(l.run, 10, 64)
-	m := Machine{machineRun: machineRun{Repo: l.repo, Run: id, System: l.system, Created: l.began}, URL: l.url(), On: l.away}
+	m := Machine{machineRun: machineRun{Repo: l.repo, Run: id, System: l.system, Created: l.began}, URL: l.url(), On: l.away, Mac: l.mine}
 	_, m.What, _ = l.does()
 	until := l.ended.Add(leftFor)
 	m.State, m.Branch, m.Page, m.Since, m.Until = "ended", l.branch, true, l.ended, &until
@@ -156,6 +156,9 @@ func (s *Server) pageOf(l *line) MachinePage {
 		if l.queued() {
 			out.Place, out.Ends = s.placeOf(l), time.Time{}
 		}
+		if l.mine {
+			out.Ends = time.Time{}
+		}
 		if l.away != "" {
 			out.Ends = time.Time{} // it sleeps between two jobs, for days
 		}
@@ -172,7 +175,7 @@ func (s *Server) pageOf(l *line) MachinePage {
 		out.Pictures[i].Src = fmt.Sprintf("/api/v1/machines/%s/%s/pictures/%d", l.repo, l.run, i)
 	}
 	for _, x := range slices.Backward(l.all) {
-		if x.Do == "run" && !x.passes() && len(out.All) < commandsShown {
+		if (x.Do == "run" && !x.passes() || x.ofMac()) && len(out.All) < commandsShown {
 			out.All = append(out.All, x.shown(l))
 		}
 	}
@@ -180,7 +183,7 @@ func (s *Server) pageOf(l *line) MachinePage {
 }
 
 func (x *work) shown(l *line) Command {
-	c := Command{Number: x.N, Run: cmp.Or(x.Name, firstLine(x.Run)), State: "runs", Began: x.left, Port: x.Serve, Again: l.ended.IsZero() && x.Run != ""}
+	c := Command{Number: x.N, Run: x.said(), State: "runs", Began: x.left, Port: x.Serve, Again: l.ended.IsZero() && (x.Run != "" || x.ofMac())}
 	switch {
 	case x.came == nil && (l.stands.State != "ready" || !x.taken):
 		c.State = "waits"
@@ -202,7 +205,7 @@ func (x *work) shown(l *line) Command {
 func (s *Server) theWork(r *http.Request) (*line, *work, error) {
 	l := s.lines.theLine(repoOf(r), r.PathValue("run"))
 	n, err := strconv.Atoi(r.PathValue("number"))
-	if l == nil || err != nil || n < 1 || n > len(l.all) || l.all[n-1].Do != "run" {
+	if l == nil || err != nil || n < 1 || n > len(l.all) || l.all[n-1].Do != "run" && !l.all[n-1].ofMac() {
 		return nil, nil, errNotThere
 	}
 	return l, l.all[n-1], nil
@@ -252,14 +255,20 @@ func (s *Server) commandDo(_ http.ResponseWriter, r *http.Request) (MachinePage,
 	case action == "stop":
 		x.stopped = true
 		l.adds(Work{Do: "stop", Of: x.N})
-	case action == "again" && x.Run != "":
+	case action == "again" && (x.Run != "" || x.ofMac()):
 		again := x.Work
-		again.ID = ""
+		again.ID, again.Stays, again.Front = "", x.ofMac(), time.Time{}
 		l.adds(again)
 	default:
 		return MachinePage{}, errNotThere
 	}
 	s.lines.write(l)
+	if l.mine {
+		s.mac.mu.Lock()
+		s.mac.rings()
+		s.mac.mu.Unlock()
+		s.hub.tell("mac")
+	}
 	s.done(r, action+" a command", fmt.Sprintf("%s run %s: %s", l.repo, l.run, firstLine(cmp.Or(x.Name, x.Run))), nil)
 	s.lineShows(l)
 	return s.pageOf(l), nil
@@ -360,7 +369,7 @@ func (s *Server) runOnOne(in CommandIn, x Work) CommandAt {
 		return CommandAt{}
 	}
 	fits := func(l *line) bool {
-		return (in.On == "" || in.On == cmp.Or(l.away, "github")) && (!in.Long || l.away != "")
+		return !l.mine && (in.On == "" || in.On == cmp.Or(l.away, "github")) && (!in.Long || l.away != "")
 	}
 	var on *line
 	for _, l := range s.lines.all {

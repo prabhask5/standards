@@ -1163,6 +1163,437 @@
         ],
         "type": "object"
       },
+      "MacCheck": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "says": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "ok"
+        ],
+        "type": "object"
+      },
+      "MacCommand": {
+        "properties": {
+          "again": {
+            "type": "boolean"
+          },
+          "began": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "code": {
+            "type": "integer"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "says": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "session": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waits",
+                  "runs",
+                  "passed",
+                  "failed",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "number",
+          "run",
+          "state",
+          "code",
+          "began",
+          "seconds",
+          "again",
+          "repo",
+          "session"
+        ],
+        "type": "object"
+      },
+      "MacDo": {
+        "properties": {
+          "now": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "MacLine": {
+        "properties": {
+          "line": {
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "until"
+        ],
+        "type": "object"
+      },
+      "MacPage": {
+        "properties": {
+          "asked": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "line": {
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "past": {
+            "items": {
+              "$ref": "#/components/schemas/MacCommand"
+            },
+            "type": "array"
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/MacPhoneShown"
+            },
+            "type": "array"
+          },
+          "repos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "says": {
+            "$ref": "#/components/schemas/MacSays"
+          },
+          "set": {
+            "$ref": "#/components/schemas/MacSettings"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "idle",
+                  "works",
+                  "paused",
+                  "asleep",
+                  "off",
+                  "broken"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "suggested": {
+            "type": "integer"
+          },
+          "week": {
+            "items": {
+              "$ref": "#/components/schemas/MacWeek"
+            },
+            "type": "array"
+          },
+          "when": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "works": {
+            "items": {
+              "$ref": "#/components/schemas/MacCommand"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "connected",
+          "state",
+          "set",
+          "says",
+          "phones",
+          "works",
+          "line",
+          "past",
+          "week",
+          "repos",
+          "suggested"
+        ],
+        "type": "object"
+      },
+      "MacPhone": {
+        "properties": {
+          "line": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shows": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "name",
+          "shows",
+          "since"
+        ],
+        "type": "object"
+      },
+      "MacPhoneShown": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "run": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shows": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "run",
+          "name",
+          "shows",
+          "since"
+        ],
+        "type": "object"
+      },
+      "MacSays": {
+        "properties": {
+          "apps": {
+            "type": "boolean"
+          },
+          "battery": {
+            "type": "integer"
+          },
+          "checking": {
+            "type": "boolean"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/MacCheck"
+            },
+            "type": "array"
+          },
+          "chip": {
+            "type": "string"
+          },
+          "do": {
+            "type": "string"
+          },
+          "free": {
+            "type": "number"
+          },
+          "ios": {
+            "type": "string"
+          },
+          "list": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "load": {
+            "type": "number"
+          },
+          "macos": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "number"
+          },
+          "ours": {
+            "type": "number"
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/MacPhone"
+            },
+            "type": "array"
+          },
+          "plugged": {
+            "type": "boolean"
+          },
+          "tried": {
+            "$ref": "#/components/schemas/MacTried"
+          },
+          "trouble": {
+            "type": "string"
+          },
+          "used": {
+            "type": "number"
+          },
+          "version": {
+            "type": "string"
+          },
+          "wants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "xcode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "chip",
+          "macos",
+          "xcode",
+          "ios",
+          "memory",
+          "used",
+          "load",
+          "free",
+          "ours",
+          "battery",
+          "plugged",
+          "list",
+          "apps",
+          "tried",
+          "checks",
+          "phones"
+        ],
+        "type": "object"
+      },
+      "MacSettings": {
+        "properties": {
+          "battery": {
+            "type": "boolean"
+          },
+          "off": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "phones": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "phones",
+          "battery",
+          "off"
+        ],
+        "type": "object"
+      },
+      "MacTried": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ways": {
+            "type": "integer"
+          },
+          "worked": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "at",
+          "ways",
+          "worked"
+        ],
+        "type": "object"
+      },
+      "MacWeek": {
+        "properties": {
+          "commands": {
+            "type": "integer"
+          },
+          "part": {
+            "type": "number"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "repo",
+          "commands",
+          "seconds",
+          "part"
+        ],
+        "type": "object"
+      },
       "Machine": {
         "properties": {
           "began": {
@@ -1181,6 +1612,9 @@
           "held": {
             "format": "date-time",
             "type": "string"
+          },
+          "mac": {
+            "type": "boolean"
           },
           "on": {
             "type": "string"
@@ -1297,6 +1731,9 @@
               "$ref": "#/components/schemas/Kept"
             },
             "type": "array"
+          },
+          "mac": {
+            "type": "boolean"
           },
           "on": {
             "type": "string"
@@ -1699,7 +2136,8 @@
                   "membership",
                   "reconciler",
                   "github",
-                  "command"
+                  "command",
+                  "mac"
                 ],
                 "type": "string"
               },
@@ -2939,6 +3377,20 @@
           },
           "minutes": {
             "$ref": "#/components/schemas/Minutes"
+          },
+          "post": {
+            "anyOf": [
+              {
+                "enum": [
+                  "private",
+                  "public"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
           },
           "sources": {
             "items": {
@@ -4568,6 +5020,278 @@
           }
         },
         "summary": "One stream (server-sent events) that goes on for as long as you hold it. `ready` comes at once: its data is a `Ready`. `change` comes for whatever changed: its data is a `Changed`, whose names say what to read again. A line `: beat` comes every 20 seconds and says that the connection lives. A name comes within 200 ms of GitHub's webhook or a job's report. Nothing the API answers changes without one, but for what only the passing of time changes (the days and weeks of metrics, a test that has been quarantined long enough). Names that come together are sent together, each once; one may come again a moment later. The names:\n- `pull:owner/name#7`: that pull request, its conversation, changes and run; the lists of open and of past ones; home.\n- `run:owner/name/123`: that run, its jobs, their steps and tests, and logs; the runs; home, tests, metrics and standards.\n- `live:owner/name/123`: what the jobs of that running run have done so far: the step each is at, and its tests (its `live`).\n- `repo:owner/name`: that repository in the list and at home; its runs and tests; the list of tests; standards.\n- `iphone`: the iPhone apps, their versions, icons and signatures, and what a pull request makes of one; home.\n- `notice`: the notices.\n- `settings`: the settings.\n- `devices`: the browsers that are signed in.\n- `tokens`: the API tokens.\n- `passkeys`: the passkeys.\n- `log`: what was done here (`audit`).\n- `standards`: which commit of standards every repository runs.\n- `machines`: the machines that stay: one came or went or does something else, a job of CI got a runner or waits for one, or a connected service (`sources`) is not as it was.\n- `github`: how GitHub is read: when it was last (home, to the minute) and whether its webhooks arrive (home, `settings/hooks`).\n- `first`: how far the first reading of GitHub is (home).\n- `all`: everything: too much changed at once, or this client did not keep up.\n\nWhat was told while nobody listened is not told again: after `ready`, read once more what you show. The stream has no end of its own; a stream ends at once when its token is stopped or its browser is signed out. A client leaves out a name it does not know."
+      }
+    },
+    "/api/v1/mac": {
+      "delete": {
+        "operationId": "disconnectMac",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacPage"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Its key opens nothing from now on, and what runs there ends."
+      },
+      "get": {
+        "operationId": "mac",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacPage"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "The owner's own Mac: how it stands, what runs there, which iPhones are on, who waits, and what was done in seven days."
+      }
+    },
+    "/api/v1/mac/allow": {
+      "post": {
+        "operationId": "allowMac",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacPage"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Says yes to what a new version of the bridge adds to its list."
+      }
+    },
+    "/api/v1/mac/connect": {
+      "post": {
+        "operationId": "connectMac",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacLine"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "A line to paste into the Mac's Terminal. It connects one, once, within ten minutes."
+      }
+    },
+    "/api/v1/mac/phones/{owner}/{name}/{run}/off": {
+      "post": {
+        "operationId": "turnPhoneOff",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacPage"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Turns the iPhone of a session off."
+      }
+    },
+    "/api/v1/mac/settings": {
+      "put": {
+        "operationId": "setMac",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MacSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacPage"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "How many iPhones at once, whether on battery, and which repositories may not use it."
+      }
+    },
+    "/api/v1/mac/{action}": {
+      "post": {
+        "operationId": "actOnMac",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "enum": [
+                "check",
+                "clean",
+                "pause",
+                "resume",
+                "stop"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MacDo"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacPage"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "pause: new commands wait, and with `now` what runs ends. resume: they go on. stop: what runs ends. check: everything is tried again. clean: what sessions left goes."
       }
     },
     "/api/v1/machines": {

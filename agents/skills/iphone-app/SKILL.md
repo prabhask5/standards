@@ -28,7 +28,9 @@ That is a small app that works. Open its pull request before you change much, so
    standards iphone open empty --picture .qa/pictures/empty.png    # at a step of its demo
    ```
 
-   On a Mac that is its own simulator. Anywhere else a Mac of GitHub's is started for this checkout, and the picture comes back here. The first time takes some minutes and the next ones seconds, because the Mac stays; touch the app there:
+   `--on mymac` opens it on the own Mac of the person you work for, where one is connected (`standards machine start mymac` says so): seconds, and no line of CI jobs before you. There the iPhone is used by words of its own: `standards machine run mymac -- iphone tap "Add"`, `type`, `picture FILE`, `night`, and `iphone app tests`, `log`, `crashes`, `notice` ([the list](../../../docs/mac.md#what-may-be-asked-for)). No other command runs there.
+
+   On a Mac it is its own simulator. Anywhere else, without `--on`, a Mac of GitHub's is started for this checkout, and the picture comes back here. The first time takes some minutes and the next ones seconds, because the Mac stays; touch the app there:
 
    ```
    standards machine run --mac -- 'axe describe-ui --udid $SIMULATOR_UDID'                  # what is on the screen

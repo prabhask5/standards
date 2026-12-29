@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,6 +113,31 @@ class Asked(unittest.TestCase):
         hired.stop(self.one())
         self.assertEqual(self.cancelled, ["repos/alex/atlas/actions/runs/7/cancel"])
         self.assertEqual(self.one().is_, {})
+
+
+class Shown(unittest.TestCase):
+    """That it may be done here is a name in the repository, which only somebody can push who may write there."""
+
+    def push(self, refuses):
+        with tempfile.TemporaryDirectory() as d:
+            top = Path(d)
+            git = lambda *a, at=top: subprocess.run(["git", *a], cwd=at, capture_output=True, text=True, check=True).stdout  # noqa: E731
+            git("init", "-q", "--bare", "there.git")
+            hook = top / "there.git/hooks/update"
+            hook.write_text(f'#!/bin/sh\ncase "$1" in {refuses}) exit 1 ;; esac\n')
+            hook.chmod(0o755)
+            git("init", "-q", "here")
+            git("remote", "add", "origin", str(top / "there.git"), at=top / "here")
+            try:
+                _, id_, session = hired._shows(SimpleNamespace(root=top / "here"), "alex/harbor")
+            except hired.Refused as e:
+                return str(e)
+            return git("for-each-ref", "--format=%(refname)", at=top / "there.git").strip().replace(f"{id_}-{session}", "X")
+
+    def test_a_branch_shows_it_where_a_session_may_push_nothing_else(self):
+        self.assertEqual(self.push("refs/nothing"), "refs/standards/machines/X")
+        self.assertEqual(self.push("refs/standards/*"), "refs/heads/standards/run-machine-X")
+        self.assertIn("needs the right to push to alex/harbor", self.push("*"))
 
 
 class Request(unittest.TestCase):

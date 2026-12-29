@@ -33,7 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import adapters, agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, night, phones, providers, release, remote, report, review, runner, signing, tidy, uses, wait, worker  # noqa: E402
+from standards_ci import adapters, agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, mymac, night, phones, providers, release, remote, report, review, runner, signing, tidy, uses, wait, worker  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 from standards_ci.adapters import iphone as iphone_suites  # noqa: E402
 
@@ -259,6 +259,8 @@ def cmd_iphone_open(root: Path, args) -> int:
     if args.picture and (Path(args.picture).is_absolute() or ".." in Path(args.picture).parts):
         print("--picture is a file in this repository, like .qa/pictures/home.png.", file=sys.stderr)
         return 2
+    if args.on:
+        return mymac.guarded(lambda: mymac.opens(root, args.step, args.still, args.picture))
     if sys.platform != "darwin":
         there = lambda **kw: hired.command(root, argparse.Namespace(mac=True, **kw))
         words = ["standards", "--root", ".", "iphone", "open", *([args.step] if args.step else []), *(["--still"] if args.still else []), *(["--picture", args.picture] if args.picture else [])]
@@ -752,6 +754,7 @@ def _options_iphone(o) -> None:
     op = phone.add_parser("open", help="build this checkout's app and open it on a simulated iPhone, here or on a Mac of GitHub's")
     op.add_argument("step", nargs="?", default="", help="a step of its demo; without one, the app itself")
     op.add_argument("--still", action="store_true", help="nothing in it moves, as for CI's pictures")
+    op.add_argument("--on", default="", choices=[mymac.WORD], help="on the owner's own Mac")
     op.add_argument("--picture", default="", metavar="FILE", help="also photograph it, into this file of the repository")
     phone.add_parser("setup", help="once for all apps: Apple's key, and the sign-in of the page they are installed from").add_argument("--again", action="store_true", help="ask for everything anew")
     b = phone.add_parser("before", help=argparse.SUPPRESS)
@@ -875,6 +878,8 @@ def main(argv: list[str] | None = None) -> int:
         p.set_defaults(work=work)
         if options and (asked == name or asked not in {c[0] for c in COMMANDS}):
             options(p)
+    if mymac.asked(argv[2:] if argv[:1] == ["--root"] else argv):
+        return mymac.command(Path(argv[1] if argv[:1] == ["--root"] else "."), argv[3:] if argv[:1] == ["--root"] else argv[1:])
     args = ap.parse_args(argv)
     try:
         return args.work(args)
