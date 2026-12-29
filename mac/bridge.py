@@ -278,14 +278,21 @@ def rules(folders, reads=(), ports=(), local=False):
 """ if local else "(allow system-socket)\n" + "".join(f'(allow network-outbound (remote ip "localhost:{p}"))\n' for p in ports) if ports else "")
 
 
-def build_rules(folder, door):
-    """The same for a build of Xcode's, whose tools ask macOS for more, and write in the temporary folder of whoever is
-    signed in: there it gets what is new, and nothing of what was there or is called as an app's folder is."""
+def scratch(word):
+    """Where a build's tools put what they need for a moment: a folder of its own in the two that macOS gives whoever
+    is signed in. (They ask macOS for these and go by no TMPDIR; DIRHELPER_USER_DIR_SUFFIX has it name this one.)"""
+    return [os.path.join(os.path.realpath(at), word) for at in (told("/usr/bin/getconf", f"DARWIN_USER_{k}_DIR") for k in ("TEMP", "CACHE")) if at]
+
+
+def build_rules(folder, door, notes):
+    """The same for a build of Xcode's, whose tools ask macOS for more. Many of them forget that a folder was named for
+    them, and write in the temporary one that is everybody's: there they get what is new, under any name but an app's,
+    and nothing of what was there."""
     own = os.path.realpath(os.path.join(told("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR") or "/private/tmp/none", ".."))
     tmp = own + "/T"
-    had = [os.path.join(tmp, n) for n in (os.listdir(tmp) if os.path.isdir(tmp) else [])]
+    had = [os.path.join(tmp, n) for n in (os.listdir(tmp) if os.path.isdir(tmp) else []) if os.path.join(tmp, n) not in notes]
     dots = re.escape(tmp).replace("\\-", "-")
-    return rules([folder], [developer()], [door]) + f"""
+    return rules([folder, *notes], [developer()], [door]) + f"""
 (import "system.sb")
 (allow ipc-posix-shm*) (allow ipc-posix-sem*) (allow ipc-sysv*) (allow sysctl-write) (allow process-info*) (allow user-preference-read)
 (allow file-ioctl) (allow system-fsctl) (allow pseudo-tty) (allow system-info) (allow system-mac-syscall) (allow iokit-open*)
@@ -553,16 +560,25 @@ def runtimes():
     return sorted((r for r in all_ if r.get("isAvailable") and "iOS" in r["name"]), key=lambda r: digits(r["version"]), reverse=True)
 
 
-def newest():
-    """The iPhone to simulate: the newest Pro on the newest iOS that is here."""
-    for wait in (2, 5, 10, 20, 0):  # (right after the Mac was turned on, the Simulator says for a moment that it has none)
-        ios = runtimes()
-        can = {t["identifier"] for t in ios[0].get("supportedDeviceTypes", [])} if ios else set()
-        kinds = [t for t in json.loads(sim("list", "-j", "devicetypes"))["devicetypes"] if re.fullmatch(r"iPhone \d+( Pro)?", t["name"]) and (not can or t["identifier"] in can)] if ios else []
+def best(all_, types):
+    """The newest Pro on the newest iOS that has one. (Xcode 27.2 has an iOS 27.2 that is for one new iPhone alone.)"""
+    for ios in all_:
+        can = {t["identifier"] for t in ios.get("supportedDeviceTypes", [])}
+        kinds = [t for t in types if re.fullmatch(r"iPhone \d+( Pro)?", t["name"]) and (not can or t["identifier"] in can)]
         if kinds:
-            return max(kinds, key=lambda t: (digits(t["name"]), "Pro" in t["name"])), ios[0]
+            return max(kinds, key=lambda t: (digits(t["name"]), "Pro" in t["name"])), ios
+    return None
+
+
+def newest():
+    """The iPhone to simulate."""
+    for wait in (2, 5, 10, 20, 0):  # (right after the Mac was turned on, the Simulator says for a moment that it has none)
+        all_ = runtimes()
+        found = best(all_, json.loads(sim("list", "-j", "devicetypes"))["devicetypes"]) if all_ else None
+        if found:
+            return found
         time.sleep(wait)
-    raise Bad("this Mac's Xcode has no iPhone to simulate" if ios else "this Mac has no iOS for the Simulator. Its owner gets it in a Terminal there: xcodebuild -downloadPlatform iOS")
+    raise Bad("this Mac's Xcode has no iPhone to simulate" if all_ else "this Mac has no iOS for the Simulator. Its owner gets it in a Terminal there: xcodebuild -downloadPlatform iOS")
 
 
 def in_sandbox(pid):
@@ -1228,7 +1244,7 @@ class Session:
                 self.bridge.phones.pop(self.id, None)
                 write("phones.json", self.bridge.phones)
         sweep(self.folder)
-        for f in (self.folder, self.git, self.app):
+        for f in (self.folder, self.git, self.app, *scratch("standards-" + self.id[:8])):
             remove(f)
 
     # -- the iPhone
@@ -1530,8 +1546,15 @@ class Session:
             if word == "open":
                 step = next((r for r in rest if not r.startswith("--")), "")
                 self.puts_in()
-                out = f"/data/tmp/standards-{self.id[:8]}.txt"
-                sim("launch", "--terminate-running-process", f"--stdout={out}", f"--stderr={out}", self.udid, is_["id"], *(["-demo", step] if step else []), *(["-still"] if "--still" in rest else []))
+                # (Xcode 27.2 wants the file as the Mac names it, one before it as the iPhone does, and says of the other
+                # only that there is no such process.)
+                for out in (self.prints(), f"/data/tmp/{os.path.basename(self.prints())}"):
+                    try:
+                        sim("launch", "--terminate-running-process", f"--stdout={out}", f"--stderr={out}", self.udid, is_["id"], *(["-demo", step] if step else []), *(["-still"] if "--still" in rest else []))
+                        break
+                    except Bad as e:
+                        if out != self.prints() or "No such process" not in str(e):
+                            raise
                 self.shows = is_["id"] + (f", at {step}" if step else "")
                 time.sleep(1.5)
                 if is_["id"] not in sim("spawn", self.udid, "launchctl", "list"):
@@ -1547,14 +1570,21 @@ class Session:
                 with tempfile.TemporaryDirectory(dir=AT) as d:
                     with open(d + "/it.apns", "w") as f:
                         json.dump({"aps": {"alert": {"title": rest[0], "body": rest[1]}, "sound": "default", "mutable-content": 1}, **({"url": rest[2], "link": rest[2]} if len(rest) > 2 else {})}, f)
-                    sim("push", self.udid, is_["id"], d + "/it.apns")
+                    try:
+                        sim("push", self.udid, is_["id"], d + "/it.apns")
+                    except Bad as e:
+                        raise Bad("the app may not send notifications here yet: open it, have it ask, and tap Allow") if "not authorized" in str(e) else e
         finally:
             self.used = time.time()
         return ""
 
+    def prints(self):
+        """The file on the Mac that has what the app printed."""
+        return os.path.join(HOME, "Library/Developer/CoreSimulator/Devices", self.udid, f"data/tmp/standards-{self.id[:8]}.txt")
+
     def printed(self):
         try:
-            with open(os.path.join(HOME, "Library/Developer/CoreSimulator/Devices", self.udid, f"data/tmp/standards-{self.id[:8]}.txt"), errors="replace") as f:
+            with open(self.prints(), errors="replace") as f:
                 return f.read()[-20_000:]
         except OSError:
             return ""
@@ -1605,16 +1635,15 @@ class Session:
         door = self.bridge.github
         env = {**app_env(self.folder, door.port, []), "DEVELOPER_DIR": developer(), "CFFIXED_USER_HOME": self.folder + "/home", "USER": os.environ.get("USER", ""), "LOGNAME": os.environ.get("USER", ""),
                "SWIFTPM_MODULECACHE_OVERRIDE": self.folder + "/modules", "CLANG_MODULE_CACHE_PATH": self.folder + "/modules", "DIRHELPER_USER_DIR_SUFFIX": "standards-" + self.id[:8]}
-        for kind in ("TEMP", "CACHE"):
-            at = told("/usr/bin/getconf", f"DARWIN_USER_{kind}_DIR")
-            if at:
-                os.makedirs(os.path.join(at, "standards-" + self.id[:8]), exist_ok=True)
+        notes = scratch("standards-" + self.id[:8])
+        for d in notes:
+            os.makedirs(d, exist_ok=True)
         cmd = ["/usr/bin/xcodebuild", "-quiet", "-project", project, "-scheme", "App", "-configuration", "Debug", "-destination", "generic/platform=iOS Simulator", "-derivedDataPath", self.folder + "/built",
                "-clonedSourcePackagesDirPath", self.folder + "/packages", "-scmProvider", "system", "-skipPackagePluginValidation", "-skipMacroValidation", "-IDEBuildingContinueBuildingAfterErrors=YES",
                "-IDEPackageSupportDisableManifestSandbox=1", "-IDEPackageSupportDisablePluginExecutionSandbox=1", "COMPILER_INDEX_STORE_ENABLE=NO", "CODE_SIGN_IDENTITY=-", "CODE_SIGNING_REQUIRED=NO",
                "AD_HOC_CODE_SIGNING_ALLOWED=YES", "ENABLE_USER_SCRIPT_SANDBOXING=NO", "ENABLE_DEBUG_DYLIB=NO", "ARCHS=" + os.uname().machine, "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox",
-               "OTHER_LDFLAGS=$(inherited) -Wl,-headerpad,0x1000", how]
-        p = subprocess.Popen(locked(cmd, build_rules(self.folder, door.port)), cwd=self.folder + "/src", env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+               "OTHER_LDFLAGS=$(inherited) -Xlinker -headerpad -Xlinker 0x1000", how]
+        p = subprocess.Popen(locked(cmd, build_rules(self.folder, door.port, notes)), cwd=self.folder + "/src", env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         self.running[x["n"]] = p
         self.bridge.busy()
         at, src = 0, os.path.realpath(self.folder + "/src") + "/"
@@ -1713,9 +1742,10 @@ class Bridge:
     def look(self):
         """What changes seldom."""
         memory = int(told("/usr/sbin/sysctl", "-n", "hw.memsize") or 0) / 1e9 * 1e9 / 1024 ** 3
-        ios = runtimes()
+        all_ = runtimes()
+        found = best(all_, json.loads(sim("list", "-j", "devicetypes"))["devicetypes"]) if all_ else None
         self.facts = {"chip": told("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"), "macos": told("/usr/bin/sw_vers", "-productVersion"), "memory": round(memory, 1),
-                      "xcode": " ".join(told("/usr/bin/xcodebuild", "-version").split("\n")[0].split()[1:]), "ios": ios[0]["version"] if ios else ""}
+                      "xcode": " ".join(told("/usr/bin/xcodebuild", "-version").split("\n")[0].split()[1:]), "ios": found[1]["version"] if found else ""}
         size = told("/usr/bin/du", "-sk", AT, *(os.path.join(HOME, "Library/Developer/CoreSimulator/Devices", u) for u in [*self.phones.values(), (read("base.json", {}) or {}).get("udid", "none")]), limit=300)
         self.ours = round(sum(int(line.split()[0]) for line in size.splitlines() if line.split()[0].isdigit()) / 1024 ** 2, 1)
 
@@ -2001,10 +2031,16 @@ class Bridge:
             for n in os.listdir(path(kind)) if os.path.isdir(path(kind)) else []:
                 if n not in here:
                     remove(path(kind, n))
+        for at in scratch(""):
+            for n in os.listdir(at) if os.path.isdir(at) else []:
+                if re.fullmatch(r"standards-[0-9a-z-]{8}", n) and n[10:] not in {i[:8] for i in here}:
+                    remove(os.path.join(at, n))
         for s in list(self.sessions.values()):
             if not s.running:
                 remove(s.folder + "/built")
                 remove(s.folder + "/tmp")
+                for f in scratch("standards-" + s.id[:8]):
+                    remove(f)
         for n in os.listdir(path("tools")) if os.path.isdir(path("tools")) else []:
             if time.time() - os.path.getatime(path("tools", n)) > 7 * 86400:
                 remove(path("tools", n))
@@ -2097,7 +2133,7 @@ def taken_away():
     for kind in ("TEMP", "CACHE"):
         at = told("/usr/bin/getconf", f"DARWIN_USER_{kind}_DIR")
         for n in os.listdir(at) if at and os.path.isdir(at) else []:
-            if re.fullmatch(r"standards-[0-9a-f]{8}", n):
+            if re.fullmatch(r"standards-[0-9a-z-]{8}", n):
                 remove(os.path.join(at, n))
     if os.path.exists(AGENT):
         os.remove(AGENT)
