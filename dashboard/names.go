@@ -47,9 +47,7 @@ type told struct {
 }
 
 type phonesTold struct {
-	page    string
 	board   *phoneBoard
-	icons   map[string]int64
 	changes map[string]int
 }
 
@@ -141,7 +139,7 @@ func (w *Watcher) show() {
 	if now.standard = w.standard; now.standard != was.standard {
 		names = append(names, "standards")
 	}
-	now.phones = phonesTold{w.state.AppsPage, w.state.Board, w.state.Icons, w.state.AppChanges}
+	now.phones = phonesTold{w.state.Board, w.state.AppChanges}
 	if !reflect.DeepEqual(now.phones, was.phones) {
 		names = append(names, "iphone")
 	}

@@ -80,6 +80,66 @@
         ],
         "type": "object"
       },
+      "AppInstall": {
+        "properties": {
+          "pull": {
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "AppLink": {
+        "properties": {
+          "link": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "link"
+        ],
+        "type": "object"
+      },
+      "AppPreview": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "here": {
+            "$ref": "#/components/schemas/OnThis"
+          },
+          "making": {
+            "$ref": "#/components/schemas/Making"
+          },
+          "open": {
+            "type": "string"
+          },
+          "pull": {
+            "type": "integer"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "trouble": {
+            "$ref": "#/components/schemas/Trouble"
+          }
+        },
+        "required": [
+          "pull",
+          "title",
+          "at",
+          "ready"
+        ],
+        "type": "object"
+      },
       "AppVersion": {
         "properties": {
           "ends": {
@@ -2283,6 +2343,49 @@
         ],
         "type": "object"
       },
+      "OnThis": {
+        "properties": {
+          "ends": {
+            "type": "string"
+          },
+          "newer": {
+            "type": "boolean"
+          },
+          "share": {
+            "type": "number"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "asked",
+                  "stuck",
+                  "sending",
+                  "finishing",
+                  "has"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "newer"
+        ],
+        "type": "object"
+      },
       "PasscodeIn": {
         "properties": {
           "passcode": {
@@ -2432,7 +2535,14 @@
           "id": {
             "type": "string"
           },
+          "ios": {
+            "type": "string"
+          },
           "name": {
+            "type": "string"
+          },
+          "seen": {
+            "format": "date-time",
             "type": "string"
           },
           "state": {
@@ -2471,6 +2581,9 @@
             },
             "type": "array"
           },
+          "here": {
+            "$ref": "#/components/schemas/OnThis"
+          },
           "icon": {
             "type": "string"
           },
@@ -2492,8 +2605,17 @@
           "newest": {
             "$ref": "#/components/schemas/AppVersion"
           },
+          "open": {
+            "type": "string"
+          },
           "page": {
             "type": "string"
+          },
+          "previews": {
+            "items": {
+              "$ref": "#/components/schemas/AppPreview"
+            },
+            "type": "array"
           },
           "pushes": {
             "type": "boolean"
@@ -2510,6 +2632,7 @@
           "name",
           "repo",
           "page",
+          "previews",
           "earlier",
           "changes",
           "installed",
@@ -2546,6 +2669,34 @@
         "required": [],
         "type": "object"
       },
+      "PhoneInvite": {
+        "properties": {
+          "profile": {
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "until"
+        ],
+        "type": "object"
+      },
+      "PhoneNamed": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "this": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
       "Phones": {
         "properties": {
           "apps": {
@@ -2565,6 +2716,9 @@
               "$ref": "#/components/schemas/Phone"
             },
             "type": "array"
+          },
+          "this": {
+            "type": "string"
           },
           "trouble": {
             "$ref": "#/components/schemas/Trouble"
@@ -4937,7 +5091,55 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "The owner's iPhone apps: their versions, the iPhones, and what each has. `page` is where they are installed from."
+        "summary": "The owner's iPhone apps: their versions, the iPhones, and what each has. Asked by a browser that is on one of the iPhones, `here` says how each app stands there."
+      }
+    },
+    "/api/v1/iphone/{id}/install": {
+      "post": {
+        "operationId": "installApp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppInstall"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppLink"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "A link that has an iPhone ask whether to install it, good for ten minutes. It is opened there."
       }
     },
     "/api/v1/iphone/{id}/{action}": {
@@ -4962,6 +5164,7 @@
                 "back",
                 "pushes",
                 "release",
+                "send",
                 "try",
                 "withdraw"
               ],
@@ -5001,7 +5204,134 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "Does something with an app, and answers how it is from then on. try: signs what a pull request makes of it. back: an earlier version comes out again. withdraw: its page offers the one before. release: what is merged and in no version. pushes: whether they come."
+        "summary": "Does something with an app, and answers how it is from then on. try: signs what a pull request makes of it. back: an earlier version comes out again. withdraw: its page offers the one before. send: a notification on the owner's iPhones, which installs it when it is pressed. release: what is merged and in no version. pushes: whether they come."
+      }
+    },
+    "/api/v1/iphones": {
+      "post": {
+        "operationId": "addPhone",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneInvite"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "A profile that asks an iPhone which one it is, to open there in Safari within half an hour. It installs nothing. The browser that asks is taken to be on that iPhone."
+      }
+    },
+    "/api/v1/iphones/{id}": {
+      "delete": {
+        "operationId": "removePhone",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Phones"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Takes one off the list. What is on it goes on opening until its signature ends."
+      },
+      "put": {
+        "operationId": "changePhone",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneNamed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Phones"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Names one, or says that this browser is on it."
       }
     },
     "/api/v1/live": {

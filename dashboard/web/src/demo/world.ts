@@ -1,5 +1,6 @@
 // The server of the demo: the answers of the real one over an invented GitHub (story.json, which a Go test
 // records), moved to the present, and what follows when something is pressed. Runs go by in a quarter of a minute.
+import { AppsWorld } from "./apps";
 import { MacWorld } from "./mac";
 import {
   from,
@@ -127,9 +128,9 @@ const NORMAL: How = { pace: "quick" };
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
-const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+export const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
-class No extends Error {
+export class No extends Error {
   constructor(
     readonly status: number,
     message: string,
@@ -213,6 +214,8 @@ export class World {
   readonly machines: Machine[] = [];
   /** The owner's own. */
   readonly mac = new MacWorld(this);
+  /** The iPhone this is on. */
+  readonly apps = new AppsWorld(this);
   /** The repository over which a chat asks that reaches only GitHub. */
   post: Room["post"];
   sources: Source[] = [
@@ -545,7 +548,7 @@ export class World {
         case "standards":
           return how.empty ? { channel: null, incidents: [], repos: {}, repository: "" } : { ...this.standards, ...how.standards };
         case "iphone":
-          return how.empty || how.noApps ? { page: "", phones: [], apps: [] } : this.phones;
+          return how.empty || how.noApps ? { page: "", phones: [], apps: [] } : this.apps.all();
         case "settings":
           return owner === "hooks"
             ? (how.hooks ?? { app: true, heard: ago(40_000), checks: true, every: 7 })
@@ -990,8 +993,12 @@ export class World {
         write(body["held"] ? "quarantine" : "release-test", owner ? `${repo} ${String(body["test"])}` : "every test");
         return { ok: true };
       }
-      case "iphone":
-        return this.onApp(owner, repo.split("/")[1]!, body, write);
+      case "iphone": {
+        const what = repo.split("/")[1]!;
+        return what === "install" ? this.apps.install(owner, Number(body["pull"] ?? 0)) : this.onApp(owner, what, body, write);
+      }
+      case "iphones":
+        return method === "POST" ? this.apps.invite() : this.apps.change(owner, method, body);
       case "machines": {
         const m = this.machines.find((x) => x.repo === repo && x.run === Number(id));
         if (!m) throw new No(404, "It is not there any more.");
@@ -1166,7 +1173,7 @@ export class World {
     const it = this.previews.get(`${repo}/${number}`);
     if (!it || this.how.noApps) return { state: "none" };
     const app = this.phones.apps.find((a) => a.repo === repo);
-    return { ...it, ...(app ? { app } : {}) };
+    return { ...it, ...(app ? { app: this.apps.app(app) } : {}) };
   }
 
   private phoneNeeds(): Need[] {
@@ -1179,8 +1186,8 @@ export class World {
         repo: this.phones.trouble ? "" : its!.repo,
         title: wrong.title,
         text: wrong.text,
-        link: "/",
-        url: wrong.link ?? this.phones.page,
+        link: this.phones.trouble ? "/apps" : `/repos/${its!.repo}`,
+        ...(wrong.link ? { url: wrong.link } : {}),
         at: ago(20 * 60_000),
       });
     for (const a of this.phones.apps) {
@@ -1303,12 +1310,21 @@ export class World {
         });
         break;
       }
+      case "send":
+        this.after(900, () =>
+          this.rings({
+            title: `✅ ${a.name} ${a.newest?.version ?? ""}`,
+            text: "Press to install it on this iPhone.",
+            link: `/apps/${a.id}`,
+          }),
+        );
+        break;
       case "pushes":
         a.pushes = !!body["on"];
         write(a.pushes ? "pushes on" : "pushes off", a.name);
     }
     this.tell("iphone");
-    return a;
+    return this.apps.app(a);
   }
 
   // ---- a night that failed ---------------------------------------------------------------------------
@@ -1658,7 +1674,7 @@ export class World {
     this.settings = { ...this.settings, merge_anyway: on };
     this.repos.forEach((r) => this.letThrough(r, on));
   }
-  /** The newest version of an app is on the iPhone. */
+  /** The newest version of an app is on every iPhone that had one. */
   installs(repo: string): void {
     const a = this.app(repo);
     for (const h of a.installed) Object.assign(h, { version: a.newest!.version, since: ago(0), newer: false });

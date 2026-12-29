@@ -1,6 +1,7 @@
 // serve runs the fake on its own: go run ./fakegithub/serve, then start the dashboard with
 // GITHUB_API=http://localhost:8081 GITHUB_TOKEN=FAKE. With DASHBOARD, the address of that dashboard, the
-// run that goes on also sends what its tests do. With SLOW (300ms), every answer takes that long, to look
+// run that goes on also sends what its tests do. With SHELF, a directory, it writes the invented owner's iPhone
+// apps there and ends: that is what a dashboard which starts with that directory has. With SLOW (300ms), every answer takes that long, to look
 // at what is on the page meanwhile.
 package main
 
@@ -8,94 +9,77 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
+	"io"
 	"log"
 	"net/http"
 	"os"
-	"sync"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"standards/dashboard/fakegithub"
 )
 
 func main() {
+	if dir := os.Getenv("SHELF"); dir != "" {
+		if err := shelf(dir); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8081"
 	}
 	fake := fakegithub.New(time.Now())
-	apps := &page{at: "http://localhost:" + port, has: fakegithub.Board(time.Now())}
-	if apps.to = os.Getenv("DASHBOARD"); apps.to != "" {
-		fake.AppsAt(apps.at)
-		go play(apps.to, apps.at, fake.Going)
-		go func() {
-			for apps.say() != nil {
-				time.Sleep(time.Second)
-			}
-		}()
+	at, to := "http://localhost:"+port, os.Getenv("DASHBOARD")
+	if to != "" {
+		go play(to, at, fake.Going)
 	}
 	slow, _ := time.ParseDuration(os.Getenv("SLOW"))
 	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(slow)
-		if r.URL.Path == "/board" {
-			apps.ServeHTTP(w, r)
+		if what, ok := strings.CutPrefix(r.URL.Path, "/signing/"); ok { // a run that signs says something, or brings an app
+			signing(w, r, to+"/hooks/apps/ci/"+what, fakegithub.SignsApps(at))
 			return
 		}
 		fake.ServeHTTP(w, r)
 	})))
 }
 
-// page is where the invented owner's iPhone apps are installed from. A test reads what it has at /board, and
-// has it say something else there.
-type page struct {
-	at, to string
-	mu     sync.Mutex
-	has    fakegithub.M
-}
-
-func (p *page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodPost {
-		now := fakegithub.M{}
-		if json.NewDecoder(r.Body).Decode(&now) != nil {
-			http.Error(w, "not a board", 400)
-			return
-		}
-		p.mu.Lock()
-		p.has = now
-		p.mu.Unlock()
-		if err := p.say(); err != nil {
-			http.Error(w, err.Error(), 502)
-			return
-		}
+// signing hands on what a test says to the dashboard, as a run of standards' that signs apps.
+func signing(w http.ResponseWriter, r *http.Request, to, word string) {
+	req, err := http.NewRequest(http.MethodPost, to, r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(p.has)
+	req.Header.Set("Authorization", "Bearer "+word)
+	req.Header.Set("X-About", r.Header.Get("X-About"))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		http.Error(w, err.Error(), 502)
+		return
+	}
+	defer res.Body.Close()
+	w.WriteHeader(res.StatusCode)
+	_, _ = io.Copy(w, res.Body)
 }
 
-// say tells the dashboard, and gives it the icons it asks for: a square of one colour each.
-func (p *page) say() error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	word := fakegithub.Sign(fakegithub.M{"iss": p.at, "aud": "standards-dashboard", "exp": time.Now().Add(time.Minute).Unix()})
-	var said struct{ Icons []string }
-	if err := send(p.to+"/hooks/iphone", word, p.has, &said); err != nil {
+func shelf(dir string) error {
+	raw, err := json.Marshal(fakegithub.Shelf(time.Now()))
+	if err != nil {
 		return err
 	}
-	for i, id := range said.Icons {
-		square := image.NewPaletted(image.Rect(0, 0, 90, 90), color.Palette{color.RGBA{uint8(200 - i*90), 120, uint8(60 + i*90), 255}})
-		var b bytes.Buffer
-		if err := png.Encode(&b, square); err != nil {
-			return err
-		}
-		if err := send(p.to+"/hooks/iphone?icon="+id, word, b.Bytes(), nil); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "icons"), 0o700); err != nil {
+		return err
+	}
+	for i, id := range []string{"harbor", "lantern"} {
+		if err := os.WriteFile(filepath.Join(dir, "icons", id+".png"), fakegithub.Icon(i), 0o600); err != nil {
 			return err
 		}
 	}
-	return nil
+	return os.WriteFile(filepath.Join(dir, "apps.json"), raw, 0o600)
 }
 
 func send(url, token string, body, into any) error {

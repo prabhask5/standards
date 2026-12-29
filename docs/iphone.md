@@ -1,6 +1,6 @@
 # An iPhone app in your repository
 
-A folder `ios/` and one section in `tests/ci.toml` are all of it. standards makes the Xcode project, builds and tests on GitHub's Macs, photographs every screen for the pull request, signs, and puts the app on your iPhone from your own page, without the App Store, TestFlight or a Mac of yours. There is no list of apps anywhere: any repository can have one.
+A folder `ios/` and one section in `tests/ci.toml` are all of it. standards makes the Xcode project, builds and tests on GitHub's Macs, photographs every screen for the pull request, signs, and puts the app on your iPhone from your dashboard, without the App Store, TestFlight or a Mac of yours. There is no list of apps anywhere: any repository can have one.
 
 ```
 standards iphone new        # a small app that already works, in ios/, and its section in tests/ci.toml
@@ -9,13 +9,13 @@ standards suites            # what it is tested with
 
 It asks for a name and a colour for the icon; `--name`, `--id`, `--colour` and `--with widgets,share,notifications` answer beforehand.
 
-**Once, for all apps**, whoever owns standards runs `standards iphone setup`. It asks for Apple's key (a membership in the Apple Developer Program, 99 dollars a year), the day that renews, and for a sign-in in front of the page the apps are installed from. Without it everything works but signing: apps are built, tested and photographed.
+**Once, for all apps**, whoever owns standards runs `standards iphone setup`. It asks for Apple's key (a membership in the Apple Developer Program, 99 dollars a year) and the day that renews. Without it everything works but signing: apps are built, tested and photographed.
 
 ## From a merge to your iPhone
 
-- **A merge that changes the app is its next version**, `1.N.0`, once `main` is green, and a push says that it is ready. You install it from the page; what is in the app stays.
-- **A pull request can be tried** from its page on the dashboard or from the page of the app: "Notes #41" goes beside Notes, with a band on its icon, and with nothing of yours in it.
-- **An earlier version comes out again** as the next `1.N.P`, from either page.
+- **A merge that changes the app is its next version**, `1.N.0`, once `main` is green, and a push says that it is ready. You install it from *iPhone apps* on [your dashboard](dashboard.md), two presses after the push; what is in the app stays. On a computer, *Send to my iPhone* sends it there.
+- **A pull request can be tried** from its page on the dashboard or from the app's: "Notes #41" goes beside Notes, with a band on its icon, and with nothing of yours in it.
+- **An earlier version comes out again** as the next `1.N.P`, from the list of its versions on the dashboard.
 - **A signature lasts a year.** 45 days before its end the same version is signed again; from 30 days before, pushes say that it can be installed.
 
 ## The folder
@@ -68,7 +68,7 @@ GRDB = "https://github.com/groue/GRDB.swift 7.8.0"
 | Key | What | If it is not there |
 |---|---|---|
 | `name` | What stands under the icon, at most 30 characters | Refused |
-| `id` | The end of its name at Apple and of its page, `/apps/notes`. **Can never change**: another one is another app, without the data | The repository's name |
+| `id` | The end of its name at Apple and of its address on the dashboard, `/apps/notes`. **Can never change**: another one is another app, without the data | The repository's name |
 | `icon` | The icon | `ios/App/Icon.icon` |
 | `asks` | Why iOS should allow `location`, `microphone`, `camera`, `photos`, `face-id`, `speech`, `calendar`, `contacts`, `health`, `home`, `motion`, `bluetooth`, `local-network`, `siri`, `nfc` | Never asked. `iphone-lint` finds what uses one without a reason: iOS would end the app |
 | `background` | What goes on with the screen locked: `audio`, `downloads`, `location` | Pushes alone |
@@ -145,6 +145,6 @@ An app without a server works the same way. One with a server:
 - **Answers the version before too.** An iPhone may be weeks behind: no answer changes its meaning, and what the server cannot serve any more it says, so that the app can show its update.
 - **Pushes to the name the app gives.** The app sends its push token together with `Bundle.main.bundleIdentifier`; that name is the topic, so a preview gets a preview's pushes. Always Apple's production address, `api.push.apple.com`, also for previews.
 - **Lets passkeys in**, with `passkeys` declared: `/.well-known/apple-app-site-association` names the app and its preview, with your team at Apple (`webcredentials.apps`).
-- **Knows nothing of installing.** Versions, links and iPhones are the page's.
+- **Knows nothing of installing.** Versions, links and iPhones are the dashboard's.
 
 And the app: data of a newer version that it does not know is kept as it is and never written over, so that going back is safe.

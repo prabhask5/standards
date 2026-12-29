@@ -359,10 +359,87 @@ main > .plate + .plate {
   align-items: center;
 }
 .app-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
   width: 2.75rem;
   height: 2.75rem;
   border-radius: 22.5%;
   background: var(--sunk);
+  color: var(--soft);
+  font-weight: 700;
+  overflow: hidden;
+}
+.app-icon.big {
+  width: 5.25rem;
+  height: 5.25rem;
+  font-size: 1.75rem;
+}
+.app-icon img {
+  width: 100%;
+  height: 100%;
+}
+/* What a pull request makes of an app has a band, as on the Home Screen. */
+.app-icon.of-pull::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 24%;
+  background: repeating-linear-gradient(-45deg, var(--caution) 0 0.25rem, var(--ink) 0.25rem 0.5rem);
+}
+.app-hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 1.125rem;
+  align-items: center;
+  padding: 1.125rem;
+}
+.app-hero > div:not(.acts) {
+  display: grid;
+  gap: 0.25rem;
+}
+.app-hero p {
+  margin: 0;
+}
+.app-hero .title {
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+.after-app {
+  margin: 2.25rem 0 0.75rem;
+}
+.below {
+  margin-top: 0.75rem;
+}
+.notice {
+  margin-bottom: 1rem;
+}
+.notice .title {
+  font-weight: 600;
+}
+.notice .acts {
+  margin-top: 0.75rem;
+  justify-content: flex-start;
+}
+/* Steps, one after the other. */
+.step {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: var(--sunk);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  font-weight: 700;
+}
+.step.is-done {
+  background: var(--clear);
+  box-shadow: none;
+  color: var(--plate);
+}
+.begins {
+  margin-bottom: 1rem;
+  justify-content: flex-start;
 }
 /* Pictures of a phone's screen, before beside now. */
 .looks {
@@ -413,11 +490,16 @@ main > .plate + .plate {
 .entry.has-act {
   grid-template-columns: minmax(0, 1fr) var(--how) var(--act);
 }
+@media (min-width: 56.25rem) {
+  .entry.has-act > .act {
+    grid-column: 3;
+  }
+}
 /* All of it opens what it is about; what else can be pressed lies over that. */
 .entry {
   position: relative;
 }
-.entry .what > :is(a, button).title::after {
+.entry .what :is(a, button).title::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -431,14 +513,14 @@ main > .plate + .plate {
   display: grid;
   gap: 0.375rem;
 }
-.entry .what > button.title {
+.entry .what button.title {
   padding: 0;
   border: 0;
   background: none;
   text-align: left;
   cursor: pointer;
 }
-.entry:has(.what > button.title[aria-pressed="true"]) {
+.entry:has(.what button.title[aria-pressed="true"]) {
   box-shadow: inset 3px 0 0 var(--ink);
 }
 .entry:has(.what > :is(a, button).title:active) {
@@ -2744,7 +2826,7 @@ html[data-goes="over"]::view-transition-new(root) {
   .row .acts .filter {
     width: 100%;
   }
-  label.row {
+  :is(label, button).row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .row .acts .danger,
@@ -2927,6 +3009,7 @@ section > h3 {
   font-size: 1.25rem;
 }
 button.row {
+  grid-template-columns: minmax(0, 1fr) auto;
   width: 100%;
   border: 0;
   text-align: left;
@@ -2942,6 +3025,17 @@ button.row[aria-pressed="true"] {
 }
 .share .fuel {
   max-width: none;
+}
+@media (max-width: 40rem) {
+  .app-hero {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .app-hero > .acts {
+    grid-column: 1 / -1;
+  }
+  .app-hero > .acts > .button {
+    flex: 1;
+  }
 }
 @media (max-width: 56.24rem) {
   .phones {

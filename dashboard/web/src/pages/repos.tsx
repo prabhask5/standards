@@ -3,7 +3,7 @@ import { type Phones, type Pull, type Repo, type Run, useData } from "../api";
 import { Link } from "../router";
 import { Act, Empty, Entries, Entry, lasted, Named, short, Status, Time } from "../ui";
 import { RunRow } from "./home";
-import { AppRows } from "./iphone";
+import { AppSections } from "./iphone";
 import { Reading, Waiting } from "../loading";
 
 export function ReposPage() {
@@ -112,6 +112,8 @@ export function RepoPage({ repo }: { repo: string }) {
           </Act>
         </div>
       </header>
+      {phones.data && <AppSections repo={r} all={phones.data} again={phones.again} />}
+      {phones.data?.apps.some((a) => a.repo === repo) && <h2 class="after-app">The repository</h2>}
       <div class="plate">
         <div class="row">
           <p class="title">{r.default}</p>
@@ -194,7 +196,6 @@ export function RepoPage({ repo }: { repo: string }) {
             </div>
           </div>
         )}
-        {phones.data && <AppRows repo={r} all={phones.data} again={phones.again} />}
         {r.issues.map((i) => (
           <div class="row" key={i.number}>
             <a href={i.url}>{i.title}</a>

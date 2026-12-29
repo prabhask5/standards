@@ -62,7 +62,6 @@ type GitHub struct {
 	Permissions M                   // and what it may do
 	Hook        M                   // where its webhooks go
 	Broken      bool                // answers 502 to everything
-	Wanted      []string            // what the signing was started for
 	Machines    []map[string]string // what each machine was started with
 	Refs        map[string]string   // names that are neither a branch nor a tag, as owner/name/refs/…
 	Tarball     []byte              // what a repository's files are, packed
@@ -234,9 +233,6 @@ func (g *GitHub) routes() {
 			Inputs map[string]string
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		if r.PathValue("file") == "iphone.yml" {
-			g.Wanted = append(g.Wanted, in.Inputs["wanted"])
-		}
 		if g.OldFlow && in.Inputs["night"] != "" {
 			answer(w, 422, M{"message": "Unexpected inputs provided: [\"night\"]"})
 			return

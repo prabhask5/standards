@@ -752,34 +752,50 @@ test("what happens on GitHub shows on an open page by itself", async ({ page, re
   await expect(row).toBeVisible({ timeout });
 });
 
-test("an iPhone app is shown as its page has it, and what is pressed reaches standards", async ({ page, request }) => {
-  const board = "http://localhost:8093/board";
-  type App = { newest: { version: string }; here: { version: string; build: number }[]; previews: object[] };
-  const say = async (change: (apps: App[]) => void) => {
-    const has = (await (await request.get(board)).json()) as { apps: App[] };
-    change(has.apps);
-    expect((await request.post(board, { data: has })).status()).toBe(200);
+test("an iPhone app is shown as it stands, and what is pressed reaches standards", async ({ page, request }) => {
+  const opens = async (version: string, build: number) => {
+    const headers = { Authorization: "Bearer FAKE-key-signed-into-lantern" };
+    const data = { version, build, phone: "a-vendor", model: "iPhone19,2" };
+    expect((await request.post("/hooks/apps/u/lantern", { headers, data })).status()).toBe(200);
   };
-  await say((apps) => Object.assign(apps[1]!.here[0]!, { version: "1.4.0", build: 12 }));
+  const signs = async (what: string, about: object, data: object | string) => {
+    const headers = { "X-About": Buffer.from(JSON.stringify(about)).toString("base64") };
+    expect((await request.post(`http://localhost:8093/signing/${what}`, { headers, data })).status()).toBe(200);
+  };
+  await opens("1.4.0", 12);
   const need = page.locator(".entry", { hasText: "Lantern 1.5.0 is ready" });
   await expect(need).toContainText("You have 1.4.0.");
-  await expect(need.getByRole("link", { name: "Install" })).toHaveAttribute("href", "http://localhost:8093/apps/lantern");
-  await need.getByRole("link", { name: "Lantern 1.5.0 is ready" }).click();
-  await expect(page.locator(".row", { hasText: "On your iPhone" })).toContainText("1.4.0, since");
-  const icon = page.locator("img.app-icon");
+  await need.getByRole("link", { name: "Install" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("iPhone apps");
+  const icon = page.locator(".entry", { hasText: "Lantern" }).locator(".app-icon img");
   await expect.poll(() => icon.evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBe(90);
+  await page.locator(".entry", { hasText: "Lantern" }).getByRole("link", { name: "Lantern" }).click();
+  await expect(page.locator(".row", { hasText: "iPhone 18 Pro" })).toContainText("1.4.0, since");
+  await opens("1.5.0", 14);
+  await expect(page.locator(".row", { hasText: "iPhone 18 Pro" })).toContainText("1.5.0, since");
 
-  await page.goto("/pulls/alex/harbor/41");
-  await page.getByRole("tab", { name: "iPhone" }).click();
+  await page.goto("/apps/harbor/41"); // (a link into the app's page, from the app itself or a notification)
+  await expect(page).toHaveURL(/\/pulls\/alex\/harbor\/41\?tab=iphone$/);
   await expect(page.getByText("5 of 8 pictures changed")).toBeVisible();
-  await page.getByRole("button", { name: "Try it" }).click();
-  await expect(page.getByText("Waiting for a Mac")).toBeVisible();
-  await say((apps) => Object.assign(apps[0]!.previews[0]!, { ready: true, size: 18_000_000 }));
-  await expect(page.getByRole("link", { name: "Install preview" })).toHaveAttribute("href", "http://localhost:8093/apps/harbor/41");
-  await say((apps) => {
-    Object.assign(apps[0]!.previews[0]!, { ready: false, size: null });
-    Object.assign(apps[1]!.here[0]!, { version: "1.5.0", build: 14 });
-  });
+  const again = page.getByRole("button", { name: "Send to my iPhone" });
+  // (On the phone the desktop's has been signed already: the server is the same one.)
+  await expect(page.getByRole("button", { name: "Try it" }).or(again)).toBeVisible();
+  if (!(await again.count())) {
+    await page.getByRole("button", { name: "Try it" }).click();
+    await expect(page.getByText("Waiting for a Mac")).toBeVisible();
+    const app = {
+      app: "harbor",
+      pull: 41,
+      build: 10,
+      commit: "4141",
+      ends: "2099-01-01",
+      bundle: "com.example.harbor.preview",
+      key: "FAKE-key-of-a-preview",
+    };
+    await signs("signed", app, "FAKE-signed-app");
+  }
+  await again.click();
+  await expect(page.getByText("No iPhone takes this dashboard's notifications yet.")).toBeVisible();
 });
 
 test.describe("what this browser keeps", () => {

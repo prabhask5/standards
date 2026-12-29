@@ -623,12 +623,15 @@ export function Entry({
   href,
   pick,
   picked,
+  icon,
   title,
   lines,
   state,
   act,
   when,
 }: {
+  /** A picture before it. */
+  icon?: ComponentChildren;
   to?: string;
   href?: string;
   /** It chooses what the page shows below. */
@@ -646,28 +649,31 @@ export function Entry({
   useGlow(at);
   return (
     <li ref={at} class={`entry ${act ? "has-act" : ""}`}>
-      <div class="what">
-        {to ? (
-          <Link to={to} class="plain title">
-            <Soft text={title} />
-          </Link>
-        ) : href ? (
-          <a href={href} class="plain title">
-            <Soft text={title} />
-          </a>
-        ) : pick ? (
-          <button type="button" class="title" aria-pressed={picked} onClick={pick}>
-            <Soft text={title} />
-          </button>
-        ) : (
-          <p class="title">{title}</p>
-        )}
-        <p class="under">
-          {lines.filter(Boolean).map((l, i) => (
-            <span key={i}>{l}</span>
-          ))}
-          {when && <span class="wide-only">{when}</span>}
-        </p>
+      <div class={icon ? "what with-icon" : "what"}>
+        {icon}
+        <div>
+          {to ? (
+            <Link to={to} class="plain title">
+              <Soft text={title} />
+            </Link>
+          ) : href ? (
+            <a href={href} class="plain title">
+              <Soft text={title} />
+            </a>
+          ) : pick ? (
+            <button type="button" class="title" aria-pressed={picked} onClick={pick}>
+              <Soft text={title} />
+            </button>
+          ) : (
+            <p class="title">{title}</p>
+          )}
+          <p class="under">
+            {lines.filter(Boolean).map((l, i) => (
+              <span key={i}>{l}</span>
+            ))}
+            {when && <span class="wide-only">{when}</span>}
+          </p>
+        </div>
       </div>
       {state && <div class="how">{state}</div>}
       {act && <div class="act">{act}</div>}

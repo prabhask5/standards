@@ -94,13 +94,14 @@ func newProgress(api string) *Progress {
 
 // claims of a signed word: whose it is, and which job GitHub signs it for.
 type claims struct {
-	Issuer     string `json:"iss"`
-	Audience   string `json:"aud"`
-	Expires    int64  `json:"exp"`
-	Repository string `json:"repository"`
-	Run        string `json:"run_id"`
-	Workflow   string `json:"job_workflow_ref"`
-	Event      string `json:"event_name"`
+	Issuer       string `json:"iss"`
+	Audience     string `json:"aud"`
+	Expires      int64  `json:"exp"`
+	Repository   string `json:"repository"`
+	RepositoryID string `json:"repository_id"`
+	Run          string `json:"run_id"`
+	Workflow     string `json:"job_workflow_ref"`
+	Event        string `json:"event_name"`
 }
 
 var errNotSigned = errors.New("not signed by GitHub for this dashboard")

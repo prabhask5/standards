@@ -1,30 +1,21 @@
 """`standards iphone setup`: what a person has to do once, so that their iPhone apps are signed and installed from their
-own page (ARCHITECTURE.md § iPhone apps, Setting it up). It asks for one thing after the other, tries each before it
+dashboard (ARCHITECTURE.md § iPhone apps, Setting it up). It asks for one thing after the other, tries each before it
 keeps it, and leaves what is there already."""
 
 from __future__ import annotations
 
 import getpass
-import json
-import os
 import re
 import shlex
 import subprocess
 import sys
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import date
 from pathlib import Path
 
-from . import appstore, github, iphone, signing
+from . import agents, appstore, github, iphone, signing
 
 ENVIRONMENT = "iphone"
 KEYS = ("APPLE_ISSUER", "APPLE_KEY_ID", "APPLE_KEY", "APPLE_SIGNING_KEY")
-CLOUDFLARE = "https://api.cloudflare.com/client/v4"
-ONLY_ME = "Only me (standards, iPhone apps)"
-WAITS = 30  # times two seconds, for Cloudflare to have the sign-in everywhere
 
 
 class Stopped(Exception):
@@ -118,113 +109,6 @@ def renewal(said: str) -> str:
         raise ValueError("There is no such day.") from None
 
 
-# ---- Cloudflare -------------------------------------------------------------------------------------------
-
-
-class Cloudflare:
-    def __init__(self, token: str, api: str = ""):
-        self.token, self.api = token, (api or os.environ.get("STANDARDS_CLOUDFLARE_API") or CLOUDFLARE).rstrip("/")
-
-    def call(self, method: str, path: str, body: dict | None = None):
-        req = urllib.request.Request(f"{self.api}/{path}", method=method, data=json.dumps(body).encode() if body is not None else None,
-                                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json", "User-Agent": "standards"})
-        try:
-            with urllib.request.urlopen(req, timeout=60) as r:
-                return json.loads(r.read())["result"]
-        except urllib.error.HTTPError as e:
-            try:
-                said = "; ".join(x.get("message", "") for x in json.loads(e.read()).get("errors", []))
-            except ValueError:
-                said = ""
-            if e.code in (401, 403) or e.code == 400 and "header" in said:
-                raise ValueError("Cloudflare refuses the token" + (f" for {path.split('?')[0].rpartition('/')[2]}" if path != "accounts" else "") + ". Does it have the three permissions, and is it copied whole?") from None
-            raise ValueError(f"Cloudflare answered {e.code}: {said or 'nothing more'}") from None
-        except (OSError, KeyError) as e:
-            raise ValueError(f"Cloudflare could not be reached ({type(e).__name__}).") from None
-
-
-def token_page() -> str:
-    keys = json.dumps([{"key": "access", "type": "edit"}, {"key": "access_acct", "type": "edit"}, {"key": "workers_scripts", "type": "edit"}], separators=(",", ":"))
-    return f"https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys={urllib.parse.quote(keys)}&accountId=%2A&zoneId=all&name=standards%20iphone%20setup"
-
-
-def signed_in(page: str) -> bool:
-    """Whether somebody who is not signed in is sent to Cloudflare's sign-in there."""
-
-    class Stay(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *_):
-            return None
-
-    try:
-        with urllib.request.build_opener(Stay).open(urllib.request.Request(f"{page}/apps", headers={"User-Agent": "standards"}), timeout=20):
-            return False
-    except urllib.error.HTTPError as e:
-        return e.code in (301, 302, 303, 307) and "cloudflareaccess.com" in (e.headers.get("Location") or "")
-    except OSError as e:
-        raise Stopped(f"{page} cannot be reached ({type(e).__name__}). It has to be there first: it is served by the Worker of the repository `get`.") from None
-
-
-def door(page: str, email: str) -> None:
-    """A sign-in by e-mail in front of the page."""
-    host = urllib.parse.urlsplit(page).netloc
-    worker = host.split(".")[0]
-    print(f"""
-The page's sign-in, by a code Cloudflare sends you by e-mail
-  1. Open this, and press Continue to summary, then Create Token:
-     {token_page()}
-     It asks for three permissions: Access: Apps and Policies, Access: Organizations, Identity Providers, and Groups,
-     Workers Scripts. Each: Edit. They are used now, once, and the token is kept nowhere.
-  2. Copy it.
-""")
-
-    def good(token: str) -> tuple[Cloudflare, str]:
-        c = Cloudflare(token)
-        for account in c.call("GET", "accounts"):
-            if any(s["id"] == worker for s in c.call("GET", f"accounts/{account['id']}/workers/scripts")):
-                return c, f"accounts/{account['id']}"
-        raise ValueError(f"No account this token may see has a Worker called {worker}. It is made by a merge in the repository of that name.")
-
-    c, at = until("The token:", good, hidden=True)
-    try:
-        team = (c.call("GET", f"{at}/access/organizations") or {}).get("auth_domain", "")
-    except ValueError:
-        team = ""
-    if not team:
-        raise Stopped("Cloudflare's Zero Trust is not set up in this account yet. Open https://one.dash.cloudflare.com, choose a team name and the Free plan, and run this again.")
-    email = until("Which e-mail address may sign in?", lambda s: s.lower() if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", s) else (_ for _ in ()).throw(ValueError("That is not an e-mail address.")), given=email)
-
-    policies = c.call("GET", f"{at}/access/policies?per_page=100") or []
-
-    def policy(name: str, body: dict) -> str:
-        had = next((p for p in policies if p["name"] == name), None)
-        body = {"name": name, **body}
-        return c.call("PUT", f"{at}/access/policies/{had['id']}", body)["id"] if had else c.call("POST", f"{at}/access/policies", body)["id"]
-
-    me = policy(ONLY_ME, {"decision": "allow", "include": [{"email": {"email": email}}], "session_duration": "720h"})
-    pin = next((p["id"] for p in c.call("GET", f"{at}/access/identity_providers") or [] if p["type"] == "onetimepin"), None) \
-        or c.call("POST", f"{at}/access/identity_providers", {"name": "One-time PIN", "type": "onetimepin", "config": {}})["id"]
-    apps = c.call("GET", f"{at}/access/apps?per_page=100") or []
-
-    def app(where: str, name: str, body: dict) -> dict:
-        had = next((a for a in apps if a.get("domain") == where), None)
-        if had and had["name"] != name:
-            print(f"  {where} has an application already, {had['name']}: it is used as it is.")
-            return had
-        body = {"name": name, "domain": where, "destinations": [{"type": "public", "uri": where}], "type": "self_hosted", "session_duration": "720h", "app_launcher_visible": False, **body}
-        return c.call("PUT", f"{at}/access/apps/{had['id']}", body) if had else c.call("POST", f"{at}/access/apps", body)
-
-    aud = app(f"{host}/apps", "iPhone apps", {"policies": [{"id": me, "precedence": 1}], "allowed_idps": [pin], "auto_redirect_to_identity": True})["aud"]
-    for name, value in (("ACCESS_TEAM", f"https://{team}"), ("ACCESS_AUD", aud)):
-        c.call("PUT", f"{at}/workers/scripts/{worker}/secrets", {"name": name, "text": value, "type": "secret_text"})
-    for _ in range(WAITS):
-        if signed_in(page):
-            break
-        time.sleep(float(os.environ.get("STANDARDS_PAUSE", 2)))
-    else:
-        raise Stopped(f"Cloudflare has it, and {page}/apps does not ask for a sign-in yet. Look again in some minutes; if it still opens to everybody, run this again with --again.")
-    print(f"  ✓ {page}/apps asks for a code that is sent to {email}.")
-
-
 # ---- All of it --------------------------------------------------------------------------------------------
 
 
@@ -246,9 +130,9 @@ def store_in(repo: str):
 
 def setup(again: bool = False) -> int:
     try:
-        page, repo = (iphone.standard().get("iphone") or {}).get("get", ""), repository()
+        page, repo = agents.dashboard(), repository()
         if not page:
-            raise Stopped("standard.toml names no page for iPhone apps: [iphone] get.")
+            raise Stopped("There is no dashboard yet, from which they are installed: `standards setup dashboard` starts one.")
         about = github.get(f"repos/{repo}")
         if not about.get("permissions", {}).get("admin"):
             raise Stopped(f"This is done by whoever owns {repo}: sign in as them with `gh auth login`.")
@@ -277,10 +161,6 @@ def setup(again: bool = False) -> int:
             day = until("That day, like December 26, 2027:", renewal, given=known)
             store("APPLE_MEMBERSHIP", day, "variable")
             print(f"  ✓ Kept: {signing.renews(day, date.today())}.")
-        if again or not signed_in(page):
-            door(page, github.get("user").get("email") or "")
-        else:
-            print(f"✓ {page}/apps has its sign-in already.")
         github.call("POST", f"repos/{repo}/actions/workflows/iphone.yml/dispatches", {"ref": about["default_branch"]})
     except (Stopped, github.Error) as e:
         print(f"\n{e}", file=sys.stderr)

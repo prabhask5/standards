@@ -1,8 +1,10 @@
-// What the dashboard shows of the owner's iPhone apps (../../../iphone.go): on the page of a repository, on a
-// pull request, and on the first page.
+// What the dashboard shows of an iPhone app (../../../iphone.go) where its repository is: on its page and on a pull
+// request. All of them together, and the iPhones, are in apps.tsx.
 import { useState } from "preact/hooks";
 import { call, type Detail, type Making, type PhoneApp, type Phones, type Pull, type PullPhone, type Repo, type Shot } from "../api";
-import { Act, Empty, lasted, refused, Status, Time, useOff } from "../ui";
+import { Link } from "../router";
+import { Act, Empty, Entries, Entry, lasted, refused, Status, Time, useOff } from "../ui";
+import { InstallOr, PreviewActs, PreviewLine } from "./apps";
 
 /** A day as people write it, with its year where it is not this one's or a near one. */
 export function dayOf(at: string): string {
@@ -16,61 +18,125 @@ const megabytes = (n: number) => `${Math.max(1, Math.round(n / 1e6))} MB`;
 export const Signs = ({ it }: { it: Making }) =>
   it.state === "waiting" ? <Status of="queued" text="Waiting for a Mac" /> : <Status of="running" text={`Step ${it.step} of ${it.of}`} />;
 
-const Icon = ({ of }: { of: PhoneApp }) =>
-  of.icon ? <img class="app-icon" src={of.icon} alt="" width="44" height="44" /> : <span class="app-icon" aria-hidden="true" />;
+export const AppIcon = ({ of, size = 44, pull }: { of: PhoneApp; size?: number; pull?: boolean }) => (
+  <span class={`app-icon ${size > 60 ? "big" : ""} ${pull ? "of-pull" : ""}`}>
+    {of.icon ? <img src={of.icon} alt="" width={size} height={size} /> : <span aria-hidden="true">{of.name[0]}</span>}
+  </span>
+);
 
-/** The rows of a repository that has an app: its version, what each iPhone has, and what Apple says of it. */
-export function AppRows({ repo, all, again }: { repo: Repo; all: Phones; again: () => void }) {
+/** The part of a repository's page that is about its app: what is on the iPhones, its versions, what can be tried. */
+export function AppSections({ repo, all, again }: { repo: Repo; all: Phones; again: () => void }) {
   const app = all.apps.find((a) => a.repo === repo.name);
   if (!app) return null;
   const v = app.newest;
-  const phones = all.phones.filter((p) => p.state === "ready");
+  const n = app.installed.filter((h) => !h.newer).length;
+  const phones = all.phones.length;
+  const trouble = app.trouble ?? all.trouble;
   return (
     <>
-      <div class="row">
-        <div class="with-icon">
-          <Icon of={app} />
-          <div>
-            <p class="title">{v ? `iPhone app ${v.version}` : "iPhone app, no version yet"}</p>
-            <p class="under">
+      <section class="first">
+        <h2>On your iPhones</h2>
+        <div class="plate">
+          <div class="app-hero">
+            <AppIcon of={app} size={84} />
+            <div>
+              <p class="title">
+                {app.name} {v?.version}
+              </p>
+              <p class="quiet">
+                {v
+                  ? (v.notes?.[0] ?? `Released ${dayOf(v.released)}`)
+                  : "Its first version comes with the first merge that has an app in it."}
+              </p>
               {v && (
-                <>
-                  <span>
-                    Released <Time at={v.released} />
-                  </span>
-                  <span>{app.changes ? `${app.changes} ${app.changes === 1 ? "change" : "changes"} since` : "Nothing merged since"}</span>
-                  {v.ends && <span>Opens until {dayOf(v.ends)}</span>}
-                </>
+                <p>
+                  {!phones ? (
+                    <Status of="none" text="No iPhone is added yet" />
+                  ) : (
+                    <Status
+                      of={!app.installed.length ? "none" : n ? "passed" : "queued"}
+                      text={
+                        phones > 1
+                          ? `On ${n} of ${phones} iPhones`
+                          : n
+                            ? "On your iPhone"
+                            : app.installed.length
+                              ? "Your iPhone has an older one"
+                              : "Not on your iPhone yet"
+                      }
+                    />
+                  )}
+                </p>
               )}
-              <a href={app.page}>Its page</a>
-            </p>
+            </div>
+            {v && (
+              <div class="acts">
+                {phones ? (
+                  <InstallOr app={app} main again={again} />
+                ) : (
+                  <Link to="/apps/add" class="button main">
+                    Add an iPhone
+                  </Link>
+                )}
+              </div>
+            )}
           </div>
+          {app.making && (
+            <div class="row">
+              <p>
+                {app.making.version && app.making.version !== v?.version ? `${app.making.version} is being signed` : "It is being signed"}
+              </p>
+              <Signs it={app.making} />
+            </div>
+          )}
+          {trouble && <TroubleRow of={trouble} />}
+          {app.installed.map((h) => (
+            <div class="row" key={h.phone}>
+              <p class="title">{h.name}</p>
+              <Status
+                of={h.newer ? "behind" : "passed"}
+                text={`${h.version}, since ${dayOf(h.since)}${h.ends ? `. Opens until ${dayOf(h.ends)}` : ""}`}
+              />
+            </div>
+          ))}
+          {v && <NextVersion app={app} v={v.version} again={again} main={repo.default} />}
+          <Pushes app={app} again={again} />
         </div>
-        {v && <AppActs app={app} v={v.version} again={again} main={repo.default} />}
-      </div>
-      {app.making && (
-        <div class="row">
-          <p>{app.making.version && app.making.version !== v?.version ? `${app.making.version} is being signed` : "It is being signed"}</p>
-          <Signs it={app.making} />
-        </div>
+      </section>
+      {v && (
+        <section>
+          <h2>Versions</h2>
+          <Entries>
+            <Entry
+              key={v.version}
+              title={v.version}
+              lines={v.notes?.length ? v.notes : ["Nothing was said of it"]}
+              when={<Time at={v.released} />}
+              state={<Status of="passed" text="Newest" />}
+              act={<Withdraw app={app} v={v.version} again={again} />}
+            />
+            {app.earlier.map((x) => (
+              <Entry
+                key={x.version}
+                title={x.version}
+                lines={[]}
+                when={<Time at={x.released} />}
+                act={<GoBack app={app} to={x.version} v={v.version} again={again} main={repo.default} />}
+              />
+            ))}
+          </Entries>
+        </section>
       )}
-      {(app.trouble ?? all.trouble) && <TroubleRow of={(app.trouble ?? all.trouble)!} />}
-      {app.installed.map((h) => (
-        <div class="row" key={h.phone}>
-          <p class="title">{phones.length > 1 ? `On ${h.name}` : "On your iPhone"}</p>
-          <Status
-            of={h.newer ? "behind" : "passed"}
-            text={`${h.version}, since ${dayOf(h.since)}${h.newer ? ". A newer one can be installed" : ""}`}
-          />
-        </div>
-      ))}
-      {!app.installed.length && v && (
-        <div class="row">
-          <p class="title">On your iPhone</p>
-          <Status of="none" text={phones.length ? "Not yet" : "No iPhone is added yet"} />
-        </div>
+      {app.previews.length > 0 && (
+        <section>
+          <h2>Pull requests to try</h2>
+          <Entries>
+            {app.previews.map((p) => (
+              <PreviewLine key={p.pull} app={app} p={p} again={again} />
+            ))}
+          </Entries>
+        </section>
       )}
-      <Pushes app={app} again={again} />
     </>
   );
 }
@@ -95,65 +161,79 @@ const TroubleRow = ({ of }: { of: NonNullable<PhoneApp["trouble"]> }) => (
   </div>
 );
 
-function AppActs({ app, v, again, main }: { app: PhoneApp; v: string; again: () => void; main: string }) {
-  const [kind, setKind] = useState("minor");
-  const [to, setTo] = useState("");
-  const back = app.earlier.find((x) => x.version === to)?.version ?? app.earlier[0]?.version;
-  const only = to === "none";
+const Withdraw = ({ app, v, again }: { app: PhoneApp; v: string; again: () => void }) => (
+  <Act
+    path={`iphone/${app.id}/withdraw`}
+    body={{ version: v }}
+    doing="Withdrawing…"
+    done={`${v} is withdrawn.`}
+    after={again}
+    off={app.earlier.length ? undefined : "There is no version before it"}
+    title={`Withdraw ${v}?`}
+    ask={
+      <p>
+        {app.earlier[0]?.version ?? "The one before"} is offered instead. An iPhone that has {v} keeps it.
+      </p>
+    }
+  >
+    Withdraw
+  </Act>
+);
+
+function GoBack({ app, to, v, again, main }: { app: PhoneApp; to: string; v: string; again: () => void; main: string }) {
   const next = v.replace(/\d+$/, (n) => String(+n + 1));
   return (
-    <div class="acts">
-      <Act
-        path={`iphone/${app.id}/${only ? "withdraw" : "back"}`}
-        body={{ version: only ? v : back }}
-        doing="Asking…"
-        done={only ? `${v} is withdrawn.` : `${back} comes out again, as ${next}.`}
-        after={again}
-        off={!app.earlier.length ? "There is no version before it" : app.making ? "It is being signed" : undefined}
-        yes={only ? "Withdraw" : "Go back"}
-        ask={
-          <>
-            <label class="field">
-              To
-              <select aria-label="To which version" value={only ? "none" : back} onChange={(e) => setTo(e.currentTarget.value)}>
-                {app.earlier.map((x) => (
-                  <option key={x.version} value={x.version}>{`${x.version}, of ${dayOf(x.released)}`}</option>
-                ))}
-                <option value="none">{`To nothing: only stop offering ${v}`}</option>
-              </select>
-            </label>
-            <p style={{ marginTop: "0.75rem" }}>
-              {only
-                ? `Its page offers ${app.earlier[0]?.version ?? "the one before"} instead. Whoever has ${v} keeps it.`
-                : `The app of then comes out as ${next}, about two minutes from now, and you install it like any version. ${main} stays as it is, and its next merge comes out after it.`}
-            </p>
-          </>
-        }
-      >
-        Go back
-      </Act>
-      <select
-        class="filter"
-        aria-label="Which number of the app goes up"
-        disabled={!app.changes}
-        value={kind}
-        onChange={(e) => setKind(e.currentTarget.value)}
-      >
-        <option value="patch">Patch</option>
-        <option value="minor">Minor</option>
-      </select>
-      <Act
-        path={`iphone/${app.id}/release`}
-        body={{ kind }}
-        doing="Starting…"
-        done={`${main} is tested. Once that has passed, the version is signed.`}
-        after={again}
-        kind="main"
-        off={app.changes ? undefined : `Everything that was merged is in ${v}`}
-        ask={`A merge comes out by itself once ${main} is green. This tests ${main} again, and what is not in ${v} comes out as the next ${kind} version.`}
-      >
-        Release
-      </Act>
+    <Act
+      path={`iphone/${app.id}/back`}
+      body={{ version: to }}
+      doing="Asking…"
+      done={`${to} comes out again, as ${next}.`}
+      after={again}
+      off={app.making ? "It is being signed" : undefined}
+      title={`Go back to ${to}?`}
+      yes="Go back"
+      ask={
+        <p>
+          It is signed again as {next}, because iOS takes no lower number. What is in the app stays. {main} stays as it is, too, and its
+          next merge comes out after it.
+        </p>
+      }
+    >
+      Go back to it
+    </Act>
+  );
+}
+
+/** A version comes by itself with every merge; this asks for one now. */
+function NextVersion({ app, v, again, main }: { app: PhoneApp; v: string; again: () => void; main: string }) {
+  const [kind, setKind] = useState("minor");
+  return (
+    <div class="row">
+      <p class="title">{app.changes ? `${app.changes} ${app.changes === 1 ? "change" : "changes"} since` : `Nothing merged since ${v}`}</p>
+      <div class="acts">
+        <select
+          class="filter"
+          aria-label="Which number of the app goes up"
+          disabled={!app.changes}
+          value={kind}
+          onChange={(e) => setKind(e.currentTarget.value)}
+        >
+          <option value="patch">Patch</option>
+          <option value="minor">Minor</option>
+        </select>
+        <Act
+          path={`iphone/${app.id}/release`}
+          body={{ kind }}
+          doing="Starting…"
+          done={`${main} is tested. Once that has passed, the version is signed.`}
+          after={again}
+          off={app.changes ? undefined : `Everything that was merged is in ${v}`}
+          title="Release the app?"
+          ask={`A merge comes out by itself once ${main} is green. This tests ${main} again, and what is not in ${v} comes out as the next ${kind} version.`}
+        >
+          Release
+        </Act>
+      </div>
     </div>
   );
 }
@@ -173,10 +253,10 @@ function Pushes({ app, again }: { app: PhoneApp; again: () => void }) {
   };
   const off = useOff();
   return (
-    <label class="row">
+    <button type="button" class="row" role="switch" aria-checked={on} disabled={!!off} onClick={() => void turn()}>
       <span class="title">Notifications about this app</span>
-      <input type="checkbox" role="switch" class="switch" checked={on} disabled={!!off} onChange={() => void turn()} />
-    </label>
+      <span class="switch" aria-hidden="true" />
+    </button>
   );
 }
 
@@ -196,6 +276,7 @@ export function AppTab({ it, p, run, again }: { it: PullPhone; p: Pull; run: Det
 
 function Try({ it, p, again }: { it: PullPhone; p: Pull; again: () => void }) {
   const app = it.app;
+  const mine = app?.previews.find((x) => x.pull === p.number);
   if (!app || it.state === "none")
     return (
       <Empty title="It is not built yet">
@@ -213,7 +294,7 @@ function Try({ it, p, again }: { it: PullPhone; p: Pull; again: () => void }) {
     <div class="plate">
       <div class="deck">
         <div class="with-icon">
-          <Icon of={app} />
+          <AppIcon of={app} pull />
           <div>
             <p class="title">Try it on your iPhone</p>
             <p class="under">
@@ -222,26 +303,7 @@ function Try({ it, p, again }: { it: PullPhone; p: Pull; again: () => void }) {
             </p>
           </div>
         </div>
-        <div class="acts">
-          {it.making ? (
-            <Signs it={it.making} />
-          ) : it.state === "try" ? (
-            <Act
-              path={`iphone/${app.id}/try`}
-              body={{ pull: p.number }}
-              doing="Asking…"
-              done="It is signed for your iPhone. That takes about a minute."
-              after={again}
-              kind="main"
-            >
-              Try it
-            </Act>
-          ) : (
-            <a class={`button ${it.state === "ready" ? "main" : ""}`} href={it.page}>
-              {it.state === "ready" ? "Install preview" : "Its page"}
-            </a>
-          )}
-        </div>
+        <div class="acts">{it.making ? <Signs it={it.making} /> : mine && <PreviewActs app={app} p={mine} again={again} main />}</div>
       </div>
     </div>
   );

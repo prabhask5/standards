@@ -137,17 +137,18 @@ func everyPush(t *testing.T) []Pushed {
 		n.say("command", (&work{Work: Work{N: 1, Do: "run", Run: "make fuzz"}, taken: true, came: &Came{Code: 2, Seconds: 12_300}}).notice(l))
 	})
 	board := func(change func(*phoneBoard)) *phoneBoard {
-		b, raw := &phoneBoard{}, must(json.Marshal(fakegithub.Board(time.Now())))
-		if err := json.Unmarshal(raw, b); err != nil {
+		h := shelf{}
+		if err := json.Unmarshal(must(json.Marshal(fakegithub.Shelf(time.Now()))), &h); err != nil {
 			t.Fatal(err)
 		}
+		b := h.board()
 		if change != nil {
 			change(b)
 		}
 		return b
 	}
 	apps := func(had, now func(*phoneBoard)) {
-		next(func() { n.phones(board(had), board(now), fakegithub.AppsPage+"/apps", nil, time.Now()) })
+		next(func() { n.phones(board(had), board(now), nil, time.Now()) })
 	}
 	apps(nil, func(b *phoneBoard) { v := b.Apps[1].Newest; v.Version, v.At = "1.6.0", time.Now().UnixMilli() })
 	apps(func(b *phoneBoard) { b.Phones[0].State = "signing" }, nil)
@@ -288,7 +289,7 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		if m.Title != x.sign+" "+x.title || !strings.Contains(m.Text, x.says) || m.Silent != x.silent || m.Badge != 3 || m.Tag == "" || !strings.HasPrefix(m.Link, "/") {
 			t.Errorf("notification %d is %+v", i, m)
 		}
-		if elsewhere := i >= 9 && i < 14 || x.title == "The reconciler failed"; elsewhere != (m.Go != nil) || elsewhere && strings.HasPrefix(m.Go.URL, "https://ci.example.com/") {
+		if elsewhere := i == 12 || i == 13 || x.title == "The reconciler failed"; elsewhere != (m.Go != nil) || elsewhere && strings.HasPrefix(m.Go.URL, "https://ci.example.com/") {
 			t.Errorf("notification %d leads to %+v", i, m.Go)
 		}
 		if i < 9 && !strings.HasPrefix(m.URL, "https://github.com/alex/") {

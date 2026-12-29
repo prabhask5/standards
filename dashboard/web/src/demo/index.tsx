@@ -1,5 +1,7 @@
 // The demo: the whole interface over made-up data (world.ts), and journeys through it (journeys.ts) that play by
 // themselves. It is a mode of this tab, and reaches nothing of the owner's.
+import type { Question } from "./apps";
+import { device as itsDevice } from "../pages/apps";
 import { type ComponentType, render } from "preact";
 import { createPortal } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -74,7 +76,7 @@ function Demo({ App }: { App: ComponentType }) {
   const [listed, setListed] = useState(shown() === "/");
   const finger = useRef<HTMLSpanElement>(null);
   const [rung, setRung] = useState<{ n: number; p: Push }>();
-  const [asks, setAsks] = useState<(yes: boolean) => void>();
+  const [asks, setAsks] = useState<Question & { answer: (yes: boolean) => void }>();
   const world = useRef<World | undefined>(undefined);
 
   /** The page asks this world, and what a device would do is done by it. */
@@ -89,14 +91,17 @@ function Demo({ App }: { App: ComponentType }) {
     setAsks(undefined);
     bell.way = () => w.bell.way;
     bell.home = () => w.bell.home;
-    bell.on = () =>
-      new Promise((done) =>
-        setAsks(() => (yes: boolean) => {
-          setAsks(undefined);
-          if (!yes) w.bell.way = "refused";
-          done(yes ? {} : undefined);
-        }),
-      );
+    const question = (q: Question) => new Promise<boolean>((done) => setAsks({ ...q, answer: (yes) => (setAsks(undefined), done(yes)) }));
+    bell.on = async () => {
+      const yes = await question(NOTIFY);
+      if (!yes) w.bell.way = "refused";
+      return yes ? {} : undefined;
+    };
+    itsDevice.iPhone = () => w.apps.iphone;
+    itsDevice.profile = async () => {
+      if (await question(PROFILE)) w.after(2600, () => w.apps.adds());
+    };
+    w.apps.asks = question;
     bell.off = () => Promise.resolve();
     bell.now = () => Promise.resolve(undefined);
     // The page is opened anew.
@@ -172,7 +177,7 @@ function Demo({ App }: { App: ComponentType }) {
     <>
       <App key={turn} />
       {rung && <Rings key={rung.n} p={rung.p} done={() => setRung(undefined)} />}
-      {asks && <System answer={asks} />}
+      {asks && <System key={asks.title} of={asks} />}
       {createPortal(
         <>
           <span class="finger" ref={finger} />
@@ -284,20 +289,32 @@ function Rings({ p, done }: { p: Push; done: () => void }) {
   );
 }
 
-/** What the system asks before anything may ring. Here nobody asks it: it is drawn. */
-function System({ answer }: { answer: (yes: boolean) => void }) {
+const NOTIFY: Question = {
+  title: "“standards” Would Like to Send You Notifications",
+  text: "Notifications may include alerts, sounds, and icon badges.",
+  no: "Don’t Allow",
+  yes: "Allow",
+};
+const PROFILE: Question = {
+  title: "This website is trying to download a configuration profile. Do you want to allow this?",
+  no: "Ignore",
+  yes: "Allow",
+};
+
+/** What the system asks. Here nobody asks it: it is drawn. */
+function System({ of: { title, text, no, yes, answer } }: { of: Question & { answer: (yes: boolean) => void } }) {
   const at = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => at.current!.showModal(), []);
   return (
     <dialog class="system" ref={at} onCancel={(e) => (e.preventDefault(), answer(false))}>
-      <h2>“standards” Would Like to Send You Notifications</h2>
-      <p>Notifications may include alerts, sounds, and icon badges.</p>
+      <h2>{title}</h2>
+      {text && <p>{text}</p>}
       <div>
         <button type="button" onClick={() => answer(false)}>
-          Don’t Allow
+          {no}
         </button>
         <button type="button" onClick={() => answer(true)}>
-          Allow
+          {yes}
         </button>
       </div>
     </dialog>

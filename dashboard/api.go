@@ -31,7 +31,7 @@ type Server struct {
 	hub         *Hub
 	notify      *Notifier
 	progress    *Progress
-	appsKey     *Issuer // the page iPhone apps are installed from
+	shelf       Shelf // the iPhone apps, and the iPhones
 	guard       *Guard
 	address     string // where people reach it, without a slash at the end
 	web         http.Handler
@@ -74,10 +74,10 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("POST /hooks/github", s.hook)
 	m.HandleFunc("POST /hooks/run", s.hookRun)
 	m.HandleFunc("POST /hooks/progress", s.hookProgress)
-	m.HandleFunc("POST /hooks/iphone", s.hookPhone)
 	m.HandleFunc("GET /hooks/gate", s.gateUp)
 	s.lineRoutes(m)
 	s.macRoutes(m)
+	s.appRoutes(m)
 
 	// Who may come in. The page's own: a token can do none of it. Each says for itself who asks, as everything under
 	// /api does, so that nothing else has to be open.
@@ -144,10 +144,14 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/repos", about{id: "repos", says: "Every repository, the one that was pushed to last first."}, func(http.ResponseWriter, *http.Request) ([]Repo, error) { return s.repoList(), nil })
 	serve(s, m, mine, "POST /api/v1/repos/{owner}/{name}/{action}", about{id: "actOnRepo", says: "Starts something in a repository. The run it makes comes a few seconds later.", takes: RepoDo{}, may: true,
 		path: []param{{name: "action", one: repoActions}}}, s.repoDo)
-	serve(s, m, mine, "GET /api/v1/iphone", about{id: "phones", says: "The owner's iPhone apps: their versions, the iPhones, and what each has. `page` is where they are installed from."}, s.phoneList)
+	serve(s, m, mine, "GET /api/v1/iphone", about{id: "phones", says: "The owner's iPhone apps: their versions, the iPhones, and what each has. Asked by a browser that is on one of the iPhones, `here` says how each app stands there."}, s.phoneList)
 	m.HandleFunc("GET /api/v1/iphone/{id}/icon", s.phoneIcon)
-	serve(s, m, mine, "POST /api/v1/iphone/{id}/{action}", about{id: "actOnApp", says: "Does something with an app, and answers how it is from then on. try: signs what a pull request makes of it. back: an earlier version comes out again. withdraw: its page offers the one before. release: what is merged and in no version. pushes: whether they come.", takes: PhoneDo{}, may: true,
+	serve(s, m, mine, "POST /api/v1/iphone/{id}/{action}", about{id: "actOnApp", says: "Does something with an app, and answers how it is from then on. try: signs what a pull request makes of it. back: an earlier version comes out again. withdraw: its page offers the one before. send: a notification on the owner's iPhones, which installs it when it is pressed. release: what is merged and in no version. pushes: whether they come.", takes: PhoneDo{}, may: true,
 		path: []param{{name: "action", one: phoneActions}}}, s.phoneDo)
+	serve(s, m, mine, "POST /api/v1/iphone/{id}/install", about{id: "installApp", says: "A link that has an iPhone ask whether to install it, good for ten minutes. It is opened there.", takes: AppInstall{}, may: true, path: idOf}, s.appInstall)
+	serve(s, m, pages, "POST /api/v1/iphones", about{id: "addPhone", says: "A profile that asks an iPhone which one it is, to open there in Safari within half an hour. It installs nothing. The browser that asks is taken to be on that iPhone."}, s.phoneInvite)
+	serve(s, m, pages, "PUT /api/v1/iphones/{id}", about{id: "changePhone", says: "Names one, or says that this browser is on it.", takes: PhoneNamed{}, path: idOf}, s.phoneChange)
+	serve(s, m, pages, "DELETE /api/v1/iphones/{id}", about{id: "removePhone", says: "Takes one off the list. What is on it goes on opening until its signature ends.", path: idOf}, s.phoneRemove)
 	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}/iphone", about{id: "pullPhone", says: "What it makes of the repository's iPhone app: whether it can be tried, and which screens look different."}, s.pullPhone)
 	serve(s, m, mine, "GET /api/v1/standards", about{id: "standards", says: "Which commit of standards every repository runs, and the runs it held up."}, s.standards)
 	serve(s, m, mine, "POST /api/v1/standards/channel", about{id: "moveChannel", says: "Has every repository run another commit of standards.", takes: ChannelDo{}}, s.channelDo)

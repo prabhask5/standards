@@ -358,17 +358,17 @@ Build output is what fills a development machine. CI builds Rust with line table
 
 ## iPhone apps
 
-A repository has an iPhone app when it has a folder `ios/` and `[iphone]` in `tests/ci.toml` ([docs/iphone.md](docs/iphone.md), for who writes one). Nothing here or in [get](https://github.com/prabhask5/get), whose Worker serves the page it is installed from, has a list of apps; `tests/test_iphone.py` fails on a name of one.
+A repository has an iPhone app when it has a folder `ios/` and `[iphone]` in `tests/ci.toml` ([docs/iphone.md](docs/iphone.md), for who writes one). Nothing here has a list of apps; `tests/test_iphone.py` fails on a name of one.
 
 ```
-repository ──▶ pipeline, on a Mac ──▶ job `app` ──▶ get: /ci/built       not signed yet
+repository ──▶ pipeline, on a Mac ──▶ job `app` ──▶ dashboard: ci/built     not signed yet
                      │                                   ▲  │
-                     └─ main is green ─▶ job `app version`  │  /ci/work, /ci/file, /ci/signed
+                     └─ main is green ─▶ job `app version`  │  ci/work, ci/file, ci/signed
                                             │ tag iphone-v1.5.0
                                             ▼               ▼
-                                  the webhook's Worker ─▶ iphone.yml in standards ─▶ App Store Connect
+                                      GitHub's webhook ─▶ iphone.yml in standards ─▶ App Store Connect
                                             ▲               the one place with Apple's keys
-     get: try, go back, an iPhone was added ┘
+     try, go back, an iPhone was added ─────┘
 ```
 
 **Building and signing are apart.** The Mac that runs an app's code has no key and may write nothing. The job that has Apple's keys runs nothing of an app: it takes a zip apart, writes property lists and calls `codesign`.
@@ -381,13 +381,13 @@ repository ──▶ pipeline, on a Mac ──▶ job `app` ──▶ get: /ci/b
 
 **The pictures** (`looks.py`). `iphone-look` opens the app at each step of its demo with `-still`, by day and by night, waits until two pictures in a row are the same, and compares each, at a width of 603, with main's last one: a colour 16 of 255 apart is the same, and so is a picture in which fewer than 0.02% of the pixels differ. Main's are fetched before anything of the app runs. A job of its own, which runs nothing of the repository's, keeps main's on the branch `standards/pictures-iphone` and puts a pull request's on `standards/pictures-iphone-<number>` and in one comment. A picture that changed is never red: it is design. A step at which the app ends by itself is.
 
-**Versions.** `1.N.P` for each app, by its tags `iphone-v…`: a green `main` that changed the app is the next N, going back the next P. A tag and never a GitHub release: "latest" stays what the repository releases. Every signing has a higher build number, which get counts; iOS compares that one.
+**Versions.** `1.N.P` for each app, by its tags `iphone-v…`: a green `main` that changed the app is the next N, going back the next P. A tag and never a GitHub release: "latest" stays what the repository releases. Every signing has a higher build number, which the dashboard counts; iOS compares that one.
 
 ### Signing
 
-`.github/workflows/iphone.yml` runs `standards iphone sign` (`signing.py`), started by the webhook's Worker for a tag, by get for what somebody pressed, by the dashboard, and every hour. **It decides what is due itself.** What somebody pressed is only written down at get first. It reads what get has, which versions the repositories tagged and which iPhones Apple knows, and does what is missing: a version that was tagged, one that came back (a tag on an older version's commit is signed again from that version's file), an iPhone that was added, a signature with 45 days left, a preview somebody wants. So a run that was missed or stopped is done by the next one, runs that wait are one (the `concurrency` group), and nothing about a private repository has to stand in an input. A first job on Linux looks whether anything is due, so a Mac is only taken for work.
+`.github/workflows/iphone.yml` runs `standards iphone sign` (`signing.py`), started by the webhook for a tag, by the dashboard for what somebody pressed, and every hour. **It decides what is due itself.** What somebody pressed is only written down at the dashboard first. It reads what the dashboard has, which versions the repositories tagged and which iPhones Apple knows, and does what is missing: a version that was tagged, one that came back (a tag on an older version's commit is signed again from that version's file), an iPhone that was added, a signature with 45 days left, a preview somebody wants. So a run that was missed or stopped is done by the next one, runs that wait are one (the `concurrency` group), and nothing about a private repository has to stand in an input. A first job on Linux looks whether anything is due, so a Mac is only taken for work.
 
-One signing: take the app and check its fingerprint; Apple's side; write in the version, the build number, the app's own key and the end; sign every part inside, then the app; check it as an iPhone would (each signature, each right against its profile, each iPhone in it); give it to get. get tells every open page of each step.
+One signing: take the app and check its fingerprint; Apple's side; write in the version, the build number, the app's own key and the end; sign every part inside, then the app; check it as an iPhone would (each signature, each right against its profile, each iPhone in it); give it to the dashboard, which shows each step on every open page.
 
 - **A preview gets a preview's name here** (`dress`), whatever it was built as: its own name at Apple, keychain, links and pushes. A pull request cannot come out as the app.
 - **Apple's side** (`appstore.py`) looks first and makes only what is missing: iPhones, names, rights (those `[iphone]` no longer asks for are taken back), profiles (one for each name, called after what is in it, so an unchanged one is used again) and the certificate. There is **one key**, the owner's, in the secret `APPLE_SIGNING_KEY`; its certificate is found at Apple by that key, and two months before it ends a new one is made for the same key, so no secret ever has to be stored again. Whoever issued it is fetched from the address in the certificate, because `codesign` needs that beside it and a new Mac may lack Apple's newest.
@@ -395,26 +395,35 @@ One signing: take the app and check its fingerprint; Apple's side; write in the 
 - **What fails is said where it helps**: new terms, a revoked key and a right Apple has to allow are named on the app's page with the link, and the next run tries again. What fails for a moment is tried after one and five minutes, then every hour; the third time in a row is a push. One app never holds up another.
 - **The log names an app by its number**, because it is public (`test_no_app_is_named_in_the_log`).
 
-### What the dashboard knows
+### Onto an iPhone
 
-get tells it everything it has (`src/apps/store.js`, `report`): within a second or so of a change, several changes at once, and all of it again after each hourly look, in case one of the two lost what it had. The dashboard keeps that (`dashboard/iphone.go`), and works out from it what waits for the owner and what is worth a push: a version that is new, an iPhone that is ready, 30, 14, 7, 3 and 1 days left, trouble, Apple's membership (`APPLE_MEMBERSHIP`, a variable, because Apple's API does not say when it ends). *The signer could tell it too, and did at first; but which version an iPhone has changes when an app is opened, and no run knows of that.*
+The dashboard keeps the apps, their files and the iPhones (`dashboard/shelf.go`): `apps.json` and the folder `apps/` in its data directory, under one lock, so that nothing in it can be half true. Ten versions of an app are kept, a preview for 30 days or one day after its pull request has ended, and of what `main` built without a version the last three.
 
-It shows it with a word get signs itself, with a key it made and never gives away; the public half is at `/.well-known/jwks` there. The dashboard reads in `standard.toml` where that is. So neither side has a secret of the other's to store or to renew.
+**It was a page of its own, on Cloudflare's edge, until the dashboard had everything it needed.** Two sign-ins, two looks and two stores told each other what they had, with keys and repeats of their own. The one thing lost is that an app can be installed while the owner's server is off.
 
-What is pressed on the dashboard starts `iphone.yml` with a few words that name an app by its number: `try 3 41`, `back 3 1.4.0`, `gone 3 1.5.0`. **Release** is a run of the default branch, for what a red one left without a version.
+**An app is there because a run says so.** The first run that hands over an app with an ID ties it to its repository, by the repository's number at GitHub.
+
+**Installing** is Apple's `itms-services` link to a property list, and iOS fetches that and the app without any cookie. So a press makes an address with a secret in it that is good for ten minutes, for one build (`/hooks/apps/i/…`). iOS says nothing about how it goes. What the page shows comes from what is known: the bytes it took, which go through the dashboard, and the app itself, which says when it is opened which version it is (`/hooks/apps/u/…`). An iPhone that has not asked for the file after two minutes did not take the link, and the page says so with the usual reasons.
+
+**Adding an iPhone**: iOS lets no page read its number, but answers a profile that asks for it (*Profile Service*), after the owner installs that in Settings. The answer goes to an address that was made for it and is good once. That address is tied to the browser that asked for it, so the page that is open, in the Home Screen's window too, goes on by itself and knows from then on which iPhone it is on. *A cookie, as the page before had one, is Safari's alone: the Home Screen's window would not have it.* A browser can also be told which iPhone it is on.
+
+**On a computer** nothing can be installed. *Send to my iPhone* sends a notification to every browser that is on an iPhone, and pressing it opens the app's page there.
+
+What waits for the owner and what is worth a push is worked out from the same (`dashboard/iphone.go`): a version that is new, an iPhone that is ready, 30, 14, 7, 3 and 1 days left, trouble, Apple's membership (`APPLE_MEMBERSHIP`, a variable, because Apple's API does not say when it ends).
+
+**Release** is a run of the default branch, for what a red one left without a version.
 
 ### Setting it up
 
-`standards iphone setup` (`ci/standards_ci/phones.py`) is run once, by the owner, for every app there will ever be. It asks for Apple's API key, the day the membership renews, a Cloudflare token that is used once, and an e-mail address; it tries each before it keeps it. What it makes: the environment `iphone` of this repository, which only the default branch may use, with Apple's keys and the signing key; and at Cloudflare the sign-in in front of the page (a code by e-mail), with its name in the Worker's secrets, so the page checks the sign-in itself too. The second time it asks only for what is missing. The signing key is never made anew by it: a certificate belongs to one key.
+`standards iphone setup` (`ci/standards_ci/phones.py`) is run once, by the owner, for every app there will ever be. It asks for Apple's API key and the day the membership renews, and tries each before it keeps it. What it makes: the environment `iphone` of this repository, which only the default branch may use, with Apple's keys and the signing key. The second time it asks only for what is missing. The signing key is never made anew by it: a certificate belongs to one key.
 
 ### Who believes whom
 
 | Who | Shows | May |
 |---|---|---|
 | The job `app` of any repository's run | GitHub's word (OIDC): the owner's repository, by standards' `standards.yml` | Hand over an unsigned app of its own. The first one ties an app's id to its repository, by number, so a renamed one keeps it; another repository's is refused, and that run is red |
-| `iphone.yml` | GitHub's word: standards itself, on `main` | Everything under `/ci` |
-| get, to the webhook's Worker | A binding between two Workers of one account (`webhook/main.js`) | Start `iphone.yml`, without a word about what |
-| get, to the dashboard | A word of its own, by the key at `/.well-known/jwks` | Say what there is |
+| `iphone.yml` | GitHub's word: standards itself, on `main` | Everything under `/hooks/apps/ci` |
+| An iPhone that is being added | An address that is good once, for half an hour | Say its number, model and iOS |
 | An app on an iPhone | The key signed into that version | Ask what is newest, and say what it is |
 | iOS | A link that ends after ten minutes | Fetch one file |
 
@@ -595,7 +604,8 @@ A computer without a loader gets the command from [`install.sh`](install.sh): a 
 | `describe.go`, `openapi.json` | Every route is made with the type it answers (`serve`), and the description of the API is read from those types; a test holds the committed file to it |
 | `access.go`, `passkey.go`, `passkeys.go` | Who may come in ([below](#who-may-come-in)) |
 | `notices.go` | What is worth telling the owner, kept for other programs |
-| `iphone.go` | The owner's iPhone apps as the page they are installed from has them ([What the dashboard knows](#what-the-dashboard-knows)), what of them waits for the owner, and a pull request's pictures |
+| `shelf.go` | The owner's iPhone apps, their files and the iPhones, and everything that fetches or brings one ([Onto an iPhone](#onto-an-iphone)) |
+| `iphone.go` | What of them the page shows, what waits for the owner, what is pressed, and a pull request's pictures |
 | `store.go`, `auth.go` | Files in `DATA_DIR`, each written whole and moved into place; the passcode's hash (PBKDF2) and which site a request came from |
 | `web/` | The interface: Preact, no router or chart library, 76 KB gzip and its typeface; what colours a change is apart, and fetched with the first change that is opened |
 | `fakegithub/` | The invented GitHub of the tests |
