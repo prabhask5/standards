@@ -83,11 +83,24 @@ func (s *Server) reconciles(repo string) {
 		ctx, done := context.WithTimeout(context.Background(), 30*time.Second)
 		defer done()
 		if whose := s.watch.whose(); whose != "" {
-			if err := s.dispatch(ctx, whose, "reconcile.yml", "main", map[string]string{"repo": repo}); err != nil {
+			if err := s.dispatch(ctx, whose, "reconcile.yml", "main", map[string]string{"repo": s.unnamed(ctx, whose, repo)}); err != nil {
 				slog.Warn("the reconciler was not started, and looks within six hours", "repository", repo, "error", err)
 			}
 		}
 	}()
+}
+
+// unnamed is how a repository is spoken of to a workflow of the standards repository, whose runs everybody can read:
+// a private one by its number.
+func (s *Server) unnamed(ctx context.Context, whose, repo string) string {
+	var is struct {
+		ID      int64
+		Private bool
+	}
+	if owner, _, _ := strings.Cut(whose, "/"); repo != "" && s.gh.Get(ctx, "repos/"+owner+"/"+repo, &is) == nil && is.Private {
+		return "id:" + itoa(is.ID)
+	}
+	return repo
 }
 
 // tendKeeper starts what is due.

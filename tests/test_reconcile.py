@@ -319,6 +319,13 @@ class Gone(unittest.TestCase):
         with mock.patch.object(reconcile, "GitHub", lambda *_: gh), contextlib.redirect_stdout(out):
             return reconcile.main(["--apply", "--repo", "x", "--only", "settings"]), gh.sent, out.getvalue()
 
+    def test_a_private_one_is_asked_for_by_its_number_and_named_in_no_log(self):
+        gh, out = FakeGitHub({"/repositories/77": {**repo(), "id": 77, "private": True}}), io.StringIO()
+        with mock.patch.object(reconcile, "GitHub", lambda *_: gh), contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            reconcile.main(["--apply", "--repo", "id:77", "--only", "people"])
+        said = out.getvalue()
+        self.assertLess(said.index("::add-mask::prabhask5/x\n::add-mask::x\n"), said.index("prabhask5/x (private, id:77)"))
+
     def test_a_repository_deleted_since_the_run_was_asked_for_is_nothing_to_do(self):
         code, sent, said = self.main_of(reconcile.GitHubError(404, "Not Found"))
         self.assertEqual((code, sent), (0, []))

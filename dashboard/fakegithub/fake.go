@@ -56,6 +56,7 @@ type GitHub struct {
 	OldFlow     bool                // every ci.yml is from before a nightly could be checked
 	Own         string              // the owner's settings: standard.toml of their standards repository
 	Framework   string              // framework.json of it, where it is a copy
+	Secret      string              // the name of a repository that is private
 	Dispatched  []string            // every workflow that was started: "alex/atlas ci.yml mode=nightly"
 	Calls       []string            // every change that was asked for: "PUT repos/…/merge"
 	Asked       []string            // everything that was read: "GET repos/…/pulls/7"
@@ -379,6 +380,10 @@ func (g *GitHub) routes() {
 	m.HandleFunc("GET /repos/{o}/{n}", func(w http.ResponseWriter, r *http.Request) {
 		for _, x := range g.repos {
 			if x["full_name"] == repo(r) {
+				x := maps.Clone(x)
+				if r.PathValue("n") == g.Secret {
+					x["private"], x["id"] = true, 77
+				}
 				answer(w, 200, x)
 				return
 			}
