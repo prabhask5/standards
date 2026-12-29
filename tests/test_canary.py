@@ -2,10 +2,12 @@
 
 import base64
 import io
+import itertools
 import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -234,6 +236,24 @@ class Canary(unittest.TestCase):
             with mock.patch("sys.stdout", new=io.StringIO()) as log:
                 self.assertEqual(self.go(gh), 0)
             self.assertIn("a private repository: fails, and was not green in its last 20 runs either: not compared", log.getvalue())
+
+    def test_where_github_starts_nothing_only_a_repository_that_was_green_holds_the_tag(self):
+        class Silent(GitHub):
+            def get(self, path, **q):
+                return {"workflow_runs": []} if path.endswith("/actions/runs") else super().get(path, **q)
+
+        def go(*conclusions):
+            gh, minutes = Silent(None), itertools.count(time.monotonic(), 60)
+            gh.runs = [{"id": i, "conclusion": c, "head_sha": "head"} for i, c in enumerate(conclusions)]
+            with mock.patch.object(canary.time, "monotonic", lambda: next(minutes)), mock.patch("sys.stdout", new=io.StringIO()) as log:
+                return self.go(gh), log.getvalue()
+
+        code, log = go()
+        self.assertEqual(code, 0, log)
+        self.assertIn("not compared", log)
+        code, log = go("success")
+        self.assertEqual(code, 1)
+        self.assertIn("GitHub started no run in 20 minutes", log)
 
     def test_what_was_fixed_meanwhile_failed_at_the_commit_that_was_tried(self):
         class Fixed(GitHub):
