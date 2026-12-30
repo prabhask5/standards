@@ -331,8 +331,8 @@ func TestADeviceRingsUntilItIsTurnedOffOrSignedOut(t *testing.T) {
 	other.must(200, "POST", "session", PasscodeIn{"482615"}, "true")
 	other.must(200, "PUT", "push", again, `"devices":[]`)
 	red(3)
-	if len(p.titles("same")) != 1 {
-		t.Errorf("it rang %d times", len(p.titles("same")))
+	if got := p.titles("same"); !slices.Equal(got, []string{"⚠️ New sign-in", "❌ lantern: main is red"}) { // (it signed in while its address was still the other one's)
+		t.Errorf("it rang with %q", got)
 	}
 	w.must(200, "DELETE", "push/this", nil, `"on":false`)
 }

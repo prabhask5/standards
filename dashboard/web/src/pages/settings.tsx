@@ -37,7 +37,7 @@ const RULES: [string, string, string][] = [
   [
     "needs",
     "Something needs you",
-    "A pull request is ready to merge, main turned red or green again, a release is out or failed, or a command you ran has ended",
+    "A pull request is ready to merge, main turned red or green again, a release is out or failed, a command you ran has ended, or a new device signed in",
   ],
   ["ci", "A pull request failed", "Agents see this by themselves"],
   ["system", "standards or GitHub has a problem", "Runs are held up, the reconciler failed, or GitHub cannot be read"],

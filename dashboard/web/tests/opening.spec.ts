@@ -87,3 +87,22 @@ test("a page that breaks takes only itself with it, and can be tried again", asy
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.locator(".entry").first()).toBeVisible();
 });
+
+test("a tab shows the mark alone, by day and by night", async ({ page }) => {
+  await page.goto("/demo");
+  const icons = page.locator('link[rel="icon"]');
+  await expect(icons).toHaveCount(2);
+  for (const link of await icons.all()) {
+    const corners = await link.evaluate(async (l: HTMLLinkElement) => {
+      const i = new Image();
+      i.src = l.href;
+      await i.decode();
+      const c = Object.assign(document.createElement("canvas"), { width: 64, height: 64 });
+      const x = c.getContext("2d")!;
+      x.drawImage(i, 0, 0, 64, 64);
+      const at = (a: number, b: number) => x.getImageData(a, b, 1, 1).data[3]!;
+      return { corners: [at(0, 0), at(63, 0), at(0, 63), at(63, 63)], mark: at(20, 40) };
+    });
+    expect(corners).toEqual({ corners: [0, 0, 0, 0], mark: 255 });
+  }
+});

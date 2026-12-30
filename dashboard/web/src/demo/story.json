@@ -28665,6 +28665,13 @@
       "badge": 3
     },
     {
+      "title": "⚠️ New sign-in",
+      "text": "Firefox on Windows signed in to standards. If that was not you, sign it out in Settings.",
+      "link": "/settings/devices",
+      "tag": "signin two",
+      "badge": 3
+    },
+    {
       "title": "❌ 3 things from CI",
       "text": "❌ atlas #212 failed\n⚠️ atlas #211 is held up\n✅ atlas v1.5.0 is out",
       "link": "/",

@@ -126,7 +126,7 @@ func (g *Guard) keep(change func(*Access) error) {
 }
 
 // begin lets a browser in and gives it its cookie.
-func (s *Server) begin(w http.ResponseWriter, r *http.Request) error {
+func (s *Server) begin(w http.ResponseWriter, r *http.Request) (Browser, error) {
 	word, now := random(32), time.Now().UTC()
 	b := Browser{ID: random(6), Name: browserOf(r.UserAgent()), Print: fingerprint(word), Made: now, Seen: now, Until: now.Add(sessionLife)}
 	err := s.store.ChangeAccess(func(a *Access) error {
@@ -134,11 +134,11 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return Browser{}, err
 	}
 	s.hub.tell("devices")
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: word, Path: "/", Expires: b.Until, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure(r)})
-	return nil
+	return b, nil
 }
 
 // end takes a browser's cookie away.
@@ -416,11 +416,21 @@ func (s *Server) learn(code string) {
 	})
 }
 
-// enter lets the browser in and answers as it is from then on.
+// enter lets the browser in and answers as it is from then on. The owner is told of one that was not in already.
 func (s *Server) enter(w http.ResponseWriter, r *http.Request) (Session, error) {
-	if err := s.begin(w, r); err != nil {
+	was, _ := s.who(r) // (before it gets another cookie)
+	b, err := s.begin(w, r)
+	if err != nil {
 		return Session{}, err
 	}
+	if was.browser == nil {
+		s.notify.signedIn(b)
+	}
+	return s.entered(w, r)
+}
+
+// entered is the answer to a browser that was let in a moment ago.
+func (s *Server) entered(w http.ResponseWriter, r *http.Request) (Session, error) {
 	now, err := s.session(w, r)
 	a, err2 := s.store.Access()
 	now.SignedIn, now.Choose = true, !now.Passcode || a.Choose
@@ -534,8 +544,14 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) (Session, error)
 		return Session{}, err
 	}
 	s.learn(in.Passcode)
-	if who.browser != nil {
+	switch {
+	case who.browser != nil:
 		return s.session(w, r)
+	case !slices.ContainsFunc(a.Browsers, func(b Browser) bool { return time.Now().Before(b.Until) }): // the first of all: there is nobody to tell
+		if _, err := s.begin(w, r); err != nil {
+			return Session{}, err
+		}
+		return s.entered(w, r)
 	}
 	return s.enter(w, r)
 }

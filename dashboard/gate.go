@@ -299,7 +299,7 @@ func (s *Server) keepGate(ctx context.Context) {
 	if s.gh.may(ctx, "checks") {
 		s.watch.state.mu.RLock()
 		for name, r := range s.watch.state.Repos {
-			if r.Pipeline == "standards" && name != standards { // (its own gate must not need the program it mends)
+			if r.Pipeline == "standards" && name != standards && !s.watch.itself[name] { // (the framework's own gate must not need the program it mends)
 				repos = append(repos, name)
 			}
 		}

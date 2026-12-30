@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preac
 import { forget, wire } from "../api";
 import { dropLock } from "../lock";
 import { keys } from "../passkey";
-import { bell } from "../push";
+import { bell, fromHome, iPhone } from "../push";
 import { address, go } from "../router";
 import { said, silence } from "../ui";
 import { app } from "../worker";
@@ -161,6 +161,16 @@ function Demo({ App }: { App: ComponentType }) {
     const gone = window.setTimeout(() => setSays(""), 4000);
     return () => window.clearTimeout(gone);
   }, [says]);
+  // In an app from the Home Screen the page begins under the clock.
+  useEffect(() => {
+    const above = () => {
+      const clock = screen.height - innerHeight; // (on its side there is none)
+      layer.style.setProperty("--clock", `${fromHome() && iPhone() && clock > 0 && clock < 100 ? clock : 0}px`);
+    };
+    above();
+    window.addEventListener("resize", above);
+    return () => window.removeEventListener("resize", above);
+  }, []);
   // On an iPhone the keyboard moves what is seen, and what lies over the page stays with that.
   useEffect(() => {
     const seen = window.visualViewport;
@@ -306,7 +316,7 @@ function Rings({ p, done }: { p: Push; done: () => void }) {
         else go(p.link, false, "over");
       }}
     >
-      <img src={address("/icon-192.png")} alt="" width="40" height="40" />
+      <img src={address("/icons/any-192.png")} alt="" width="40" height="40" />
       <span>
         <b>{p.title}</b>
         <time>now</time>

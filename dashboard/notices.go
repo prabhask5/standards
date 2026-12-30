@@ -17,7 +17,7 @@ import (
 type Notice struct {
 	ID     int64     `json:"id"` // grows with each
 	Kind   string    `json:"kind" one:"needs,ci,system,iphone"`
-	What   string    `json:"what" one:"ready,main,green,release,released,nightly,failed,held,app,phone,ends,trouble,membership,reconciler,github,command,mac"`
+	What   string    `json:"what" one:"ready,main,green,release,released,nightly,failed,held,app,phone,ends,trouble,membership,reconciler,github,command,mac,signin"`
 	Mood   string    `json:"mood" one:"good,caution,bad"` // how to look: a check, a warning, a cross
 	Title  string    `json:"title"`
 	Text   string    `json:"text"`
@@ -30,6 +30,8 @@ type Notice struct {
 	Run    int64     `json:"run,omitempty"`
 	Thing  string    `json:"thing,omitempty"` // what it is about: a later one about the same takes its place
 	At     time.Time `json:"at"`
+
+	wakes bool // several in one, and one of them is loud
 }
 
 // Go is a button that leads out of the dashboard.

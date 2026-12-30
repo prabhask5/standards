@@ -194,6 +194,27 @@ func TestWhoseCheckTheRulesAskForIsSaidToTheReconciler(t *testing.T) {
 	}
 }
 
+// The owner has a standards of their own, which everybody calls. The one it was copied from is one of the watched
+// repositories still, and mends the dashboard: its rule asks for the job's check, and its runs count as they did.
+func TestTheFrameworkBesideAStandardsOfTheOwnersOwn(t *testing.T) {
+	w := signedIn(t)
+	w.asApp("write")
+	w.s.watch.state.mu.Lock()
+	w.s.watch.standard, w.s.watch.called = "alex/my-standards", nil
+	w.s.watch.state.mu.Unlock()
+	w.fake.Set(func() {
+		w.fake.File("alex/standards", ".github/workflows/ci.yml", "jobs:\n  ci:\n    uses: ./.github/workflows/standards.yml\n")
+	})
+	w.s.watch.one(t.Context(), "alex/standards"+keyAbout)
+	if !w.s.watch.runsOurs("alex/standards/.github/workflows/standards.yml@refs/heads/x", "standards.yml") {
+		t.Error("its own runs are somebody else's")
+	}
+	w.s.keepGate(t.Context())
+	if said := w.fake.Variable("alex/my-standards", gateVariable); !strings.Contains(said, `"alex/atlas"`) || strings.Contains(said, `"alex/standards"`) {
+		t.Errorf("the reconciler is told %s", said)
+	}
+}
+
 func TestAReplacedRunHoldsNobodyUp(t *testing.T) {
 	w := signedIn(t)
 	w.connected()

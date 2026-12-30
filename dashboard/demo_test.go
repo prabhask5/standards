@@ -177,6 +177,7 @@ func everyPush(t *testing.T) []Pushed {
 		n.send(*macNotice(MacSays{Trouble: "the lock does not hold: code of an app could read a file of yours"}))
 	})
 	next(func() { n.send(*macNotice(MacSays{Wants: []string{"iphone turn"}})) })
+	next(func() { n.signedIn(Browser{ID: "two", Name: "Firefox on Windows"}) })
 	all := store.notices()
 	next(func() { n.send(inOne([]Notice{all[7], all[4], all[3]})) })
 	return phone.got("iphone")
@@ -278,6 +279,7 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		{"✅", "GitHub is read again", "Everything is current.", true},
 		{"❌", "Your Mac does nothing", "The lock does not hold", false},
 		{"⚠️", "A new version may do more on your Mac", "It waits for your yes.", false},
+		{"⚠️", "New sign-in", "Firefox on Windows signed in to standards. If that was not you, sign it out in Settings.", false},
 		{"❌", "3 things from CI", "❌ atlas #212 failed\n⚠️ atlas #211 is held up\n✅ atlas v1.5.0 is out", false},
 	}
 	got := everyPush(t)
@@ -320,8 +322,12 @@ func TestTheDemoHasAnAddressOfItsOwn(t *testing.T) {
 		t.Errorf("the demo is installed as %s", text)
 	}
 	for path, says := range map[string]string{"/assets/a.js": "a()", "/demo/assets/a.js": "a()", "/demo/demo.webmanifest": `{"demo":1}`} {
-		if code, _, text := get(path); code != 200 || text != says {
+		code, head, text := get(path)
+		if code != 200 || text != says {
 			t.Errorf("%s: %d %s", path, code, text)
+		}
+		if named := strings.Contains(path, "/assets/"); named != strings.Contains(head.Get("Cache-Control"), "immutable") || !named && head.Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s may be kept: %q", path, head.Get("Cache-Control"))
 		}
 	}
 	// Nothing of the owner's is behind it, whoever asks: there is no API there.
