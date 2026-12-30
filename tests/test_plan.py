@@ -293,6 +293,17 @@ class Plan(unittest.TestCase):
         self.assertNotIn("fuzz-long", suites("pr"))
         self.assertIn("fuzz-long", suites("main"))
 
+    def test_a_release_does_not_wait_for_what_it_is_without(self):
+        text = 'version = 2\n[release]\nrun = "make it"\nwithout = [%s]\n[suite.lamp]\nrun = "make lamp"\n[suite.mac]\nrun = "make mac"\nnightly = "only"'
+        root = repo({"tests/ci.toml": text % '"mac"'})
+        suites = lambda mode, **more: {j["suite"] for j in plan.plan(root, mode, **more)["jobs"]}
+        self.assertIn("lamp", suites("release"))
+        self.assertNotIn("mac", suites("release"))
+        self.assertIn("mac", suites("nightly"))
+        self.assertEqual(suites("one", one="mac"), {"mac"})
+        with self.assertRaisesRegex(config.ConfigError, "release.without: no suite is named nope"):
+            plan.plan(repo({"tests/ci.toml": text % '"nope"'}), "pr")
+
     def test_what_main_runs_is_run_before_the_merge_where_the_owner_says_so(self):
         cfg = config.parse('version = 2\n[suite.a]\nrun = "x"\nnightly = true\n[suite.b]\nrun = "x"\nnightly = "only"\n'
                            '[suite.c]\nrun = "x {system}"\nnightly = { systems = ["a", "b"], first = "main" }\n').suites
