@@ -4,14 +4,13 @@ keeps it, and leaves what is there already."""
 
 from __future__ import annotations
 
-import getpass
 import re
 import shlex
 import sys
 from datetime import date
 from pathlib import Path
 
-from . import agents, app, appstore, github, seal, signing, standard
+from . import agents, app, appstore, github, seal, signing, standard, talk
 
 ENVIRONMENT = "iphone"
 KEYS = ("APPLE_ISSUER", "APPLE_KEY_ID", "APPLE_KEY", "APPLE_SIGNING_KEY")
@@ -24,7 +23,7 @@ class Stopped(Exception):
 def ask(question: str, hidden: bool = False) -> str:
     if not sys.stdin.isatty():
         return input().strip()
-    return (getpass.getpass if hidden else input)(f"{question} ").strip()
+    return talk.typed(question, hidden)
 
 
 def until(question: str, good, wrong: str = "", hidden: bool = False, given: str = "") -> str:
@@ -35,7 +34,7 @@ def until(question: str, good, wrong: str = "", hidden: bool = False, given: str
             return good(said)
         except (ValueError, appstore.Refused, appstore.Away) as e:
             more = f"{e.title}. {e.text}" if isinstance(e, appstore.Refused) else str(e)
-            print(f"  ✗ {more or wrong}")
+            talk.say(f"  ✗ {more or wrong}")
 
 
 # ---- Apple ------------------------------------------------------------------------------------------------
@@ -72,7 +71,7 @@ def _file(said: str) -> tuple[str, str]:
 
 
 def apple(store) -> None:
-    print(APPLE)
+    talk.say(APPLE)
     while True:
         issuer = until("Issuer ID, above the list:", _issuer)
         key, key_id = until("The file, dropped into this window:", _file)
@@ -82,10 +81,10 @@ def apple(store) -> None:
             for what in ("devices", "certificates", "bundleIds", "profiles"):
                 account.call("GET", f"{what}?limit=1")
         except appstore.Refused as e:
-            print(f"  ✗ {e.title}. {'Is it a Team Key with the access Admin, and the Issuer ID of the same page?' if '401' in e.text or 'key' in e.title else e.text}\n")
+            talk.say(f"  ✗ {e.title}. {'Is it a Team Key with the access Admin, and the Issuer ID of the same page?' if '401' in e.text or 'key' in e.title else e.text}\n")
             continue
         break
-    print("  ✓ Apple takes it.")
+    talk.say("  ✓ Apple takes it.")
     for name, value in (("APPLE_ISSUER", issuer), ("APPLE_KEY_ID", key_id), ("APPLE_KEY", key)):
         store(name, value)
 
@@ -149,10 +148,10 @@ def setup(again: bool = False) -> int:
         if again or not had >= set(KEYS[:3]):
             apple(store)
         else:
-            print("✓ Apple's key is here already (--again asks for another).")
+            talk.say("✓ Apple's key is here already (--again asks for another).")
         if KEYS[3] not in had:  # never made anew: what it signed can only be replaced by itself
             store(KEYS[3], appstore.openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048").decode())
-            print("  ✓ The key that signs is made, and is only at GitHub.")
+            talk.say("  ✓ The key that signs is made, and is only at GitHub.")
         try:
             known = github.get(f"repos/{repo}/actions/variables/APPLE_MEMBERSHIP")["value"]
         except github.Error as e:
@@ -160,10 +159,10 @@ def setup(again: bool = False) -> int:
                 raise
             known = ""
         if again or not known:
-            print("\nApple's membership\n  https://developer.apple.com/account says under Membership details when it renews. You hear of it a month before.")
+            talk.say("\nApple's membership\n  https://developer.apple.com/account says under Membership details when it renews. You hear of it a month before.")
             day = until("That day, like December 26, 2027:", renewal, given=known)
             store("APPLE_MEMBERSHIP", day, "variable")
-            print(f"  ✓ Kept: {signing.renews(day, date.today())}.")
+            talk.say(f"  ✓ Kept: {signing.renews(day, date.today())}.")
         github.call("POST", f"repos/{repo}/actions/workflows/iphone.yml/dispatches", {"ref": about["default_branch"]})
     except (Stopped, github.Error) as e:
         print(f"\n{e}", file=sys.stderr)
@@ -171,5 +170,5 @@ def setup(again: bool = False) -> int:
     except (KeyboardInterrupt, EOFError):
         print("\nStopped. What was done stays, and the next time goes on from there.", file=sys.stderr)
         return 1
-    print(f"\nDone. Open {page}/apps on your iPhone and add it there. A repository gets an app with `standards iphone new`.")
+    talk.say(f"\nDone. Open {page}/apps on your iPhone and add it there. A repository gets an app with `standards iphone new`.")
     return 0

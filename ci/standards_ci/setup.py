@@ -448,7 +448,9 @@ def the_repositories(run: Run, name: str, step: str) -> None:
     talk.done(f"Looked at {len(all_)} repositor{'y' if len(all_) == 1 else 'ies'}")
     talk.say("\n".join(found[:12] + ([f"  … and {len(found) - 12} more"] if len(found) > 12 else [])))
     talk.say(f"\n{step} · Your repositories")
-    if moving := [r["name"] for r in all_ if r["full_name"] in _elsewhere(name, all_)]:
+    with talk.Work("Looking which CI they have now…", len(all_)) as w:
+        there = _elsewhere(name, all_, w)
+    if moving := [r["name"] for r in all_ if r["full_name"] in there]:
         move(run, name, all_, moving)
         return
     talk.rows(Now="nothing was changed in any of them.",
@@ -462,9 +464,11 @@ def the_repositories(run: Run, name: str, step: str) -> None:
         hold(run, name, took)
 
 
-def _elsewhere(name: str, all_: list[dict]) -> set[str]:
+def _elsewhere(name: str, all_: list[dict], w: talk.Work | None = None) -> set[str]:
     out = set()
-    for r in all_:
+    for i, r in enumerate(all_):
+        if w:
+            w.say(r["name"], i)
         got = _get(f"repos/{r['full_name']}/contents/{FILES[0]}")
         if got and (m := standard.CALLS.search(base64.b64decode(got["content"]).decode())) and m[1] != name:
             out.add(r["full_name"])
@@ -1071,7 +1075,8 @@ def main(what: str, again: bool = False) -> int:
 def guarded(work, name: str) -> int:
     """Whatever goes wrong is said to a person, with what to do about it."""
     try:
-        return work()
+        with talk.Beat():
+            return work()
     except Stopped as e:
         talk.say(talk.fold(str(e)))
         return 1

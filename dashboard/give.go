@@ -149,6 +149,7 @@ func (s *Server) giveApp(w http.ResponseWriter, r *http.Request) {
 			plain(w, 409, err.Error())
 			return
 		}
+		s.reconciles("") // the branch rules ask for this App's check from now on
 		sent(w, map[string]bool{"done": true})
 	}
 }
