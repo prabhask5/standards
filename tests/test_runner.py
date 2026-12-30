@@ -290,6 +290,10 @@ class Go(unittest.TestCase):
         self.assertEqual([(t["name"], t["verdict"], t["message"]) for t in r["tests"] if t["verdict"] != "passed"],
                          [("the module's tests", "timed-out", "ran out of time in TestSlow")])
 
+    def test_the_same_where_a_runner_writes_its_report_at_the_end(self):
+        r = go(repo({"tests/test_slow.py": "import time, unittest\n\n\nclass Slow(unittest.TestCase):\n    def test_it(self):\n        time.sleep(3600)\n"}), "python-unit", limit=3)
+        self.assertEqual([(t["name"], t["verdict"], t["message"]) for t in r["tests"]], [("the suite", "timed-out", "ran out of time")])
+
     def test_the_packages_that_depend_on_a_changed_one(self):
         self.assertEqual(list(go(repo(self.FILES), "go-unit", related=["a/a.go"])["by"]), ["example.com/x/b::TestTwo"])
 
@@ -1091,6 +1095,16 @@ class TestsOfAFolder(unittest.TestCase):
         suite = discover.suites(root, config.load(root))["js-unit-web"]
         self.assertTrue(planner.touched(suite, ["tests/web/a.test.ts"], {".", "web"}))
         self.assertFalse(planner.touched(suite, ["engine/x.cpp"], {".", "web"}))
+
+
+class Help(unittest.TestCase):
+    def test_it_lists_what_a_person_types_and_nothing_else(self):
+        """argparse prints its own word for "say nothing" beside a command that has it as its help."""
+        for words, listed, hidden in ([], "check", "on-machine"), (["iphone"], "setup", "pictures"):
+            text = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "ci/standards.py"), *words, "--help"], capture_output=True, text=True, check=True).stdout
+            self.assertIn(f"    {listed} ", text)
+            self.assertNotIn(f"    {hidden}", text)
+            self.assertNotIn("SUPPRESS", text)
 
 
 class Advisories(unittest.TestCase):

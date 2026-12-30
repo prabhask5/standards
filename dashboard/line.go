@@ -402,6 +402,14 @@ func (s *Server) lineHello(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case repo == nil, c.Event != "workflow_dispatch", !s.watch.runsOurs(c.Workflow, "machine.yml"):
 		plain(w, 403, "not a machine of standards in a repository that is watched")
+		// Whoever waits for it hears that it came and was turned away, and does not take it for GitHub's having none.
+		s.lines.mu.Lock()
+		defer s.lines.mu.Unlock()
+		if l := s.lines.get(id); l != nil && l.ended.IsZero() && l.repo == c.Repository && same(l.secret, strings.ToLower(said.Session)) {
+			l.over("refused", "GitHub gave one, and the dashboard turned it away: "+c.Repository+"'s machine.yml calls another standards than the repositories it watches")
+			s.lines.write(l)
+			s.lineShows(l)
+		}
 		return
 	case err != nil || len(secret) != sha256.Size || !lineID.MatchString(id) || counts[said.System] == 0:
 		plain(w, 400, "its session is no fingerprint of a secret")

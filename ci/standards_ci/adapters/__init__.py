@@ -62,6 +62,7 @@ class Context:
     bench: object = None          # providers.Bench: where an adapter's own steps are recorded
     live: object = None           # live.Live, for a run the dashboard follows
     host: object = None           # machines.Host, for a scenario
+    late: bool = False            # a command of this suite was ended because its time was over
     whole: bool = False           # a nightly run or a release: what is bounded by time gets more of it
 
     def measures(self, *endings: str) -> bool:
@@ -78,7 +79,9 @@ class Context:
             kw.setdefault("heard", self.live.line)
         cwd, env = kw.pop("cwd", self.dir), {**self.env, **kw.pop("env", {})}
         if not self.container:
-            return shell.run(command, cwd=cwd, env=env, log=self.log, **kw)
+            done = shell.run(command, cwd=cwd, env=env, log=self.log, **kw)
+            self.late = self.late or done.timed_out
+            return done
         # The checkout at its own path, as the user that owns it, so that what is made there and what is
         # said about it are the same inside and outside.
         name = f"standards-{uuid.uuid4().hex[:12]}"
@@ -88,6 +91,7 @@ class Context:
                           "-e", "HOME=/tmp", *[x for k, v in env.items() if k != "PATH" for x in ("-e", f"{k}={v}")], self.container, *inside],
                          cwd=self.root, env=self.env, log=self.log, **kw)
         if done.timed_out:  # only the client was ended
+            self.late = True
             shell.run(["docker", "rm", "-f", name], cwd=self.root, limit=60)
         return done
 

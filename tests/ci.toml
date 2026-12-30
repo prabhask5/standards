@@ -37,6 +37,7 @@ nightly = "only"  # GitHub has few Macs, and main is not to wait for one
 # The owner's own Mac, as a Mac of GitHub's plays it (dashboard/mac_whole_test.go): connected with the real line, an
 # iPhone that is tapped, a web app and an iPhone app, and every way out of their lock.
 [suite.your-mac]
-run = "cd dashboard && STANDARDS_MAC=1 go test -run 'TestTheMac$' -timeout 110m -v ."
+dir = "dashboard"
+run = "STANDARDS_MAC=1 go test -run 'TestTheMac$' -timeout 110m -v ."
 devices = ["mac"]
 nightly = "only"
