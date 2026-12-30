@@ -156,6 +156,7 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
         own = {k.removeprefix(f"{name}::"): v for k, v in history.items() if k.startswith(f"{name}::")}
         n = optimize.shards(own, TIERS[t], MAX_JOBS_PER_SUITE, work=(works or {}).get(name, 0)) if s.runner in SHARDED else 1
         known = sum(optimize.percentile(h.durations, 90) for h in own.values() if h.durations)
+        lately = seconds.get(name, 0) if known or not own else 0  # (one that never passed says nothing of how long it takes)
         if s.runner in SHARDED and not known:
             n = first_guess(root, s)
         if only:
@@ -165,7 +166,7 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
                 job = {
                     "id": name + (f"-{system}" if system else "") + (f"-{i}of{n}" if n > 1 else ""),
                     "suite": name, "runner": s.runner, "dir": s.dir, "tier": t, "system": system, "shard": [i, n],
-                    "limit_s": limit(s, t, 3 * max(known / n, seconds.get(name, 0))),
+                    "limit_s": limit(s, t, 3 * max(known / n, lately)),
                     "needs": s.needs, "services": s.services, "machines": s.machines, "devices": s.devices,
                     "run": s.run, "release": (s.release or {}).get("packages", []) if s.release else None, "container": bool(s.container or s.builds and s.builds_in), "builds": [b.get("script", "") for b in s.builds.values()],
                 }

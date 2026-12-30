@@ -172,7 +172,7 @@ def run(ctx: Context, only: list[str] | None = None) -> Outcome:
                  command=ctx.where() + c.command)
         if not ok:
             t.output = shell.tail(done.output, 80, 8000)
-            t.file, t.line, t.message = where(ctx, done.output)
+            t.file, t.line, t.message = where(ctx, done.output) if not done.timed_out else (None, None, "ran out of time")
             if "cargo deny" in c.command:
                 t.message = advisories(done.output) or t.message
             if c.command.startswith("gitleaks"):

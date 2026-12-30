@@ -61,7 +61,8 @@ def update(data: dict, record: dict, said: dict | None = None, merged: dict | No
         busy = job.get("took", job.get("runner_seconds"))  # (one that was taken over from the pull request took it there)
         if busy and all(s["ok"] for s in job["steps"]):  # what a job of the suite took, and how much of it before its tests
             took = data.setdefault("suites", {}).setdefault(job["suite"], {"s": [], "fixed": []})
-            took["s"] = [*took["s"], busy][-DURATIONS:]
+            if not any(t["verdict"] == "failed" for t in job["tests"]):  # what failed may have ended long before its time
+                took["s"] = [*took["s"], busy][-DURATIONS:]
             took["fixed"] = [*took["fixed"], round(max(0.0, busy - sum(t["seconds"] for t in job["tests"])), 1)][-DURATIONS:]
             took["seen"] = now
         for t in job["tests"]:

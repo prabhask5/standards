@@ -964,6 +964,10 @@ class WhatRunsWhen(unittest.TestCase):
         self.assertEqual([planner.systems(s["a"], m) for m in ("pr", "main", "nightly", "release")], [["debian-13"], ["debian-13"], ["debian-13", "fedora"], ["debian-13", "fedora"]])
         self.assertEqual([[planner.runs_in(s[n], m) for m in ("pr", "main", "nightly", "release")] for n in "bcd"], [[False, False, True, True], [False, True, True, True], [False, True, True, True]])
 
+    def test_a_command_whose_time_is_over_says_that_and_not_its_last_words(self):
+        r = job.run(Path(tempfile.mkdtemp()), {"id": "a", "suite": "a"}, config.Suite("a", run="echo it goes well; sleep 60", runner="command"), Path(tempfile.mkdtemp()), install=False, limit=1)
+        self.assertEqual([(t["verdict"], t["message"], t["output"].strip()) for t in r["tests"]], [("timed-out", "ran out of time", "it goes well")])
+
     def test_a_command_is_told_its_system(self):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
@@ -1484,8 +1488,10 @@ class Runners(unittest.TestCase):
         data = {"version": 1, "tests": {}}
         for s in (10.0, 12.0):
             data = history.update(data, {"ended": "2026-12-01T00:00:00Z", "jobs": [{"suite": "a", "runner_seconds": s, "steps": [], "tests": [{"id": "x", "seconds": 4, "verdict": "passed"}]}]})
+        fell = {"suite": "a", "runner_seconds": 1.0, "steps": [], "tests": [{"id": "x", "seconds": 0.1, "verdict": "failed"}]}
+        data = history.update(data, {"ended": "2026-12-01T00:00:00Z", "jobs": [fell] * 5})  # (it ended before its time)
         self.assertEqual(history.seconds(data), {"a": 12.0})
-        self.assertEqual(data["suites"]["a"]["fixed"], [6.0, 8.0])
+        self.assertEqual(data["suites"]["a"]["fixed"][:2], [6.0, 8.0])
 
     def test_the_history_learns_how_long_a_whole_suite_keeps_machines_busy(self):
         def job_(ident, seconds, ok=True):
