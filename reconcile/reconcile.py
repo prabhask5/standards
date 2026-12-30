@@ -671,7 +671,9 @@ def step_night(gh: GitHub, repo: dict, now: float | None = None) -> None:
         return
     since = datetime.fromtimestamp(now - NIGHT_S, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     runs = gh.pages_of(f"/repos/{name}/actions/workflows/ci.yml/runs?branch={urllib.parse.quote(base)}&created=%3E%3D{since}", "workflow_runs")
-    if not any(r["event"] == "schedule" or r["event"] == "workflow_dispatch" and r["display_title"] == "Nightly" for r in runs):
+    # A run that waits for GitHub to begin it has the workflow's name and not yet its own: starting another would only be one more that waits.
+    if not any(r["event"] == "schedule" or r["event"] == "workflow_dispatch" and (r["display_title"] == "Nightly" or r.get("status") == "queued" and r["display_title"] == r.get("name"))
+               for r in runs):
         gh.write("POST", f"/repos/{name}/actions/workflows/ci.yml/dispatches", {"ref": base, "inputs": {"mode": "nightly"}}, "night: there was none")
         return
     check_night(gh, repo, now)

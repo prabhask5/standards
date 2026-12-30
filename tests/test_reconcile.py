@@ -571,13 +571,17 @@ class Night(unittest.TestCase):
     RUNS = "/repos/prabhask5/x/actions/workflows/ci.yml/runs"
 
     def look(self, *runs, ci=None):
-        gh = FakeGitHub({**(self.CI if ci is None else ci), self.RUNS: {"workflow_runs": [{"event": e, "display_title": t} for e, t in runs]}, "/repos/prabhask5/x/issues": []})
+        gh = FakeGitHub({**(self.CI if ci is None else ci), self.RUNS: {"workflow_runs": [{"event": e, "display_title": t, "name": "CI", "status": (s or ["completed"])[0]} for e, t, *s in runs]}, "/repos/prabhask5/x/issues": []})
         reconcile.step_night(gh, repo(), now=1797897600)
         return gh.sent
 
     def test_one_that_was_started_is_enough(self):
         self.assertEqual(self.look(("push", "Nightly"), ("workflow_dispatch", "Nightly")), [])
         self.assertEqual(self.look(("schedule", "CI")), [])
+
+    def test_one_that_waits_for_github_to_begin_it_is_not_joined_by_another(self):
+        self.assertEqual(self.look(("workflow_dispatch", "CI", "queued")), [])
+        self.assertEqual(len(self.look(("workflow_dispatch", "CI"))), 1)
 
     def test_a_repository_without_a_night_gets_it(self):
         self.assertEqual(self.look(("push", "Nightly"), ("workflow_dispatch", "One suite, unit")),
