@@ -150,6 +150,7 @@ export function play(svg: SVGSVGElement, done: () => void): () => void {
   frame = requestAnimationFrame(step);
   return () => {
     cancelAnimationFrame(frame);
-    pen.remove();
+    if (!pen.isConnected) return;
+    pen.animate({ opacity: [1, 0] }, { duration: 180, easing: "ease-out", fill: "forwards" }).onfinish = () => pen.remove();
   };
 }

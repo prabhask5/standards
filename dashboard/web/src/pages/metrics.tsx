@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { type State, useData, type Week } from "../api";
-import { Card, Count, lines, Stage, ticks, type Tipped, useStage } from "../charts";
+import { About, Card, Count, lines, Stage, ticks, type Tipped, useGlides, useGoes, useStage } from "../charts";
 import { go, useAsked } from "../router";
-import { Empty, short } from "../ui";
+import { Asking, Empty, short } from "../ui";
 import { RepoFilter } from "./runs";
 import { Waiting } from "../loading";
 
@@ -76,17 +77,20 @@ export function MetricsPage() {
   const [table, setTable] = useAsked("as");
   const [asked, setDays] = useAsked("days"); // without one the server picks what suits the runs
   const days = Number(asked);
-  const { data, error, again } = useData<Numbers>(`metrics?repo=${repo}&days=${days}&zone=${-new Date().getTimezoneOffset()}`, (w) =>
-    w.startsWith("run:"),
+  const { data, error, again, old } = useData<Numbers>(
+    `metrics?repo=${repo}&days=${days}&zone=${-new Date().getTimezoneOffset()}`,
+    (w) => w.startsWith("run:"),
+    { keep: true },
   );
+  // What the drawings are about: the last question that has its answer. Until the next one has, they stay as they are.
+  const about = useRef("");
+  if (data && !old) about.current = `${repo} ${data.days}`;
   return (
     <>
       <header class="head">
         <div>
           <h1>Metrics</h1>
-          <p>
-            {data ? `${data.runs.length.toLocaleString()} runs. ` : ""}The numbers are of the last seven days, and times are the middle one.
-          </p>
+          <p>The numbers are of the last seven days, and times are the middle one.</p>
         </div>
         <div class="acts">
           <RepoFilter value={repo} set={setRepo} />
@@ -102,23 +106,26 @@ export function MetricsPage() {
               </option>
             ))}
           </select>
-          <button type="button" class="button" aria-pressed={!!table} onClick={() => setTable(table ? "" : "numbers")}>
+          <button type="button" class="button of-two" aria-pressed={!!table} onClick={() => setTable(table ? "" : "numbers")}>
             {table ? "Show charts" : "Show numbers"}
           </button>
         </div>
       </header>
       {!data ? (
         <Waiting like="metrics" error={error} again={again} />
-      ) : table ? (
-        <Table weeks={data.weeks} step={data.step} />
       ) : (
-        <Charts n={data} of={repo} key={`${repo} ${data.days}`} />
+        <Asking {...{ old, error, again }}>
+          <About.Provider value={about.current}>
+            {table ? <Table weeks={data.weeks} step={data.step} /> : <Charts n={data} of={about.current.split(" ")[0]!} />}
+          </About.Provider>
+        </Asking>
       )}
     </>
   );
 }
 
 function Charts({ n, of }: { n: Numbers; of: string }) {
+  const at = useGlides<HTMLDivElement>(".tile, .chart");
   if (!n.runs.length)
     return (
       <Empty title="There is nothing to measure here yet">
@@ -126,7 +133,7 @@ function Charts({ n, of }: { n: Numbers; of: string }) {
       </Empty>
     );
   return (
-    <>
+    <div class="tabbed" ref={at}>
       <div class="tiles">
         {TILES.map((t, i) => (
           <Tile key={t.id} n={n} at={i} {...t} />
@@ -170,7 +177,7 @@ function Charts({ n, of }: { n: Numbers; of: string }) {
           as={whole}
         />
       </div>
-    </>
+    </div>
   );
 }
 
@@ -197,13 +204,13 @@ function Tile({ n, id: key, name, says, as, down, at }: { n: Numbers; at: number
       <p class="small quiet">{says}</p>
       <div ref={stage.at} class={`stage spark ${stage.seen ? "in" : ""}`} aria-hidden="true">
         {stage.width > 0 && known.length > 0 && (
-          <svg width={W} height="38">
+          <Spark key={stage.been.current.about} stage={stage} width={W}>
             {bridges.map((d) => (
               <path key={d} class="bridge" d={d} />
             ))}
             <path class="series drawn" d={solid} pathLength={1} />
             <circle class="dot pop" cx={x(lastAt)} cy={y(values[lastAt]!)} r="3.5" />
-          </svg>
+          </Spark>
         )}
       </div>
       <p class="small trend">
@@ -216,6 +223,16 @@ function Tile({ n, id: key, name, says, as, down, at }: { n: Numbers; at: number
         )}
       </p>
     </div>
+  );
+}
+
+function Spark({ stage, width, children }: { stage: ReturnType<typeof useStage>; width: number; children: ComponentChildren }) {
+  const drawing = useRef<SVGSVGElement>(null);
+  useGoes(drawing, stage);
+  return (
+    <svg ref={drawing} class="drawing" width={width} height="38">
+      {children}
+    </svg>
   );
 }
 
@@ -446,11 +463,17 @@ const Weeks = ({ weeks, W }: { weeks: Week[]; W: number }) => {
 /** How the runs of each day or week ended, one on top of the other. */
 function Ends({ weeks, step }: { weeks: Week[]; step: number }) {
   const { over, at, on } = useWeek(weeks);
-  const most = Math.max(1, ...weeks.map((w) => w.passed + w.failed + w.standards));
+  const ended = weeks.map((w) => w.passed + w.failed + w.standards);
+  const most = Math.max(1, ...ended);
+  const all = ended.reduce((a, b) => a + b, 0);
   const tip = over === undefined ? undefined : { i: over, w: weeks[over]! };
   const [width, setWidth] = useState(0);
   return (
-    <Card title="How runs ended" says={step === 7 ? "Runs of each week" : "Runs of each day"} key_={ENDS}>
+    <Card
+      title="How runs ended"
+      says={`${all.toLocaleString()} ${all === 1 ? "run" : "runs"}, by ${step === 7 ? "week" : "day"}`}
+      key_={ENDS}
+    >
       <Stage
         height={PH}
         label="Runs by how they ended, over time"
@@ -748,32 +771,35 @@ function Table({ weeks, step }: { weeks: Week[]; step: number }) {
     { id: "minutes" as Key, name: "Machine minutes", as: whole },
     { id: "checks" as Key, name: "Checks on main", as: whole },
   ];
+  const at = useGlides<HTMLDivElement>(".plate");
   return (
-    <div class="plate" style={{ overflowX: "auto" }}>
-      <table class="list">
-        <thead>
-          <tr>
-            <th>{step === 7 ? "Week of" : "Day"}</th>
-            {columns.map((c) => (
-              <th class="num" key={c.id}>
-                {c.name}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {weeks.toReversed().map((w) => (
-            <tr key={w.start}>
-              <td class="whole">{day(w.start)}</td>
+    <div class="tabbed" ref={at}>
+      <div class="plate" style={{ overflowX: "auto" }}>
+        <table class="list">
+          <thead>
+            <tr>
+              <th>{step === 7 ? "Week of" : "Day"}</th>
               {columns.map((c) => (
-                <td class="num" key={c.id}>
-                  {w[c.id] == null ? "none" : c.as(w[c.id]!)}
-                </td>
+                <th class="num" key={c.id}>
+                  {c.name}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody key={useContext(About)} class="tabbed">
+            {weeks.toReversed().map((w) => (
+              <tr key={w.start}>
+                <td class="whole">{day(w.start)}</td>
+                {columns.map((c) => (
+                  <td class="num" key={c.id}>
+                    {w[c.id] == null ? "none" : c.as(w[c.id]!)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
