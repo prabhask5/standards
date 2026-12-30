@@ -891,6 +891,38 @@ func TestARepositorysChecklistAndSystems(t *testing.T) {
 	}
 }
 
+// Three failed releases of a repository stood on Home for a week, and the fourth had long come out.
+func TestOnlyTheNewestReleaseCanNeedSomebody(t *testing.T) {
+	w := signedIn(t)
+	n := int64(70000)
+	is := func(want string, states ...string) {
+		t.Helper()
+		now, runs := time.Now(), []Run{}
+		for i, state := range states { // (the oldest first)
+			n++
+			runs = append(runs, Run{Repo: "alex/atlas", ID: n, Title: "Release (minor)", Branch: "main", Event: "workflow_dispatch", Mode: "release", State: state, Created: now.Add(time.Duration(i-len(states)) * time.Hour)})
+		}
+		w.s.watch.state.mu.Lock()
+		w.s.watch.state.Runs["alex/atlas"] = runs
+		w.s.watch.state.mu.Unlock()
+		got := []string{}
+		for _, x := range w.s.needs() {
+			if x.Kind == "release" {
+				got = append(got, x.Title+strings.TrimPrefix(x.Link, "/runs/alex/atlas"))
+			}
+		}
+		if s := strings.Join(got, ", "); s != strings.ReplaceAll(want, "NEWEST", itoa(n)) {
+			t.Errorf("%v: %q", states, s)
+		}
+	}
+	is("The release failed/NEWEST", "failed", "failed", "failed")
+	is("", "failed", "failed", "passed")
+	is("", "failed", "running")
+	is("", "failed", "standards")
+	is("The release failed/"+itoa(n+1), "failed", "cancelled")
+	is("The release failed/NEWEST", "passed", "failed")
+}
+
 func TestWhatKindOfRunItIs(t *testing.T) {
 	for _, c := range []struct {
 		g    ghRun

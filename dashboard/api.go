@@ -633,9 +633,18 @@ func (s *Server) needs() []Need {
 			needs = append(needs, Need{Kind: "nightly", Repo: r.Name, Title: "The nightly run failed", Text: says, Link: fmt.Sprintf("/runs/%s/%d", r.Name, at), At: cmp.Or(when[at], when[r.NightRun])})
 		}
 	}
-	for _, r := range runs {
-		if r.Mode == "release" && r.State == "failed" && time.Since(r.Created) < 7*24*time.Hour {
-			needs = append(needs, Need{Kind: "release", Repo: r.Repo, Title: "The release " + r.Branch + " failed", Text: r.Title, Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), At: r.Created})
+	released := map[string]bool{}
+	for _, r := range runs { // (the newest first: what was tried again since, or came out, needs nobody)
+		if r.Mode != "release" || r.State == "cancelled" || released[r.Repo] {
+			continue
+		}
+		released[r.Repo] = true
+		if r.State == "failed" && time.Since(r.Created) < 7*24*time.Hour {
+			title := "The release failed"
+			if r.Event == "push" { // (of a tag, which says which one it is)
+				title = "The release " + r.Branch + " failed"
+			}
+			needs = append(needs, Need{Kind: "release", Repo: r.Repo, Title: title, Text: r.Title, Link: fmt.Sprintf("/runs/%s/%d", r.Repo, r.ID), At: r.Created})
 		}
 	}
 	for _, p := range pulls {
