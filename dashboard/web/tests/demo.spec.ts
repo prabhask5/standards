@@ -1,4 +1,5 @@
-// The demo: a mode of one tab, whose journeys play by themselves. What they show together: journeys.spec.ts.
+// The demo: a mode of one tab, whose journeys play by themselves. What they show together: journeys.spec.ts. That it is
+// the live app, and what it has of its own is folded into one dot: demo-floats.spec.ts.
 import { expect, type Page, test } from "@playwright/test";
 import { phone, started } from "./enter";
 
@@ -37,16 +38,24 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(() => expect({ wrong, outside }).toEqual({ wrong: [], outside: [] }));
 
-const slip = (page: Page) => page.getByRole("region", { name: "The demo" });
+const sign = (page: Page) => page.getByRole("region", { name: "The demo" });
+const dot = (page: Page) => page.getByRole("button", { name: "Open the demo's sign" });
 const bar = (page: Page) => page.getByRole("region", { name: "The journey" });
 const list = (page: Page) => page.getByRole("region", { name: "Journeys" });
 async function open(page: Page, to = "/demo") {
   await page.goto(to);
-  await expect(slip(page)).toBeVisible();
+  await expect(sign(page).or(dot(page))).toBeVisible();
+}
+async function listed(page: Page) {
+  await expect(sign(page).or(dot(page))).toBeVisible();
+  if (!(await sign(page).isVisible())) await dot(page).click();
+  await sign(page).getByRole("button", { name: "Journeys" }).click();
+  await expect(list(page)).toBeVisible();
 }
 /** A journey plays, and the card over it is gone. */
 async function play(page: Page, name: string) {
   await open(page);
+  await listed(page);
   await list(page).getByRole("button", { name }).click();
   await expect(bar(page)).toBeVisible();
   await goes(page);
@@ -54,6 +63,7 @@ async function play(page: Page, name: string) {
 
 test("it opens for anybody, with its journeys, and lasts in this tab until Exit", async ({ page, context }) => {
   await open(page);
+  await listed(page);
   await expect(list(page).getByRole("button", { name: "Play all" })).toBeVisible();
   await expect(list(page).locator("li")).toHaveCount(await page.evaluate(() => window.journeys.names().length));
   await expect(page).toHaveTitle(/^(\(\d+\) )?standards demo$/);
@@ -63,17 +73,17 @@ test("it opens for anybody, with its journeys, and lasts in this tab until Exit"
       expect([at.x, at.y, at.width], "nothing of the page looks out from behind it").toEqual([0, 0, page.viewportSize()!.width]);
       expect(at.height).toBeGreaterThan(page.viewportSize()!.height);
     }).toPass();
-  await slip(page).getByRole("button", { name: "Close" }).click();
+  await list(page).getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "3 things need you" })).toBeVisible();
   await page.goto("/pulls?show=past");
   await expect(page).toHaveURL(/\/demo\/pulls\?show=past$/);
   await expect(page.getByRole("tab", { name: "Merged and closed", selected: true })).toBeVisible();
-  await expect(list(page), "only the start has them open").toHaveCount(0);
   const other = await context.newPage();
   await started(other);
   await other.goto("/runs");
   await expect(other, "another tab is the dashboard's").toHaveURL(/:8092\/runs$/);
-  await slip(page).getByRole("button", { name: "Exit" }).click();
+  await dot(page).click();
+  await sign(page).getByRole("button", { name: "Exit" }).click();
   await expect(page.getByRole("group", { name: "Keypad" }).or(page.getByLabel("Setup key"))).toBeVisible();
   await page.goto("/runs");
   await expect(page).toHaveURL(/:8092\/runs$/);
@@ -109,7 +119,7 @@ test("the demo is the newest there is, by itself, until somebody has touched it"
   page.on("load", () => loads++);
   await page.goto("/demo");
   await expect.poll(() => loads).toBe(2);
-  await expect(list(page)).toBeVisible();
+  await expect(sign(page)).toBeVisible();
   await page.waitForTimeout(500);
   expect(loads, "once").toBe(2);
 });
@@ -120,6 +130,7 @@ test("a newer demo waits for the next time once somebody has begun", async ({ pa
   let loads = 0;
   page.on("load", () => loads++);
   await page.goto("/demo");
+  await listed(page);
   await list(page).getByRole("button", { name: "Play all" }).click();
   await page.waitForTimeout(3000);
   expect(loads).toBe(1);
@@ -127,10 +138,10 @@ test("a newer demo waits for the next time once somebody has begun", async ({ pa
 
 test("a journey plays by itself, and its bar lies over a page that never moves for it", async ({ page }) => {
   await open(page);
-  await slip(page).getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "3 things need you" })).toBeVisible();
   const at = () => page.evaluate(() => ["main", ".frame"].map((x) => JSON.stringify(document.querySelector(x)!.getBoundingClientRect())));
   const before = await at();
-  await slip(page).getByRole("button", { name: "Journeys" }).click();
+  await listed(page);
   await list(page).getByRole("button", { name: "In the tunnel" }).click();
   await goes(page);
   await expect(page.getByRole("heading", { level: 1, name: "3 things need you" })).toBeVisible();
@@ -145,31 +156,12 @@ test("a journey plays by itself, and its bar lies over a page that never moves f
   expect((await now(page)).far).toBeGreaterThan(first.far);
 });
 
-test("the bar folds into a ring whose outline is the line, and opens again", async ({ page }) => {
-  await play(page, "A red morning");
-  const box = async () => {
-    const r = bar(page).locator("rect");
-    return [Number(await r.getAttribute("width")), Number(await r.getAttribute("height")), Number(await r.getAttribute("rx"))].map(
-      Math.round,
-    );
-  };
-  await bar(page).getByRole("button", { name: "Collapse" }).click();
-  await expect.poll(box).toEqual([48, 48, 24]);
-  await expect(bar(page).locator(".face")).toBeHidden();
-  const ring = (await bar(page).getByRole("button", { name: "Open the bar" }).boundingBox())!;
-  expect(page.viewportSize()!.width - ring.x - ring.width).toBeLessThanOrEqual(12);
-  await page.getByRole("button", { name: "Stand still, on the page" }).click({ position: { x: 100, y: 400 } });
-  await expect(bar(page).locator(".stands")).toHaveCSS("opacity", "1");
-  await bar(page).getByRole("button", { name: "Open the bar" }).click();
-  await expect.poll(async () => (await box())[1]).toBe(108);
-});
-
 test("with less motion the bar changes at once, and the journey plays", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await play(page, "A red morning");
   await bar(page).getByRole("button", { name: "Collapse" }).click();
   await page.waitForTimeout(120);
-  await expect(bar(page).locator("rect")).toHaveAttribute("width", "48.00");
+  await expect(bar(page).locator("rect")).toHaveAttribute("width", phone(page) ? "12.00" : "20.00");
   const { step } = await now(page);
   await expect.poll(async () => (await now(page)).step, { timeout: 15_000 }).toBeGreaterThan(step!);
 });
@@ -264,7 +256,7 @@ test("stopped, one is where it was and can press everything, and can go on with 
   await expect(page).toHaveURL(/\/demo\/runs\/alex\/lantern\/\d+$/);
   await page.getByText("Output").first().click();
   await expect(page.getByText("worker 2 took row 0").first()).toBeVisible();
-  await slip(page).getByRole("button", { name: "Journeys" }).click();
+  await listed(page);
   await list(page).getByRole("button", { name: "Go on with 2, A red morning" }).click();
   await expect(page.locator(".demo-card[data-on] h1")).toHaveText("The run that failed");
   await goes(page);
@@ -312,6 +304,7 @@ test.describe("what this browser keeps", () => {
       .toBe("activated");
     await context.setOffline(true);
     await page.goto("/demo");
+    await listed(page);
     await expect(list(page).getByRole("button", { name: "Play all" })).toBeVisible();
     await page.evaluate(() => window.journeys.start(1, 1));
     await goes(page);

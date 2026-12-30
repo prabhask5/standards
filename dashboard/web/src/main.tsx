@@ -228,7 +228,7 @@ function Frame({ session }: { session: Session }) {
   }, [needs, read]);
   useEffect(() => {
     void sameBell();
-    if (!BASE && inSafari()) offerHome();
+    if (inSafari()) offerHome();
   }, []);
   useEffect(() => void seen(at.pathname), [at.pathname]);
   useEffect(() => {

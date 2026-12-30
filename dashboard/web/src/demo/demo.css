@@ -3,6 +3,11 @@
   --slip: #143a34;
   --on-slip: #f3f8f5;
   --far: #74d3a4;
+  --edge: color-mix(in srgb, var(--on-slip) 50%, transparent);
+  --margin: 16px;
+  --dot: 12px;
+  /* Under the clock. (iOS blurs the first 34px below it in an app from the Home Screen.) */
+  --head: calc(8px + env(safe-area-inset-top));
   position: fixed;
   inset: 0;
   width: 100%;
@@ -20,44 +25,97 @@
   text-align: left;
   pointer-events: none;
 }
+@media (display-mode: standalone) {
+  .demo-layer {
+    --head: calc(36px + env(safe-area-inset-top));
+  }
+}
 .demo-layer::backdrop {
   display: none;
 }
-.demo-layer :is(button, .face, .demo-list, .demo-slip) {
+.demo-layer :is(button, .face, .demo-list, .demo-sign) {
   pointer-events: auto;
 }
 .demo-layer button {
   font-family: inherit;
   cursor: pointer;
 }
-/* What says that this is the demo, and leads out of it. */
-.demo-slip {
+/* All there is of the demo when it is folded: a dot in the margin of the page, so that nothing is ever under it. What
+   takes a finger for it is as wide as that margin. (On a phone that is 16px, and the dot smaller for it.) */
+.demo-layer .demo-dot {
   position: absolute;
-  top: calc(0.75rem + env(safe-area-inset-top));
-  left: 50%;
+  top: 42%;
+  right: 0;
+  z-index: 22;
+  width: var(--margin);
+  height: 72px;
+  padding: 0;
+  border: 0;
+  background: none;
+  translate: 0 -50%;
+}
+.demo-dot i {
+  position: absolute;
+  top: calc(50% - var(--dot) / 2);
+  right: 2px;
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+}
+.demo-dot[data-on] i {
+  background: var(--slip);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.demo-dot[inert] {
+  visibility: hidden;
+}
+.demo-dot:focus-visible {
+  outline: none;
+}
+.demo-dot:focus-visible i {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+/* What says that this is the demo, and leads out of it. It grows out of the dot and goes back into it (sign.tsx). */
+.demo-sign {
+  position: absolute;
+  top: 42%;
+  right: 8px;
   z-index: 8;
   display: flex;
   align-items: center;
-  gap: 4px;
   height: 44px;
-  padding: 0 6px 0 16px;
+  margin-top: -22px;
+  padding: 0 4px 0 16px;
   border-radius: 22px;
   background: var(--slip);
+  box-shadow: inset 0 0 0 1px var(--edge);
   color: var(--on-slip);
   font-size: 15px;
   font-weight: 600;
   white-space: nowrap;
-  translate: -50% 0;
-  animation: slips-in 0.34s cubic-bezier(0.2, 0.7, 0.2, 1);
+  visibility: hidden;
 }
-@keyframes slips-in {
-  from {
-    transform: translateY(-70px);
-  }
+.demo-sign[data-on] {
+  visibility: visible;
 }
-.demo-slip button {
+/* (while it tells the passcode it is above the keys) */
+.demo-sign.asks {
+  top: var(--head);
+  right: 50%;
+  margin-top: 0;
+  padding-right: 8px;
+  translate: 50% 0;
+}
+.demo-sign span {
+  padding-right: 6px;
+}
+.demo-sign .code {
+  font-variant-numeric: tabular-nums;
+}
+.demo-sign button {
   height: 44px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 0;
   background: none;
   color: inherit;
@@ -66,15 +124,37 @@
   text-decoration: underline 1.5px;
   text-underline-offset: 4px;
 }
-.demo-slip .show {
-  width: 88px;
+.demo-sign button:has(svg) {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
 }
-.demo-slip .out {
-  height: 32px;
-  border-radius: 16px;
-  background: var(--on-slip);
-  color: var(--slip);
-  text-decoration: none;
+.demo-layer .demo-sign[inert] :is(button, span) {
+  pointer-events: none;
+}
+/* What it says of itself, over the foot of the page. */
+.demo-says {
+  position: absolute;
+  bottom: calc(44px + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 11;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--slip);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--on-slip);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  opacity: 0;
+  translate: -50% 0;
+  transition: opacity 0.2s;
+}
+.demo-says[data-on] {
+  opacity: 1;
 }
 /* The bar of a journey. Its box and the line are drawn (bar.tsx), and its keys stand on them. */
 .demo-bar {
@@ -93,6 +173,7 @@
 }
 .demo-bar rect {
   fill: var(--slip);
+  stroke: var(--edge);
 }
 .demo-bar .line path {
   stroke: color-mix(in srgb, var(--on-slip) 27%, transparent);
@@ -104,9 +185,14 @@
   fill: var(--on-slip);
   opacity: 0;
 }
+/* (the dot is drawn, with its ring) */
+.demo-bar .demo-dot[data-on] i {
+  background: none;
+  box-shadow: none;
+}
 .demo-bar .face {
   position: absolute;
-  top: calc(0.5rem + env(safe-area-inset-top));
+  top: var(--head);
   right: 8px;
   left: 8px;
   max-width: 386px;
@@ -114,16 +200,6 @@
   margin-inline: auto;
   padding: 0 6px;
   transform-origin: 50% 0;
-}
-.demo-bar .ring {
-  position: absolute;
-  top: calc(0.5rem + env(safe-area-inset-top));
-  right: 12px;
-  width: 48px;
-  height: 48px;
-  border: 0;
-  border-radius: 50%;
-  background: none;
 }
 .demo-layer .demo-bar [inert] {
   pointer-events: none;
@@ -184,7 +260,7 @@
     background: color-mix(in srgb, var(--on-slip) 13%, transparent);
   }
 }
-.demo-bar button svg {
+.demo-layer button svg {
   width: 21px;
   height: 21px;
   fill: none;
@@ -286,7 +362,7 @@
   display: grid;
   align-content: start;
   gap: 8px;
-  padding: calc(76px + env(safe-area-inset-top)) 16px calc(24px + 7rem + env(safe-area-inset-bottom));
+  padding: calc(var(--head) + 12px) 16px calc(24px + 7rem + env(safe-area-inset-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--ground);
@@ -299,19 +375,27 @@
     transform: translateY(-26px);
   }
 }
+.demo-list > * {
+  width: min(100%, 40rem);
+  margin-inline: auto;
+}
+.demo-list header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 .demo-list h1 {
   margin: 0;
   font-size: 29px;
   line-height: 36px;
 }
 .demo-list > p {
-  margin: 0 0 6px;
+  margin-block: 0 6px;
   color: var(--soft);
   font-size: 15px;
   line-height: 22px;
 }
-.demo-list .button {
-  width: 100%;
+.demo-list > .button {
   min-height: 54px;
 }
 .demo-list ol {
@@ -347,15 +431,13 @@
   line-height: 19px;
 }
 @media (min-width: 56.25rem) {
-  .demo-slip,
-  .demo-bar :is(.face, .ring) {
-    top: 12px;
+  .demo-layer {
+    --margin: 24px;
+    --dot: 20px;
+    --head: 12px;
   }
   .demo-bar .face {
     max-width: 420px;
-  }
-  .demo-bar .ring {
-    top: 5px;
   }
   .demo-card > div {
     width: 640px;
@@ -365,26 +447,16 @@
     font-size: 60px;
     line-height: 66px;
   }
-  .demo-list {
-    inset: 64px auto auto calc(50% - 230px);
-    width: 460px;
-    max-height: calc(100dvh - 90px);
-    padding: 16px 16px 18px;
-    border-radius: 10px;
-    box-shadow:
-      0 16px 50px rgb(0 0 0 / 0.27),
-      0 0 0 1px var(--rule);
-  }
 }
 
-/* A notification over the page, as an iPhone draws it: here under what the demo has at the top. */
+/* A notification over the page, where an iPhone draws it: under the bar while that is open. */
 body:has(.demo-bar .face:not([inert])) .rings {
   top: calc(124px + env(safe-area-inset-top));
 }
 .rings {
   position: fixed;
   z-index: 9;
-  inset: calc(64px + env(safe-area-inset-top)) 0 auto;
+  inset: calc(8px + env(safe-area-inset-top)) 0 auto;
   display: flex;
   align-items: center;
   gap: 0.75rem;

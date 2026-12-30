@@ -758,6 +758,10 @@ export class World {
     return this.held;
   }
 
+  /** What opens it. */
+  get code(): string {
+    return this.passcode || "123456";
+  }
   private session(): Session {
     const { set, passcode } = this;
     return {
@@ -775,7 +779,7 @@ export class World {
   private looks(code: string, most: number): void {
     const { wait } = this.session();
     if (wait) throw new No(429, `Too many wrong tries. Try again in ${wait} seconds.`, "wait", wait);
-    if (code === (this.passcode || "123456")) return void (this.wrong = 0);
+    if (code === this.code) return void (this.wrong = 0);
     if (++this.wrong < most - 1) throw new No(401, "Not that one.", "wrong");
     this.until = Date.now() + 30_000;
     throw new No(429, "Too many wrong tries. Try again in 30 seconds.", "wait", 30);

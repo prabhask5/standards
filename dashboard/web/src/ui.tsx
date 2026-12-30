@@ -217,10 +217,10 @@ export function Asking({
 
 /** Once, in Safari on an iPhone: only from the Home Screen can it ring. */
 export function offerHome(): void {
-  const SAID = "standards-home-said";
+  const SAID = `standards-home-said${BASE}`;
   try {
-    if (!BASE && localStorage.getItem(SAID)) return;
-    if (!BASE) localStorage.setItem(SAID, "1");
+    if (localStorage.getItem(SAID)) return;
+    localStorage.setItem(SAID, "1");
     tell({ t: "Keep standards as an app.", s: "Share, then Add to Home Screen.", x: true, key: "home" });
   } catch {
     // a browser that keeps nothing would be told every time

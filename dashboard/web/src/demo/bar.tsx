@@ -1,10 +1,11 @@
 // The bar of a journey: what is happening, the keys of a music player, and the line, which is how far it is. It lies
-// over the page and takes no room of it. Collapsed there is only the line left, as the outline of a circle.
+// over the page and takes no room of it. Folded it is the demo's dot (sign.tsx), with the line as a thin ring in it.
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { still } from "../motion";
 import { real } from "./clock";
 import { type Box, boxAt, cornerAt, ease, farAt, FOLD_MS, LINE_ROOM, partAt, pieces, type Shape } from "./line";
 import type { Player, Playing } from "./player";
+import { Dot } from "./sign";
 import { keep, read } from "./store";
 
 /** It stays as it was from one journey to the next. */
@@ -43,7 +44,9 @@ export function Bar({ player, playing, says }: { player: Player; playing: Playin
         const e = bar.querySelector<HTMLElement>(what)!;
         return { x: e.offsetLeft, y: e.offsetTop, w: e.offsetWidth, h: e.offsetHeight };
       };
-      shape.current = { bar: at(".face"), ring: at(".ring"), corner: 14 };
+      const dot = bar.querySelector(".demo-dot i")!.getBoundingClientRect();
+      const { left, top } = bar.getBoundingClientRect();
+      shape.current = { bar: at(".face"), ring: { x: dot.left - left, y: dot.top - top, w: dot.width, h: dot.height }, corner: 14 };
       last = 0;
     };
     const set = (e: Element, name: string, value: string) => e.getAttribute(name) !== value && e.setAttribute(name, value);
@@ -78,14 +81,14 @@ export function Bar({ player, playing, says }: { player: Player; playing: Playin
       pieces(form, e, ends, at.shown).forEach(({ all, done }, i) => {
         const [below, above] = [drawn[i * 2], drawn[i * 2 + 1]];
         if (!below || !above) return;
-        const thick = String((i === held ? 11 : 6) * (1 - e) + 4 * e);
+        const thick = String((i === held ? 11 : 6) * (1 - e) + 1.5 * e);
         set(below, "d", all);
         set(above, "d", done);
         set(below, "stroke-width", thick);
         set(above, "stroke-width", thick);
       });
       const sign = bar.querySelector<SVGPathElement>(".stands")!;
-      set(sign, "transform", `translate(${x + w / 2} ${y + h / 2})`);
+      set(sign, "transform", `translate(${x + w / 2} ${y + h / 2}) scale(${form.ring.w / 50})`);
       sign.style.opacity = player.playing?.held && e > 0.9 ? "1" : "0";
       setEarly(player.early("journey"));
     };
@@ -100,7 +103,7 @@ export function Bar({ player, playing, says }: { player: Player; playing: Playin
   // (Whoever uses the keyboard goes on with the bar where it is now.)
   const first = useRef(true);
   useEffect(() => {
-    if (!first.current) root.current?.querySelector<HTMLElement>(folded ? ".ring" : ".fold")?.focus({ preventScroll: true });
+    if (!first.current) root.current?.querySelector<HTMLElement>(folded ? ".demo-dot" : ".fold")?.focus({ preventScroll: true });
     first.current = false;
   }, [folded]);
 
@@ -129,7 +132,7 @@ export function Bar({ player, playing, says }: { player: Player; playing: Playin
               {under === undefined ? says : parts[under]?.name}
             </span>
           </p>
-          <Key name="Collapse" kind="fold" sign="M20 4l-6 6M14 5v5h5M4 20l6-6M10 19v-5H5" does={() => setFolded(true)} />
+          <Key name="Collapse" kind="fold" sign={FOLDS} does={() => setFolded(true)} />
           <Key name="Stop the journey" sign="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" does={() => player.stop()} />
         </div>
         <div class="keys-row">
@@ -171,12 +174,15 @@ export function Bar({ player, playing, says }: { player: Player; playing: Playin
           }}
         />
       </div>
-      <button type="button" class="ring" aria-label="Open the bar" inert={!folded} onClick={() => setFolded(false)} />
+      <Dot name="Open the bar" off={!folded} press={() => setFolded(false)} />
     </div>
   );
 }
 
-function Key({ name, sign, does, kind, off }: { name: string; sign: string; does: () => void; kind?: string; off?: boolean }) {
+/** Two arrows that go into each other. */
+export const FOLDS = "M20 4l-6 6M14 5v5h5M4 20l6-6M10 19v-5H5";
+
+export function Key({ name, sign, does, kind, off }: { name: string; sign: string; does: () => void; kind?: string; off?: boolean }) {
   return (
     <button type="button" class={kind} aria-label={name} title={name} disabled={off} onClick={does}>
       <svg viewBox="0 0 24 24" aria-hidden="true">

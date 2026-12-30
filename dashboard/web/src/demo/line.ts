@@ -1,6 +1,6 @@
 // The line of the demo's bar, which is how far a journey is: straight along the foot of the
-// open bar, and curled up into the ring that is all there is of it when it is collapsed. Between the
-// two it is one line that bends, so everything here goes by `fold`, from 0 (open) to 1 (the ring).
+// open bar, and curled up into the ring in the demo's dot when it is folded. Between the two it is one
+// line that bends, so everything here goes by `fold`, from 0 (open) to 1 (the dot).
 
 export interface Box {
   x: number;
@@ -10,21 +10,22 @@ export interface Box {
 }
 type Point = readonly [number, number];
 
-/** The box of the open bar and of the ring, and how round the bar's corners are. */
+/** The box of the open bar and of the dot, and how round the bar's corners are. */
 export interface Shape {
   bar: Box;
   ring: Box;
   corner: number;
 }
 export const FOLD_MS = 520;
-const RADIUS = 19;
 const STEPS = 120;
 /** How far the line is from the bar's sides, and its middle from the bar's head. */
 const INSET = 16;
 const LINE_Y = 97;
 /** How tall the strip is that takes a finger for it. */
 export const LINE_ROOM = 20;
-/** What is left free between two parts. */
+/** How far the ring is from the edge of the dot. */
+const IN_DOT = 3;
+/** What is left free between two parts. (In the dot there is no room for it.) */
 const GAP = 3.2;
 
 const mix = (a: number, b: number, part: number) => a + (b - a) * part;
@@ -44,7 +45,7 @@ export const cornerAt = ({ corner, ring }: Shape, e: number) => mix(corner, ring
 
 /** The whole line, as points, and how long it is. */
 function bend(shape: Shape, e: number, box: Box): { points: Point[]; length: number } {
-  const length = mix(shape.bar.w - INSET * 2, 2 * Math.PI * RADIUS, e);
+  const length = mix(shape.bar.w - INSET * 2, 2 * Math.PI * (shape.ring.w / 2 - IN_DOT), e);
   const turn = 2 * Math.PI * e;
   const from = -(turn / 2) * (1 - e);
   const points: Point[] = [[0, 0]];
@@ -59,9 +60,10 @@ function bend(shape: Shape, e: number, box: Box): { points: Point[]; length: num
   const [left, right] = [Math.min(...xs), Math.max(...xs)];
   const [top, foot] = [Math.min(...ys), Math.max(...ys)];
   // It never leaves its box: on the way it is drawn smaller, and further in.
-  const size = Math.min(1, (box.w - 10) / (right - left), (box.h - 10) / Math.max(foot - top, 1));
+  const free = mix(10, IN_DOT * 2, e);
+  const size = Math.min(1, (box.w - free) / (right - left), (box.h - free) / Math.max(foot - top, 1));
   const tall = ((foot - top) * size) / 2;
-  const middle = Math.max(box.y + tall + 5, Math.min(box.y + box.h - tall - 5, mix(box.y + LINE_Y, box.y + box.h / 2, e)));
+  const middle = Math.max(box.y + tall + free / 2, Math.min(box.y + box.h - tall - free / 2, mix(box.y + LINE_Y, box.y + box.h / 2, e)));
   return {
     length,
     points: points.map(([px, py]) => [(px - (left + right) / 2) * size + box.x + box.w / 2, (py - (top + foot) / 2) * size + middle]),
@@ -92,7 +94,7 @@ export interface Piece {
  */
 export function pieces(shape: Shape, e: number, ends: number[], far: number): Piece[] {
   const { points, length } = bend(shape, e, boxAt(shape, e));
-  const gap = GAP / length / 2;
+  const gap = mix(GAP, 0, e) / length / 2;
   return ends.map((end, i) => {
     const start = ends[i - 1] ?? 0;
     const [from, to] = [start + gap, Math.max(start + gap + 0.001, end - gap)];
