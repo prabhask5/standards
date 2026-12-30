@@ -378,8 +378,9 @@ func TestTheMac(t *testing.T) {
 		out, _ := c.CombinedOutput()
 		say("%s", out)
 		if _, err := os.Stat(filepath.Join(home, ".standards-mac")); err == nil {
-			t.Error("something is left of it")
+			wrong(t, "something is left of it")
 		}
+		fmt.Printf("%s\n", strings.Join(wrongs, "\n"))
 	}()
 	for end := time.Now().Add(15 * time.Minute); ; time.Sleep(time.Second) {
 		p := w.mac()
@@ -405,7 +406,7 @@ func TestTheMac(t *testing.T) {
 		out, _ := c.CombinedOutput()
 		say("%.1f s, code %d: %s\n%s", time.Since(from).Seconds(), c.ProcessState.ExitCode(), strings.Join(words, " "), out)
 		if want >= 0 && c.ProcessState.ExitCode() != want {
-			t.Errorf("%s ended with %d", strings.Join(words, " "), c.ProcessState.ExitCode())
+			wrong(t, "%s ended with %d: %s", strings.Join(words, " "), c.ProcessState.ExitCode(), lastLine(string(out)))
 		}
 		return string(out)
 	}
