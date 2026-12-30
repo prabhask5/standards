@@ -39,6 +39,8 @@ STANDARDS_REPO = os.environ.get("STANDARDS_REPO") or os.environ.get("GITHUB_REPO
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 STEPS = ("settings", "people", "security", "start", "ruleset", "secrets", "files", "leftovers", "night", "audit")
 NIGHT_S = 30 * 3600  # without a night for so long, one is started: a day, and what a late one may be late
+ENDED_S = 24 * 3600  # a branch whose work is over stays this long
+IDLE_S = 14 * ENDED_S  # and one nobody says that of, this long after its last push
 ISSUE_TITLE = "Repository standards"
 BRANCH = "standard/files"
 CHECKLIST = "STANDARD_CHECKLIST"
@@ -555,20 +557,48 @@ def files_note(gh: GitHub, stale: list, prs: list, number: int | None) -> None:
     gh.note(NAMES["files"], False, f"{', '.join(d for d, _, _ in stale)}: " + (f"pull request #{n} brings {'it' if len(stale) == 1 else 'them'}" if n else "a pull request brings them"))
 
 
-def step_leftovers(gh: GitHub, repo: dict, now: float | None = None) -> None:
-    """Branches of standards' own that nobody needs any more: those `standards run --on ci` made for a run and
-    could not take away again, after a day; the pictures of a pull request, two weeks after it ended."""
-    name, now = repo["full_name"], now or time.time()
+def when(text: str) -> float:
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
+def step_leftovers(gh: GitHub, repo: dict, std: dict, now: float | None = None) -> None:
+    """Branches that nobody needs any more. Those of standards' own: what `standards run --on ci` made for a run and could
+    not take away again, after a day; the pictures of a pull request, two weeks after it ended. Anybody else's: one whose
+    pull request ended with what the branch holds, after a day; and one that nobody pushed to for two weeks, where no
+    pull request has it. GitHub deletes the branch of a pull request that is merged by itself, and no other. `[branches] keep` names those that are meant to stay."""
+    name, now, keep = repo["full_name"], now or time.time(), std["branches"]["keep"]
     for ref in gh.get(f"/repos/{name}/git/matching-refs/heads/standards/pictures-", ok404=True) or []:
         number = ref["ref"].rpartition("-")[2]
         pull = gh.get(f"/repos/{name}/pulls/{number}", ok404=True) if number.isdigit() else {}
-        if pull is None or pull.get("closed_at") and now - datetime.fromisoformat(pull["closed_at"].replace("Z", "+00:00")).timestamp() > 14 * 24 * 3600:
+        if pull is None or pull.get("closed_at") and now - when(pull["closed_at"]) > IDLE_S:
             gh.write("DELETE", f"/repos/{name}/git/{ref['ref']}", what=f"branch {ref['ref'].removeprefix('refs/heads/')}: its pull request ended")
     for ref in gh.get(f"/repos/{name}/git/matching-refs/heads/standards/run-", ok404=True) or []:
         commit = gh.get(f"/repos/{name}/git/commits/{ref['object']['sha']}")
-        made = datetime.fromisoformat(commit["committer"]["date"].replace("Z", "+00:00")).timestamp()
-        if now - made > 24 * 3600:
+        if now - when(commit["committer"]["date"]) > ENDED_S:
             gh.write("DELETE", f"/repos/{name}/git/{ref['ref']}", what=f"branch {ref['ref'].removeprefix('refs/heads/')}: its run is over")
+
+    others = [b for b in gh.pages(f"/repos/{name}/branches") if b["name"] != repo["default_branch"] and not b.get("protected") and not b["name"].startswith("standards/")
+              and not any(fnmatch.fnmatchcase(b["name"], k) for k in keep)]
+    if not others:
+        return
+    # What an open pull request comes from or goes into stays, however old it is.
+    needed = {p[side]["ref"] for p in gh.pages(f"/repos/{name}/pulls?state=open") for side in ("head", "base")}
+    for branch in others:
+        if branch["name"] in needed:
+            continue
+        at, sha, quoted = branch["name"], branch["commit"]["sha"], urllib.parse.quote(branch["name"], safe="/")
+        pulls = gh.get(f"/repos/{name}/pulls?state=closed&head={urllib.parse.quote(repo['owner']['login'] + ':' + at, safe='')}") or []
+        # (Only where the branch is still what the pull request had: GitHub keeps that with the pull request for good, and
+        # its page has a button that brings the branch back. What was pushed afterwards is nowhere else.)
+        ended = next((p for p in pulls if p["head"]["sha"] == sha and p.get("closed_at")), None)
+        if ended:
+            if now - when(ended["closed_at"]) > ENDED_S:
+                gh.write("DELETE", f"/repos/{name}/git/refs/heads/{quoted}", what=f"branch {at}: pull request #{ended['number']} ended (it was {sha})")
+            continue
+        # When it was pushed, and not when its commit was made: a branch can begin at an old one.
+        pushes = gh.get(f"/repos/{name}/activity?ref={urllib.parse.quote('refs/heads/' + at, safe='')}&per_page=1", ok404=True) or []
+        if pushes and now - when(pushes[0]["timestamp"]) > IDLE_S:
+            gh.write("DELETE", f"/repos/{name}/git/refs/heads/{quoted}", what=f"branch {at}: no pull request, and nobody pushed to it for two weeks (it was {sha})")
 
 
 def checkable(name: str, paths: list[str], about: dict) -> dict[str, bool]:
@@ -697,14 +727,11 @@ def check_night(gh: GitHub, repo: dict, now: float) -> None:
     if any(r["status"] != "completed" for r in of_nights):
         return
     last = next((r for r in of_nights if r["display_title"].startswith(night.TITLE) and r["created_at"] > state["ended"]), None)
-
-    def at(text: str) -> float:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
     tag = gh.call("GET", f"/repos/{STANDARDS_REPO}/commits/v2", ok404=True) if name != STANDARDS_REPO else None
     newer = bool(tag and state.get("standards")) and tag["sha"] != state["standards"]
     if newer and last and last["conclusion"] == "cancelled":  # somebody did not want it
-        newer = at(tag["commit"]["committer"]["date"]) > at(last["created_at"])
-    held = bool(state.get("held")) and last and last["conclusion"] != "cancelled" and now - at(last["updated_at"]) > AGAIN_S
+        newer = when(tag["commit"]["committer"]["date"]) > when(last["created_at"])
+    held = bool(state.get("held")) and last and last["conclusion"] != "cancelled" and now - when(last["updated_at"]) > AGAIN_S
     if not newer and not held:
         return
     what = ", ".join(state["left"])
@@ -802,7 +829,7 @@ def main(argv: list[str] | None = None) -> int:
                  "ruleset": lambda: step_ruleset(gh, repo, std),
                  "secrets": lambda: step_secrets(gh, repo, std),
                  "files": lambda: step_files(gh, repo, std),
-                 "leftovers": lambda: step_leftovers(gh, repo),
+                 "leftovers": lambda: step_leftovers(gh, repo, std),
                  "night": lambda: step_night(gh, repo),
                  "audit": lambda: step_audit(gh, repo, std)}[step]()
                 if step in NAMES and not any(x["name"] == NAMES[step] for x in gh.said):

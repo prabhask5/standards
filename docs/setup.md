@@ -48,6 +48,9 @@ when = "by itself"                 # or "when I say so"
 [people]
 may_write = ["sam"]                # who else may open, close and merge pull requests
 
+[branches]
+keep = ["gh-pages", "live/*"]      # these stay; others go once nobody needs them
+
 [dashboard]
 address = "https://ci.example.com"
 
@@ -55,7 +58,7 @@ address = "https://ci.example.com"
 skip = ["nightly"]                 # what is left out in one repository
 ```
 
-`skip` can name `nightly`, `settings`, `security`, `ruleset`, `files`, `secrets` and `audit`.
+`skip` can name `nightly`, `settings`, `security`, `ruleset`, `files`, `secrets`, `leftovers` (branches nobody needs) and `audit`.
 
 ## New versions
 
