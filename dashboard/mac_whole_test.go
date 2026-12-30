@@ -100,7 +100,8 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 	canary := filepath.Join(home, ".standards-canary")
 	_ = os.WriteFile(canary, []byte("secret"), 0o600)
 	defer os.Remove(canary)
-	write("package.json", `{"name":"lantern","private":true,"packageManager":"pnpm@10.12.1","engines":{"node":"22"},"scripts":{"dev":"node server.js"},"dependencies":{"ms":"2.1.3"}}`)
+	packed := `{"name":"lantern","private":true,"packageManager":"pnpm@10.12.1","engines":{"node":"22"},"scripts":{"dev":"node server.js"},"dependencies":{"ms":"2.1.3"}}`
+	write("package.json", packed)
 	write("server.js", aServer)
 	write(".gitignore", "node_modules\n")
 
@@ -203,6 +204,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		if _, err := os.Stat(home + "/pwned"); err == nil {
 			t.Fatal("IT RAN")
 		}
+		write("package.json", packed) // (what comes next installs it)
 	})
 
 	run("ports", func(t *testing.T) {
