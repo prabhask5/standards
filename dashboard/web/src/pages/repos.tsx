@@ -218,7 +218,7 @@ export function RepoPage({ repo }: { repo: string }) {
           <h2>Suites</h2>
           <OneSuite repo={r} />
           <div class="plate">
-            <table class="list">
+            <table class="list suites">
               <thead>
                 <tr>
                   <th>Suite</th>

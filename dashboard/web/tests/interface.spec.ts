@@ -146,7 +146,13 @@ test("a word with no place to break it makes no page wider and is not cut", asyn
           e.scrollWidth > e.clientWidth + 1
         );
       });
-      return [document.documentElement.scrollWidth - wide, ...cut.map((e) => e.className)];
+      return [
+        document.documentElement.scrollWidth - wide,
+        ...cut.map(
+          (e) =>
+            `${e.className}: ${[...e.querySelectorAll("*")].findLast((x) => x.getBoundingClientRect().right > e.getBoundingClientRect().right + 1)?.outerHTML}`,
+        ),
+      ];
     }, wide);
     expect(off, path).toEqual([0]);
   }

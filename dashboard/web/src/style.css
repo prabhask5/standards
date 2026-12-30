@@ -1378,6 +1378,29 @@ table.list {
   white-space: nowrap;
   text-align: right;
 }
+/* On the narrowest phones four columns are too many: when a suite runs stands under its name. */
+@media (max-width: 23.5rem) {
+  .suites tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 4.5rem 5.25rem;
+    padding: 0.625rem 0.875rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  .suites tbody tr:last-child {
+    border: 0;
+  }
+  .suites tr > * {
+    padding: 0;
+    border: 0;
+  }
+  .suites tr > :nth-child(2) {
+    grid-area: 2 / 1 / 3 / -1;
+    font-size: 0.875rem;
+  }
+  .suites th:nth-child(2) {
+    display: none;
+  }
+}
 .trail {
   display: flex;
   gap: 2px;
