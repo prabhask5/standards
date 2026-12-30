@@ -105,12 +105,12 @@ class Night(unittest.TestCase):
 
     # runs
 
-    def run_(self, mode, jobs, commit=None, version="v1", of="", ends=True, state=None, outcome=None):
+    def run_(self, mode, jobs, commit=None, version="v1", of="", ends=True, state=None, outcome=None, title=""):
         """A run that ended, with everything the workflow does then; the record's `night`."""
         self.n += 30
         commit, event = commit or self.git("rev-parse", "HEAD"), "push" if mode == "main" else "workflow_dispatch"
         known = {"id": self.n, "event": event, "head_sha": commit, "status": "completed" if ends else "in_progress", "conclusion": state, "created_at": self.now(),
-                 "display_title": f"Nightly fix: {of}" if of else "Nightly" if mode == "nightly" else "x"}
+                 "display_title": f"Nightly fix: {title or of}" if of else "Nightly" if mode == "nightly" else "x"}
         self.runs.append(known)
         if not ends or state == "cancelled":
             return None
@@ -246,6 +246,21 @@ class Night(unittest.TestCase):
         self.commit(**{"docs/a.md": "z", "app.py": "best"})
         got = self.run_("main", [job("long")])
         self.assertEqual(got["next"], ["restore@fedora"], "the newer commit, and all that is still to be proved")
+
+    def test_a_check_that_no_run_asked_for_goes_on_too(self):
+        """The reconciler and the button start one as well. *A suite of 30 minutes on a Mac was ended after 24, by
+        main's own run of the same commit, which knew nothing of it.*"""
+        self.failed()
+        self.commit(**{"app.py": "better"})
+        self.check(ends=False, title="long, restore@fedora")
+        self.assertEqual(self.run_("main", [job("other")])["next"], [])
+        self.assertEqual(self.fix()["next"], ["long", "restore@fedora"], "a newer commit that can matter takes its place")
+
+    def test_one_that_checks_only_a_part_is_replaced_by_one_of_all(self):
+        self.failed()
+        self.commit(**{"app.py": "better"})
+        self.check(ends=False, title="long")
+        self.assertEqual(self.run_("main", [job("other")])["next"], ["long", "restore@fedora"])
 
     def test_the_newer_check_has_all_the_older_one_had(self):
         self.failed()
