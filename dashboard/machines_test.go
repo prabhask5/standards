@@ -185,9 +185,54 @@ func TestTheFreeMinutesOfPrivateRepositories(t *testing.T) {
 		t.Errorf("what has ended is not kept: %+v", w.s.watch.state.Spent)
 	}
 	// A new month begins at nothing.
-	m, err := w.s.watch.spent(t.Context(), month.AddDate(0, 1, 0).Add(time.Hour))
+	m, err := w.s.watch.spent(t.Context(), month.AddDate(0, 1, 0).Add(time.Hour), true)
 	if err != nil || m.Used != 0 || !m.Again.Equal(month.AddDate(0, 2, 0)) {
 		t.Errorf("a month later: %+v %v", m, err)
+	}
+}
+
+// GitHub takes seconds to say what a month's runs took: whoever opens the page sees the last count at once.
+func TestTheMinutesOfTheLastLookAreThereAtOnce(t *testing.T) {
+	w := signedIn(t)
+	now := time.Now().UTC()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	minute := func(id int64) M {
+		return M{"id": id, "status": "completed", "started_at": month, "completed_at": month.Add(time.Minute), "runner_name": "GitHub Actions 7", "runner_group_name": "GitHub Actions", "labels": []string{"ubuntu-24.04"}}
+	}
+	w.fake.Set(func() { w.fake.Began("alex/recipes", aMachine(99030, "linux", "completed", month), minute(1)) })
+	used := func(exact bool) int {
+		m, err := w.s.watch.spent(t.Context(), time.Now().UTC(), exact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Used
+	}
+	if n := used(false); n != 1 {
+		t.Fatalf("the first count: %d", n)
+	}
+	age := func() {
+		w.s.watch.state.mu.Lock()
+		w.s.watch.state.Spent.At = now.Add(-time.Hour)
+		w.s.watch.state.mu.Unlock()
+	}
+	w.fake.Set(func() { w.fake.Began("alex/recipes", aMachine(99031, "linux", "completed", month), minute(2)) })
+	age()
+	page := w.letIn().listen()
+	w.s.watch.counting.Lock() // (GitHub is slow)
+	if n := used(false); n != 1 {
+		t.Errorf("an hour later: %d", n)
+	}
+	asked := time.Now()
+	w.s.watch.counting.Unlock()
+	page.within(5*time.Second, asked, "machines")
+	if n := used(false); n != 2 {
+		t.Errorf("when it was counted again: %d", n)
+	}
+	// Whether a private repository's machine may start is asked of GitHub.
+	w.fake.Set(func() { w.fake.Began("alex/recipes", aMachine(99032, "linux", "completed", month), minute(3)) })
+	age()
+	if n := used(true); n != 3 {
+		t.Errorf("for a machine that is to start: %d", n)
 	}
 }
 

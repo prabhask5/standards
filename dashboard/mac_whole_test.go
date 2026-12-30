@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,22 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 			}
 		}
 	}
+	// A hosted Mac takes as long as it takes to load a page: what is waited for is the words, not a time.
+	sees := func(want ...string) {
+		t.Helper()
+		said, end := "", time.Now().Add(time.Minute)
+		for {
+			said = mine(0, "iphone", "screen")
+			if !slices.ContainsFunc(want, func(x string) bool { return !strings.Contains(said, x) }) {
+				return
+			}
+			if time.Now().After(end) {
+				wrong(t, "%q never came on the screen, which says: %s", want, said)
+				return
+			}
+			time.Sleep(time.Second)
+		}
+	}
 	write := func(name, text string) {
 		t.Helper()
 		_ = os.MkdirAll(filepath.Dir(filepath.Join(here, name)), 0o755)
@@ -119,11 +136,11 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 				break
 			}
 		}
-		has(mine(0, "iphone", "screen"), "times, 1m", "stream works", "socket works")
+		sees("times, 1m", "stream works", "socket works")
 		mine(0, "iphone", "tap", "A note")
 		time.Sleep(time.Second)
 		mine(0, "iphone", "type", "hello")
-		has(mine(0, "iphone", "screen"), "hello")
+		sees("hello")
 		mine(0, "iphone", "night")
 		mine(0, "iphone", "text", "accessibility-large")
 		mine(0, "iphone", "motion", "less")
@@ -151,8 +168,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		}
 		mine(0, "iphone", "signal", "on")
 		mine(0, "iphone", "open", "http://localhost:3000")
-		time.Sleep(3 * time.Second)
-		has(mine(0, "iphone", "screen"), "stream works")
+		sees("stream works")
 		runs(0, "machine", "get", "mymac", "server.js", "--to", "back")
 		if string(must(os.ReadFile(filepath.Join(here, "back/server.js")))) != aServer {
 			wrong(t, "it came back otherwise")
@@ -245,8 +261,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 			wrong(t, "not all of it came")
 		}
 		mine(0, "iphone", "open", "http://localhost:3456")
-		time.Sleep(3 * time.Second)
-		has(mine(0, "iphone", "screen"), "From the session")
+		sees("From the session")
 		stop()
 		w.eventually("the port is closed again", func() bool { _, err := net.Dial("tcp", "127.0.0.1:3456"); return err != nil })
 		mine(0, "pnpm", "install")
@@ -265,7 +280,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 	run("app", func(t *testing.T) {
 		runs(0, "iphone", "new", "--name", "Lantern", "--id", "lantern", "--colour", "#f2b544", "--with", "widgets,share,notifications")
 		runs(0, "iphone", "open", "--on", "mymac")
-		has(mine(0, "iphone", "screen"), "Lantern")
+		sees("Lantern")
 		for _, step := range []string{"notes", "empty", "newer", "runs-out"} {
 			mine(0, "iphone", "app", "open", step, "--still")
 			mine(0, "iphone", "picture", "shots/"+step+".png")

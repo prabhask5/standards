@@ -416,7 +416,7 @@ func (s *Server) macPlaceDo(r *http.Request, id, number, action string) (Room, e
 		s.mac.mu.Unlock()
 		s.hub.tell("mac", "machines")
 		s.done(r, placeDoes[action], w.l.repo+": "+w.x.said(), nil)
-		return s.room(r.Context())
+		return s.room(r.Context(), false)
 	}
 	s.lines.mu.Unlock()
 	return Room{}, say{status: 409, text: "It does not wait any more."}
@@ -447,5 +447,5 @@ func (s *Server) placeDo(_ http.ResponseWriter, r *http.Request) (Room, error) {
 	s.lines.mu.Unlock()
 	s.done(r, placeDoes[action], fmt.Sprintf("%s: %s", l.repo, l.wantsWhat()), nil)
 	s.mayTurn()
-	return s.room(r.Context())
+	return s.room(r.Context(), false)
 }
