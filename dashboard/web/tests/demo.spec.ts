@@ -292,6 +292,7 @@ test("to any part of any journey it is a moment", async ({ page }) => {
   const slowest = jumps.sort((a, b) => b.ms - a.ms)[0]!;
   test.info().annotations.push({ type: "slowest jump", description: JSON.stringify(slowest) });
   console.log(`the slowest jump: ${JSON.stringify(slowest)}`);
+  expect(await page.evaluate(() => window.journeys.missed), "every step on the way was done").toEqual([]);
   expect(slowest.ms, JSON.stringify(jumps.slice(0, 5))).toBeLessThan(8000); // (a second is the aim; a busy runner is slower)
 });
 

@@ -104,8 +104,10 @@ export const tell = (m: Says) =>
     const others = now.filter((x) => (!m.key || x.key !== m.key) && !(hurries() && x.ms));
     return m.last ? [{ ...m, n: ++count }, ...others] : [...others, { ...m, n: ++count }];
   });
-/** Nothing is said any more, or nothing that goes by itself. */
-export const silence = (passing = false) => hear((now) => (passing ? now.filter((x) => !x.ms) : []));
+/** How many things were said by now. */
+export const said = () => count;
+/** Nothing is said any more; or, of the first so many, nothing that goes by itself. */
+export const silence = (first?: number) => hear((now) => (first === undefined ? [] : now.filter((x) => !x.ms || x.n > first)));
 export const untell = (key: string) => hear((now) => now.filter((x) => x.key !== key));
 export const toast = (t: string) => tell({ t, ms: 4000 });
 /** Something was refused, and is as it was. */
