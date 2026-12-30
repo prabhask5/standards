@@ -400,6 +400,53 @@ test("on a phone what does not fit the bar is behind More", async ({ page }) => 
   await expect(page.getByRole("link", { name: "Metrics" })).toHaveCount(0);
 });
 
+/** What is fixed at the top of the screen and has a colour. iOS paints the ground of the clock with it, and goes on
+ *  when it has gone (seen in 27.2, from the Home Screen); no browser of these tests does. */
+const underTheClock = (page: Page) =>
+  page.evaluate(() => {
+    const seen = (s: CSSStyleDeclaration) => s.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(s.backgroundColor);
+    return [...document.querySelectorAll("body *")]
+      .flatMap((e) => {
+        const [s, box] = [getComputedStyle(e), e.getBoundingClientRect()];
+        const out =
+          s.position === "fixed" && box.top < 8 && box.width > innerWidth / 2 && box.height > 0 && seen(s)
+            ? [e.className || e.tagName]
+            : [];
+        return e.matches("dialog[open]") && seen(getComputedStyle(e, "::backdrop")) ? [...out, "::backdrop"] : out;
+      })
+      .map(String);
+  });
+
+test("what dims the page dims the ground of the clock too, and leaves none of it there", async ({ page }) => {
+  const ground = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const shade = () => page.evaluate(() => getComputedStyle(document.body, "::after").opacity);
+  const before = await ground();
+  if (phone(page)) {
+    await page.getByRole("button", { name: "More" }).click();
+    await expect.poll(ground).not.toBe(before);
+    expect(await underTheClock(page)).toEqual([]);
+    await page.mouse.click(20, 200);
+    await expect.poll(ground).toBe(before);
+  }
+  await page.goto("/pulls/alex/atlas/212");
+  await expect(page.getByRole("tab", { name: "2 changed files" })).toBeVisible();
+  await page.evaluate(() => {
+    const d = document.querySelector("#app main")!.appendChild(document.createElement("dialog"));
+    d.textContent = "A question";
+    d.showModal();
+  });
+  await expect.poll(ground).not.toBe(before);
+  await expect.poll(shade).toBe("1");
+  expect(await underTheClock(page)).toEqual([]);
+  // It is as long as the page.
+  expect(await page.evaluate(() => document.body.offsetHeight >= Math.max(innerHeight, document.getElementById("app")!.offsetHeight))).toBe(
+    true,
+  );
+  await page.evaluate(() => document.querySelector("dialog[open]")!.setAttribute("data-leaves", ""));
+  await expect.poll(ground).toBe(before);
+  await expect.poll(shade).toBe("0");
+});
+
 test("a very large change opens at once and scrolls", async ({ page }) => {
   const lines = 100_000;
   const patch = `@@ -0,0 +1,${lines} @@\n${Array.from({ length: lines }, (_, i) => `+line ${i + 1}`).join("\n")}`;

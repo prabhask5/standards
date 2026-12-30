@@ -156,7 +156,13 @@ test("the sign grows out of the dot, folds at the first tap, and that tap does w
   expect([Math.round(at.height), Math.round(wide.width - at.x - at.width)]).toEqual([44, 8]);
   expect(Math.abs(at.y + 22 - wide.height * 0.42)).toBeLessThan(1);
   await expect(list(page), "the demo opens as the app does").toHaveCount(0);
-  await page.locator('#app a[href="/demo/pulls"]:visible').first().click();
+  // (Nothing moves while the finger is down: iOS would press nothing then.)
+  await page.locator('#app a[href="/demo/pulls"]:visible').first().hover();
+  await page.mouse.down();
+  await page.waitForTimeout(100);
+  expect(await sign(page).evaluate((e) => e.getAnimations().length)).toBe(0);
+  await expect(sign(page)).toBeVisible();
+  await page.mouse.up();
   await expect(page).toHaveURL(/\/demo\/pulls$/);
   await expect(sign(page)).toBeHidden();
   const tap = (await dot(page).boundingBox())!;

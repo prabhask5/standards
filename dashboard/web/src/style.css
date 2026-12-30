@@ -101,11 +101,38 @@
   box-sizing: border-box;
 }
 body {
+  position: relative;
   margin: 0;
   background: var(--ground);
   color: var(--ink);
   -webkit-text-size-adjust: 100%;
   overflow-wrap: break-word;
+}
+/* What dims the page, behind a question (dialog) and behind More (.shade), is as long as the page and not fixed: iOS takes
+   the colour under the clock from whatever is fixed at the top of the screen, and keeps it when that has gone. The
+   clock's own ground is the body's, so that is dimmed as much, and the page has its own above it. */
+#app {
+  min-height: 100dvh;
+  background: var(--ground);
+}
+body {
+  transition: background-color 0.2s;
+}
+body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgb(8 16 15 / 0.5);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+body:has(dialog[open]:not([data-leaves])) {
+  background: color-mix(in srgb, rgb(8 16 15) 50%, var(--ground));
+}
+body:has(dialog[open]:not([data-leaves]))::after {
+  opacity: 1;
 }
 /* A word with no place to break it, a branch's name above all, never makes the page wider than it is. */
 h1,
@@ -1831,20 +1858,13 @@ dialog:focus-visible {
   outline: 0;
 }
 dialog::backdrop {
-  background: rgb(8 16 15 / 0.5);
+  background: none; /* (the page is dimmed by itself: body::after) */
 }
 .in-sheet > header {
   margin-bottom: 0.5rem;
 }
 dialog[open] {
   animation: opens 0.16s ease-out;
-}
-dialog[open]::backdrop {
-  animation: shows 0.25s ease-out;
-}
-dialog[data-leaves]::backdrop {
-  opacity: 0;
-  transition: opacity 0.2s;
 }
 @keyframes shows {
   from {
@@ -2790,10 +2810,13 @@ html[data-goes="over"]::view-transition-new(root) {
   }
   .shade {
     display: block;
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 3;
     background: rgb(8 16 15 / 0.18);
+  }
+  body:has(.shade) {
+    background: color-mix(in srgb, rgb(8 16 15) 18%, var(--ground));
   }
   main {
     padding: calc(1.25rem + env(safe-area-inset-top)) 1rem calc(6.5rem + env(safe-area-inset-bottom));
