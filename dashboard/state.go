@@ -70,6 +70,7 @@ type Watcher struct {
 	hub      *Hub
 	notify   *Notifier
 	standard string          // the standards repository, owner/name; guarded by state.mu
+	itself   map[string]bool // the ones whose CI is standards' own from their own tree: the framework
 	called   map[string]bool // every one that a watched repository calls: two, while they move from one to the other
 	queue    *Queue
 	dirty    atomic.Bool            // the state is not on the disk as it is
@@ -122,7 +123,7 @@ func (w *Watcher) runsOurs(ref, file string) bool {
 	w.state.mu.RLock()
 	defer w.state.mu.RUnlock()
 	repo, rest, _ := strings.Cut(ref, "/.github/workflows/")
-	return (w.standard == "" || repo == w.standard || w.called[repo]) && strings.HasPrefix(rest, file+"@")
+	return (w.standard == "" || repo == w.standard || w.called[repo] || w.itself[repo]) && strings.HasPrefix(rest, file+"@")
 }
 
 // ReadRepo is one repository of the first round, and whether it has been read.
@@ -430,6 +431,12 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 		}
 		if err := w.gh.Get(ctx, "repos/"+name+"/contents/"+ciFile, &file); err == nil {
 			text, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+			w.state.mu.Lock()
+			if w.itself == nil {
+				w.itself = map[string]bool{}
+			}
+			w.itself[name] = strings.Contains(string(text), "uses: ./.github/workflows/standards.yml")
+			w.state.mu.Unlock()
 			if m := calls.FindStringSubmatch(string(text)); m != nil {
 				w.state.mu.Lock()
 				if w.standard == "" {
