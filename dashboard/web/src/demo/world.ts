@@ -1995,6 +1995,7 @@ export class World {
   letIn(name: string): void {
     this.devices = [...this.devices, { id: String(Date.now()), name, seen: ago(0), this: false }];
     this.tell("devices");
+    this.rings("New sign-in", { text: `${name} signed in to standards. If that was not you, sign it out in Settings.` });
   }
   /** A program shows its token. */
   uses(name: string): void {

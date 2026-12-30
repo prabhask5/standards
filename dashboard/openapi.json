@@ -2275,7 +2275,8 @@
                   "reconciler",
                   "github",
                   "command",
-                  "mac"
+                  "mac",
+                  "signin"
                 ],
                 "type": "string"
               },

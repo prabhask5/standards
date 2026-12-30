@@ -14,7 +14,7 @@ import (
 )
 
 // Notify is which notifications come, and when. The kinds: `needs`, something waits for the owner (a pull
-// request ready to merge, a red main, a failed release); `ci`, a run of a pull request failed;
+// request ready to merge, a red main, a failed release) or is theirs to look at now (a new sign-in); `ci`, a run of a pull request failed;
 // `system`, standards itself had trouble; `iphone`, an app can be installed, runs out or cannot be signed.
 type Notify struct {
 	Rules  map[string]string `json:"rules"` // needs, ci, system, iphone → instant, batched, off
@@ -124,6 +124,13 @@ func (n *Notifier) main(r Run, was string) {
 // released says that a new version is out.
 func (n *Notifier) released(repo string, r Release) {
 	n.say("released "+repo+r.Tag, Notice{Kind: "needs", What: "released", Mood: "good", Title: short(repo) + " " + r.Tag + " is out", Text: "Everything passed, and it is published.", Link: "/repos/" + repo, URL: r.URL, Repo: repo, Thing: "release " + repo})
+}
+
+// signedIn says that a browser came in that was not in before. It is told by its ID, which Settings lists: the word in its
+// cookie, and what is kept of that, are in no notice.
+func (n *Notifier) signedIn(b Browser) {
+	n.say("signin "+b.ID, Notice{Kind: "needs", What: "signin", Mood: "caution", Title: "New sign-in", Text: b.Name + " signed in to standards. If that was not you, sign it out in Settings.",
+		Link: "/settings/devices", Thing: "signin " + b.ID})
 }
 
 const news = 24 * time.Hour // what ended before is no news, for a dashboard that reads it for the first time
@@ -251,9 +258,10 @@ func (n *Notifier) flush(now time.Time) {
 // nothing else of a page's own there. The text is plain.
 var signs = map[string]string{"good": "✅", "caution": "⚠️", "bad": "❌"}
 
-// loud says whether a phone that saves its battery should be woken for it: for what is wrong and the owner's to mend.
+// loud says whether a phone that saves its battery should be woken for it: for what is wrong and the owner's to mend, and
+// for a sign-in, which may be somebody else's.
 func (x Notice) loud() bool {
-	return x.Mood == "bad" && (x.Kind == "needs" || x.Kind == "iphone")
+	return x.wakes || x.What == "signin" || x.Mood == "bad" && (x.Kind == "needs" || x.Kind == "iphone")
 }
 
 // inOne is several in one: it looks like the worst of them, and has a line for each, that one first.
@@ -270,6 +278,7 @@ func inOne(held []Notice) Notice {
 		if x.Mood == "bad" && x.Kind == "needs" {
 			out.Kind = "needs"
 		}
+		out.wakes = out.wakes || x.What == "signin"
 	}
 	return out
 }
