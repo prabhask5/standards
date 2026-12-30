@@ -304,7 +304,7 @@ function KnownApp() {
         void send(async () => {
           await call("POST", "github", { id: Number(id), key });
           go("/");
-          window.dispatchEvent(new Event("signed-out")); // (who is signed in, and to what, is asked again)
+          window.dispatchEvent(new Event("left")); // (who is signed in, and to what, is asked again)
         });
       }}
     >

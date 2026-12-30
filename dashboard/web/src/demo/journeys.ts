@@ -734,7 +734,7 @@ export const journeys = (): Journey[] => [
       { says: "It is signed.", plays: true },
       {
         says: "It is the newest now, and your iPhone has an older one.",
-        do: { tap: "Withdraw" },
+        do: { tap: its("1.5.1", "Withdraw") },
       },
       { says: "Or one is only not offered any more.", do: { tap: "Withdraw" } },
       { says: "Then the one before is the newest again.", plays: true },
@@ -1093,7 +1093,7 @@ export const journeys = (): Journey[] => [
       },
       {
         says: "Back online, and everything is read again by itself.",
-        do: [{ then: (w) => (w.how = { ...w.how, gone: true }) }, { tap: "Merge" }],
+        do: [see(having(".state", "Live")), { then: (w) => (w.how = { ...w.how, gone: true }) }, { tap: "Merge" }],
       },
       {
         says: "What was pressed just then did not happen, and it says so.",
@@ -1197,7 +1197,7 @@ export const journeys = (): Journey[] => [
       { says: "And once more when it is over.", do: [RUNG, { then: (w) => w.signOut() }, RUNS] },
       {
         part: "Signed out",
-        says: "It says what happened. Nothing of your server is left here.",
+        says: "Signed out from another device. Nothing of your server is left here.",
         do: { pad: "123456" },
       },
       { says: "And the page goes on where it was.", do: visit(`/runs/${REPO}/1`) },

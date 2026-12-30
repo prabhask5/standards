@@ -213,6 +213,36 @@ func TestWhatGitHubDropsKeepsItsPlace(t *testing.T) {
 	}
 }
 
+// A machine that came and was turned away is not one that GitHub did not have: whoever waits hears so at once, and none
+// is asked for again.
+func TestAMachineThatWasTurnedAwayIsNotWaitedFor(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	id := w.place("alex/atlas", "turned away", time.Minute)
+	w.s.gives(context.Background())
+	w.s.lines.mu.Lock()
+	run := w.s.lines.all[id].run
+	w.s.lines.mu.Unlock()
+	hello := func(secret string) int {
+		code, _ := w.line("POST", "/hooks/machines/"+id+"/hello", w.machineWord(M{"job_workflow_ref": "somebody/else/.github/workflows/machine.yml@refs/tags/v2"}),
+			M{"session": fingerprint(secret), "system": "linux", "attempt": 1}, nil)
+		return code
+	}
+	var got struct{ Stands Stands }
+	stands := func() Stands { w.line("GET", "/hooks/machines/"+id, "FAKE-"+id, nil, &got); return got.Stands }
+	if code := hello("FAKE-not-it"); code != 403 || stands().State != "asked" {
+		t.Fatalf("a stranger ended it: %d %+v", code, got.Stands)
+	}
+	if code := hello("FAKE-" + id); code != 403 || stands().Why != "refused" || !strings.Contains(got.Stands.Says, "turned it away") {
+		t.Fatalf("%d %+v", code, got.Stands)
+	}
+	w.s.machineGone("alex/atlas", run)
+	w.s.gives(context.Background())
+	if w.hired() != 1 || len(w.waiting()) != 0 {
+		t.Errorf("it is asked for again: %d", w.hired())
+	}
+}
+
 func TestWhereNoWaitingHelpsNobodyWaits(t *testing.T) {
 	w := signedIn(t)
 	w.connected()

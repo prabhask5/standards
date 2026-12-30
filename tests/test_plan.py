@@ -255,6 +255,12 @@ class Plan(unittest.TestCase):
         self.assertEqual(by_tier[1], ["hygiene", "rust-deny", "rust-lint", "rust-unit", "secrets", "sync"])
         self.assertEqual((by_tier[2], by_tier[3]), (["integration"], ["restore"]))
 
+    def test_what_never_passed_says_nothing_of_how_long_a_suite_takes(self):
+        root = repo({"tests/ci.toml": 'version = 2\n[suite.long]\nrun = "true"\nservices = "tests/s.yml"\n', "tests/s.yml": ""})
+        limit = lambda **h: next(j["limit_s"] for j in plan.plan(root, "main", {"long::true": optimize.TestHistory(**h)}, seconds={"long": 4.0})["jobs"] if j["suite"] == "long")
+        self.assertEqual(limit(failed_recently=True), plan.UNKNOWN_LIMIT_S[2])
+        self.assertEqual(limit(durations=[3.0]), 2 * optimize.JOB_FLOOR_S)
+
     def test_a_suite_that_takes_long_is_split_and_a_short_one_is_not(self):
         root = repo({"go.mod": "module x"})
         slow = {f"go-unit::x/p{i}::T": optimize.TestHistory(durations=[60.0]) for i in range(20)}

@@ -326,7 +326,7 @@ func TestTheDemoHasAnAddressOfItsOwn(t *testing.T) {
 		if code != 200 || text != says {
 			t.Errorf("%s: %d %s", path, code, text)
 		}
-		if named := strings.Contains(path, "/assets/"); named != strings.Contains(head.Get("Cache-Control"), "immutable") || !named && head.Get("Cache-Control") != "no-cache" {
+		if named := strings.Contains(path, "/assets/"); named != strings.Contains(head.Get("Cache-Control"), "immutable") || !named && head.Get("Cache-Control") != "private, no-cache" {
 			t.Errorf("%s may be kept: %q", path, head.Get("Cache-Control"))
 		}
 	}
@@ -341,7 +341,7 @@ func TestTheDemoHasAnAddressOfItsOwn(t *testing.T) {
 	}
 	// Each has a service worker of its own, which is of this version.
 	for path, scope := range map[string]string{"/sw.js": "/", "/demo/sw.js": "/demo"} {
-		if code, head, text := get(path); code != 200 || text != `const V = "`+version()+`"` || head.Get("Service-Worker-Allowed") != scope || head.Get("Cache-Control") != "no-cache" {
+		if code, head, text := get(path); code != 200 || text != `const V = "`+version()+`"` || head.Get("Service-Worker-Allowed") != scope || head.Get("Cache-Control") != "private, no-cache" {
 			t.Errorf("%s: %d %s %v", path, code, text, head)
 		}
 	}

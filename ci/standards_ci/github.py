@@ -28,6 +28,12 @@ class Error(Exception):
         self.status = status
 
 
+class NoRemote(Error):
+    def __init__(self):
+        Exception.__init__(self, "this folder belongs to no repository of GitHub's: it has no remote named origin there")
+        self.status = 404
+
+
 def token() -> str:
     if mine := app.given():  # (the App's own word goes before a token: only a job that may do everything has its key)
         return mine
@@ -134,7 +140,7 @@ def here(root) -> str:
     url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True).stdout.strip()
     m = re.search(r"[:/]([^/:]+/[^/]+?)(\.git)?/?$", url)
     if not m:
-        raise Error(404, "this checkout has no GitHub remote named origin")
+        raise NoRemote()
     return m.group(1)
 
 

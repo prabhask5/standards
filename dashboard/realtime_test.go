@@ -576,3 +576,38 @@ func TestARunThatPassedWhenItWasStartedAgainIsGreen(t *testing.T) {
 	w.s.watch.state.mu.Unlock()
 	look()
 }
+
+func TestTheJobsOfARunThatIsOverAreAskedForOnce(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	now := time.Now().UTC()
+	asked := func(id int64) (n int) {
+		w.fake.Set(func() {
+			for _, c := range w.fake.Asked {
+				if strings.HasPrefix(c, "GET repos/alex/atlas/actions/runs/"+itoa(id)+"/jobs") {
+					n++
+				}
+			}
+		})
+		return n
+	}
+	for id, c := range map[int64]struct {
+		ended time.Duration
+		again int
+	}{82001: {time.Hour, 0}, 82002: {time.Second, 2}} {
+		w.ci(400+int(id%10), id, M{"status": "completed", "conclusion": "success", "updated_at": now.Add(-c.ended)}, "plan=success", "required=success")
+		reads := func() {
+			var is Detail
+			if w.ask("GET", "runs/alex/atlas/"+itoa(id), nil, &is); len(is.Jobs) != 2 {
+				t.Errorf("it has %d jobs", len(is.Jobs))
+			}
+		}
+		reads()
+		was := asked(id)
+		reads()
+		reads()
+		if got := asked(id) - was; got != c.again {
+			t.Errorf("a run that ended %s ago: asked again %d times", c.ended, got)
+		}
+	}
+}

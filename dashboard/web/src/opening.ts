@@ -202,6 +202,7 @@ export function moment(x: CanvasRenderingContext2D, ms: number, W: number, H: nu
 
 /** Plays it over the page. A tap or a key ends it, and presses nothing of what is behind. */
 export function plays(): Promise<void> {
+  if (still()) return Promise.resolve();
   return new Promise((done) => {
     const at = document.createElement("canvas");
     at.className = "opening";

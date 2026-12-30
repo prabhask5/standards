@@ -187,6 +187,7 @@ For both:
 
 - **Opening**: a film of the app's own, about 2.6 seconds, drawn from the time alone. Only when the app is started, not when a tab or a link comes back to it. A tap or a key skips it; with Reduce Motion there is none. The page behind it is ready as early as without it, and never waits for it.
 - **Loading has two steps.** While the whole app is not ready, after the opening: a wide animation in the middle. Then the shape of the page that comes, with no spinner.
+- **What dims the page** behind a menu or a question is as long as the page, not fixed to the screen, and the body's own ground is dimmed as much with it. From the Home Screen iOS 27 gives the clock's ground the colour of whatever is fixed at the top, and leaves it there when that has gone: a gray bar over a light page, a light one over a dark page.
 - **A wrong address** and **a page that breaks** each have a picture of the app's own, one line about it, and a way out: to the first page; *Try again* and *Reload*. What breaks takes only its own page with it: the rest of the app goes on.
 - These pictures are fetched when they are needed. The first page is no heavier for them.
 
@@ -203,7 +204,7 @@ An app's icon is its mark, with nothing behind it. There are two drawings of it,
 | Where a page of the app shows it | The transparent drawing that fits the page behind it, never the black square |
 | At the beginning of the opening | The night drawing, or the day drawing on a light ground. Its parts move as the film has them |
 
-*iOS fills what is transparent in a web app's icon with black. The black is in the picture so that nothing depends on that, and it stays black in light mode too.* A file whose name says nothing of its content (`home-180.png`) is served with `no-cache`, and a new drawing gets a new address, or a browser and whatever stands in front of the app go on showing the old one. An app that is on a Home Screen already keeps the icon it was added with: it is removed and added again.
+*iOS fills what is transparent in a web app's icon with black. The black is in the picture so that nothing depends on that, and it stays black in light mode too.* A file whose name says nothing of its content (`home-180.png`) is served with `private, no-cache` (with `no-cache` alone Cloudflare tells browsers to keep it for four hours), and a new drawing gets a new address, or a browser and whatever stands in front of the app go on showing the old one. An app that is on a Home Screen already keeps the icon it was added with: it is removed and added again.
 
 ## What stays each app's own
 

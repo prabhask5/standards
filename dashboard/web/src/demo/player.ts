@@ -28,6 +28,9 @@ export interface Stage {
   hand: Hand;
   /** Everything is as it was at the beginning of this one. */
   anew: (j: Journey) => World;
+  /** What was said by a step on the way, and goes by itself, has gone when the next one is done. */
+  said: () => number;
+  passes: (first: number) => void;
   changed: () => void;
   /** The last one has come to its end. */
   ended: () => void;
@@ -180,6 +183,7 @@ export class Player {
         await rest(120);
       }
       if (s.plays && this.goal === undefined) await rest(1200);
+      const before = this.on.said();
       for (const p of stepParts(s)) {
         if (!last()) return;
         if (!(await hand.do(p)) && last())
@@ -187,6 +191,7 @@ export class Player {
         await hand.rest();
       }
       if (!last()) return;
+      if (this.goal !== undefined) this.on.passes(before);
       if (this.goal === undefined) took[i] = Math.round(this.spent());
     }
     await rest(1500);

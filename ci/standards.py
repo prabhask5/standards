@@ -755,7 +755,7 @@ def _options_review(v) -> None:
 
 
 def _options_iphone(o) -> None:
-    phone = o.add_subparsers(dest="what", required=True, metavar="WHAT")
+    phone = o.add_subparsers(dest="what", required=True, metavar="WHAT")  # (one without a help is CI's own, and not listed)
     n = phone.add_parser("new", help="a small app that already works, in ios/, and [iphone] in tests/ci.toml", description="A small app that already works, in ios/, and [iphone] in tests/ci.toml. Asks what it is not told.")
     n.add_argument("--name", default="", help="what stands under its icon")
     n.add_argument("--id", default="", help="the end of its name at Apple and of its page, which can never change (the repository's name)")
@@ -767,21 +767,21 @@ def _options_iphone(o) -> None:
     op.add_argument("--on", default="", choices=[mymac.WORD], help="on the owner's own Mac")
     op.add_argument("--picture", default="", metavar="FILE", help="also photograph it, into this file of the repository")
     phone.add_parser("setup", help="once for all apps: Apple's key, with which they are signed for your iPhones").add_argument("--again", action="store_true", help="ask for everything anew")
-    b = phone.add_parser("before", help=argparse.SUPPRESS)
+    b = phone.add_parser("before")
     b.add_argument("--to", required=True)
-    k = phone.add_parser("pictures", help=argparse.SUPPRESS)
+    k = phone.add_parser("pictures")
     k.add_argument("--results", required=True)
     k.add_argument("--pull", type=int)
     k.add_argument("--commit", default="")
-    g = phone.add_parser("give", help=argparse.SUPPRESS)
+    g = phone.add_parser("give")
     g.add_argument("--results", required=True)
     g.add_argument("--pull", type=int)
     g.add_argument("--commit", required=True)
-    version = phone.add_parser("version", help=argparse.SUPPRESS)
+    version = phone.add_parser("version")
     version.add_argument("--commit", required=True)
     version.add_argument("--kind", choices=["minor", "patch"], default="minor")
-    phone.add_parser("look", help=argparse.SUPPRESS)
-    phone.add_parser("sign", help=argparse.SUPPRESS)
+    phone.add_parser("look")
+    phone.add_parser("sign")
 
 
 def _options_tidy(t) -> None:
@@ -859,11 +859,11 @@ def _options_report(q) -> None:
 # What the workflow asks for, and what people do. They are apart, and only the options of the one that was asked for are
 # read: a new command for people is then no change of what every job runs (affects.py).
 STAGES = [
-    ("plan", cmd_plan, _options_plan, argparse.SUPPRESS),
-    ("job", cmd_job, _options_job, argparse.SUPPRESS),
-    ("again", cmd_again, _options_again, argparse.SUPPRESS),
-    ("night", cmd_night, _options_night, argparse.SUPPRESS),
-    ("report", cmd_report, _options_report, argparse.SUPPRESS),
+    ("plan", cmd_plan, _options_plan, ""),
+    ("job", cmd_job, _options_job, ""),
+    ("again", cmd_again, _options_again, ""),
+    ("night", cmd_night, _options_night, ""),
+    ("report", cmd_report, _options_report, ""),
 ]
 COMMANDS = [
     ("check", cmd_check, _options_check, "before a push: format, lint and the affected tests"),
@@ -873,7 +873,7 @@ COMMANDS = [
     ("machine", cmd_machine, _options_machine, "a machine of GitHub's that stays and runs what you tell it, with this checkout"),
     ("review", cmd_review, _options_review, "what to give a fresh agent that reviews the change"),
     ("suites", cmd_suites, None, "the repository's suites"),
-    ("hello", cmd_hello, None, argparse.SUPPRESS),
+    ("hello", cmd_hello, None, ""),
     ("iphone", cmd_iphone, _options_iphone, "an iPhone app of this repository, installed without the App Store"),
     ("tidy", cmd_tidy, _options_tidy, "remove build output nobody uses, below a folder"),
     ("agents", cmd_agents, _options_agents, "tell the agents of this computer how standards works"),
@@ -883,7 +883,7 @@ COMMANDS = [
     ("undo", lambda args: setup.guarded(lambda: setup.undo(args.number), f"standards undo {args.number}"), lambda u: u.add_argument("number", type=int), "take a change back that `setup` or `settings` made, by its number"),
     ("update", lambda args: setup.guarded(setup.update, "standards update"), None, "the newest version, here and in your repositories"),
     ("remove", cmd_remove, lambda r: r.add_argument("what", nargs="?", default="", metavar="REPOSITORY", help="only this one; or `agents`; without one, all of standards"), "take a repository out, or all of standards"),
-    ("on-machine", cmd_on_machine, _options_on_machine, argparse.SUPPRESS),
+    ("on-machine", cmd_on_machine, _options_on_machine, ""),
 ]
 
 
@@ -896,7 +896,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
     asked = next((a for a in argv if not a.startswith("-")), "") if argv[:1] != ["--root"] else (argv[2:3] or [""])[0]
     for name, work, options, help_ in STAGES if any(asked == s[0] for s in STAGES) else COMMANDS:
-        p = sub.add_parser(name, help=help_)
+        p = sub.add_parser(name, **({"help": help_} if help_ else {}))  # (one without is not listed)
         p.set_defaults(work=work)
         if options and (asked == name or asked not in {c[0] for c in COMMANDS}):
             options(p)

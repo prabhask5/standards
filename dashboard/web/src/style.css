@@ -101,10 +101,46 @@
   box-sizing: border-box;
 }
 body {
+  position: relative;
   margin: 0;
   background: var(--ground);
   color: var(--ink);
   -webkit-text-size-adjust: 100%;
+  overflow-wrap: break-word;
+}
+/* What dims the page, behind a question (dialog) and behind More (.shade), is as long as the page and not fixed: iOS takes
+   the colour under the clock from whatever is fixed at the top of the screen, and keeps it when that has gone. The
+   clock's own ground is the body's, so that is dimmed as much, and the page has its own above it. */
+#app {
+  min-height: 100dvh;
+  background: var(--ground);
+}
+body {
+  transition: background-color 0.2s;
+}
+body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgb(8 16 15 / 0.5);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+body:has(dialog[open]:not([data-leaves])) {
+  background: color-mix(in srgb, rgb(8 16 15) 50%, var(--ground));
+}
+body:has(dialog[open]:not([data-leaves]))::after {
+  opacity: 1;
+}
+/* A word with no place to break it, a branch's name above all, never makes the page wider than it is. */
+h1,
+.small,
+.state,
+.title,
+.under {
+  overflow-wrap: anywhere;
 }
 h1,
 h2,
@@ -145,6 +181,15 @@ a {
 a.plain {
   color: inherit;
   text-decoration: none;
+}
+/* What is one line high is pressed a little above and below it, too. */
+a.plain:has(> .state) {
+  position: relative;
+}
+a.plain:has(> .state)::after {
+  content: "";
+  position: absolute;
+  inset: -0.625rem -0.5rem;
 }
 @media (hover: hover) {
   a.plain:hover {
@@ -1128,6 +1173,7 @@ details[open]:not([data-folds]) > summary.suite::before {
   font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 19px;
+  overflow-wrap: normal; /* (a line's number stays on its line) */
   contain: content;
 }
 .line-of {
@@ -1365,9 +1411,38 @@ table.list {
 .list tr:last-child td {
   border-bottom: 0;
 }
+.list .state {
+  overflow-wrap: normal;
+}
 .list .num {
   white-space: nowrap;
   text-align: right;
+}
+.suites td:first-child {
+  overflow-wrap: anywhere;
+}
+/* On a phone four columns are too many: when a suite runs stands under its name. */
+@media (max-width: 40rem) {
+  .suites tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 4.5rem 5.25rem;
+    padding: 0.625rem 0.875rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  .suites tbody tr:last-child {
+    border: 0;
+  }
+  .suites tr > :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+  .suites tr > :nth-child(2) {
+    grid-area: 2 / 1 / 3 / -1;
+    font-size: 0.875rem;
+  }
+  .suites th:nth-child(2) {
+    display: none;
+  }
 }
 .trail {
   display: flex;
@@ -1794,20 +1869,13 @@ dialog:focus-visible {
   outline: 0;
 }
 dialog::backdrop {
-  background: rgb(8 16 15 / 0.5);
+  background: none; /* (the page is dimmed by itself: body::after) */
 }
 .in-sheet > header {
   margin-bottom: 0.5rem;
 }
 dialog[open] {
   animation: opens 0.16s ease-out;
-}
-dialog[open]::backdrop {
-  animation: shows 0.25s ease-out;
-}
-dialog[data-leaves]::backdrop {
-  opacity: 0;
-  transition: opacity 0.2s;
 }
 @keyframes shows {
   from {
@@ -2449,7 +2517,7 @@ button.setting {
 }
 .two {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
   gap: 0.75rem;
 }
 .two .button,
@@ -2753,10 +2821,13 @@ html[data-goes="over"]::view-transition-new(root) {
   }
   .shade {
     display: block;
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 3;
     background: rgb(8 16 15 / 0.18);
+  }
+  body:has(.shade) {
+    background: color-mix(in srgb, rgb(8 16 15) 18%, var(--ground));
   }
   main {
     padding: calc(1.25rem + env(safe-area-inset-top)) 1rem calc(6.5rem + env(safe-area-inset-bottom));
@@ -2837,7 +2908,8 @@ html[data-goes="over"]::view-transition-new(root) {
   .row .acts .filter {
     width: 100%;
   }
-  :is(label, button).row {
+  :is(label, button).row,
+  .row:has(> svg) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .row .acts .danger,

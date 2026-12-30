@@ -61,7 +61,7 @@ function Night({ repo: r, says = "" }: { repo: Repo; says?: string }) {
   if (r.after?.state === "checking") return <Status of="running" text="Checking the fix" />;
   if (r.after?.state === "fixed") return <Status of="passed" text="Nightly fixed" />;
   if (r.after?.state === "standards") return <Status of="standards" text="Nightly: standards has to mend it" />;
-  return <Status of={r.nightly!} text={says && `${says}${r.nightly === "passed" ? "passed" : "failed"}`} />;
+  return <Status of={r.nightly!} text={says ? `${says}${r.nightly === "passed" ? "passed" : "failed"}` : undefined} />;
 }
 
 const TIERS = ["At once", "On every pull request", "On every pull request", "On main and at night", "At night"];
@@ -218,7 +218,7 @@ export function RepoPage({ repo }: { repo: string }) {
           <h2>Suites</h2>
           <OneSuite repo={r} />
           <div class="plate">
-            <table class="list">
+            <table class="list suites">
               <thead>
                 <tr>
                   <th>Suite</th>

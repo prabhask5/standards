@@ -10,7 +10,7 @@ import { dropLock } from "../lock";
 import { keys } from "../passkey";
 import { bell, fromHome, iPhone } from "../push";
 import { address, go } from "../router";
-import { silence } from "../ui";
+import { said, silence } from "../ui";
 import { app } from "../worker";
 import { Bar } from "./bar";
 import { setPace, wind } from "./clock";
@@ -125,6 +125,8 @@ function Demo({ App }: { App: ComponentType }) {
       () => world.current!,
       () => finger.current,
     ),
+    said,
+    passes: silence,
     /** Everything is as it was at the beginning, whatever was pressed since. */
     anew: (j) => {
       document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((d) => d.close());

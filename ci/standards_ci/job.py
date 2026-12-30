@@ -141,6 +141,8 @@ def first_error(output: str) -> tuple[str | None, int | None, str | None]:
 def _verdicts(ctx: adapters.Context, adapter, first: adapters.Outcome, only: list[str] | None = None) -> list[dict]:
     """The tests' records, each failed one run once more by itself: one that passes then is flaky. Tests that
     did not start are started once more: a server of theirs may have found its port taken."""
+    if first.broken and ctx.late:  # its time was over before a report was written: that says nothing of the code
+        first = adapters.Outcome([*first.tests, adapters.Test("", "the suite", verdict="timed-out", message="ran out of time", output=first.broken, command=first.broken_command)])
     if first.broken and not first.tests and ctx.suite.runner in STARTED:
         print("standards: the tests did not start; they are started once more", flush=True)
         second = adapter(ctx, only)

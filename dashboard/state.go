@@ -94,6 +94,7 @@ type Watcher struct {
 	// The jobs of the last runs as webhooks had them, and those runs in the order they came.
 	jobsSeen map[string]map[int64]ghJob
 	jobsOf   []string
+	over     sync.Map // the jobs of runs that ended a while ago, for as long as the program runs: jobsOnce
 	// gate.go: what was said of a run's gate, under a lock of its own, and the replaced runs that were ended.
 	address string
 	gating  sync.Mutex
@@ -1028,6 +1029,20 @@ type ghJob struct {
 func (j ghJob) further(k ghJob) bool {
 	at := func(status string) int { return slices.Index([]string{"in_progress", "completed"}, status) }
 	return at(j.Status) > at(k.Status)
+}
+
+// jobsOnce is the jobs of a run. Nothing changes in those of one that is over, and GitHub takes seconds for a run that
+// was started again often, so they are asked for once. (Just after its end GitHub may not have the last of them yet.)
+func (w *Watcher) jobsOnce(ctx context.Context, r Run) ([]Job, error) {
+	key := runKey(r.Repo, r.ID) + "/" + itoa(int64(r.Attempt))
+	if had, ok := w.over.Load(key); ok {
+		return slices.Clone(had.([]Job)), nil
+	}
+	jobs, err := w.jobs(ctx, r.Repo, r.ID)
+	if err == nil && !r.Ended.IsZero() && time.Since(r.Ended) > 5*time.Minute {
+		w.over.Store(key, slices.Clone(jobs))
+	}
+	return jobs, err
 }
 
 func (w *Watcher) jobs(ctx context.Context, repo string, run int64) ([]Job, error) {

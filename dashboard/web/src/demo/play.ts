@@ -1,7 +1,7 @@
 // What a journey is made of, and the hand that goes through it: it finds what is meant on the page, goes there, and
 // presses, types or chooses as a person would.
 import { still, underWay } from "../motion";
-import { paced } from "./clock";
+import { paced, real, watched } from "./clock";
 import type { World } from "./world";
 
 /** Something on the page: by the words on it, or by a selector that begins with a point, a hash or a bracket. */
@@ -112,9 +112,11 @@ export class Hand {
     return this.w().fast;
   }
   private async until(ok: () => boolean, most: number): Promise<boolean> {
-    const end = Date.now() + most * paced();
+    // On the way to a step the page needs as long as it does, however fast its clock goes. Held, no time goes by.
+    const now = this.fast ? real.now : watched;
+    const end = now() + (this.fast ? most : most * paced());
     while (!ok()) {
-      if (Date.now() > end) return false;
+      if (now() > end) return false;
       await wait(this.fast ? 4 : 30);
     }
     return true;
@@ -128,8 +130,10 @@ export class Hand {
         !underWay() &&
         (how.pace === "never" ||
           !!how.busy ||
-          !document.querySelector("#app .waiting, #app .asking, #app .button.busy, #app .keypad[aria-busy='true'], dialog[data-leaves]")),
-      this.fast ? 3000 : 6000,
+          !document.querySelector(
+            "#app .starts, #app .waiting, #app .asking, #app .button.busy, #app .keypad[aria-busy='true'], dialog[data-leaves]",
+          )),
+      this.fast ? 500 : 6000,
     );
     await wait(this.fast ? 4 : 200);
   }
@@ -207,9 +211,9 @@ export class Hand {
     // (on the way to a step nobody waits: what runs is brought on until it shows what is meant)
     for (let share = 0.05; soon && this.fast && share < 1 && !targetOf(p); share += 0.025) {
       this.w().through(share);
-      await this.until(() => !!targetOf(p), 400);
+      await this.until(() => !!targetOf(p), 60);
     }
-    if (!(await this.until(() => !!targetOf(p), soon ? 15_000 : this.fast ? 2500 : 1500))) return false;
+    if (!(await this.until(() => !!targetOf(p), this.fast ? 2500 : soon ? 15_000 : 1500))) return false;
     let e = targetOf(p)!;
     if ("see" in p) {
       // (the heading of a page is at the very top of it)
@@ -231,6 +235,7 @@ export class Hand {
       return true;
     }
     await this.touch(e);
+    if (!e.isConnected) e = targetOf(p) ?? e; // (the page was drawn anew under the finger)
     if ("tap" in p) e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
     else if ("choose" in p) {
       const s = e as HTMLSelectElement;

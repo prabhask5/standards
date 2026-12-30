@@ -782,6 +782,7 @@ export function connect(): void {
     ready: (version) => {
       heard = Date.now();
       tries = 0;
+      reached("here"); // (what was asked with no signal may fail only now, and says nothing about the server)
       answers(version);
       tell("all"); // what was missed until now
       say(true);

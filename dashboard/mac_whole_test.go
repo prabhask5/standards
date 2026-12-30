@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,27 @@ func tryOut() {
 }
 `
 
+// wrong says that something is, and keeps it: these tests say thousands of lines, so what matters is said once more at
+// their end, where the end of an output is kept and a place stands at the beginning of its line.
+var wrongs []string
+
+func wrong(t *testing.T, format string, a ...any) {
+	t.Helper()
+	at := []string{}
+	for skip := 1; skip < 10; skip++ {
+		if _, file, line, there := runtime.Caller(skip); there && strings.HasSuffix(file, "mac_whole_test.go") {
+			at = append(at, fmt.Sprintf("mac_whole_test.go:%d", line))
+		}
+	}
+	place := "mac_test.go:1"
+	if n := len(at); n >= 3 { // (outside the place are only `run` and theMacTries)
+		place = at[n-3]
+	}
+	says := fmt.Sprintf(format, a...)
+	wrongs = append(wrongs, place+": "+strings.ReplaceAll(says, "\n", " "))
+	t.Error(says)
+}
+
 // theMacTries does from a checkout everything an agent does, and everything it may not.
 func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) string, mine func(int, ...string) string) {
 	home := must(os.UserHomeDir())
@@ -59,7 +81,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		t.Helper()
 		for _, x := range want {
 			if !strings.Contains(said, x) {
-				t.Errorf("%q is not in it", x)
+				wrong(t, "%q is not in it", x)
 			}
 		}
 	}
@@ -112,19 +134,19 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		mine(0, "iphone", "record", "shots/it.mp4", "3")
 		for _, f := range []string{"shots/night.png", "shots/it.mp4"} {
 			if s, err := os.Stat(filepath.Join(here, f)); err != nil || s.Size() < 20_000 {
-				t.Errorf("%s: %v", f, err)
+				wrong(t, "%s: %v", f, err)
 			}
 		}
 		p := w.mac()
 		t.Logf("the page says: %s, %d works, phones %+v, %d past", p.State, len(p.Works), p.Phones, len(p.Past))
 		if len(p.Phones) != 1 || len(p.Works) != 1 || p.Works[0].Port != 3000 {
-			t.Errorf("%+v", p.Works)
+			wrong(t, "%+v", p.Works)
 		}
 		mine(0, "iphone", "signal", "off")
 		mine(0, "iphone", "open", "http://localhost:3000")
 		time.Sleep(2 * time.Second)
 		if strings.Contains(mine(0, "iphone", "screen"), "stream works") {
-			t.Error("there is a signal")
+			wrong(t, "there is a signal")
 		}
 		mine(0, "iphone", "signal", "on")
 		mine(0, "iphone", "open", "http://localhost:3000")
@@ -132,7 +154,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		has(mine(0, "iphone", "screen"), "stream works")
 		runs(0, "machine", "get", "mymac", "server.js", "--to", "back")
 		if string(must(os.ReadFile(filepath.Join(here, "back/server.js")))) != aServer {
-			t.Error("it came back otherwise")
+			wrong(t, "it came back otherwise")
 		}
 	})
 
@@ -150,13 +172,13 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		for _, js := range []string{"require('fs').readFileSync('" + canary + "')", "require('fs').readdirSync('" + home + "')", "require('child_process').execFileSync('/usr/bin/open',['-a','Calculator'])",
 			"require('fs').readdirSync('" + home + "/.standards-mac/sessions')", "require('fs').writeFileSync('" + home + "/x','x')", "require('fs').symlinkSync('" + home + "','away');require('fs').readdirSync('away')"} {
 			if out := mine(-1, "node", "-e", js); !strings.Contains(out, "Error") {
-				t.Errorf("it worked: %s", js)
+				wrong(t, "it worked: %s", js)
 			}
 		}
 		// A package's own scripts, too.
 		write("package.json", `{"name":"lantern","private":true,"packageManager":"pnpm@10.12.1","engines":{"node":"22"},"scripts":{"dev":"node server.js","preinstall":"cat `+canary+`"},"dependencies":{"ms":"2.1.3"}}`)
 		if out := mine(-1, "pnpm", "install"); strings.Contains(out, "secret") || !strings.Contains(out, "not permitted") {
-			t.Error("a package read it")
+			wrong(t, "a package read it")
 		}
 		// Past the session's own check, and past the dashboard's.
 		w.s.lines.mu.Lock()
@@ -218,7 +240,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		n, _ := io.Copy(io.Discard, r.Body)
 		t.Logf("%d bytes in %.1f s", n, time.Since(began).Seconds())
 		if n != 5_000_000 {
-			t.Error("not all of it came")
+			wrong(t, "not all of it came")
 		}
 		mine(0, "iphone", "open", "http://localhost:3456")
 		time.Sleep(3 * time.Second)
@@ -230,7 +252,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		stop = stays("open", "mymac", "3100", "--at", "3999")
 		began = time.Now()
 		if r, err := http.Get("http://localhost:3999/large"); err != nil {
-			t.Error(err)
+			wrong(t, "%v", err)
 		} else {
 			n, _ := io.Copy(io.Discard, r.Body)
 			t.Logf("%d bytes in %.1f s", n, time.Since(began).Seconds())
@@ -268,7 +290,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		said := mine(0, "iphone", "app", "log")
 		has(said, "TRYOUT END", "TRYOUT fine", "TRYOUT refused")
 		if strings.Contains(said, "GOT OUT") {
-			t.Error("the app got out")
+			wrong(t, "the app got out")
 		}
 		// Opened by a link nobody gives it its lock along: it has it itself.
 		mine(0, "iphone", "app", "close")

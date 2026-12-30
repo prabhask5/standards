@@ -42,16 +42,25 @@ export function Sign({ listed, list, code }: { listed: boolean; list: (is: boole
       setOpen(true);
     };
   }, []);
-  // The first tap or letter on the page folds it, and does there what it was meant to do.
+  // The first tap or letter on the page folds it, and does there what it was meant to do. (It folds once the tap is
+  // over: where something moves between a finger's coming down and the click, iOS takes the tap for a look and
+  // presses nothing.)
   useLayoutEffect(() => {
     if (!open) return;
     const elsewhere = (e: Event) => !(e.target as Element).closest?.(".demo-layer");
+    let soon: ReturnType<typeof setTimeout> | undefined;
     const tapped = (e: Event) => elsewhere(e) && fold();
+    const letGo = (e: Event) => elsewhere(e) && (soon = setTimeout(fold, 500)); // (iOS clicks nothing where nothing can be pressed)
     const typed = (e: KeyboardEvent) => (e.key === "Escape" || (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey)) && fold();
-    window.addEventListener("pointerdown", tapped, true);
+    window.addEventListener("click", tapped, true);
+    window.addEventListener("pointercancel", tapped, true); // it became a scroll
+    window.addEventListener("pointerup", letGo, true);
     window.addEventListener("keydown", typed, true);
     return () => {
-      window.removeEventListener("pointerdown", tapped, true);
+      clearTimeout(soon);
+      window.removeEventListener("click", tapped, true);
+      window.removeEventListener("pointercancel", tapped, true);
+      window.removeEventListener("pointerup", letGo, true);
       window.removeEventListener("keydown", typed, true);
     };
   }, [open]);
