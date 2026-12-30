@@ -521,7 +521,11 @@ Everybody's repositories call a standards repository of their owner's own, `my-s
 
 `[updates] when = "when I say so"` stops before step 2 until somebody says so.
 
-**The framework's own tag** moves by the same `--move`, and with it goes what `install.sh` fetches: `standards.tar.gz` and its checksum, on the release `v2` (`--pack`; the same bytes for the same commit).
+**The framework's own tag** moves by the same `--move`.
+
+**The command has releases of its own**, asked for like any repository's: `standards release minor` here, or the button on the page of this repository in the dashboard. `[release]` in `tests/ci.toml` has the command that makes the file (`ci/update.py --pack`: `standards.tar.gz`, the same bytes for the same commit and version), with `install.sh` and the sums beside it. `install.sh` and `standards update` take the latest release (`releases/latest`), or one by its number, and compare it with its sums. *The pipeline goes on with every merge, because its repositories are tried before the tag moves; what lies on a person's computer changes when somebody says so, has a number to go back to, and notes that say what is new.* The first number is the one of the tag, 2, and a major of the command does not move what repositories call.
+
+The command looks for a newer release once a day, only at a terminal and beside what was asked for (`setup.hint`), and says so in one line afterwards. *It does not update itself: there is no program that runs all the time, and one that is replaced while it waits for CI would go on with half of each version.* A command from the agent kit has no `release.json` and is the kit's to update. The release `v2` keeps its file for commands installed before there were numbers: their `update` fetches it there, and is on the releases from then on.
 
 **The settings are two files.** `defaults.toml` is the framework's and says every key; `standard.toml` is laid over it, table by table (`standard.py`). The command on a computer finds the owner's by what the repository it is run in calls, and fetches it from there for ten minutes at a time. `toml.py`, and `tomlPut` in the dashboard, change one line of it and leave every other as it was written, comments too.
 
@@ -583,7 +587,7 @@ A trial leaves suites out, so one day it leaves out the wrong one. The nights ar
 
 What a coding agent has to know to work in a repository of the standard comes from here, as an **agent kit**: [`agent-kit.toml`](agent-kit.toml) names the rules (`agents/RULES.md`), the skills (`agents/skills/`), the command (`agents/bin/standards`) and the hooks. A loader such as devbox fetches the repository, keeps it whole, adds the rules to the agent's instructions, offers the skills, puts the command on the `PATH` and registers the hooks. The format, and what a kit may not do (run code at install, set git config), is [`docs/agent-kit.md`](docs/agent-kit.md). `standards agents setup` (`agents.py`) does the same for a machine without a loader, with marked blocks it can find again. *The kit lives here rather than in each person's dotfiles because it describes this repository: a change to the pipeline changes the rules in the same pull request.*
 
-A computer without a loader gets the command from [`install.sh`](install.sh): a clone of the commit that `v2` names, and a link to the same `agents/bin/standards`. It is read from `main`, so it only depends on the tag and on where the command lies; and it replaces nothing it did not make, because on a devbox that link is the kit's.
+A computer without a loader gets the command from [`install.sh`](install.sh): the latest release of the command, and a link to the same `agents/bin/standards`. The script is read from `main`, so it only depends on what a release is called and on where the command lies; and it replaces nothing it did not make, because on a devbox that link is the kit's.
 
 - **The rules** are the loop: read, write the test, use what was built and photograph it, `standards check --cover`, a review by a fresh agent, push, `standards wait`. The agent does all the checking; a person judges the design from the pictures and is asked only for decisions.
 - **`write-tests`** says which tests a change needs, how to prove that a test works, and how to declare what it needs.

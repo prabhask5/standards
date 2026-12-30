@@ -107,7 +107,7 @@ def wanted(root: Path, release: dict, mode: str, kind: str | None = None, ref: s
         return {}
     if kind not in KINDS:
         raise Refused(f"a release is one of {', '.join(KINDS)}, not {kind!r}")
-    floor = manifest_version(root)
+    floor = release.get("version") or manifest_version(root)
     before = last(root)
     if mode == "main":
         if not before:
@@ -274,6 +274,13 @@ def build(root: Path, release: dict, version: str, arch: str, out: Path, stamped
                 for extra in release.get("include", ["README.md", "LICENSE"]):
                     _add(tar, root / extra, f"{folder}/{Path(extra).name}")
             files.append(to)
+    if release.get("run") and arch == "amd64":  # (what it makes is of no architecture)
+        there = set(out.iterdir())
+        _run(root, ["bash", "-euo", "pipefail", "-c", release["run"]], OUT=str(out.resolve()), VERSION=version)
+        new = sorted(p for p in out.iterdir() if p.is_file() and p not in there and p.name != "SHA256SUMS")
+        if not new:
+            raise Refused(f"release.run made no file in $OUT: `{release['run']}`")
+        files += new
     for name in named:
         if name.endswith(".sha256"):
             of = out / name.removesuffix(".sha256")

@@ -2,10 +2,10 @@
 # Installs the `standards` command on your computer (macOS or Linux), without root:
 #   curl -fsSL https://get.prabhas.io/standards/install.sh | sh
 # That is this file as it is in the repository. Run it again to update.
-#   STANDARDS_VERSION      a tag or commit other than the one repositories call
+#   STANDARDS_VERSION      a release other than the newest (v2.1.0), or any tag or commit
 #   STANDARDS_LIB_DIR      where it is kept (default ~/.local/share/standards)
 #   STANDARDS_INSTALL_DIR  where the command is linked from (default ~/.local/bin)
-#   STANDARDS_RELEASE      where it comes from (default: the release of the repository on GitHub)
+#   STANDARDS_RELEASE      where it comes from (default: the releases of the repository on GitHub)
 set -eu
 
 say() { printf '%s\n' "$*"; }
@@ -53,7 +53,7 @@ python_help() {
 
 # All of it is in a function that the last line calls, so that a download cut short runs nothing.
 main() {
-  from=${STANDARDS_RELEASE:-https://github.com/prabhask5/standards/releases/download/v2}
+  from=${STANDARDS_RELEASE:-https://github.com/prabhask5/standards/releases}
   source=${STANDARDS_SOURCE:-https://codeload.github.com/prabhask5/standards/tar.gz}
   version=${STANDARDS_VERSION:-}
   lib=${STANDARDS_LIB_DIR:-$HOME/.local/share/standards}
@@ -79,15 +79,21 @@ main() {
   trap 'rm -rf "$new"' EXIT INT TERM
   say "Downloading standards…"
   checked=
+  case $version in
+    "") files=$from/latest/download ;;
+    v[0-9]*.[0-9]*.[0-9]*) files=$from/download/$version ;;
+    [0-9]*.[0-9]*.[0-9]*) version=v$version files=$from/download/$version ;;
+    *) files= ;;
+  esac
   for try in 1 2 3; do
-    # (Where there is no release, or another version is asked for, GitHub packs the files as they are.)
-    if [ -n "$version" ] || ! curl -fsSL --retry 3 "$from/standards.tar.gz" -o "$new/standards.tar.gz" 2>/dev/null; then
+    # (Where there is no release, or no release is asked for, GitHub packs the files as they are.)
+    if [ -z "$files" ] || ! curl -fsSL --retry 3 "$files/standards.tar.gz" -o "$new/standards.tar.gz" 2>/dev/null; then
       curl -fsSL --retry 3 "$source/${version:-v2}" -o "$new/standards.tar.gz" || die "${version:-It} could not be downloaded from $source. Is this computer online?"
       break
     fi
-    # (The two are renewed one after the other. Whoever comes in between tries once more.)
-    curl -fsSL --retry 3 "$from/SHA256SUMS" -o "$new/SHA256SUMS" || die "It could not be downloaded from $from. Is this computer online?"
-    "$python" -c 'import hashlib, sys; d = sys.argv[1]; sys.exit(hashlib.sha256(open(d + "/standards.tar.gz", "rb").read()).hexdigest() != open(d + "/SHA256SUMS").read().split()[0])' "$new" && checked=1 && break
+    # (A release may come between the two. Whoever is caught by one tries once more.)
+    curl -fsSL --retry 3 "$files/SHA256SUMS" -o "$new/SHA256SUMS" || die "It could not be downloaded from $files. Is this computer online?"
+    "$python" -c 'import hashlib, sys; d = sys.argv[1]; sys.exit(hashlib.sha256(open(d + "/standards.tar.gz", "rb").read()).hexdigest() + "  standards.tar.gz" not in open(d + "/SHA256SUMS").read().splitlines())' "$new" && checked=1 && break
     [ "$try" -lt 3 ] || die "What was downloaded is not what standards' own CI built. Nothing was installed."
     sleep "${STANDARDS_PAUSE:-5}"
   done
@@ -107,6 +113,10 @@ main() {
   mv "$new/standards" "$lib"
   rm -rf "$lib.old"
   [ -h "$dir/standards" ] || ln -s "$command" "$dir/standards"
+  if [ -n "${STANDARDS_UPDATES:-}" ]; then
+    ok "Updated: $STANDARDS_UPDATES is now $version"
+    return
+  fi
   ok "Installed as $dir/standards"
 
   say ""

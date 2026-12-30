@@ -87,7 +87,8 @@ jobs:
           STARTS: ${{ github.token }}
           SHA: ${{ needs.try.outputs.sha }}
         run: python3 ci/update.py --move "$SHA"
-      # What get.prabhas.io's one line downloads: the command and all it needs, of the version every repository calls now.
+      # The command has releases of its own (tests/ci.toml), which get.prabhas.io's one line downloads. This is for one
+      # that was installed before there were any: it updates from here, and from the releases from then on.
       - if: ${{ !hashFiles('framework.json') }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,5 +96,5 @@ jobs:
         run: |
           git fetch -q --depth 1 origin "$SHA"
           python3 ci/update.py --pack "$RUNNER_TEMP/release" --commit "$SHA"
-          gh release view v2 >/dev/null 2>&1 || gh release create v2 --verify-tag --title "The version in use" --notes "What \`install.sh\` downloads. The tag moves by itself with every version that broke nothing." --latest
+          gh release view v2 >/dev/null 2>&1 || gh release create v2 --verify-tag --title "The version in use" --notes "What every repository calls. The tag moves by itself with every version that broke nothing. The command's releases are the numbered ones." --latest=false
           gh release upload v2 "$RUNNER_TEMP/release/standards.tar.gz" "$RUNNER_TEMP/release/SHA256SUMS" --clobber

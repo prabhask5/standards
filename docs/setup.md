@@ -30,7 +30,7 @@ On a second computer you need nothing of this to work: the command finds your se
 | `standards setup <repository>` | One repository more |
 | `standards settings` | The settings, with questions |
 | `standards undo <number>` | Takes one change back. Each says its number when it is made |
-| `standards update` | The newest version of the command, and of the framework in your repository |
+| `standards update [<version>]` | The newest release of the command, and the newest version of the framework in your repository. With a number, that release of the command alone |
 | `standards remove [<repository>]` | One repository out, or everything: every workflow file and branch rule, your standards repository, the App's place in your account. The code and the tests of your repositories are never touched |
 
 ## The settings

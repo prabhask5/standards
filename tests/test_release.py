@@ -181,6 +181,26 @@ class TheFiles(Repo):
         self.assertEqual(subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=self.out, capture_output=True).returncode, 0)
         self.assertEqual(subprocess.run(["sha256sum", "-c", "tool-vm-amd64.tar.gz.sha256"], cwd=self.out, capture_output=True).returncode, 0)
 
+    def test_a_program_that_is_not_compiled_is_made_by_a_command(self):
+        self.commit(a="1")
+        out = self.root / "out"
+        cfg = {"run": 'echo "$VERSION" > "$OUT/tool.txt"', "version": "2.0.0", "when": "asked"}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual([p.name for p in release.build(self.root, cfg, "2.0.0", "amd64", out)], ["tool.txt"])
+            self.assertEqual(release.build(self.root, cfg, "2.0.0", "arm64", self.root / "arm"), [], "it is of no architecture, and made once")
+            self.assertEqual((out / "tool.txt").read_text(), "2.0.0\n")
+            with self.assertRaisesRegex(release.Refused, "made no file"):
+                release.build(self.root, {"run": "true"}, "2.0.0", "amd64", self.root / "none")
+        # Its first number is what tests/ci.toml says, and the next ones count on from the tags.
+        self.assertEqual(release.wanted(self.root, cfg, "release", "minor")["tag"], "v2.0.0")
+        self.commit(tag="v2.0.0")
+        self.commit(tag="v2")  # (the tag repositories call is no release)
+        for kind, tag in (("patch", "v2.0.1"), ("minor", "v2.1.0"), ("major", "v3.0.0"), ("pre", "v2.1.0-rc.1")):
+            self.assertEqual(release.wanted(self.root, cfg, "release", kind)["tag"], tag)
+        problems = []
+        config._release({"run": 1, "version": "two"}, problems, self.root)
+        self.assertEqual(len(problems), 2)
+
     def test_an_archive_when_no_name_is_given(self):
         files = self.build({"binaries": ["tool"], "include": ["README.md", "LICENSE"]})
         name = "tool-1.1.0-x86_64-unknown-linux-musl"

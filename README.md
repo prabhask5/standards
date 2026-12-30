@@ -61,7 +61,7 @@ You don't need to delete anything first, but afterwards a repository's own CI sc
 curl -fsSL https://get.prabhas.io/standards/install.sh | sh
 ```
 
-The same line updates it, and so does `standards update`. [The script](install.sh) needs no root and no Git: it checks that it got what standards' own CI built, keeps it in `~/.local/share/standards` and links the command into `~/.local/bin`; to uninstall, remove both. A [devbox](https://github.com/prabhask5/devbox) whose dotfiles name the agent kit has the command already.
+`standards update` brings the newest release, and `standards update 2.1.0` that one, back to it as well; `standards --version` says which you have. Once a day, at a terminal, the command says when a newer one is out. [The script](install.sh) needs no root and no Git: it checks that it got what standards' own CI built, keeps it in `~/.local/share/standards` and links the command into `~/.local/bin`; to uninstall, remove both. A [devbox](https://github.com/prabhask5/devbox) whose dotfiles name the agent kit has the command already.
 
 | Command | What it does |
 |---|---|

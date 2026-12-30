@@ -484,7 +484,7 @@ def cmd_plan(args) -> int:
             f.write(f"release_tools={','.join(runner.PACKAGERS[k] for k in cfg.get('packages', []))}\n")
             f.write(f"release_crates={'crates-io' if cfg.get('crates') and not p['release'].get('pre') else ''}\n")
             f.write(f"release_images={json.dumps(release.image_jobs(cfg))}\n")
-            f.write(f"release_archs={json.dumps([{'arch': a, 'runs_on': r} for a, r in release.RUNNERS.items()] if cfg.get('binaries') else [])}\n")
+            f.write(f"release_archs={json.dumps([{'arch': a, 'runs_on': r} for a, r in release.RUNNERS.items() if cfg.get('binaries') or a == 'amd64'] if cfg.get('binaries') or cfg.get('run') else [])}\n")
         print(f"{len(p['jobs'])} jobs: " + ", ".join(j["id"] for j in p["jobs"]))
         if p["not_touched"]:
             print("Not affected by this change: " + ", ".join(p["not_touched"]))
@@ -881,7 +881,7 @@ COMMANDS = [
     ("setup", lambda args: setup.main(args.what, args.again), _options_setup, "CI for all your repositories, in your GitHub account: asks, and does the rest"),
     ("settings", lambda args: setup.guarded(setup.choices, "standards settings"), None, "what your repositories are held to, with questions"),
     ("undo", lambda args: setup.guarded(lambda: setup.undo(args.number), f"standards undo {args.number}"), lambda u: u.add_argument("number", type=int), "take a change back that `setup` or `settings` made, by its number"),
-    ("update", lambda args: setup.guarded(setup.update, "standards update"), None, "the newest version, here and in your repositories"),
+    ("update", lambda args: setup.guarded(lambda: setup.update(args.version), "standards update"), lambda u: u.add_argument("version", nargs="?", default="", metavar="VERSION", help="this one and not the newest, such as 2.1.0"), "the newest version, here and in your repositories"),
     ("remove", cmd_remove, lambda r: r.add_argument("what", nargs="?", default="", metavar="REPOSITORY", help="only this one; or `agents`; without one, all of standards"), "take a repository out, or all of standards"),
     ("on-machine", cmd_on_machine, _options_on_machine, ""),
 ]
@@ -891,8 +891,12 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         return setup.guarded(setup.overview, "standards")
+    if argv[0] == "--version":
+        print(setup.says_version())
+        return 0
     ap = argparse.ArgumentParser(prog="standards", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=".", help=argparse.SUPPRESS)
+    ap.add_argument("--version", action="version", help="which version this is", version="")
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
     asked = next((a for a in argv if not a.startswith("-")), "") if argv[:1] != ["--root"] else (argv[2:3] or [""])[0]
     for name, work, options, help_ in STAGES if any(asked == s[0] for s in STAGES) else COMMANDS:
@@ -917,4 +921,6 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     if os.environ.get("GITHUB_ACTIONS") or os.environ.get(uses.FOLDER):
         uses.watch()
-    sys.exit(main())
+    code = main()
+    setup.hint()
+    sys.exit(code)

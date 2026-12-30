@@ -1,6 +1,6 @@
 name: CI
 run-name: >-
-  ${{ inputs.system && format('Machine ({0})', inputs.system) || inputs.night && format('Nightly fix: {0}', inputs.suite) || inputs.suite && format('One suite, {0}', inputs.suite) || inputs.mode == 'nightly' && 'Nightly' || '' }}
+  ${{ inputs.system && format('Machine ({0})', inputs.system) || inputs.night && format('Nightly fix: {0}', inputs.suite) || inputs.suite && format('One suite, {0}', inputs.suite) || inputs.mode == 'release' && format('Release ({0})', inputs.release) || inputs.mode == 'nightly' && 'Nightly' || '' }}
 
 # This repository tests the pipeline with the pipeline, from the commit under test.
 on:
@@ -12,8 +12,13 @@ on:
       mode:
         description: What to run
         type: choice
-        options: [main, nightly]
+        options: [main, nightly, release]
         default: main
+      release:
+        description: "In mode release: which number of the command's version goes up"
+        type: choice
+        options: [minor, patch, major, pre]
+        default: minor
       suite:
         description: "Only this suite (name, or name@system)"
         type: string
@@ -34,7 +39,7 @@ on:
         type: string
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.system && github.run_id || inputs.night && 'nightly-fix' || inputs.suite || (inputs.mode == 'nightly' && 'nightly' || 'run') }}
+  group: ci-${{ github.ref }}-${{ inputs.system && github.run_id || inputs.night && 'nightly-fix' || inputs.suite || (inputs.mode == 'nightly' && 'nightly' || inputs.mode == 'release' && 'release' || 'run') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.night != '' }}
 
 # The most a job of standards may ask for; each asks for its own.
@@ -86,6 +91,7 @@ jobs:
     secrets: inherit
     with:
       mode: ${{ inputs.mode || 'auto' }}
+      release: ${{ inputs.mode == 'release' && inputs.release || '' }}
       suite: ${{ inputs.suite || '' }}
       tests: ${{ inputs.tests || '' }}
       night: ${{ inputs.night || '' }}
