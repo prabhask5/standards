@@ -301,6 +301,39 @@ main {
   color: var(--soft);
   margin-top: 0.25rem;
 }
+/* What can be chosen stands beside the title, or under it where the screen has no room for both. The screen alone
+   decides, never the words: with others the page would move under whoever chooses. */
+@media (min-width: 56.25rem) {
+  .head:has(> .acts) {
+    flex-wrap: nowrap;
+  }
+  .head:has(> .acts) > :first-child {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .head > .acts {
+    flex: none;
+    max-width: 65%;
+    justify-content: flex-end;
+  }
+  .head .filter {
+    width: 13rem; /* (room for the longest choice that is ours: Held up by standards) */
+  }
+}
+@media (min-width: 56.25rem) and (max-width: 74.99rem) {
+  .head:has(> .acts > :nth-child(3)) {
+    display: grid;
+    justify-content: stretch;
+  }
+  .head > .acts:has(> :nth-child(3)) {
+    max-width: none;
+    justify-content: flex-start;
+  }
+}
+/* (it says one of two things, and is as wide for both) */
+.button.of-two {
+  min-width: 9rem;
+}
 section {
   margin-top: 2.25rem;
 }
@@ -329,11 +362,16 @@ section.first {
   max-width: 44rem;
 }
 /* What is there answers the question before; the answer to this one is on its way. */
+.answers > * {
+  transition: opacity 0.2s;
+}
 .asking {
   position: relative;
 }
+/* (not for an answer that comes soon, as nearly all do: nothing would be seen of it but a flicker) */
 .asking > * {
   opacity: 0.45;
+  transition-delay: 0.6s;
 }
 .asking::before {
   content: "";
@@ -343,7 +381,9 @@ section.first {
   height: 3px;
   border-radius: 2px;
   background: var(--moving);
-  animation: along 0.9s ease-in-out infinite alternate;
+  animation:
+    shows 0.2s 0.25s backwards,
+    along 0.9s ease-in-out infinite alternate;
 }
 .log {
   display: flex;
@@ -1639,6 +1679,17 @@ table.list {
   display: block;
   overflow: visible;
 }
+/* What was drawn before, while it goes (charts.tsx). */
+.stage > .goes {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+}
+.goes,
+.goes * {
+  animation: none !important;
+  transition: none !important;
+}
 .stage .none {
   position: absolute;
   inset: 0;
@@ -1800,6 +1851,9 @@ table.list {
   .stage:not(.in) :is(.drawn, .bridge, .pop, .wipe, .grow),
   .cast-waits :is(.lit circle, .drop, .cell) {
     visibility: hidden;
+  }
+  .stage > .drawing {
+    animation: shows 0.18s ease-out;
   }
   .stage.in .drawn {
     stroke-dasharray: 1 1;

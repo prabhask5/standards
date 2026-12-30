@@ -211,7 +211,7 @@ export function Asking({
           </Press>
         </div>
       )}
-      <div class={old && !error ? "asking" : undefined} aria-busy={old && !error}>
+      <div class={old && !error ? "answers asking" : "answers"} aria-busy={old && !error}>
         {children}
       </div>
     </>

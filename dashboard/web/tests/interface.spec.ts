@@ -501,7 +501,117 @@ test("the metrics are there as charts and as numbers", async ({ page }) => {
   await page.getByRole("button", { name: "Show charts" }).click();
   await expect(page.getByRole("figure")).toHaveCount(10);
   await page.getByLabel("How far back").selectOption({ label: "Last 12 weeks" });
-  await expect(page.getByText("Runs of each week")).toBeVisible();
+  await expect(page.getByText(/^[\d,]+ runs, by week$/)).toBeVisible();
+});
+
+test("another time or repository changes the drawings and nothing else of the page", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  // An answer takes its time, as it does over a line, and those of two times differ in how much there is of all.
+  await page.route("**/api/v1/metrics**", async (route) => {
+    const n = await (await route.fetch()).json();
+    await new Promise((later) => setTimeout(later, 300));
+    if (n.days === 7) n.suites = n.suites.slice(0, 1);
+    await route.fulfill({ json: n });
+  });
+  await to(page, "Metrics");
+  await page.waitForTimeout(1500);
+  /** What each frame of a change had: the choices' places, the page's height, the drawings on the screen. */
+  const watch = async (change: () => Promise<unknown>) => {
+    await page.evaluate(() => {
+      const seen: { places: string; high: number; drawings: number; same: boolean }[] = [];
+      const tiles = [...document.querySelectorAll(".tile, .chart")];
+      const look = () => {
+        const at = [...document.querySelectorAll(".head :is(h1, select, button)")].map((e) => e.getBoundingClientRect());
+        seen.push({
+          places: at.map((r) => `${r.x.toFixed(1)} ${(r.y + scrollY).toFixed(1)} ${r.width.toFixed(1)}`).join(", "),
+          high: document.documentElement.scrollHeight,
+          drawings: [...document.querySelectorAll(".stage")].filter((e) => {
+            const r = e.getBoundingClientRect();
+            return r.bottom > 0 && r.top < innerHeight && !e.childElementCount;
+          }).length,
+          same: tiles.every((t) => t.isConnected),
+        });
+        if (!Object.hasOwn(window, "enough")) requestAnimationFrame(look);
+      };
+      look();
+      Object.assign(window, { seen });
+    });
+    await change();
+    await page.waitForTimeout(1200);
+    return page.evaluate(() => {
+      Object.assign(window, { enough: true });
+      return new Promise<{ places: string; high: number; drawings: number; same: boolean }[]>((done) =>
+        requestAnimationFrame(() => {
+          Reflect.deleteProperty(window, "enough");
+          done((window as unknown as { seen: { places: string; high: number; drawings: number; same: boolean }[] }).seen);
+        }),
+      );
+    });
+  };
+  const time = page.getByLabel("How far back");
+  for (const [says, change] of [
+    ["to 7 days", () => time.selectOption("7")],
+    ["to 12 weeks", () => time.selectOption("84")],
+    ["back to 7 days, which is known", () => time.selectOption("7")],
+    ["to one repository", () => page.getByLabel("Repository", { exact: true }).selectOption("alex/atlas")],
+  ] as const) {
+    const all = await watch(change);
+    expect([...new Set(all.map((f) => f.places))], `${says}: the title and the choices stay where they are`).toHaveLength(1);
+    expect(
+      all.filter((f) => f.drawings),
+      `${says}: no drawing is ever empty`,
+    ).toEqual([]);
+    expect(
+      all.every((f) => f.same),
+      `${says}: no card is taken down`,
+    ).toBe(true);
+    const [first, last] = [all[0]!.high, all.at(-1)!.high];
+    expect(Math.min(...all.map((f) => f.high)), `${says}: the page goes from one height to the other`).toBeGreaterThanOrEqual(
+      Math.min(first, last) - 1,
+    );
+    expect(Math.max(...all.map((f) => f.high)), says).toBeLessThanOrEqual(Math.max(first, last) + 1);
+    const steps = all.map((f, i) => Math.abs(f.high - (all[i - 1]?.high ?? f.high)));
+    if (Math.abs(first - last) > 40) expect(Math.max(...steps), `${says}: and not in one step`).toBeLessThan(Math.abs(first - last));
+    await expect(page.locator(".goes")).toHaveCount(0);
+  }
+});
+
+test("where the choices stand is the screen's to say, and not what is chosen", async ({ page }) => {
+  await to(page, "Metrics");
+  const places = () =>
+    page.locator(".head :is(h1, select, button)").evaluateAll((all) =>
+      all.map((e) =>
+        Object.values(e.getBoundingClientRect().toJSON() as object)
+          .map(Math.round)
+          .join(" "),
+      ),
+    );
+  for (const width of phone(page) ? [360, 402] : [920, 1100, 1280, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    const first = await places();
+    for (const days of ["7", "84", "30"]) {
+      await page.getByLabel("How far back").selectOption(days);
+      await page.waitForTimeout(250);
+      expect(await places(), `${days} days at ${width}`).toEqual(first);
+    }
+  }
+});
+
+test("every choice at the top of a page is there to read, whichever is made", async ({ page }) => {
+  test.skip(phone(page), "a phone's are as wide as half of it");
+  for (const path of ["/runs", "/tests", "/metrics", "/pulls"]) {
+    await page.goto(path);
+    const cut = await page.locator(".head select").evaluateAll((all) =>
+      all.flatMap((e) => {
+        const s = e as HTMLSelectElement;
+        const [like, pen] = [getComputedStyle(s), document.createElement("canvas").getContext("2d")!];
+        pen.font = like.font;
+        const room = s.clientWidth - parseFloat(like.paddingLeft) - parseFloat(like.paddingRight);
+        return [...s.options].filter((o) => pen.measureText(o.text).width > room).map((o) => o.text);
+      }),
+    );
+    expect(cut, path).toEqual([]);
+  }
 });
 
 test("a chart's marks come on one after the other, and are the drawing's own afterwards", async ({ page }) => {
