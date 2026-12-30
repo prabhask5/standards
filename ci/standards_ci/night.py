@@ -158,15 +158,17 @@ def checks(repo: str) -> list[dict]:
     return [r for r in runs if (r.get("display_title") or "").startswith(TITLE)]
 
 
-def going(repo: str, state: dict, now: str) -> bool:
-    """Whether the check that was asked for last still goes on, or is about to begin."""
-    asked = state.get("check")
-    if not asked:
-        return False
-    since = [r for r in checks(repo) if r["created_at"] >= asked["at"]]
-    if since:
-        return since[0]["status"] != "completed"
-    return (history._day(now) - history._day(asked["at"])).total_seconds() < SOON_S
+def going(repo: str, state: dict, now: str) -> dict | None:
+    """The check that goes on or is about to begin, as {commit, suites}. Not all of them were asked for by a run and
+    stand in the issue: the reconciler and the dashboard's button start some, and what those check is in their title."""
+    asked, runs = state.get("check"), checks(repo)
+    since = [r for r in runs if asked and r["created_at"] >= asked["at"]]
+    if asked and not since and (history._day(now) - history._day(asked["at"])).total_seconds() < SOON_S:
+        return asked
+    one = next((r for r in runs if r["status"] != "completed"), None)
+    if not one or since and one["id"] == since[-1]["id"]:
+        return asked if one else None
+    return {"commit": one["head_sha"], "suites": one["display_title"].removeprefix(TITLE).split(", ")}
 
 
 def busy(repo: str, branch: str, me: str) -> bool:
@@ -228,7 +230,7 @@ def settle(repo: str, record: dict, version: str, root: Path, branch: str, of: s
     # (A check starts none: what was merged meanwhile has a run of its own that does, and what standards could not finish
     # is tried again later, not at once for ever, by the dashboard or else by the reconciler.)
     if not check and head != state["commit"] and not busy(repo, branch, record["run_id"]):
-        asked = state.get("check") if going(repo, state, record["ended"]) else None
+        asked = going(repo, state, record["ended"])
         # What is being checked already is left alone, unless something was merged since that can matter to it.
         base = {n: asked["commit"] if asked and n in asked["suites"] else w.get("tried") or state["commit"] for n, w in state["left"].items()}
         out["next"] = touched(root, base)
