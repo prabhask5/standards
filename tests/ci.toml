@@ -2,6 +2,13 @@
 # and Go tests, the dashboard's interface and its image.
 version = 2
 
+# The `standards` command, as `install.sh` puts it on a computer: a release is asked for, on the dashboard or with
+# `standards release minor`. The pipeline is not in it: repositories call the tag `v2`, which moves by itself.
+[release]
+version = "2.0.0"
+run = "python3 ci/update.py --pack \"$OUT\" --version \"$VERSION\""
+installer = "install.sh"
+
 # Virtual machines of every system, made and used as a repository's scenario is.
 [suite.machines]
 machines = "tests/machines/two.toml"

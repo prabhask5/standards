@@ -235,6 +235,8 @@ Asked for with `standards release <patch|minor|major|pre>`, the dashboard, or *R
 | `binaries` | Programs, static, for amd64 and arm64: a folder of `cmd/` (Go) or a Cargo binary |
 | `mac` | Those of the `binaries` that are to be there for a Mac too (ARM), as `<name>-darwin-arm64`. Go programs only: those can be built without a Mac |
 | `packages` | `"deb"`, `"rpm"`, from the metadata in `Cargo.toml` |
+| `run` | For a program that is not compiled: a command that puts its files into the folder `$OUT`, told its `$VERSION` |
+| `version` | The lowest version the next release may have, where no `Cargo.toml` or `package.json` says one: the first release has it, and raising it starts a major |
 | `crates` | Crates for crates.io, each only when it changed |
 | `installer` | The install script to ship |
 | `files` | Names of the files, where installers already look for them: `{ "tool-linux-{arch}" = "tool" }`. Default: `<name>-<version>-<target>.tar.gz` |

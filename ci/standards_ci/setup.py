@@ -278,6 +278,58 @@ def version(kit: Path = standard.KIT) -> tuple[str, str]:
     return sha, day.replace("-", ".")
 
 
+RELEASED = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+ASKED = 24 * 3600  # how often it is looked whether there is a newer version
+
+
+def says_version() -> str:
+    sha, number = version()
+    return f"standards {number}" + (f" ({sha[:12]})" if sha else "")
+
+
+def newest() -> str:
+    """The number of the last release of the command, without a sign-in: GitHub leads from `latest` to its page."""
+    with urllib.request.urlopen(urllib.request.Request(os.environ.get("STANDARDS_LATEST") or f"{github.WEB}/{standard.FRAMEWORK}/releases/latest", method="HEAD", headers={"User-Agent": "standards"}), timeout=10) as r:
+        m = RELEASED.fullmatch(urllib.parse.unquote(r.geturl().rstrip("/").rpartition("/")[2]))
+    return ".".join(m.groups()) if m else ""
+
+
+def _newer(there: str, here: str) -> bool:
+    a, b = RELEASED.fullmatch(there or ""), RELEASED.fullmatch(here or "")
+    # (2026.12.30 is a day, which the command was called by before it had numbers: every number is newer)
+    return bool(a) and (not b or int(b[1]) > 2000 or [*map(int, a.groups())] > [*map(int, b.groups())])
+
+
+def hint() -> None:
+    """Once a day, to a person at a terminal and after what they asked for: that there is a newer version. It is looked
+    up beside them, so nothing ever waits for it."""
+    try:
+        if not (standard.KIT / "release.json").is_file() or not sys.stderr.isatty() or os.environ.get("CI") or sys.argv[1:2] == ["update"]:
+            return
+        kept = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "standards/newest.json"
+        said = json.loads(kept.read_text()) if kept.is_file() else {}
+        if time.time() - said.get("asked", 0) > ASKED:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            kept.write_text(json.dumps({**said, "asked": time.time()}))
+            subprocess.Popen([sys.executable, "-c", LOOK, str(standard.KIT / "ci"), str(kept)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        here = version(standard.KIT)[1]
+        if _newer(said.get("version", ""), here) and time.time() - said.get("told", 0) > ASKED:
+            kept.write_text(json.dumps({**json.loads(kept.read_text()), "told": time.time()}))
+            print(f"\nstandards {said['version']} is out, and this is {here}: `standards update`", file=sys.stderr)
+    except (OSError, ValueError, TypeError):
+        return  # it is a courtesy: nothing fails for it
+
+
+LOOK = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from standards_ci import setup
+there, kept = setup.newest(), Path(sys.argv[2])
+if there:
+    kept.write_text(json.dumps({**json.loads(kept.read_text()), "version": there}))
+"""
+
+
 def _get(path: str):
     try:
         return github.get(path)
@@ -1073,15 +1125,37 @@ def _differ(a: dict, b: dict, at: tuple[str, ...] = ()) -> list[tuple[tuple[str,
     return out
 
 
-def update() -> int:
-    """`standards update`: this command, and the version the owner's repositories call."""
-    done = subprocess.run(["sh", str(standard.KIT / "install.sh")]) if (standard.KIT / "release.json").is_file() else None
-    if done and done.returncode:
-        return done.returncode
+def _command(to: str) -> int:
+    """This command, as the installer put it here: the newest release, or the one that was asked for."""
+    here = version()[1]
+    if to and not RELEASED.fullmatch(to):
+        raise Stopped(f"{to} is no version such as 2.1.0. {github.WEB}/{standard.FRAMEWORK}/releases has them all.")
+    to = to.removeprefix("v")
+    try:
+        there = to or newest()
+    except OSError as e:
+        raise Stopped(f"GitHub did not say which version is the newest: {getattr(e, 'reason', e)}. Is this computer online?") from None
+    if there and there == here:
+        talk.done(f"standards {here} is here already" if to else f"standards {here} is the newest version")
+        return 0
+    if done := subprocess.run(["sh", str(standard.KIT / "install.sh")], env={**os.environ, "STANDARDS_UPDATES": here, **({"STANDARDS_VERSION": f"v{to}"} if to else {})}).returncode:
+        return done
+    if there:
+        talk.say(f"What is new: {github.WEB}/{standard.FRAMEWORK}/releases/tag/v{there}")
+    return 0
+
+
+def update(to: str = "") -> int:
+    """`standards update [VERSION]`: this command, and the version the owner's repositories call."""
+    done = _command(to) if (standard.KIT / "release.json").is_file() else None
+    if done or to:
+        if done is None:
+            raise Stopped("This command came with your agents' rules, and has the version your repositories call.")
+        return done
     if signed_in() and (name := standard.known().get("repository")):
         github.call("POST", f"repos/{name}/actions/workflows/update.yml/dispatches", {"ref": "main", "inputs": {"now": "true"}})
         talk.done(f"{name} looks for a new version now, and tries it on your repositories before they use it")
-    elif not done:
+    elif done is None:
         talk.say("This command came with your agents' rules and is updated with them.")
     return 0
 
