@@ -80,6 +80,7 @@ type Watcher struct {
 	broken   sync.Mutex             // what was told of the reconciler
 	taking   sync.Mutex             // one webhook or action at a time
 	counting sync.Mutex             // the free minutes once at a time
+	recounts atomic.Bool            // they are counted again while somebody looks at the last count
 	gone     func(repo, run string) // the run of a machine has ended
 
 	// Guarded by state.mu.

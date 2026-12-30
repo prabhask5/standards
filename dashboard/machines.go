@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"net/http"
@@ -63,8 +64,8 @@ type Machine struct {
 type Spent struct {
 	Month string         `json:"month"`
 	Runs  map[string]int `json:"runs"`
-	At    time.Time      `json:"-"`
-	Sum   int            `json:"-"`
+	At    time.Time      `json:"at,omitzero"`
+	Sum   int            `json:"sum,omitempty"`
 }
 
 // machineOf says whether a run is a machine, by the name templates/ci.yml gives it, and of which system.
@@ -213,12 +214,13 @@ type Places struct {
 }
 
 func (s *Server) machines(_ http.ResponseWriter, r *http.Request) (Room, error) {
-	return s.room(r.Context())
+	return s.room(r.Context(), false)
 }
 
-func (s *Server) room(ctx context.Context) (Room, error) {
+// room is what is there and what is left. The minutes may be those of the last look, unless it is `exact`.
+func (s *Server) room(ctx context.Context, exact bool) (Room, error) {
 	now := time.Now().UTC()
-	spent, err := s.watch.spent(ctx, now)
+	spent, err := s.watch.spent(ctx, now, exact)
 	if err != nil {
 		return Room{}, err
 	}
@@ -289,7 +291,7 @@ func (s *Server) stopMachine(_ http.ResponseWriter, r *http.Request) (Room, erro
 	repo, id := repoOf(r), r.PathValue("run")
 	key := repo + "/" + id
 	if s.stopAway(r, repo, id) {
-		return s.room(r.Context())
+		return s.room(r.Context(), false)
 	}
 	s.watch.state.mu.RLock()
 	m, there := s.watch.state.Machines[key]
@@ -318,39 +320,74 @@ func (s *Server) stopMachine(_ http.ResponseWriter, r *http.Request) (Room, erro
 	}
 	s.lines.mu.Unlock()
 	s.hub.tell("machines")
-	return s.room(r.Context())
+	return s.room(r.Context(), false)
 }
 
 // spent counts the minutes of the private repositories in this month. GitHub says them only to a person's own
 // sign-in and not to an App, so they are counted from the jobs.
-func (w *Watcher) spent(ctx context.Context, now time.Time) (Minutes, error) {
-	w.counting.Lock()
-	defer w.counting.Unlock()
+func (w *Watcher) spent(ctx context.Context, now time.Time, exact bool) (Minutes, error) {
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	_, at, sum := w.spentIn(month)
+	switch old := now.Sub(at) > countEvery; {
+	case old && (exact || at.IsZero()):
+		var err error
+		if at, sum, err = w.minutes(ctx, month, now); err != nil {
+			return Minutes{}, err
+		}
+	case old && w.recounts.CompareAndSwap(false, true):
+		go func() {
+			defer w.recounts.Store(false)
+			ctx, stop := context.WithTimeout(behind(context.Background()), countEvery)
+			defer stop()
+			if _, n, err := w.minutes(ctx, month, now); err != nil {
+				slog.Warn("the free minutes could not be counted", "error", err)
+			} else if n != sum {
+				w.hub.tell("machines")
+			}
+		}()
+	}
+	return Minutes{Used: sum, Included: freeMinutes, Left: max(0, freeMinutes-sum), Again: month.AddDate(0, 1, 0), MacIs: counts["macos"], Counted: at}, nil
+}
+
+// spentIn is what was counted of that month, and when.
+func (w *Watcher) spentIn(month time.Time) (had *Spent, at time.Time, sum int) {
 	w.state.mu.Lock()
+	defer w.state.mu.Unlock()
 	if w.state.Spent == nil || w.state.Spent.Month != month.Format("2006-01") {
 		w.state.Spent = &Spent{Month: month.Format("2006-01"), Runs: map[string]int{}}
 	}
-	had, private := w.state.Spent, []string{}
+	return w.state.Spent, w.state.Spent.At, w.state.Spent.Sum
+}
+
+func (w *Watcher) minutes(ctx context.Context, month, now time.Time) (time.Time, int, error) {
+	w.counting.Lock()
+	defer w.counting.Unlock()
+	had, at, sum := w.spentIn(month)
+	if now.Sub(at) <= countEvery {
+		return at, sum, nil // somebody else counted while this one waited
+	}
+	private := []string{}
+	w.state.mu.RLock()
 	for name, r := range w.state.Repos {
 		if r.Private {
 			private = append(private, name)
 		}
 	}
-	w.state.mu.Unlock()
+	w.state.mu.RUnlock()
 	slices.Sort(private)
-	if now.Sub(had.At) > countEvery {
-		sum := 0
-		for _, repo := range private {
-			n, err := w.spentBy(ctx, repo, month, now, had)
-			if err != nil {
-				return Minutes{}, err
-			}
-			sum += n
+	sum = 0
+	for _, repo := range private {
+		n, err := w.spentBy(ctx, repo, month, now, had)
+		if err != nil {
+			return at, 0, err
 		}
-		had.Sum, had.At = sum, now
+		sum += n
 	}
-	return Minutes{Used: had.Sum, Included: freeMinutes, Left: max(0, freeMinutes-had.Sum), Again: month.AddDate(0, 1, 0), MacIs: counts["macos"], Counted: had.At}, nil
+	w.state.mu.Lock()
+	had.Sum, had.At = sum, now
+	w.state.mu.Unlock()
+	w.dirty.Store(true)
+	return now, sum, nil
 }
 
 func (w *Watcher) spentBy(ctx context.Context, repo string, month, now time.Time, had *Spent) (sum int, err error) {

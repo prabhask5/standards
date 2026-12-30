@@ -322,7 +322,7 @@ func lettered(w http.ResponseWriter, r *http.Request, into any) bool {
 // full says why there should be no machine now, or nothing. `there` is asked of one that has its runner already:
 // what waits for a runner is no reason to send it away again.
 func (s *Server) full(ctx context.Context, system string, private, there bool) (no notNow, err error) {
-	room, err := s.room(ctx)
+	room, err := s.room(ctx, true)
 	if err != nil {
 		return notNow{}, err
 	}
