@@ -1197,7 +1197,7 @@ export const journeys = (): Journey[] => [
       { says: "And once more when it is over.", do: [RUNG, { then: (w) => w.signOut() }, RUNS] },
       {
         part: "Signed out",
-        says: "It says what happened. Nothing of your server is left here.",
+        says: "Signed out from another device. Nothing of your server is left here.",
         do: { pad: "123456" },
       },
       { says: "And the page goes on where it was.", do: visit(`/runs/${REPO}/1`) },

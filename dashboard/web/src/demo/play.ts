@@ -128,7 +128,9 @@ export class Hand {
         !underWay() &&
         (how.pace === "never" ||
           !!how.busy ||
-          !document.querySelector("#app .waiting, #app .asking, #app .button.busy, #app .keypad[aria-busy='true'], dialog[data-leaves]")),
+          !document.querySelector(
+            "#app .starts, #app .waiting, #app .asking, #app .button.busy, #app .keypad[aria-busy='true'], dialog[data-leaves]",
+          )),
       this.fast ? 3000 : 6000,
     );
     await wait(this.fast ? 4 : 200);
@@ -231,6 +233,7 @@ export class Hand {
       return true;
     }
     await this.touch(e);
+    if (!e.isConnected) e = targetOf(p) ?? e; // (the page was drawn anew under the finger)
     if ("tap" in p) e.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
     else if ("choose" in p) {
       const s = e as HTMLSelectElement;

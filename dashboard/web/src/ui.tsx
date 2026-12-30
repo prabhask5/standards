@@ -104,7 +104,8 @@ export const tell = (m: Says) =>
     const others = now.filter((x) => (!m.key || x.key !== m.key) && !(hurries() && x.ms));
     return m.last ? [{ ...m, n: ++count }, ...others] : [...others, { ...m, n: ++count }];
   });
-export const silence = () => hear(() => []);
+/** Nothing is said any more, or nothing that goes by itself. */
+export const silence = (passing = false) => hear((now) => (passing ? now.filter((x) => !x.ms) : []));
 export const untell = (key: string) => hear((now) => now.filter((x) => x.key !== key));
 export const toast = (t: string) => tell({ t, ms: 4000 });
 /** Something was refused, and is as it was. */

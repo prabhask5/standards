@@ -28,6 +28,8 @@ export interface Stage {
   hand: Hand;
   /** Everything is as it was at the beginning of this one. */
   anew: (j: Journey) => World;
+  /** What was said on the way, and goes by itself, has gone by the time somebody is there. */
+  passes: () => void;
   changed: () => void;
   /** The last one has come to its end. */
   ended: () => void;
@@ -180,6 +182,7 @@ export class Player {
         await rest(120);
       }
       if (s.plays && this.goal === undefined) await rest(1200);
+      if (this.goal !== undefined) this.on.passes();
       for (const p of stepParts(s)) {
         if (!last()) return;
         if (!(await hand.do(p)) && last())

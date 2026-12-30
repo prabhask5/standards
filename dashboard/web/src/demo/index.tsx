@@ -125,6 +125,7 @@ function Demo({ App }: { App: ComponentType }) {
       () => world.current!,
       () => finger.current,
     ),
+    passes: () => silence(true),
     /** Everything is as it was at the beginning, whatever was pressed since. */
     anew: (j) => {
       document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((d) => d.close());

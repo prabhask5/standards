@@ -715,7 +715,7 @@ export class World {
         this.after(1200, () => {
           this.connected = true;
           this.reads();
-          window.dispatchEvent(new Event("signed-out")); // (as the page does that GitHub comes back to)
+          window.dispatchEvent(new Event("left")); // (as the page does that GitHub comes back to)
         });
         return new Promise(() => undefined);
       case "POST github":
