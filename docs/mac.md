@@ -4,6 +4,8 @@ Whether a web app feels right on an iPhone, or how an iPhone app looks at a step
 
 Nothing goes to your Mac but by its word, `mymac`, and what has this word goes nowhere else.
 
+**CI never uses it.** It is no runner of GitHub's, a run that asks for it is refused, and nothing waits for it to be awake. It is for looking and trying: what agents and you check by hand.
+
 ## Connecting it
 
 On the dashboard: **Settings → Your Mac → Connect a Mac**. It shows one line for the Mac's Terminal, good once and for ten minutes. The line says what it gives away and asks, checks Xcode, its licence and the iOS of the Simulator (which it downloads after a yes, about 8 GB), and connects. Then everything is tried, and the dashboard shows it as it goes: the lock, Node and pnpm, an iPhone, a page in its Safari, a tap.

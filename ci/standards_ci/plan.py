@@ -139,11 +139,8 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
         wanted.setdefault(asked, []).extend([on] if on else [])
     if wanted:
         suites = {n: s for n, s in suites.items() if n in wanted}
-    without = (cfg.release or {}).get("without", [])
-    if gone := [n for n in without if not wanted and n not in suites]:
-        raise config.ConfigError([f"release.without: no suite is named {n}" for n in gone])
-    if mode == "release":  # (what the night has, and a release does not wait for)
-        suites = {n: s for n, s in suites.items() if n not in without}
+    if mode == "release":  # (GitHub may have no Mac for hours: what needs one is the night's, and no release waits for it)
+        suites = {n: s for n, s in suites.items() if "mac" not in s.devices}
     seconds = seconds or {}  # what a job of each suite took lately, its build with it
     jobs: list[dict] = []
     skipped: list[str] = []

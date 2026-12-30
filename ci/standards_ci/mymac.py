@@ -12,6 +12,7 @@ import base64
 import dataclasses
 import importlib.util
 import json
+import os
 import re
 import secrets
 import shlex
@@ -56,6 +57,8 @@ def session(root: Path) -> hired.One:
     one = hired.One(root, WORD)
     if one.stands():
         return one
+    if os.environ.get("GITHUB_ACTIONS") == "true":  # (and its jobs may not push, so the dashboard would not let them either)
+        raise hired.Refused("no run of CI uses its owner's own Mac")
     at, repo = hired.dashboard(), github.here(one.root)
     secret, id_, print_ = hired._shows(one, repo)
     branch = subprocess.run(["git", "branch", "--show-current"], cwd=one.root, capture_output=True, text=True).stdout.strip()

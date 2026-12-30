@@ -73,6 +73,8 @@ What a suite leaves in the folder `$STANDARDS_KEEP` is kept with the run for 30 
 | `{ systems = ["debian", "fedora"] }` | the first system | the first system | every system |
 | `{ systems = […], first = "main" }` | | the first system | every system |
 
+A suite that needs a Mac (`devices = ["mac"]`) is not in a release, whatever it says here: GitHub may have none for hours.
+
 The owner of a copy of standards can have pull requests run what `main` would, so that nothing fails only after the merge: `before-merge = true` under `[ci]` in `standard.toml`. Then `true` and `first = "main"` no longer keep a suite off a pull request whose change can affect it, and `"only"` still does. This copy has it on.
 
 With `systems`, `{system}` in `run` is replaced by each: `run = "tests/e2e/run.sh {system}"`.
@@ -239,7 +241,6 @@ Asked for with `standards release <patch|minor|major|pre>`, the dashboard, or *R
 | `version` | The lowest version the next release may have, where no `Cargo.toml` or `package.json` says one: the first release has it, and raising it starts a major |
 | `crates` | Crates for crates.io, each only when it changed |
 | `installer` | The install script to ship |
-| `without` | Suites a release does not wait for, by name. They still run every night. For what proves nothing about what ships, or needs a machine GitHub seldom has |
 | `files` | Names of the files, where installers already look for them: `{ "tool-linux-{arch}" = "tool" }`. Default: `<name>-<version>-<target>.tar.gz` |
 | `include` | What goes into the archives beside the program. Default: `README.md`, `LICENSE` |
 | `images` | Container images, for amd64 and arm64, on GitHub's registry: `{ "tool-web" = "web" }` is `ghcr.io/<owner>/tool-web:<version>`, from `web/Dockerfile` and built as [`image.toml`](#images) says. A Dockerfile with `ARG VERSION` is told its version. They are there when the release is public, and `latest` is the latest release's. GitHub makes a new package private: make it public once, in its settings |

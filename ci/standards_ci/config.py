@@ -21,7 +21,7 @@ BUILD_KEYS = {"script", "fetch", "files"}
 TOP_KEYS = {"version", "suite", "build", "release", "hygiene", "generated", "container", "iphone"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
 FORBID_KEYS = {"match", "why", "in", "not-in", "unless"}
-RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include", "mac", "images", "run", "version", "without"}
+RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include", "mac", "images", "run", "version"}
 RELEASE_WHEN = ("asked", "merge")
 IMAGE_NAME = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")  # as registries take them
 PACKAGES = ("deb", "rpm")
@@ -156,7 +156,7 @@ def _release(table: dict, problems: list[str], root: Path | None) -> dict:
     out = {**table, "when": table.get("when", "asked")}
     if out["when"] not in RELEASE_WHEN:
         problems.append(f"release.when: {out['when']!r} is not one of {', '.join(RELEASE_WHEN)}")
-    for key in ("crates", "binaries", "packages", "include", "mac", "without"):
+    for key in ("crates", "binaries", "packages", "include", "mac"):
         if key in table:
             out[key] = _strings(table[key], f"release.{key}", problems)
     for kind in out.get("packages", []):

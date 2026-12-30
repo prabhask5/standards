@@ -230,5 +230,19 @@ class WhatAPageShows(unittest.TestCase):
     def test_nothing_is_nothing(self):
         self.assertEqual(self.read(), [])
 
+
+class NoCI(unittest.TestCase):
+    def test_a_run_of_ci_is_refused_before_anything_is_asked(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), \
+                mock.patch.object(mymac.hired, "ask") as asks, mock.patch.object(mymac.hired, "_shows") as shows, \
+                self.assertRaisesRegex(mymac.hired.Refused, "no run of CI"):
+            mymac.session(Path(d))
+        self.assertFalse(asks.called or shows.called)
+
+    def test_the_owners_mac_is_no_runner(self):
+        for f in [*(HERE / ".github/workflows").glob("*.yml"), *(HERE / "templates").rglob("*.yml")]:
+            self.assertNotIn("self-hosted", f.read_text(), f.name)
+
+
 if __name__ == "__main__":
     unittest.main()
