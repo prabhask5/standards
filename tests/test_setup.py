@@ -173,7 +173,7 @@ class Moves(World):
         self.assertIn("comes over once harbor is green here", self.reconcile("atlas"))
         harbor.refs["heads/main"] = harbor.pulls[0]["head"]["sha"]
         self.assertIn("comes over once harbor is green here", self.reconcile("atlas"))
-        harbor.runs = [{"conclusion": "success", "created_at": "2026-12-29T09:00:00Z"}]
+        harbor.runs = [{"status": "completed", "conclusion": "success", "created_at": "2026-12-29T09:00:00Z"}]
         self.assertIn("files: open pull request", self.reconcile("atlas"))
         self.assertEqual(len(atlas.pulls), 1)
 
@@ -188,10 +188,12 @@ class Moves(World):
         old = self.gh.repos["harbor"].files()[".github/workflows/ci.yml"]
         vault = self.gh.repos["vault"]
         vault.commit({**vault.files(), ".github/workflows/ci.yml": old}, [vault.refs["heads/main"]], "calls it", "heads/main")
+        vault.runs = [{"id": 1, "status": "queued", "event": "workflow_dispatch", "display_title": "CI"}, {"id": 2, "status": "in_progress", "event": "push", "display_title": "x"}]
         said = self.setup("y", "", "2", "4", "harbor")
         self.assertEqual((self.code, self.left), (0, ""), said)
         self.assertIn("vault  (private)", said)
         self.assertEqual(vault.files(), {"README.md": "# Vault"}, said)
+        self.assertEqual([r["status"] for r in vault.runs], ["completed", "in_progress"], "what waits is cancelled, what runs comes to its end")
         mine = tomllib.loads(self.mine.files()["standard.toml"])
         self.assertEqual((mine["repositories"], mine["leave_out"]), ("all", [f"id:{self.gh.number('vault')}"]))
         # And one the owner leaves out later, in the dashboard, which only writes it down.

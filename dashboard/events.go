@@ -375,6 +375,10 @@ func (w *Watcher) count(r *Repo) {
 // putRun changes or adds one run, and says whether it did: what is older than what is known is left out.
 func (w *Watcher) putRun(r Run) bool {
 	w.state.mu.Lock()
+	if w.leftOut(r.Repo) {
+		w.state.mu.Unlock()
+		return false
+	}
 	all := slices.Clone(w.state.Runs[r.Repo])
 	at := slices.IndexFunc(all, func(x Run) bool { return x.ID == r.ID })
 	if at >= 0 {
