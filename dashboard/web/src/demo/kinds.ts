@@ -374,7 +374,7 @@ export function needs(w: World): NonNullable<How["needs"]> {
     {
       kind: "release",
       repo: REPO,
-      title: "The release main failed",
+      title: "The release failed",
       text: "Release (minor)",
       link: `/runs/${REPO}/${run["release"]!}`,
       at: ago(30 * HOUR),

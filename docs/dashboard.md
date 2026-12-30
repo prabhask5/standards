@@ -171,6 +171,8 @@ It compares every answer with [the description](../dashboard/openapi.json) and, 
 | Standards | The runs standards held up (those in which nothing of the repository failed; the metrics count the same), and which commit every repository runs | Have every repository run another commit |
 | Settings | A list, with a page behind each row: notifications, the lock of this device, the passcode and passkeys, devices, API tokens, GitHub, [the other services with free machines](machines.md#other-services), whether Dependabot's patch updates merge by themselves once everything passed (in private repositories too; a minor or major one always waits for you), whether "Merge anyway" is on, and the log of everything done here | |
 
+A **release that failed** is under Needs you until a newer one runs or is out, and for a week at most. Of several that failed only the newest is there.
+
 ### A nightly that failed
 
 It is under **Needs you** until you merge a fix. From then on it goes by itself, with or without the dashboard ([how](../ARCHITECTURE.md#after-a-failed-night)); here you can watch it:
