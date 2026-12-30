@@ -1119,7 +1119,7 @@ test("a job's bar has the colour of its lamp, however it ended", async ({ page }
 
 test("a command gets a machine, and the next one goes to the same", async ({ page }) => {
   await page.goto("/machines/new?branch=faster-import");
-  await page.getByLabel("Repository", { exact: true }).selectOption("alex/atlas");
+  await page.getByLabel("Repository").selectOption("alex/atlas");
   await page.getByLabel("Branch").fill("faster-import");
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByText("Say what to run.")).toBeVisible();
