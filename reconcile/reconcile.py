@@ -30,7 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
-from standards_ci import app, github, night, standard  # noqa: E402  (what a failed night's issue says is read as a run reads it)
+from standards_ci import app, github, night, setup, standard  # noqa: E402  (what a failed night's issue says is read as a run reads it)
 from standards_ci import seal as sealed  # noqa: E402
 
 # This repository (owner/name): where the pipeline and the standard live. In Actions it is the
@@ -271,15 +271,17 @@ def called(gh: GitHub, repo: dict) -> str:
 def may_move(gh: GitHub, repo: dict, std: dict, held: list[dict]) -> str:
     """Why a repository that calls another standards does not come over yet, or nothing: one goes first, and the others
     follow once its main is green here. What nobody has tried is then tried on one repository and not on all."""
-    ours = [r for r in held if r["name"] != repo["name"] and called(gh, r) == STANDARDS_REPO]
+    said = std.get("move", {}).get("first")
+    # (Who said which one goes first waits for that one, and not for one that had no CI and was green at once.)
+    ours = [r for r in held if r["name"] != repo["name"] and (not said or said in (r["name"], repo["name"]) or said not in [h["name"] for h in held]) and called(gh, r) == STANDARDS_REPO]
     for r in ours:
         runs = (gh.get(f"/repos/{r['full_name']}/actions/workflows/ci.yml/runs?branch={urllib.parse.quote(r['default_branch'])}&status=completed&per_page=5", ok404=True) or {}).get("workflow_runs", [])
         since = gh.get(f"/repos/{r['full_name']}/commits?path=.github/workflows/ci.yml&sha={urllib.parse.quote(r['default_branch'])}&per_page=1", ok404=True) or []
         moved = since[0]["commit"]["committer"]["date"] if since else ""
         if any(x["conclusion"] == "success" and x["created_at"] >= moved for x in runs):
             return ""
-    first = std.get("move", {}).get("first") or min(held, key=lambda r: (r["private"], r.get("size", 0)))["name"]
-    if repo["name"] == first and not ours:
+    first = said or min(held, key=lambda r: (r["private"], r.get("size", 0)))["name"]
+    if repo["name"] == first and (said or not ours):
         return ""
     return f"it calls {called(gh, repo)} and comes over once {ours[0]['name'] if ours else first} is green here"
 
@@ -669,7 +671,9 @@ def step_night(gh: GitHub, repo: dict, now: float | None = None) -> None:
         return
     since = datetime.fromtimestamp(now - NIGHT_S, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     runs = gh.pages_of(f"/repos/{name}/actions/workflows/ci.yml/runs?branch={urllib.parse.quote(base)}&created=%3E%3D{since}", "workflow_runs")
-    if not any(r["event"] == "schedule" or r["event"] == "workflow_dispatch" and r["display_title"] == "Nightly" for r in runs):
+    # A run that waits for GitHub to begin it has the workflow's name and not yet its own: starting another would only be one more that waits.
+    if not any(r["event"] == "schedule" or r["event"] == "workflow_dispatch" and (r["display_title"] == "Nightly" or r.get("status") == "queued" and r["display_title"] == r.get("name"))
+               for r in runs):
         gh.write("POST", f"/repos/{name}/actions/workflows/ci.yml/dispatches", {"ref": base, "inputs": {"mode": "nightly"}}, "night: there was none")
         return
     check_night(gh, repo, now)
@@ -728,10 +732,14 @@ def main(argv: list[str] | None = None) -> int:
     owner = std["owner"]
     mine = (ROOT / "framework.json").is_file()  # somebody's own copy, and not the framework itself
 
+    if mine and "repositories" not in tomllib.loads(Path(args.standard).read_text()):
+        print("Nobody has said yet which repositories are held to this: `standards setup` is asking.")
+        return 0
+
     def everything() -> list[dict]:
         all_ = gh.pages_of("/installation/repositories?", "repositories") if gh.app else gh.pages("/user/repos?affiliation=owner&sort=full_name")
         return [r for r in all_ if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived") and r["full_name"] != STANDARDS_REPO and r["name"] != "standards-line"
-                and (std.get("repositories", "all") == "all" or r["name"] in std["repositories"])]
+                and standard.holds(std, r)]
     gh.held = functools.cache(everything)
     if args.repo:
         repos = [r for r in (still_there(gh, f"{owner}/{name}") for name in args.repo) if r]
@@ -739,15 +747,27 @@ def main(argv: list[str] | None = None) -> int:
         repos = gh.pages_of("/installation/repositories?", "repositories") if gh.app else gh.pages("/user/repos?affiliation=owner&sort=full_name")
     # (standards-line only carries what sessions ask, docs/machines.md: it has no code and no files to hold.)
     repos = [r for r in repos if r["owner"]["login"] == owner and not r.get("fork") and not r.get("archived") and r["name"] != "standards-line"]
-    held = std.get("repositories", "all")
-    repos = [r for r in repos if held == "all" or r["name"] in held or r["full_name"] == STANDARDS_REPO]
     github.hides(repos)
+    out = [r for r in repos if not standard.holds(std, r) and r["full_name"] != STANDARDS_REPO]
+    repos = [r for r in repos if r not in out]
     # The list endpoint returns abbreviated repositories: no merge settings, no
     # security_and_analysis. Compare against the full object, or every run "changes" everything.
     if not args.repo:
         repos = [r for r in (still_there(gh, r["full_name"]) for r in repos) if r]
 
     failures = 0
+    # One that its owner left out has nothing of the standard any more, however it was said: here, in a terminal or in the dashboard.
+    for repo in out if mine and steps == list(STEPS) else ():
+        if called(gh, repo).split("/")[0] != owner:
+            continue
+        print(f"{repo['full_name']} is left out: its workflow file, its rule and its checklist go")
+        gh.changes += 1
+        if args.apply:
+            try:
+                setup.leave(repo)
+            except (github.Error, urllib.error.URLError) as e:
+                failures += 1
+                print(f"::error title={repo['name']}: leaving::{e}")
     if "ruleset" in steps:
         try:
             gh.anyway = merge_anyway(gh)

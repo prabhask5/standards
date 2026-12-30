@@ -20,9 +20,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "ci"), str(ROOT / "tests/fakes/iphone")]
 import appstore as fake  # noqa: E402
 from standards_ci import appstore, iphone, signing  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent / "fakes"))
+import somebodys  # noqa: E402
 
 PHONE = "00008150-0011223344556677"
 A, B, C = "a" * 40, "b" * 40, "c" * 40
+
+
+def setUpModule():
+    for p in somebodys.settings():
+        p.start()
+        unittest.addModuleCleanup(p.stop)
 
 
 def built(folder: Path, **about) -> bytes:

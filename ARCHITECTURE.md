@@ -3,7 +3,7 @@
 One idea: **a repository should hold its code and its tests, and everything else about checking them should be worked out, set up and repaired in one place.** Two programs come of it:
 
 - **The pipeline**: a reusable GitHub Actions workflow around one Python program, `standards`, which is also the command on your computer. It finds a repository's tests, prepares what they need, runs what a change can affect, decides whose failure a failure is, and publishes releases.
-- **The reconciler**: a scheduled Python program that keeps every repository of an account as [`standard.toml`](standard.toml) says.
+- **The reconciler**: a scheduled Python program that keeps every repository of an account as its owner says: `standard.toml` of their own standards repository over [`defaults.toml`](defaults.toml).
 
 What shaped them:
 
@@ -474,6 +474,8 @@ Runs queue per repository (`concurrency: reconcile-<repo>`, and `reconcile-all` 
 Comparing a live ruleset with the desired one is done on a normalized form (rule types with only the parameters the standard sets), because GitHub adds defaults that would otherwise look like drift.
 
 **The readiness gate.** Requiring `ci / required` on a repository whose CI doesn't produce it would make every PR unmergeable. `pipeline_ready()` allows the ruleset only when the default branch's `ci.yml` calls the pipeline, or when the repository has no workflows at all (the stub PR then produces the check). A third case covers the migration itself: an open pull request from a branch of the repository whose `ci.yml` calls the pipeline. That pull request produces `ci / required` but not the old CI's checks, so the old protection would keep it from ever merging; the reconciler swaps in the standard ruleset while it is open (the run says `#n brings the shared pipeline`). Pull requests from forks and the reconciler's own `standard/files` branch don't count: the reconciler opens that branch on every repository, and counting it would switch protection on repositories nobody has started migrating. Until one of these holds the repository keeps its old protection, and the run says so (`waiting: its CI is not the shared pipeline yet`).
+
+**Which repositories** (`repositories`, `leave_out`): all but some, or some alone. The owner says so in `standards setup`, `standards settings` or the dashboard, and before that nothing is done in any. One that is left out loses its workflow file, its rule, its checklist and the copied secrets at the reconciler's next look (`setup.leave`), and nothing else.
 
 **Per-repository exceptions** (`[repos.<name>]`): `skip` steps, `leave` settings GitHub doesn't offer that repository (auto-merge on a private repository on the free plan), a different `files` map (the community-files repository), `audit_exempt` entries. GitHub answers `200` to a settings change its plan doesn't allow and quietly keeps the old value; `step_settings()` compares the answer with what it sent and names any such setting, since otherwise every run would send it again.
 

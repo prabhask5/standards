@@ -97,7 +97,7 @@ class CannotRun(unittest.TestCase):
 
     def test_a_crate_nobody_published_is_the_repositorys(self):
         # Whoever asks for a release before it is out held eighteen machines for an hour, each asking again and again.
-        said = "error: failed to select a version for the requirement `cestmoi = \"^3.0.0\"`\ncandidate versions found which didn't match: 2.7.0, 2.6.0\nlocation searched: crates.io index\n"
+        said = "error: failed to select a version for the requirement `lampwork = \"^3.0.0\"`\ncandidate versions found which didn't match: 2.7.0, 2.6.0\nlocation searched: crates.io index\n"
         ctx = mock.Mock(dir=repo({"Cargo.toml": ""}), shell=lambda *_, **__: mock.Mock(ok=False, output=said))
         with self.assertRaises(providers.Theirs) as e:
             providers.crates(ctx)

@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "ci"), str(ROOT / "tests/fakes/machine")]
 import host as hosting  # noqa: E402
 from standards_ci import apple, config, machine, providers  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent / "fakes"))
+import somebodys  # noqa: E402
 
 # A key pair made for these tests: it signs nothing else.
 P = 2**521 - 1
@@ -25,6 +27,12 @@ Q = 2**607 - 1
 N, E = P * Q, 65537
 D = pow(E, -1, (P - 1) * (Q - 1))
 WORKFLOW = "alex/standards/.github/workflows/machine.yml@"
+
+
+def setUpModule():
+    for p in somebodys.settings():
+        p.start()
+        unittest.addModuleCleanup(p.stop)
 
 
 def text(b: bytes) -> str:
@@ -145,7 +153,7 @@ class Machine(unittest.TestCase):
         with mock.patch.object(machine.subprocess, "run", side_effect=lambda words, **kw: gh(words, **kw) if words[0] == "gh" else real(words, **kw)):
             self.assertEqual(machine.run(self.root), "failed")
         self.assertEqual(said, [f"gh release download v1.2.0 --repo {machine.owner()}/atlas --pattern atlas-worker --clobber",
-                                f"gh attestation verify atlas-worker --repo {machine.owner()}/atlas --signer-workflow {machine.owner()}/standards/.github/workflows/standards.yml"])
+                                f"gh attestation verify atlas-worker --repo {machine.owner()}/atlas --signer-workflow {somebodys.REPOSITORY}/.github/workflows/standards.yml"])
         self.assertEqual((self.host.states[-1]["why"], self.host.states[-1]["says"]), ("failed", f"--quiet for {self.address}"))
 
     def test_no_other_program_is_run(self):

@@ -132,7 +132,11 @@ class Setup(unittest.TestCase):
         self.assertEqual(date.fromisoformat(phones.renewal("May 1, 2027")).month, 5)
 
     def test_it_knows_whose_standards_it_is(self):
-        self.assertRegex(standard.repository(ROOT), r"^[\w-]+/[\w-]*standards$")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / ".git").mkdir()
+            (Path(d) / ".github/workflows").mkdir(parents=True)
+            (Path(d) / ".github/workflows/ci.yml").write_text("    uses: alex/my-standards/.github/workflows/standards.yml@v2\n")
+            self.assertEqual(standard.repository(d), "alex/my-standards")
 
 
 if __name__ == "__main__":

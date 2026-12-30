@@ -11,6 +11,7 @@ import re
 import tarfile
 import threading
 import urllib.parse
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KEY = ""  # an RSA key, made once by whoever uses this
@@ -105,8 +106,12 @@ class Account:
         self.server.shutdown()
         self.server.server_close()
 
+    @staticmethod
+    def number(name: str) -> int:
+        return 100 + zlib.crc32(name.encode()) % 100_000
+
     def about(self, r: Repo) -> dict:
-        return {"id": 100 + sorted(self.repos).index(r.name), "name": r.name, "full_name": f"{self.login}/{r.name}", "private": r.private, "fork": False, "archived": False, "default_branch": "main", "size": 0 if not r.refs else 40,
+        return {"id": self.number(r.name), "name": r.name, "full_name": f"{self.login}/{r.name}", "private": r.private, "fork": False, "archived": False, "default_branch": "main", "size": 0 if not r.refs else 40,
                 "owner": {"login": self.login, "type": "User"}, "html_url": f"https://github.com/{self.login}/{r.name}", "permissions": {"admin": True}, **r.set}
 
     def answer(self, how: str, path: str, q: dict, body: bytes, headers):

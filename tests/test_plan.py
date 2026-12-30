@@ -55,16 +55,16 @@ class Config(unittest.TestCase):
             [suite.restore]
             run = "tests/e2e/run.sh {system}"
             machines = true
-            needs = ["build:moi"]
+            needs = ["build:lamp"]
             nightly = { systems = ["debian", "fedora", "arch", "rocky", "opensuse"] }
-            [build.moi]
+            [build.lamp]
             script = "make static"
-            files = ["dist/moi"]
+            files = ["dist/lamp"]
             [release]
             when = "asked"
-            binaries = ["moi"]
+            binaries = ["lamp"]
             packages = ["deb", "rpm"]
-            crates = ["cestmoi"]
+            crates = ["lampwork"]
         """, root), [])
 
     def test_the_reference_names_every_key(self):

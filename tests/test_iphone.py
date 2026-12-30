@@ -18,8 +18,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ci"))
 from standards_ci import config, discover, iphone, job, looks, plan, report, runner  # noqa: E402
 from standards_ci.adapters import iphone as adapter  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent / "fakes"))
+import somebodys  # noqa: E402
 
 os.environ.pop("GITHUB_REPOSITORY", None)  # an app is called like its repository, which here is a folder
+
+
+def setUpModule():
+    for p in somebodys.settings():
+        p.start()
+        unittest.addModuleCleanup(p.stop)
 
 
 def made(test: unittest.TestCase, with_=(), **kw) -> Path:
@@ -75,7 +83,7 @@ class Declared(unittest.TestCase):
 
     def test_nothing_of_a_real_app_is_written_into_standards(self):
         """Any repository can have an app: none is named where an app is built, signed or kept."""
-        names = [r"io\.prabhas\.\w", r"\b(stellar|feed|cascade|devrex)\b"]
+        names = [r"io\.prabhas\.\w"]
         for f in [*(ROOT / "ci/standards_ci").rglob("iphone*.py"), ROOT / "ci/standards_ci/looks.py", *(ROOT / "iphone").rglob("*.swift"), *(ROOT / "templates/iphone").rglob("*.*")]:
             if f.is_file():
                 for name in names:

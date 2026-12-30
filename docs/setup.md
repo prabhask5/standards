@@ -12,8 +12,8 @@ standards setup
 | | It makes | Taken back by |
 |---|---|---|
 | **1. Your GitHub App** | An App that belongs to you and stands for you everywhere: here, in CI, in the dashboard. Your browser opens GitHub with everything filled in; you press *Create*, then *Install*. Its key lies on this computer, readable by you alone, and in one secret of your standards repository | `standards remove`, or delete it at GitHub |
-| **2. Your standards repository** | `my-standards`, or the name you type. A copy of the framework and your settings. It is public, because GitHub lets a public repository use only public ones; nothing secret is in it. The name of a private repository stands there only once you choose something of its own for that one | `standards remove` |
-| **3. Your repositories** | In each one you choose, `.github/workflows/ci.yml`: by a pull request that merges by itself once its checks passed, or at once where there was no CI yet. From then on a change reaches `main` only when `ci / required` is green | `standards remove <repository>` |
+| **2. Your standards repository** | `my-standards`, or the name you type. A copy of the framework and your settings. It is public, because GitHub lets a public repository use only public ones; nothing secret is in it. A private repository stands there by its number, and by its name only where you choose something else of its own for it | `standards remove` |
+| **3. Your repositories** | You say which: all, all but some, or only some. In each one you choose, `.github/workflows/ci.yml`: by a pull request that merges by itself once its checks passed, or at once where there was no CI yet. From then on a change reaches `main` only when `ci / required` is green | `standards remove <repository>` |
 
 Whatever is there already is left as it is. When something breaks in the middle, the same command goes on from there and makes nothing twice. The end of each run lists what it changed.
 
@@ -39,7 +39,8 @@ They are in `standard.toml` of your standards repository. `standards settings` c
 
 ```toml
 owner = "alex"
-repositories = "all"               # or the names of some
+repositories = "all"               # each new one as well; or the names of some
+leave_out = ["notes", "id:1234"]   # not these; a private one by its number, since everybody can read this file
 
 [updates]
 when = "by itself"                 # or "when I say so"

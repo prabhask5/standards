@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import functools
 import http.server
 import io
 import json
@@ -451,17 +452,52 @@ def the_repositories(run: Run, name: str, step: str) -> None:
     with talk.Work("Looking which CI they have now…", len(all_)) as w:
         there = _elsewhere(name, all_, w)
     if moving := [r["name"] for r in all_ if r["full_name"] in there]:
-        move(run, name, all_, moving)
+        talk.rows(Now=f"{len(moving)} of them call another standards already.",
+                  Chosen="these call yours from now on. One that is left out loses the shared workflow file and its rule, and keeps its code and its tests.", Undo="`standards settings`.")
+        took = which(name, all_, set(moving))
+        if went := [r for r in all_ if r["name"] in moving and r not in took]:
+            with talk.Work("Taking out what you left out…", len(went)) as w:
+                for i, r in enumerate(went):
+                    w.say(r["name"], i)
+                    leave(r)
+            talk.done(f"{', '.join(r['name'] for r in went)}: without standards now")
+        if come := [r["name"] for r in took if r["name"] in moving]:
+            move(run, name, all_, come)
+        if new := [r for r in took if r["name"] not in moving]:
+            hold(run, name, new)
         return
     talk.rows(Now="nothing was changed in any of them.",
               Chosen="each gets one small file, .github/workflows/ci.yml, by a pull request that merges by itself once its checks passed. After that a change reaches main only when its checks are green.",
               Undo="`standards remove <repository>`.")
-    talk.say("Which ones?")
-    n = talk.pick("", [f"All {len(all_)}" if len(all_) > 1 else all_[0]["name"], "Let me choose", "None yet"])
-    took = all_ if n == 0 else [] if n == 2 else [all_[i] for i in sorted(talk.choose([r["name"] for r in all_], set()))]
-    write(name, lambda t: toml.put(t, (), "repositories", "all" if n == 0 else [r["name"] for r in took]), "Which repositories are held to the standard")
-    if took:
+    if took := which(name, all_, set()):
         hold(run, name, took)
+
+
+def named(r: dict) -> str:
+    return r["name"] + ("  (private)" if r["private"] else "")
+
+
+def which(name: str, all_: list[dict], had: set[str]) -> list[dict]:
+    """Which repositories are held to the standard: the owner says, and what they say is written into their settings."""
+    talk.say("Which ones?")
+    n = talk.pick("", [f"All {len(all_)}, and each new one", "All but some, and each new one", "Only some", "None yet"])
+    if n == 1:
+        talk.say("Which ones are left out?")
+        off = talk.choose([named(r) for r in all_], set())
+        took = [r for i, r in enumerate(all_) if i not in off]
+    elif n == 2:
+        on = talk.choose([named(r) for r in all_], {i for i, r in enumerate(all_) if r["name"] in had})
+        took = [r for i, r in enumerate(all_) if i in on]
+    else:
+        took = all_ if n == 0 else []
+    write(name, lambda t: _says_which(t, all_, took, n < 2), "Which repositories are held to the standard")
+    return took
+
+
+def _says_which(text: str, all_: list[dict], took: list[dict], new_ones: bool) -> str:
+    """The settings with these repositories. `new_ones`: also each that is made from now on."""
+    out = [standard.word(r) for r in all_ if r not in took] if new_ones else []
+    return toml.put(toml.put(text, (), "leave_out", out or None), (), "repositories", "all" if new_ones else [standard.word(r) for r in took])
 
 
 def _elsewhere(name: str, all_: list[dict], w: talk.Work | None = None) -> set[str]:
@@ -478,7 +514,11 @@ def _elsewhere(name: str, all_: list[dict], w: talk.Work | None = None) -> set[s
 def move(run: Run, name: str, all_: list[dict], moving: list[str]) -> None:
     """Repositories that call another standards already come over one after the other."""
     small = min((r for r in all_ if r["name"] in moving), key=lambda r: (r["private"], r.get("size", 0)))["name"]
-    talk.rows(Now=f"{len(moving)} of them call another standards already.",
+    if len(moving) == 1:
+        hold(run, name, [next(r for r in all_ if r["name"] == small)])
+        return
+    talk.say()
+    talk.rows(Now=f"{len(moving)} of these call another standards.",
               Typed="which one comes over first, by a pull request that changes one line. Once its main is green here the others follow by themselves, within six hours.",
               If_empty=f"{small}, the smallest.", Undo="`standards remove <repository>`, or its file as it was.")
 
@@ -488,16 +528,12 @@ def move(run: Run, name: str, all_: list[dict], moving: list[str]) -> None:
         return said
     first = talk.until("Which one first:", good, small)
 
-    def change(t: str) -> str:
-        t = toml.put(t, ("move",), "first", first)
-        return t if "repositories" in tomllib.loads(t) else toml.put(t, (), "repositories", "all")
-    write(name, change, f"{first} comes over first")
+    write(name, lambda t: toml.put(t, ("move",), "first", first), f"{first} comes over first")
     hold(run, name, [next(r for r in all_ if r["name"] == first)])
 
 
 def _which(std: dict, all_: list[dict]) -> list[dict]:
-    said = std.get("repositories", "all")
-    return [r for r in all_ if said == "all" or r["name"] in said]
+    return [r for r in all_ if standard.holds(std, r)]
 
 
 def _mine(name: str) -> dict:
@@ -590,6 +626,19 @@ def ready() -> str:
     return name
 
 
+def _in_or_out(text: str, repo: dict, held: bool) -> str:
+    """The settings with this one repository held to the standard, or not. What is said of the others and of new ones stays."""
+    said, both = tomllib.loads(text), {repo["name"], f"id:{repo['id']}"}
+    all_ = said.get("repositories", "all") == "all"
+    if out := [x for x in said.get("leave_out", []) if x not in both] + ([standard.word(repo)] if all_ and not held else []):
+        text = toml.put(text, (), "leave_out", out)
+    else:
+        text = toml.put(text, (), "leave_out", None)
+    if not all_:
+        text = toml.put(text, (), "repositories", [x for x in said["repositories"] if x not in both] + ([standard.word(repo)] if held else []))
+    return text
+
+
 def add(repo: str) -> int:
     name = ready()
     repo = repo.split("/")[-1]
@@ -598,8 +647,7 @@ def add(repo: str) -> int:
         raise Stopped(f"You have no repository {repo} that your App sees. (A fork or an archived one has no CI of its own.)")
 
     def change(t: str) -> str:
-        said = tomllib.loads(t).get("repositories", "all")
-        return t if said == "all" else toml.put(t, (), "repositories", sorted({*said, there["name"]}))
+        return _in_or_out(t, there, True)
     write(name, change, f"{there['name']} is held to the standard")
     hold(Run(), name, [there])
     return 0
@@ -620,8 +668,7 @@ def take_out(repo: str) -> int:
         return 0
 
     def change(t: str) -> str:
-        said = tomllib.loads(t).get("repositories", "all")
-        return toml.put(t, (), "repositories", sorted({r["name"] for r in all_} - {there["name"]} if said == "all" else set(said) - {there["name"]}))
+        return _in_or_out(t, there, False)
     write(name, change, f"{there['name']} is no longer held to the standard")
     leave(there)
     n = changed(f"{there['full_name']} no longer calls {name}", {"add": there["name"]})
@@ -639,6 +686,13 @@ def leave(repo: dict) -> None:
     for r in _get(f"repos/{full}/rulesets") or []:
         if r["name"] == std["ruleset"]["name"]:
             github.call("DELETE", f"repos/{full}/rulesets/{r['id']}")
+    with contextlib.suppress(github.Error):
+        for i in github.every(f"repos/{full}/issues", state="open"):
+            if i["title"] == "Repository standards" and "pull_request" not in i:
+                github.call("PATCH", f"repos/{full}/issues/{i['number']}", {"state": "closed", "state_reason": "not_planned"})
+    for what in ("variables/STANDARD_CHECKLIST", "variables/STANDARD_SECRETS", *(f"secrets/{x}" for x in std["secrets"]["copy"])):
+        with contextlib.suppress(github.Error):  # (it was not there)
+            github.call("DELETE", f"repos/{full}/actions/{what}")
     here = [f for f in FILES if (got := _get(f"repos/{full}/contents/{f}?ref={base}")) and "Managed by " in base64.b64decode(got["content"]).decode()]
     if not here:
         return
@@ -935,11 +989,11 @@ def choices() -> int:
                 _change(name, lambda t: toml.put(t, ("updates",), "when", "when I say so" if by_itself else "by itself"), "new versions " + ("wait for a word of yours" if by_itself else "come by themselves"))
         elif n == 1:
             talk.say("Which repositories are held to the standard")
-            on = talk.choose([r["name"] for r in owned], {i for i, r in enumerate(owned) if r in took})
+            on = talk.choose([named(r) for r in owned], {i for i, r in enumerate(owned) if r in took})
             new = [r for i, r in enumerate(owned) if i in on]
             went, came = [r for r in took if r not in new], [r for r in new if r not in took]
             if went or came:
-                _change(name, lambda t: toml.put(t, (), "repositories", "all" if len(new) == len(owned) else [r["name"] for r in new]),
+                _change(name, lambda t: functools.reduce(lambda t, r: _in_or_out(t, r, r in came), [*went, *came], t),
                         "; ".join(x for x in (", ".join(r["name"] for r in came) and f"in: {', '.join(r['name'] for r in came)}", ", ".join(r["name"] for r in went) and f"out: {', '.join(r['name'] for r in went)}") if x))
                 for r in went:
                     leave(r)

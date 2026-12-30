@@ -36,6 +36,18 @@ def read(path: Path) -> dict:
     return over(tomllib.loads(base.read_text()), own) if base.is_file() else own
 
 
+def word(repo: dict) -> str:
+    """What a repository is called in the settings, which everybody can read: a private one by its number."""
+    return f"id:{repo['id']}" if repo["private"] else repo["name"]
+
+
+def holds(std: dict, repo: dict) -> bool:
+    """Whether its owner holds this repository to the standard."""
+    named = lambda of: repo["name"] in of or f"id:{repo['id']}" in of  # noqa: E731
+    some = std.get("repositories", "all")
+    return (some == "all" or named(some)) and not named(std.get("leave_out", []))
+
+
 def folder() -> Path:
     return Path(os.environ.get("STANDARDS_CONFIG") or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "standards")
 
