@@ -98,6 +98,60 @@ test("every page opens, fits the screen, has one heading, and nothing in it is o
   }
 });
 
+test("a word with no place to break it makes no page wider and is not cut", async ({ page }) => {
+  const long = " a_branch_named_by_a_program_that_never_uses_a_space_or_a_hyphen_in_what_it_writes_down 🚂 مرحبا";
+  const grow = (v: unknown, key = ""): unknown =>
+    Array.isArray(v)
+      ? v.map((x) => grow(x, key))
+      : v && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, grow(x, k)]))
+        : typeof v === "string" && /^(title|text|summary|branch|author|says|name|device|suite)$/.test(key) && !v.includes("/")
+          ? v + long
+          : v;
+  await page.route(/\/api\/v1\/(?!session|live|words)/, async (route) => {
+    const got = route.request().method() === "GET" ? await route.fetch().catch(() => undefined) : undefined;
+    if (!got) return route.continue().catch(() => undefined);
+    if (!got.headers()["content-type"]?.includes("json")) return route.fulfill({ response: got });
+    await route.fulfill({ response: got, json: grow(await got.json()) });
+  });
+  if (phone(page)) await page.setViewportSize({ width: 320, height: 568 }); // (the smallest iPhone, or a larger one's Display Zoom)
+  const wide = page.viewportSize()!.width;
+  const { runs } = await (await page.request.get("/api/v1/runs")).json();
+  for (const path of [
+    "/",
+    "/pulls",
+    "/pulls/alex/atlas/212",
+    `/runs/${runs[0].repo}/${runs[0].id}`,
+    "/tests",
+    "/repos/alex/atlas",
+    "/settings/devices",
+  ]) {
+    await page.goto(path);
+    await expect(page.locator("main .waiting"), path).toHaveCount(0);
+    await expect(
+      page
+        .getByText(/a_branch_named_by_a_program/)
+        .filter({ visible: true })
+        .first(),
+      path,
+    ).toBeVisible();
+    const off = await page.evaluate((wide) => {
+      const cut = [...document.querySelectorAll("main *")].filter((e) => {
+        const s = getComputedStyle(e);
+        return (
+          /hidden|clip/.test(s.overflowX) &&
+          s.textOverflow !== "ellipsis" &&
+          !e.closest(".sr") &&
+          !e.querySelector("canvas, svg") &&
+          e.scrollWidth > e.clientWidth + 1
+        );
+      });
+      return [document.documentElement.scrollWidth - wide, ...cut.map((e) => e.className)];
+    }, wide);
+    expect(off, path).toEqual([0]);
+  }
+});
+
 test("while it is read, every page shows its own shape, and what comes stands where that stood", async ({ page }) => {
   let hold = true;
   const held: (() => void)[] = [];
@@ -550,6 +604,7 @@ test("before its first test a suite shows what it is getting ready", async ({ pa
 test("a repository says what is missing, and runs one suite where it is asked to", async ({ page }) => {
   await page.goto("/repos/alex/atlas");
   await expect(page.getByText("7 of 9 are as the standard asks.")).toBeVisible();
+  await expect(page.locator(".plate > .row", { hasText: "Nightly" })).toHaveText("NightlyPassed");
   const cells = await page.locator(".asked .cell").evaluateAll((all) => all.map((el) => el.getBoundingClientRect().height));
   expect(new Set(cells).size, "every cell is as high as the others").toBe(1);
   const lacks = page.getByRole("button", { name: "SECURITY.md" });

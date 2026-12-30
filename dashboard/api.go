@@ -826,7 +826,7 @@ func (s *Server) detail(ctx context.Context, run Run) (*Detail, error) {
 	jobs := []Job{}
 	parts := map[string]*JobRec{}
 	if err := together(
-		func() (err error) { jobs, err = s.watch.jobs(ctx, run.Repo, run.ID); return err },
+		func() (err error) { jobs, err = s.watch.jobsOnce(ctx, run); return err },
 		func() (err error) {
 			if rec := s.store.Record(run.Repo, run.ID); rec != nil && !run.Ended.IsZero() {
 				for i := range rec.Jobs {
