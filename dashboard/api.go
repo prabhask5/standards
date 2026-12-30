@@ -1403,6 +1403,10 @@ var version = sync.OnceValue(func() string {
 // a sign-in in front of the dashboard can leave it open.
 const demo = "/demo"
 
+// asked is said of what has no name of its content: it is asked for each time. `private` is for Cloudflare: what it may
+// keep itself it hands on as good for four hours, whatever this says.
+const asked = "private, no-cache"
+
 // page serves the built interface; every address the page itself routes gets index.html. What it is made of is
 // there twice, under / and under /demo, because the one may be behind a sign-in that the other is not.
 func page(files http.FileSystem) http.Handler {
@@ -1415,7 +1419,7 @@ func page(files http.FileSystem) http.Handler {
 		if path == "/sw.js" { // it is of this version: another one, and the browser fetches everything anew
 			if data, err := wholePage(files, path); err == nil {
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("Cache-Control", asked)
 				w.Header().Set("Service-Worker-Allowed", strings.TrimSuffix(root, "/")+map[bool]string{true: "/"}[root == "/"])
 				_, _ = w.Write(bytes.Replace(data, []byte("__VERSION__"), []byte(version()), 1))
 				return
@@ -1426,7 +1430,7 @@ func page(files http.FileSystem) http.Handler {
 			if strings.HasPrefix(path, "/assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else { // its name says nothing of what is in it: what stands in front of the dashboard would hand out an old one
-				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("Cache-Control", asked)
 			}
 			http.StripPrefix(strings.TrimSuffix(root, "/"), static).ServeHTTP(w, r)
 			return
@@ -1441,7 +1445,7 @@ func page(files http.FileSystem) http.Handler {
 		if root != "/" {
 			data = bytes.Replace(data, []byte("manifest.webmanifest"), []byte("demo.webmanifest"), 1)
 		}
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", asked)
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(data))
 	})
 }
