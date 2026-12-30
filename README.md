@@ -169,6 +169,7 @@ It is one of a kind: self-hosted, for one person, with a demo and an iPhone app.
 | secrets | copies the secrets that `standard.toml` names |
 | start | a repository without any workflow gets the workflow, the pre-push hook and a LICENSE on its default branch at once, an empty one too |
 | files | a pull request when the workflow or the pre-push hook is out of date, which merges by itself once its checks passed |
+| leftovers | deletes the branches nobody needs: a day after their pull request ended, merged or not, and two weeks after the last push where there is none. `[branches] keep` names those that stay |
 | night | starts the nightly run of a repository that had none, where there is no dashboard to start it, or it did not; has what is left of a failed one checked again when standards has a newer version |
 | audit | one issue that lists what the repository lacks (a description, README, ARCHITECTURE.md, …), closed when it is complete |
 

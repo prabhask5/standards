@@ -553,17 +553,58 @@ class Leftovers(unittest.TestCase):
         at = "/repos/prabhask5/x/git/commits/"
         gh = FakeGitHub({"/repos/prabhask5/x/git/matching-refs/heads/standards/run-": [
             {"ref": "refs/heads/standards/run-old", "object": {"sha": "a"}}, {"ref": "refs/heads/standards/run-new", "object": {"sha": "b"}}],
-            at + "a": {"committer": {"date": "2026-12-20T00:00:00Z"}}, at + "b": {"committer": {"date": "2026-12-21T12:00:00Z"}}})
-        reconcile.step_leftovers(gh, repo(), now=1797897600)  # 2026-12-22T00:00Z
+            "/repos/prabhask5/x/branches": [], at + "a": {"committer": {"date": "2026-12-20T00:00:00Z"}}, at + "b": {"committer": {"date": "2026-12-21T12:00:00Z"}}})
+        reconcile.step_leftovers(gh, repo(), STD, now=1797897600)  # 2026-12-22T00:00Z
         self.assertEqual([p for _, p, _ in gh.sent], ["/repos/prabhask5/x/git/refs/heads/standards/run-old"])
 
     def test_the_pictures_of_a_pull_request_go_two_weeks_after_it_ended(self):
         ref = "refs/heads/standards/pictures-"
         gh = FakeGitHub({"/repos/prabhask5/x/git/matching-refs/heads/standards/pictures-": [{"ref": f"{ref}{n}"} for n in (1, 2, 3, 4, "mine")],
-                         "/repos/prabhask5/x/pulls/1": {"closed_at": "2026-12-07T00:00:00Z"}, "/repos/prabhask5/x/pulls/2": {"closed_at": "2026-12-09T00:00:00Z"},
+                         "/repos/prabhask5/x/branches": [], "/repos/prabhask5/x/pulls/1": {"closed_at": "2026-12-07T00:00:00Z"}, "/repos/prabhask5/x/pulls/2": {"closed_at": "2026-12-09T00:00:00Z"},
                          "/repos/prabhask5/x/pulls/3": {"closed_at": None}})  # 4 was never a pull request
-        reconcile.step_leftovers(gh, repo(), now=1797897600)  # 2026-12-22T00:00Z
+        reconcile.step_leftovers(gh, repo(), STD, now=1797897600)  # 2026-12-22T00:00Z
         self.assertEqual([p.rpartition("-")[2] for _, p, _ in gh.sent], ["1", "4"])
+
+    NOW = 1797897600  # 2026-12-22T00:00Z
+    AT = "/repos/prabhask5/x"
+
+    def goes(self, branches, closed=(), open_=(), pushed=None, std=STD, **more):
+        """Which of these branches go. `closed` and `open_`: (branch, its last commit, when it ended or what it goes into)."""
+        def pull(n, head, sha, **kw):
+            return {"number": n, "head": {"ref": head, "sha": sha}, "base": {"ref": "main"}, **kw}
+        gh = FakeGitHub({f"{self.AT}/branches": [{"name": "main", "commit": {"sha": "m"}}] + [{"name": b, "commit": {"sha": f"sha-{b}"}, **more} for b in branches],
+                         f"{self.AT}/pulls?state=open": [pull(9, h, "x", base={"ref": b}) for h, b in open_],
+                         **{f"{self.AT}/pulls?state=closed&head=prabhask5%3A{b.replace('/', '%2F')}": [pull(7, b, sha, closed_at=at)] for b, sha, at in closed},
+                         **{f"{self.AT}/pulls?state=closed&head=prabhask5%3A{b.replace('/', '%2F')}": [] for b in branches if b not in [c[0] for c in closed]},
+                         **{f"{self.AT}/activity?ref=refs%2Fheads%2F{b.replace('/', '%2F')}&per_page=1": [{"timestamp": at}] for b, at in (pushed or {}).items()}})
+        reconcile.step_leftovers(gh, repo(), std, now=self.NOW)
+        self.assertEqual({m for m, _, _ in gh.sent} - {"DELETE"}, set())
+        return [p.removeprefix(f"{self.AT}/git/refs/heads/") for _, p, _ in gh.sent]
+
+    def test_a_branch_goes_a_day_after_its_pull_request_ended(self):
+        old, new = "2026-12-20T00:00:00Z", "2026-12-21T12:00:00Z"
+        self.assertEqual(self.goes(["claude/old", "new"], closed=[("claude/old", "sha-claude/old", old), ("new", "sha-new", new)]), ["claude/old"])
+
+    def test_what_was_pushed_after_the_pull_request_ended_waits_two_weeks(self):
+        ended = [("more", "sha-before", "2026-12-01T00:00:00Z")]
+        self.assertEqual(self.goes(["more"], closed=ended, pushed={"more": "2026-12-10T00:00:00Z"}), [])
+        self.assertEqual(self.goes(["more"], closed=ended, pushed={"more": "2026-12-07T00:00:00Z"}), ["more"])
+
+    def test_a_branch_without_a_pull_request_goes_two_weeks_after_its_last_push(self):
+        self.assertEqual(self.goes(["tried", "at-work"], pushed={"tried": "2026-12-01T00:00:00Z", "at-work": "2026-12-20T00:00:00Z"}), ["tried"])
+
+    def test_one_nobody_can_say_the_age_of_stays(self):
+        self.assertEqual(self.goes(["odd"]), [])
+
+    def test_an_open_pull_request_keeps_both_its_branches(self):
+        old = "2026-11-01T00:00:00Z"
+        self.assertEqual(self.goes(["top", "under"], open_=[("top", "under")], closed=[("top", "sha-top", old)], pushed={"under": old}), [])
+
+    def test_protected_ones_and_those_to_keep_stay(self):
+        old = {"gh-pages": "2026-11-01T00:00:00Z", "release/2": "2026-11-01T00:00:00Z", "context": "2026-11-01T00:00:00Z"}
+        self.assertEqual(self.goes(list(old), pushed=old), ["context"])
+        self.assertEqual(self.goes(list(old), pushed=old, std={**STD, "branches": {"keep": ["context", "gh-pages", "release/*"]}}), [])
+        self.assertEqual(self.goes(["context"], pushed=old, protected=True), [])
 
 
 class Night(unittest.TestCase):
