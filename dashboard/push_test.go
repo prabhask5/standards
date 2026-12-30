@@ -403,7 +403,7 @@ func TestTheReconcilerIsToldOfOnceWhenItBreaksAndOnceWhenItWorks(t *testing.T) {
 	id := int64(70000)
 	ran := func(conclusion, event, who string) {
 		id++
-		w.fake.Reconciled("alex/standards", id, conclusion, event, who, "feed: ruleset", "403 Resource not accessible\nmore of it")
+		w.fake.Reconciled("alex/standards", id, conclusion, event, who, "harbor: ruleset", "403 Resource not accessible\nmore of it")
 		w.s.watch.lookAtReconciler(context.Background())
 		w.s.watch.lookAtReconciler(context.Background())
 	}
@@ -415,7 +415,7 @@ func TestTheReconcilerIsToldOfOnceWhenItBreaksAndOnceWhenItWorks(t *testing.T) {
 	ran("failure", "schedule", "User")
 	ran("failure", "workflow_dispatch", "Bot")
 	got := last()
-	if len(got) != 1 || got[0].Title != "The reconciler failed" || got[0].Kind != "system" || got[0].Text != "At feed: ruleset: 403 Resource not accessible" || got[0].Go == nil || !strings.HasSuffix(got[0].Go.URL, "/runs/70003") {
+	if len(got) != 1 || got[0].Title != "The reconciler failed" || got[0].Kind != "system" || got[0].Text != "At harbor: ruleset: 403 Resource not accessible" || got[0].Go == nil || !strings.HasSuffix(got[0].Go.URL, "/runs/70003") {
 		t.Fatalf("broken, it says %+v", got)
 	}
 	ran("success", "schedule", "User")

@@ -129,12 +129,12 @@ class Core(World):
     def test_a_name_that_is_taken_and_only_some_repositories(self):
         self.gh.repos["my-standards"] = account.Repo("my-standards", files={"notes.md": "something else"})
         self.gh.repos["hidden"] = account.Repo("hidden", private=True, files={"framework.json": "{}"})
-        said = self.setup("y", "my-standards", "bad name", "hidden", "ci", "2", "1 3")
+        said = self.setup("y", "my-standards", "bad name", "hidden", "ci", "3", "1 3")
         self.assertEqual(self.code, 0, said)
         for why in ("is taken, by a repository of yours", "has other things in it", "Letters, digits", "GitHub lets a public repository use only public ones. Another"):
             self.assertIn(why, " ".join(said.split()))
         files = self.gh.repos["ci"].files()
-        self.assertEqual(tomllib.loads(files["standard.toml"])["repositories"], ["atlas", "hidden"])
+        self.assertEqual(tomllib.loads(files["standard.toml"])["repositories"], ["atlas", f"id:{self.gh.number('hidden')}"], "a private one is not named where everybody reads")
         self.assertIn("alex/ci/", self.gh.repos["atlas"].files()[".github/workflows/ci.yml"])
         self.assertEqual(self.gh.repos["vault"].files(), {"README.md": "# Vault"})
 
@@ -162,7 +162,7 @@ class Moves(World):
         return out.getvalue()
 
     def test_one_comes_over_first_and_the_others_once_it_is_green(self):
-        said = self.setup("y", "", "nothing", "harbor")
+        said = self.setup("y", "", "1", "nothing", "harbor")
         self.assertEqual(self.code, 0, said)
         self.assertIn("Your settings come from alex/standards", said)
         mine = tomllib.loads(self.mine.files()["standard.toml"])
@@ -176,6 +176,30 @@ class Moves(World):
         harbor.runs = [{"conclusion": "success", "created_at": "2026-12-29T09:00:00Z"}]
         self.assertIn("files: open pull request", self.reconcile("atlas"))
         self.assertEqual(len(atlas.pulls), 1)
+
+    def test_nothing_is_done_before_the_owner_said_with_which(self):
+        # The push that makes the copy starts its reconciler, while the third question is still on the screen.
+        self.setup("y", "")
+        self.gh.repos["my-standards"].commit({**self.mine.files(), "standard.toml": 'owner = "alex"\n'}, [self.mine.refs["heads/main"]], "x", "heads/main")
+        self.assertIn("Nobody has said yet", self.reconcile("harbor"))
+        self.assertEqual(self.gh.repos["harbor"].pulls, [])
+
+    def test_one_that_is_left_out_loses_what_it_had_from_before(self):
+        old = self.gh.repos["harbor"].files()[".github/workflows/ci.yml"]
+        vault = self.gh.repos["vault"]
+        vault.commit({**vault.files(), ".github/workflows/ci.yml": old}, [vault.refs["heads/main"]], "calls it", "heads/main")
+        said = self.setup("y", "", "2", "4", "harbor")
+        self.assertEqual((self.code, self.left), (0, ""), said)
+        self.assertIn("vault  (private)", said)
+        self.assertEqual(vault.files(), {"README.md": "# Vault"}, said)
+        mine = tomllib.loads(self.mine.files()["standard.toml"])
+        self.assertEqual((mine["repositories"], mine["leave_out"]), ("all", [f"id:{self.gh.number('vault')}"]))
+        # And one the owner leaves out later, in the dashboard, which only writes it down.
+        setup.write("alex/my-standards", lambda t: toml.put(t, (), "leave_out", ["atlas"]), "x")
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "FAKE"}):
+            said = self.reconcile()
+        self.assertIn("alex/atlas is left out", said)
+        self.assertNotIn(".github/workflows/ci.yml", self.gh.repos["atlas"].files())
 
     def test_the_one_from_before_leaves_what_came_over_alone(self):
         r = self.gh.repos["atlas"]
@@ -208,10 +232,11 @@ class After(World):
         self.assertNotIn(".github/workflows/ci.yml", atlas.files())
         self.assertIn("count.py", atlas.files())
         self.assertEqual(atlas.rulesets, [])
-        self.assertEqual(tomllib.loads(self.mine.files()["standard.toml"])["repositories"], ["harbor", "vault"])
+        mine = lambda: tomllib.loads(self.mine.files()["standard.toml"])  # noqa: E731
+        self.assertEqual((mine()["repositories"], mine()["leave_out"]), ("all", ["atlas"]), "a new one is still held to it")
         said = self.setup(what="atlas")
         self.assertIn("alex/my-standards", atlas.files()[".github/workflows/ci.yml"], said)
-        self.assertIn("atlas", tomllib.loads(self.mine.files()["standard.toml"])["repositories"])
+        self.assertNotIn("leave_out", mine())
 
     def test_all_of_it_goes_away(self):
         said = self.run_(setup.remove, "yes")
@@ -270,7 +295,7 @@ class After(World):
         self.assertIn("There is no change 99", said)
         # Fewer repositories: the one that goes loses its file, by a pull request of its own.
         said = self.run_(setup.choices, "2", "2 3", "6")
-        self.assertEqual(mine()["repositories"], ["harbor", "vault"], said)
+        self.assertEqual((mine()["repositories"], mine()["leave_out"]), ("all", ["atlas"]), said)
         self.assertNotIn(".github/workflows/ci.yml", self.gh.repos["atlas"].files())
 
     def test_apps_have_the_dashboards_domain_the_other_way_round(self):

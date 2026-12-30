@@ -16,13 +16,21 @@ sys.path.insert(0, str(ROOT / "reconcile"))
 import reconcile  # noqa: E402
 
 from standards_ci import standard  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent / "fakes"))
+import somebodys  # noqa: E402
 
 STD = standard.over(tomllib.loads((ROOT / "defaults.toml").read_text()), {
     "owner": "prabhask5",
-    "audit": {"license_holder": "Claude Code", "checkable": {"only": {"A demo of every screen and state, on invented data": ["stellar", "cascade", "feed", "devbox", "moi", "standards"]}}},
-    "repos": {"dotfiles": {"skip": ["ruleset", "secret_scanning", "files", "audit", "secrets"], "leave": ["allow_auto_merge"]},
+    "audit": {"license_holder": "Claude Code", "checkable": {"only": {"A demo of every screen and state, on invented data": ["lantern", "harbor", "standards"]}}},
+    "repos": {"papers": {"skip": ["ruleset", "secret_scanning", "files", "audit", "secrets"], "leave": ["allow_auto_merge"]},
               "standards": {"skip": ["files"], "audit_exempt": ["Dockerfile | install.sh | deploy | */Dockerfile | wrangler.jsonc | wrangler.toml"]},
-              "compiler-ui": {"audit_exempt": ["An API for everything its screens do, described (OpenAPI)", "Stand-ins for outside services, which can fail on request"]}}})
+              "almanac": {"audit_exempt": ["An API for everything its screens do, described (OpenAPI)", "Stand-ins for outside services, which can fail on request"]}}})
+
+
+def setUpModule():
+    for p in somebodys.settings({**STD, "owner": "prabhask5"}):
+        p.start()
+        unittest.addModuleCleanup(p.stop)
 
 
 class FakeGitHub(reconcile.GitHub):
@@ -49,7 +57,7 @@ class FakeGitHub(reconcile.GitHub):
 
 
 def repo(**kw) -> dict:
-    r = {"full_name": "prabhask5/x", "name": "x", "private": False, "default_branch": "main", "description": "What it is.",
+    r = {"full_name": "prabhask5/x", "name": "x", "id": 7, "private": False, "default_branch": "main", "description": "What it is.",
          "owner": {"login": "prabhask5"}, **{k: v for k, v in STD["settings"].items()}}
     r.update(kw)
     return r
@@ -107,9 +115,9 @@ class Settings(unittest.TestCase):
         self.assertIn("GitHub kept allow_auto_merge=False", out.getvalue())
         self.assertIn("leave = [...] under [repos.x]", out.getvalue())
 
-    def test_dotfiles_leaves_auto_merge(self):
+    def test_one_with_an_exception_leaves_auto_merge(self):
         gh = FakeGitHub({})
-        reconcile.step_settings(gh, repo(name="dotfiles", private=True, allow_auto_merge=False), STD)
+        reconcile.step_settings(gh, repo(name="papers", private=True, allow_auto_merge=False), STD)
         self.assertEqual(gh.sent, [])
 
     def test_compliant_repository_is_untouched(self):
@@ -652,9 +660,9 @@ class Audit(unittest.TestCase):
         return [" ".join(x) for x in said]
 
     def test_names_what_keeps_an_agent_from_checking_a_repository_with_screens(self):
-        self.assertEqual(self.lacks("stellar", "web/app.tsx"), ["An API", "A demo", "Stand-ins for"])
-        self.assertEqual(self.lacks("stellar", "web/app.tsx", "db/migrations/0001_core.sql"), ["An API", "A demo", "Invented data", "Stand-ins for"])
-        self.assertEqual(self.lacks("stellar", "web/app.tsx", "api/openapi.json", "web/demo/world.ts", "tests/fakes/mail.ts"), [])
+        self.assertEqual(self.lacks("lantern", "web/app.tsx"), ["An API", "A demo", "Stand-ins for"])
+        self.assertEqual(self.lacks("lantern", "web/app.tsx", "db/migrations/0001_core.sql"), ["An API", "A demo", "Invented data", "Stand-ins for"])
+        self.assertEqual(self.lacks("lantern", "web/app.tsx", "api/openapi.json", "web/demo/world.ts", "tests/fakes/mail.ts"), [])
 
     def test_asks_nothing_about_screens_of_a_repository_without_any(self):
         self.assertEqual(self.lacks("x", "src/main.rs", "tests/fixtures/page.tsx", "dev/compose.yml", "db/a.sql"), [])
@@ -663,7 +671,7 @@ class Audit(unittest.TestCase):
         self.assertEqual(self.lacks("x", "web/app.tsx"), ["An API", "Stand-ins for"])
 
     def test_leaves_out_what_a_repository_has_no_use_for(self):
-        self.assertEqual(self.lacks("compiler-ui", "src/routes/page.svelte"), [])
+        self.assertEqual(self.lacks("almanac", "src/routes/page.svelte"), [])
 
 
 class Listing(unittest.TestCase):

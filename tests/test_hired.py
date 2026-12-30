@@ -150,7 +150,7 @@ class Request(unittest.TestCase):
     def test_it_is_passed_on_whole_and_asks_for_one_answer(self):
         self.assertEqual(self.passed(b"GET /a?b HTTP/1.1\r\nHost: localhost:3000\r\nConnection: keep-alive\r\nAccept: */*\r\n\r\nGET /next"),
                          b"GET /a?b HTTP/1.1\r\nHost: localhost:3000\r\nAccept: */*\r\nConnection: close\r\n\r\n")
-        self.assertIn(b"\r\nHost: moi.example.com\r\n", self.passed(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n", "moi.example.com"))
+        self.assertIn(b"\r\nHost: lamp.example.com\r\n", self.passed(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n", "lamp.example.com"))
         self.assertEqual(self.passed(b""), b"")
 
     def test_its_body_however_it_is_sent(self):

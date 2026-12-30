@@ -5,8 +5,10 @@
 # Nothing in this file is anybody's own: whose repositories, the dashboard's address, exceptions and names go into
 # `standard.toml`, which `standards settings` and the dashboard's Settings write.
 
-# Which repositories: "all", or the names of some.
+# Which repositories: "all", which is each new one as well, or the names of some.
 repositories = "all"
+# And which of these not. A private one is written by its number (id:123), here and above: this file may be read by all.
+leave_out = []
 
 [updates]
 # A new version of the framework goes into a copy of it by itself, is tried on the owner's repositories, and only then

@@ -5,7 +5,7 @@ description: Audit a repository against the repository standard and bring it up 
 
 # Repository standard
 
-Every repository of an account that follows the standard meets it. This skill is part of the standard's agent kit: the standards repository (below, `<kit>`) is three folders up from this file, and every link below points into it, so what you read is the standard as it is in the kit. The account and the license holder are `owner` and `license_holder` in [`standard.toml`](../../../standard.toml); the standards repository is `<owner>/standards` unless the kit came from a copy with another name (its `origin`). The standard has three layers; the repository owns two, and this skill owns the third:
+Every repository of an account that follows the standard meets it. This skill is part of the standard's agent kit: the standards repository (below, `<kit>`) is three folders up from this file, and every link below points into it, so what you read is the standard as it is in the kit. Whose it is, `.github/workflows/ci.yml` of the repository you are in says: `uses: <owner>/<standards>/…`. What that owner chose (`owner`, `license_holder` and exceptions) is in `standard.toml` there, over [`defaults.toml`](../../../defaults.toml). The standard has three layers; the repository owns two, and this skill owns the third:
 
 - **Settings** (squash-only, pull requests by collaborators only, the default-branch ruleset requiring `ci / required`, the secrets every repository gets): applied by the [reconciler](../../../reconcile/reconcile.py), within seconds of creating a repository where there is a [dashboard](../../../docs/dashboard.md), otherwise at the next six-hourly run. This skill never changes settings by hand.
 - **CI and releases**: [standards](../../../README.md) itself. A repository has the workflow file [`templates/ci.yml`](../../../templates/ci.yml), the same everywhere, and says in `tests/ci.toml` only what standards cannot see.
@@ -57,7 +57,7 @@ Print this table before fixing anything, with one row per item: ✓ / ✗ / ⚠ 
 | 5. **A sign-in an agent can pass** | In tests and the local stack only: an account that is made with the data, or a stand-in for the mail or the passkey. A production build has no such way in, and a test says so | The end-to-end tests begin signed in, with nothing of a real account |
 | 6. **No step that only a person can do** | Set-up, release and update need no clicking through a site, no code from a phone, no file edited by hand. What the outside world insists on is done once and written down | Someone with the repository and no account gets it running |
 
-The standard's audit names the first four where the names of the files tell that they are missing (the table `audit.checkable` in [`standard.toml`](../../../standard.toml)); the last two you find out by trying. A name is not proof either: open what is there and use it.
+The standard's audit names the first four where the names of the files tell that they are missing (the table `audit.checkable` in [`defaults.toml`](../../../defaults.toml)); the last two you find out by trying. A name is not proof either: open what is there and use it.
 
 ## 3. Fix: one branch, one pull request
 

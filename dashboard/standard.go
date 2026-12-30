@@ -197,8 +197,9 @@ func (s *Server) standardOf(ctx context.Context, repo, text string) Standard {
 	out := Standard{Repo: repo, Updates: "by itself", Write: []string{}, Repos: []HeldTo{}}
 	tomlGet(text, "updates", "when", &out.Updates)
 	tomlGet(text, "people", "may_write", &out.Write)
-	var some []string
+	var some, out_ []string
 	all := !tomlGet(text, "", "repositories", &some)
+	tomlGet(text, "", "leave_out", &out_)
 	s.watch.state.mu.RLock()
 	for _, name := range slices.Sorted(maps.Keys(s.watch.state.Repos)) {
 		r := s.watch.state.Repos[name]
@@ -207,7 +208,7 @@ func (s *Server) standardOf(ctx context.Context, repo, text string) Standard {
 		}
 		var skip []string
 		tomlGet(text, "repos\x00"+short(name), "skip", &skip)
-		one := HeldTo{Name: name, Private: r.Private, Held: all || slices.Contains(some, short(name)), Nightly: !slices.ContainsFunc(skip, atNight), Skips: []string{}}
+		one := HeldTo{Name: name, Private: r.Private, Nightly: !slices.ContainsFunc(skip, atNight), Skips: []string{}}
 		for _, x := range skip {
 			if !atNight(x) {
 				one.Skips = append(one.Skips, x)
@@ -216,6 +217,16 @@ func (s *Server) standardOf(ctx context.Context, repo, text string) Standard {
 		out.Repos = append(out.Repos, one)
 	}
 	s.watch.state.mu.RUnlock()
+	for i := range out.Repos {
+		one, word := &out.Repos[i], ""
+		if one.Private && len(some)+len(out_) > 0 {
+			word = s.unnamed(ctx, repo, short(one.Name)) // it is written by its number
+		}
+		in := func(of []string) bool {
+			return slices.Contains(of, short(one.Name)) || word != "" && slices.Contains(of, word)
+		}
+		one.Held = (all || in(some)) && !in(out_)
+	}
 	var newer framework
 	if out.Version, newer = s.version(ctx, repo); newer.sha != "" {
 		out.Newer = newer.day
@@ -269,7 +280,7 @@ func (s *Server) setStandard(_ http.ResponseWriter, r *http.Request) (Standard, 
 		if err != nil {
 			return Standard{}, err
 		}
-		text, what, one, err := s.changes(was, in)
+		text, what, one, err := s.changes(r.Context(), repo, was, in)
 		if err != nil {
 			return Standard{}, err
 		}
@@ -295,7 +306,7 @@ func (s *Server) setStandard(_ http.ResponseWriter, r *http.Request) (Standard, 
 }
 
 // changes is the file with one thing changed, what that is in words, and the repository it is about.
-func (s *Server) changes(text string, in StandardDo) (new, what, one string, err error) {
+func (s *Server) changes(ctx context.Context, repo, text string, in StandardDo) (new, what, one string, err error) {
 	switch {
 	case in.Updates != nil:
 		if !slices.Contains([]string{"by itself", "when I say so"}, *in.Updates) {
@@ -312,32 +323,35 @@ func (s *Server) changes(text string, in StandardDo) (new, what, one string, err
 	}
 	s.watch.state.mu.RLock()
 	known := s.watch.state.Repos[in.Repo] != nil
-	names := []string{}
-	for n, r := range s.watch.state.Repos {
-		if n != s.watch.standard && r.Name != "" {
-			names = append(names, short(n))
-		}
-	}
 	s.watch.state.mu.RUnlock()
 	if !known || in.Held == nil && in.Nightly == nil {
 		return "", "", "", say{400, "Nothing here is to be changed like that.", 0}
 	}
 	name := short(in.Repo)
 	if in.Held != nil {
-		var some []string
-		if !tomlGet(text, "", "repositories", &some) {
-			some = slices.Clone(names)
+		// All of them but these, or these alone: what is said of the others and of new ones stays. Everybody can read the
+		// file, so a private one is written by its number.
+		var some, out []string
+		all := !tomlGet(text, "", "repositories", &some)
+		tomlGet(text, "", "leave_out", &out)
+		word := s.unnamed(ctx, repo, name)
+		without := func(of []string) []string {
+			return slices.DeleteFunc(slices.Clone(of), func(x string) bool { return x == name || x == word })
 		}
-		some = slices.DeleteFunc(some, func(x string) bool { return x == name })
-		if *in.Held {
-			some = append(some, name)
+		if out = without(out); all && !*in.Held {
+			out = append(out, word)
 		}
-		slices.Sort(some)
-		slices.Sort(names)
-		if slices.Equal(some, names) {
-			return tomlPut(text, "", "repositories", "all"), name + " is held to the standard", name, nil
+		var v any = out
+		if len(out) == 0 {
+			v = nil
 		}
-		return tomlPut(text, "", "repositories", some), name + map[bool]string{true: " is", false: " is not"}[*in.Held] + " held to the standard", name, nil
+		if text = tomlPut(text, "", "leave_out", v); !all {
+			if some = without(some); *in.Held {
+				some = append(some, word)
+			}
+			text = tomlPut(text, "", "repositories", some)
+		}
+		return text, word + map[bool]string{true: " is", false: " is not"}[*in.Held] + " held to the standard", name, nil
 	}
 	table := "repos\x00" + name
 	var skip []string

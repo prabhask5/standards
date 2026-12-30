@@ -16,7 +16,7 @@ from standards_ci import adapters, config, discover, job, machine, machines, pla
 from standards_ci.adapters import scenario as runs  # noqa: E402
 
 GOOD = """
-    install = "moi"
+    install = "lamp"
     files = ["lib.sh", "*.py"]
     [[step]]
     on = "old"
@@ -37,7 +37,7 @@ GOOD = """
     reboot = true
     [[step]]
     on = "new"
-    until = "moi verify"
+    until = "lamp verify"
     within = 1
     """
 
@@ -65,7 +65,7 @@ class TheFile(Case):
         s = self.load(GOOD)
         self.assertEqual(s.machines, ["old", "new"])
         self.assertEqual([f.name for f in s.files], ["lib.sh", "fake.py"])
-        self.assertEqual([x.name for x in s.steps], ["old: make.sh --all", "new: /srv/repo from old", "old: is gone", "new: echo here", "new: reboots and comes back", "new: until moi verify"])
+        self.assertEqual([x.name for x in s.steps], ["old: make.sh --all", "new: /srv/repo from old", "old: is gone", "new: echo here", "new: reboots and comes back", "new: until lamp verify"])
         self.assertEqual(s.systems("ubuntu"), {"old": "ubuntu", "new": "ubuntu"})
         self.assertEqual(s.systems("ubuntu-to-fedora"), {"old": "ubuntu", "new": "fedora"})
 
@@ -89,7 +89,7 @@ class TheFile(Case):
         self.write("tests/ci.toml", """
             version = 2
             [release]
-            binaries = "moi"
+            binaries = "lamp"
             [suite.restore]
             machines = "tests/e2e/s.toml"
             needs = "release"
@@ -103,7 +103,7 @@ class TheFile(Case):
         self.load(GOOD)
         for suite, said in (('machines = "tests/e2e/none.toml"', "none.toml"), ('machines = "tests/e2e/s.toml"', 'must have "release"'),
                             ('machines = "tests/e2e/s.toml"\nneeds = "release"\nrun = "x"', "a scenario is the whole suite"), ("machines = 3", "the file of a scenario")):
-            self.write("tests/ci.toml", f'version = 2\n[release]\nbinaries = "moi"\n[suite.x]\n{suite}\n')
+            self.write("tests/ci.toml", f'version = 2\n[release]\nbinaries = "lamp"\n[suite.x]\n{suite}\n')
             with self.assertRaises(config.ConfigError, msg=suite) as e:
                 config.load(self.root)
             self.assertIn(said, str(e.exception))
@@ -159,9 +159,9 @@ class Running(Case):
         self.assertEqual([t.verdict for t in out.tests], ["passed"] * 5)
         said = [x for x in self.host.did if not x.startswith(("old$ command", "new$ command"))]
         self.assertEqual(said, [
-            "old is ubuntu", "make old", "old < /usr/local/bin/moi", "old < /root/lib.sh", "old < /root/fake.py", "old < /root/make.sh", "old$ /root/make.sh --all",
-            "new is fedora", "make new", "new < /usr/local/bin/moi", "new < /root/lib.sh", "new < /root/fake.py", "/srv/repo: old to new",
-            "remove old", "new$ echo here", "reboot new", "new$ moi verify"])
+            "old is ubuntu", "make old", "old < /usr/local/bin/lamp", "old < /root/lib.sh", "old < /root/fake.py", "old < /root/make.sh", "old$ /root/make.sh --all",
+            "new is fedora", "make new", "new < /usr/local/bin/lamp", "new < /root/lib.sh", "new < /root/fake.py", "/srv/repo: old to new",
+            "remove old", "new$ echo here", "reboot new", "new$ lamp verify"])
         self.assertEqual(self.host.env["SYSTEMS"], "ubuntu fedora")
 
     def test_a_step_for_another_system_is_left_out(self):
@@ -175,7 +175,7 @@ class Running(Case):
         self.assertIn("x.service failed", (self.root / "services.log").read_text())
 
     def test_until_waits_and_then_says_so(self):
-        out = self.go(answers=[("moi verify", 1, "not yet\n")])
+        out = self.go(answers=[("lamp verify", 1, "not yet\n")])
         self.assertEqual(out.tests[-1].message, "it did not come true in 1 s")
 
     def test_a_machine_that_does_not_come_up_is_standards_failure(self):
@@ -188,7 +188,7 @@ class Running(Case):
     def test_a_failed_step_runs_again_as_the_whole_of_it(self):
         first = self.go(answers=[("make.sh", 1, "once\n")])
         self.assertEqual(self.go(only=[first.tests[0].id]).tests[0].verdict, "passed")
-        later = self.go(only=[first.tests[0].id], answers=[("moi verify", 1, "")])  # it got further and failed there
+        later = self.go(only=[first.tests[0].id], answers=[("lamp verify", 1, "")])  # it got further and failed there
         self.assertEqual([(t.id, t.verdict) for t in later.tests], [(first.tests[0].id, "failed")])
 
 
@@ -200,7 +200,7 @@ class Left(Case):
         self.write("tests/ci.toml", """
             version = 2
             [release]
-            binaries = "moi"
+            binaries = "lamp"
             [suite.restore]
             machines = "tests/e2e/s.toml"
             needs = "release"
@@ -222,7 +222,7 @@ class Left(Case):
         code, said = self.up()
         self.assertEqual((code, [m.name for m in self.host.made]), (0, ["new"]))
         self.assertIn("There is new (fedora): `standards machine run --in new -- …`", said)
-        self.assertIn("✓ new: until moi verify", said)
+        self.assertIn("✓ new: until lamp verify", said)
         self.assertIn("new (ubuntu)", self.up(system="ubuntu")[1])
 
     def test_where_a_step_fails_it_stays_as_it_was_then(self):
@@ -232,8 +232,8 @@ class Left(Case):
         self.assertIn("It stands as it was when “old: make.sh --all” failed.", said)
 
     def test_a_command_goes_into_it_as_a_step_does(self):
-        self.assertEqual(shlex.split(machines.inside("new", "moi status; echo 'a b'")),
-                         ["sudo", "incus", "exec", "standards-new", "--cwd", "/root", "--env", f"OUTSIDE={machines.OUTSIDE}", "--", "bash", "-o", "pipefail", "-c", "moi status; echo 'a b'"])
+        self.assertEqual(shlex.split(machines.inside("new", "lamp status; echo 'a b'")),
+                         ["sudo", "incus", "exec", "standards-new", "--cwd", "/root", "--env", f"OUTSIDE={machines.OUTSIDE}", "--", "bash", "-o", "pipefail", "-c", "lamp status; echo 'a b'"])
 
 
 if __name__ == "__main__":

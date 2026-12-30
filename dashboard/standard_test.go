@@ -69,13 +69,27 @@ func TestTheOwnersSettingsAreSwitches(t *testing.T) {
 		t.Errorf("%d %s", code, text)
 	}
 	w.starts("a repository that is taken out", "alex/standards reconcile.yml repo=harbor")
-	if !strings.Contains(now(), `"atlas"`) || strings.Contains(now(), `"harbor"`) {
+	if !strings.Contains(now(), `leave_out = ["harbor"]`) || strings.Contains(now(), "atlas") {
 		t.Error(now())
 	}
 	w.ask("PUT", "standard", M{"repo": "alex/harbor", "held": true}, &s)
-	if !strings.Contains(now(), `repositories = "all"`) {
+	if strings.Contains(now(), "leave_out") || now() != ownText {
 		t.Error(now())
 	}
+	// Everybody can read the file: a private one stands there by its number, and is known by it again.
+	w.fake.Set(func() { w.fake.Secret = "harbor" })
+	w.s.watch.state.mu.Lock()
+	w.s.watch.state.Repos["alex/harbor"].Private = true
+	w.s.watch.state.mu.Unlock()
+	w.ask("PUT", "standard", M{"repo": "alex/harbor", "held": false}, &s)
+	if !strings.Contains(now(), `leave_out = ["id:77"]`) || strings.Contains(now(), "harbor") || at("alex/harbor").Held {
+		t.Error(now(), at("alex/harbor"))
+	}
+	w.settles(strings.Replace(ownText, "\n\n", "\nrepositories = [\"id:77\"]\n\n", 1))
+	if w.ask("GET", "standard", nil, &s); !at("alex/harbor").Held || at("alex/atlas").Held {
+		t.Errorf("%+v", s.Repos)
+	}
+	w.settles(ownText)
 	w.ask("PUT", "standard", M{"repo": "alex/lantern", "nightly": true}, &s)
 	if !strings.Contains(now(), "skip = [\"audit\"]") || !at("alex/lantern").Nightly {
 		t.Error(now())
