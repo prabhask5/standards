@@ -183,6 +183,9 @@ export const MODES: Record<string, string> = words.mode;
 /** How a run stands, in one word: also what GitHub calls queued and is not waiting for a machine. */
 export const standing = (r: Run) => (r.stopping ? "stopping" : r.held && r.state === "queued" ? "held" : r.ours ? "standards" : r.state);
 
+/** What to say of a run's pull request behind its number: that it was closed, or merged while the run still goes on. */
+export const became = (r: Run) => (r.pull_is && (r.pull_is === "closed" || goes(r)) ? `, ${r.pull_is}` : "");
+
 export function RunRow({ run }: { run: Run }) {
   const long = took(run);
   const live = goes(run);
@@ -194,7 +197,7 @@ export function RunRow({ run }: { run: Run }) {
       lines={[
         <Dotted>
           {short(run.repo)}
-          {run.mode === "pr" && run.pull ? `Pull request #${run.pull}` : run.checks ? "Check of a nightly" : MODES[run.mode]}
+          {run.mode === "pr" && run.pull ? `Pull request #${run.pull}${became(run)}` : run.checks ? "Check of a nightly" : MODES[run.mode]}
         </Dotted>,
         run.state === "queued" ? (
           <>

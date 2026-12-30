@@ -38,6 +38,8 @@ export interface Run {
   ended?: string;
   url: string;
   pull?: number;
+  /** What became of its pull request; nothing while that is open. */
+  pull_is?: "closed" | "merged";
   recorded: boolean;
   /** It was asked to stop, and still goes on. */
   stopping?: boolean;

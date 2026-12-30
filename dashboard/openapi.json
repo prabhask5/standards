@@ -576,6 +576,20 @@
           "pull": {
             "type": "integer"
           },
+          "pull_is": {
+            "anyOf": [
+              {
+                "enum": [
+                  "closed",
+                  "merged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
           "pulls": {
             "items": {
               "type": "integer"
@@ -3706,6 +3720,20 @@
           },
           "pull": {
             "type": "integer"
+          },
+          "pull_is": {
+            "anyOf": [
+              {
+                "enum": [
+                  "closed",
+                  "merged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
           },
           "recorded": {
             "type": "boolean"
