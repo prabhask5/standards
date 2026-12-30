@@ -248,7 +248,6 @@ function Frame({ session }: { session: Session }) {
     <div class={`frame ${reach === "here" ? "" : "far"}`}>
       <nav class="rail" aria-label="Places">
         <p class="mark">
-          <img src={address("/icon.svg")} alt="" width="24" height="24" />
           <span>standards</span>
         </p>
         {PLACES.map(([to, name]) => (

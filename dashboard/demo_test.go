@@ -320,8 +320,12 @@ func TestTheDemoHasAnAddressOfItsOwn(t *testing.T) {
 		t.Errorf("the demo is installed as %s", text)
 	}
 	for path, says := range map[string]string{"/assets/a.js": "a()", "/demo/assets/a.js": "a()", "/demo/demo.webmanifest": `{"demo":1}`} {
-		if code, _, text := get(path); code != 200 || text != says {
+		code, head, text := get(path)
+		if code != 200 || text != says {
 			t.Errorf("%s: %d %s", path, code, text)
+		}
+		if named := strings.Contains(path, "/assets/"); named != strings.Contains(head.Get("Cache-Control"), "immutable") || !named && head.Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s may be kept: %q", path, head.Get("Cache-Control"))
 		}
 	}
 	// Nothing of the owner's is behind it, whoever asks: there is no API there.
