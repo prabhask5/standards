@@ -187,6 +187,7 @@ For both:
 
 - **Opening**: a film of the app's own, about 2.6 seconds, drawn from the time alone. Only when the app is started, not when a tab or a link comes back to it. A tap or a key skips it; with Reduce Motion there is none. The page behind it is ready as early as without it, and never waits for it.
 - **Loading has two steps.** While the whole app is not ready, after the opening: a wide animation in the middle. Then the shape of the page that comes, with no spinner.
+- **Another choice changes what it is about and nothing else.** A time, a filter, a tab: what is there stays until the answer is, then only that part changes, in one movement. Nothing around it moves, and where the choices stand is the screen's width to say, never which one is chosen.
 - **What dims the page** behind a menu or a question is as long as the page, not fixed to the screen, and the body's own ground is dimmed as much with it. From the Home Screen iOS 27 gives the clock's ground the colour of whatever is fixed at the top, and leaves it there when that has gone: a gray bar over a light page, a light one over a dark page.
 - **A wrong address** and **a page that breaks** each have a picture of the app's own, one line about it, and a way out: to the first page; *Try again* and *Reload*. What breaks takes only its own page with it: the rest of the app goes on.
 - These pictures are fetched when they are needed. The first page is no heavier for them.
