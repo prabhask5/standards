@@ -597,6 +597,23 @@ test("where the choices stand is the screen's to say, and not what is chosen", a
   }
 });
 
+test("every choice at the top of a page is there to read, whichever is made", async ({ page }) => {
+  test.skip(phone(page), "a phone's are as wide as half of it");
+  for (const path of ["/runs", "/tests", "/metrics", "/pulls"]) {
+    await page.goto(path);
+    const cut = await page.locator(".head select").evaluateAll((all) =>
+      all.flatMap((e) => {
+        const s = e as HTMLSelectElement;
+        const [like, pen] = [getComputedStyle(s), document.createElement("canvas").getContext("2d")!];
+        pen.font = like.font;
+        const room = s.clientWidth - parseFloat(like.paddingLeft) - parseFloat(like.paddingRight);
+        return [...s.options].filter((o) => pen.measureText(o.text).width > room).map((o) => o.text);
+      }),
+    );
+    expect(cut, path).toEqual([]);
+  }
+});
+
 test("a chart's marks come on one after the other, and are the drawing's own afterwards", async ({ page }) => {
   await to(page, "Metrics");
   const chart = page.getByRole("figure").filter({ hasText: "Every pull request's run" });

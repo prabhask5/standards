@@ -317,7 +317,7 @@ main {
     justify-content: flex-end;
   }
   .head .filter {
-    width: 11.5rem;
+    width: 13rem; /* (room for the longest choice that is ours: Held up by standards) */
   }
 }
 @media (min-width: 56.25rem) and (max-width: 74.99rem) {
