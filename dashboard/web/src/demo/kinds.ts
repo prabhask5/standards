@@ -85,7 +85,14 @@ export function runs(w: World): Record<string, number> {
     ),
   });
   add("never began", good, { ...clean, state: "cancelled", jobs: [], recorded: false, title: "Was cancelled before anything ran" });
-  add("cancelled", good, { ...clean, state: "cancelled", recorded: false, jobs: good.jobs.map(stopped), title: "Was cancelled halfway" });
+  add("cancelled", good, {
+    ...clean,
+    state: "cancelled",
+    recorded: false,
+    pull_is: "closed",
+    jobs: good.jobs.map(stopped),
+    title: "Was cancelled halfway",
+  });
   add("nothing", good, { ...clean, state: "failed", jobs: [], recorded: false, title: "Ended without running anything" });
   add("unexplained", bad, {
     ...clean,

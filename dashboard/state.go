@@ -639,6 +639,9 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 		if known && was.Attempt == r.Attempt {
 			r.Stopping = was.Stopping && r.Ended.IsZero()
 		}
+		if r.Pull == 0 {
+			r.Pull = was.Pull
+		}
 		// (One that GitHub calls passed and an old record failed is read again.)
 		if known && was.Attempt == r.Attempt && was.Recorded && !(r.Attempt > 1 && r.State == "passed" && was.State == "failed") {
 			r = withRecord(r, was)
@@ -674,6 +677,7 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 	slices.SortFunc(fresh, newest)
 	fresh = fresh[:min(len(fresh), keptRuns)]
 	w.state.Runs[repo] = fresh
+	w.tie(repo)
 	w.headline(repo)
 	bare := known != nil && len(known.Suites) == 0
 	w.state.mu.Unlock()
@@ -789,6 +793,46 @@ func runOf(repo, branch string, g ghRun) Run {
 		r.Ended = g.Updated
 	}
 	return r
+}
+
+// tie says of a repository's runs which pull request each is of, and what became of that one: GitHub names it only while
+// it is open. Call it with the state locked, on a list nobody else holds.
+func (w *Watcher) tie(repo string) {
+	byNumber, byCommit, byBranch := map[int]*Pull{}, map[string]*Pull{}, map[string][]*Pull{}
+	for _, some := range []map[string]*Pull{w.state.Pulls, w.state.Past} {
+		for _, p := range some {
+			if p.Repo == repo {
+				byNumber[p.Number], byBranch[p.Branch] = p, append(byBranch[p.Branch], p)
+				if was := byCommit[p.Commit]; was == nil || was.Number < p.Number {
+					byCommit[p.Commit] = p
+				}
+			}
+		}
+	}
+	for i := range w.state.Runs[repo] {
+		r := &w.state.Runs[repo][i]
+		if r.Mode != "pr" {
+			continue
+		}
+		if r.Pull == 0 {
+			of := byCommit[r.Commit]
+			if of == nil { // a commit before the last: of the pull request from that branch which there was then
+				for _, p := range byBranch[r.Branch] {
+					if !p.Created.After(r.Created) && (of == nil || of.Number < p.Number) {
+						of = p
+					}
+				}
+			}
+			if of == nil {
+				continue
+			}
+			r.Pull = of.Number
+		}
+		r.PullIs = ""
+		if p := byNumber[r.Pull]; p != nil && p.State != "open" {
+			r.PullIs = p.State
+		}
+	}
 }
 
 // stateOf puts GitHub's two words into one.
@@ -1167,6 +1211,10 @@ func (w *Watcher) past(ctx context.Context, repo string) error {
 		}
 	}
 	w.state.Whole[repo] = true
+	if changed {
+		w.state.Runs[repo] = slices.Clone(w.state.Runs[repo])
+		w.tie(repo)
+	}
 	w.state.mu.Unlock()
 	if changed {
 		w.dirty.Store(true)

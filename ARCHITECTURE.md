@@ -766,6 +766,7 @@ The job `required` takes seconds, but it is a job: while all of the account's ma
 ### What it starts and ends by itself
 
 - **A run that could not finish is started again** (`goesAgain`): nothing of it failed, and a machine, a Mac or an outside service was missing for longer than the run itself waits. Five minutes after it ended GitHub is asked to run what is missing, and again after each attempt, for a day at most and only while somebody waits for it: its pull request is open, or it is the newest of its branch. *GitHub gives up on a job that waited a day, or sooner for a Mac on a busy day, and somebody had to come and press the button.* What had passed is not run again.
+- **The run of a closed pull request** (`tie`, `closed`). GitHub names a run's pull request only while that is open, so the dashboard keeps the number, or finds it by the commit or the branch among those that ended, and says what became of it. A run whose pull request was closed without being merged is cancelled: nobody waits for what it says. *One that was merged goes on: its record says what the merge skipped.*
 - **A run that was replaced and does not go** (`replaced`). A push cancels the run before it, but a job that waits for a machine can take minutes to be cancelled, and the new run waits for it. After 15 seconds the old one is ended for good.
 
 ## Security model

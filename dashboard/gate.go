@@ -141,6 +141,7 @@ func (w *Watcher) tend(ctx context.Context) {
 		}
 		w.gates(ctx)
 		w.replaced(ctx, time.Now())
+		w.closed(ctx)
 		w.unfinished(ctx, time.Now())
 		w.waited()
 	}
@@ -187,6 +188,29 @@ func (w *Watcher) replaced(ctx context.Context, now time.Time) {
 				}
 				w.soon(repo+keyRuns, 2*time.Second)
 			}
+		}
+	}
+}
+
+// closed stops the run of a pull request that was closed without being merged: nobody waits for what it says, and it
+// takes machines from those that somebody does wait for. Opened again, GitHub starts a new one.
+func (w *Watcher) closed(ctx context.Context) {
+	for _, repo := range w.names() {
+		for _, r := range w.runsOf(repo) {
+			key := runKey(repo, r.ID)
+			if r.PullIs != "closed" || !r.Ended.IsZero() || r.Stopping || w.pressed[key] {
+				continue
+			}
+			w.pressed[key] = true
+			err := w.gh.Send(ctx, http.MethodPost, "repos/"+repo+"/actions/runs/"+itoa(r.ID)+"/cancel", nil, nil)
+			e := Entry{At: time.Now().UTC(), Action: "run cancelled (its pull request was closed, by itself)", Target: key}
+			if err != nil {
+				e.Error = err.Error()
+			} else {
+				w.afterRun("cancel", r)
+			}
+			_ = w.store.audit(e)
+			w.hub.tell("log")
 		}
 	}
 }

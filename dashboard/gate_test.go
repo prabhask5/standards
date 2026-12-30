@@ -278,3 +278,52 @@ func TestWhatNothingCouldFinishIsStartedAgain(t *testing.T) {
 		t.Error("the owner does not hear that it was given up")
 	}
 }
+
+// GitHub names a run's pull request while it is open, and not a moment longer.
+func TestTheRunOfAClosedPullRequest(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	w.ci(311, 81021, nil, "plan=success", "unit=in_progress")
+	w.ci(312, 81022, nil, "plan=success", "unit=in_progress")
+	run := func(id string) (r Run) {
+		w.ask("GET", "runs/alex/atlas/"+id, nil, &r)
+		return r
+	}
+	did := func(id string) bool { return w.fake.Did("POST repos/alex/atlas/actions/runs/" + id + "/cancel") }
+	if w.s.watch.closed(t.Context()); run("81021").Pull != 311 || run("81021").PullIs != "" || did("81021") {
+		t.Fatalf("while it is open: %+v", run("81021"))
+	}
+	w.webhook("pull_request", M{"action": "closed", "pull_request": w.payload("alex/atlas", 311, M{"state": "closed"})})
+	w.webhook("pull_request", M{"action": "closed", "pull_request": w.payload("alex/atlas", 312, M{"state": "closed", "merged": true})})
+	w.fake.Set(func() {
+		for _, id := range []int64{81021, 81022} {
+			delete(w.fake.Run("alex/atlas", id), "pull_requests")
+		}
+	})
+	w.webhook("workflow_run", M{"action": "in_progress", "workflow_run": w.fake.Run("alex/atlas", 81021)})
+	_ = w.s.watch.runs(t.Context(), "alex/atlas")
+	if a, b := run("81021"), run("81022"); a.Pull != 311 || a.PullIs != "closed" || b.Pull != 312 || b.PullIs != "merged" {
+		t.Errorf("closed: %d %q, merged: %d %q", a.Pull, a.PullIs, b.Pull, b.PullIs)
+	}
+	if w.s.watch.closed(t.Context()); !did("81021") || did("81022") || !run("81021").Stopping {
+		t.Errorf("nobody waits for the closed one's: %+v", run("81021"))
+	}
+
+	// One the dashboard never saw with its number is found by its branch.
+	w.s.watch.state.mu.Lock()
+	for i := range w.s.watch.state.Runs["alex/atlas"] {
+		if r := &w.s.watch.state.Runs["alex/atlas"][i]; r.ID == 81022 {
+			r.Pull, r.Commit = 0, "an earlier one"
+		}
+	}
+	for _, p := range w.s.watch.state.Past {
+		if p.Number == 312 {
+			p.Created = time.Now().Add(-time.Hour)
+		}
+	}
+	w.s.watch.tie("alex/atlas")
+	w.s.watch.state.mu.Unlock()
+	if r := run("81022"); r.Pull != 312 || r.PullIs != "merged" {
+		t.Errorf("by its branch: %d %q", r.Pull, r.PullIs)
+	}
+}

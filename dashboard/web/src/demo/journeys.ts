@@ -400,7 +400,7 @@ export const journeys = (): Journey[] => [
       },
       { says: "Stopped before anything ran.", do: [back, open("Was cancelled halfway")] },
       {
-        says: "Stopped halfway: grey was cut off, hollow never began.",
+        says: "Its pull request was closed, which stops it: grey was cut off, hollow never began.",
         do: [back, open("Ended without running anything")],
       },
       { says: "GitHub started nothing at all.", do: [back, open("Twelve tests failed")] },

@@ -81,13 +81,14 @@ type Run struct {
 	Ended    time.Time `json:"ended,omitzero"`
 	URL      string    `json:"url"`
 	Pull     int       `json:"pull,omitempty"`
-	Recorded bool      `json:"recorded"`           // the run's record is here
-	Stopping bool      `json:"stopping,omitempty"` // it was asked to stop, and still goes on
-	Held     bool      `json:"held,omitempty"`     // it waits for another run of the same branch, not for a machine
-	Again    bool      `json:"again,omitempty"`    // nothing failed, something is missing: it is started again by itself
-	Ours     bool      `json:"ours,omitempty"`     // a night that failed only because standards has a newer version
-	Checks   int64     `json:"checks,omitempty"`   // the failed nightly run whose suites it runs again, on newer code
-	Settled  *Settled  `json:"settled,omitempty"`  // what it said of a failed night, as it ended
+	PullIs   string    `json:"pull_is,omitempty" one:"closed,merged"` // what became of it; nothing for one that is open
+	Recorded bool      `json:"recorded"`                              // the run's record is here
+	Stopping bool      `json:"stopping,omitempty"`                    // it was asked to stop, and still goes on
+	Held     bool      `json:"held,omitempty"`                        // it waits for another run of the same branch, not for a machine
+	Again    bool      `json:"again,omitempty"`                       // nothing failed, something is missing: it is started again by itself
+	Ours     bool      `json:"ours,omitempty"`                        // a night that failed only because standards has a newer version
+	Checks   int64     `json:"checks,omitempty"`                      // the failed nightly run whose suites it runs again, on newer code
+	Settled  *Settled  `json:"settled,omitempty"`                     // what it said of a failed night, as it ended
 	// From the record: what the lists and the numbers need, without opening it.
 	Tests     int      `json:"tests,omitempty"`
 	Failed    int      `json:"failed,omitempty"`

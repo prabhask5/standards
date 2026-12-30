@@ -331,6 +331,10 @@ func (w *Watcher) put(p *Pull, asked time.Time) *Pull {
 		w.state.Past[key] = ended(p)
 		delete(w.state.Pulls, key)
 	}
+	if (was == nil) != (p.State != "open") { // it was opened, or it ended
+		w.state.Runs[p.Repo] = slices.Clone(w.state.Runs[p.Repo])
+		w.tie(p.Repo)
+	}
 	if r := w.state.Repos[p.Repo]; r != nil && (was == nil) != (p.State != "open") {
 		w.count(r)
 	}
@@ -393,6 +397,9 @@ func (w *Watcher) putRun(r Run) bool {
 		if was.Attempt == r.Attempt && was.Recorded && !r.Recorded {
 			r = withRecord(r, was)
 		}
+		if r.Pull == 0 {
+			r.Pull = was.Pull
+		}
 		all[at] = r
 	} else {
 		all = append(all, r)
@@ -401,6 +408,7 @@ func (w *Watcher) putRun(r Run) bool {
 	}
 	w.touch(runKey(r.Repo, r.ID))
 	w.state.Runs[r.Repo] = all
+	w.tie(r.Repo)
 	w.headline(r.Repo)
 	w.state.mu.Unlock()
 	w.dirty.Store(true)

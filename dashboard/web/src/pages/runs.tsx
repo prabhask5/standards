@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { type After, goes, type Detail, type Repo, type Run, useData } from "../api";
 import { Link, useAsked } from "../router";
 import { Act, Asking, Empty, Entries, lasted, More, Named, RunBody, short, Status, Time, took, useSteady } from "../ui";
-import { MODES, RunRow, standing } from "./home";
+import { became, MODES, RunRow, standing } from "./home";
 import { Waiting } from "../loading";
 
 export function RepoFilter({
@@ -202,6 +202,7 @@ export function RunPage({ repo, id }: { repo: string; id: string }) {
               <>
                 {" for "}
                 <Link to={`/pulls/${repo}/${r.pull}`}>{`#${r.pull}`}</Link>
+                {became(r) && `${became(r)},`}
               </>
             )}
             {" at "}
