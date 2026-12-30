@@ -338,5 +338,48 @@ class Talk(unittest.TestCase):
             self.assertTrue(lines[-1].startswith("  If yes:   each") or lines[-1].startswith(" " * 12))
 
 
+    def test_no_wait_is_silent_and_keys_pressed_before_a_question_do_not_answer_it(self):
+        # On a real terminal, as the owner has it: arrow keys while it works, and then the answer.
+        import pty
+        import select
+        code = """if 1:
+            import contextlib, io, sys, time
+            sys.path.insert(0, %r)
+            from standards_ci import talk
+            with talk.Beat():
+                talk.say("begins"); time.sleep(1.2)
+                print("ASKED", talk.typed("Which one:"))
+                with talk.Work("Giving each its file", 3) as w, contextlib.redirect_stdout(io.StringIO()) as out:
+                    w.say("static", 1); print("kept"); time.sleep(0.5)
+                assert out.getvalue() == "kept\\n", out.getvalue()
+                with talk.Work("Copying"):
+                    time.sleep(0.3); talk.say("said meanwhile"); time.sleep(0.2)
+                talk.say("ends")
+        """ % str(ROOT / "ci")
+        pid, fd = pty.fork()
+        if not pid:
+            os.environ["TERM"] = "xterm"
+            os.environ.pop("NO_COLOR", None)
+            os.execv(sys.executable, [sys.executable, "-c", code])
+        text, pressed, answered = "", False, False
+        while select.select([fd], [], [], 20)[0]:
+            try:
+                got = os.read(fd, 65536)
+            except OSError:
+                break
+            if not got:
+                break
+            text += got.decode(errors="replace")
+            if not pressed and "Working" in text:
+                pressed = bool(os.write(fd, b"\x1b[A\x1b[B\n"))
+            if not answered and "Which one:" in text:
+                answered = bool(os.write(fd, b"static\n"))
+        self.assertEqual(os.waitpid(pid, 0)[1], 0, text)
+        self.assertIn("Working…", text)
+        self.assertIn("ASKED static", text)
+        self.assertIn("[1/3] static", text, "it moves on the terminal, though what is printed is collected")
+        self.assertRegex(text, r"\x1b\[Jx?.*said meanwhile", "and nothing is written into the line that moves")
+
+
 if __name__ == "__main__":
     unittest.main()

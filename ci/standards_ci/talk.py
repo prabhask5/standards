@@ -1,6 +1,6 @@
 """How the command talks with a person who sets something up (ARCHITECTURE.md § Setting it up): a question says how it is
 now, what a yes and a no do and how it is taken back; what a person has to do elsewhere is numbered, with every value;
-what is waited for shows that it goes on. Colours and movement are a terminal's alone: piped, it is plain text."""
+what is waited for shows that it goes on, also where nobody thought that it would take a while. Colours and movement are a terminal's alone: piped, it is plain text."""
 
 from __future__ import annotations
 
@@ -55,10 +55,31 @@ def fold(text: str, hang: str = "") -> str:
     return textwrap.fill(text.strip(), wide(), initial_indent=lead, subsequent_indent=hang or lead, break_long_words=False, break_on_hyphens=False).replace("\0", " ")
 
 
+_pen = threading.RLock()  # one writes at a time: what is said, and what moves
+_moving: list = []        # what moves now, the innermost last
+
+
 def say(text: str = "", bold: bool = False) -> None:
-    for line in text.split("\n"):
-        shown = tint(line) if fancy() else line
-        print(f"\x1b[1m{line}\x1b[0m" if bold and fancy() else shown, flush=True)
+    with _pen, _still():
+        for line in text.split("\n"):
+            shown = tint(line) if fancy() else line
+            print(f"\x1b[1m{line}\x1b[0m" if bold and fancy() else shown, flush=True)
+
+
+@contextlib.contextmanager
+def _still(until_over: bool = False):
+    """What moves is off the screen while something else is written there, or for as long as somebody is asked."""
+    with _pen:
+        for m in _moving:
+            m.held += until_over
+            m.wipe()
+    try:
+        yield
+    finally:
+        with _pen:
+            for m in _moving:
+                m.held -= until_over
+                m.last = time.monotonic()
 
 
 def done(text: str) -> None:
@@ -90,9 +111,18 @@ def typed(question: str, hidden: bool = False) -> str:
     if not sys.stdin.isatty():
         raise Stopped("This asks questions: run it in a terminal.")
     try:
-        return (getpass.getpass if hidden else input)(f"{question} ").strip()
+        with _still(until_over=True):
+            _forget()
+            return (getpass.getpass if hidden else input)(f"{question} ").strip()
     except EOFError:
         raise KeyboardInterrupt from None
+
+
+def _forget() -> None:
+    """Keys that were pressed before anything was asked are no answer to it."""
+    with contextlib.suppress(Exception):
+        import termios
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
 
 
 def yes(question: str) -> bool:
@@ -183,13 +213,15 @@ def _keys():
         if c == b"\x1b":
             return {b"[A": "up", b"[B": "down", b"OA": "up", b"OB": "down"}.get(os.read(fd, 2), "")
         return "enter" if c in b"\r\n" else c.decode("latin-1")
-    try:
-        tty.setcbreak(fd)
-        print("\x1b[?25l", end="", flush=True)
-        yield key
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, was)
-        print("\x1b[?25h", end="", flush=True)
+    with _still(until_over=True):
+        try:
+            tty.setcbreak(fd)
+            _forget()
+            print("\x1b[?25l", end="", flush=True)
+            yield key
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, was)
+            print("\x1b[?25h", end="", flush=True)
 
 
 def long(seconds: float) -> str:
@@ -197,55 +229,95 @@ def long(seconds: float) -> str:
     return f"{seconds} s" if seconds < 60 else f"{seconds // 60}m {seconds % 60:02d}s"
 
 
-class Work:
-    """Something that takes a while, on a line of its own that moves, and on one that stays when it is over."""
+class _Moves:
+    """Lines at the foot of the terminal that move while something goes on. (They go to the terminal itself: whatever is
+    printed meanwhile may be collected by somebody.)"""
 
-    def __init__(self, what: str, count: int = 0):
-        self.what, self.count, self.at, self.now = what, count, 0, ""
-        self.began, self.over, self.moves = time.monotonic(), threading.Event(), fancy()
-        self.drew = 0
+    def __init__(self):
+        self.to, self.moves, self.over = sys.stdout, fancy(), threading.Event()
+        self.held, self.drew, self.last, self.n = 0, 0, time.monotonic(), 0
 
-    def say(self, now: str, at: int | None = None) -> None:
-        if not self.moves and now and now != self.now:
-            say(f"  {now}")
-        self.now, self.at = now, self.at if at is None else at
+    def lines(self) -> list[str]:
+        raise NotImplementedError
 
-    def _draw(self) -> None:
-        n = 0
+    def _run(self) -> None:
         while not self.over.wait(0.08):
-            n += 1
-            lines = [f"{SPIN[n % 10]} " + (f"[{self.at}/{self.count}] {self.now or self.what}" if self.count else self.what)]
-            if self.count:
-                full = round(30 * self.at / self.count)
-                past = time.monotonic() - self.began
-                left = f"  {long(past / self.at * (self.count - self.at))} left" if self.at else ""
-                lines.append(f"  {'━' * full}\x1b[2m{'━' * (30 - full)}\x1b[0m{left}")
-            elif self.now:
-                lines.append(f"  \x1b[2m{self.now[:wide() - 2]}\x1b[0m")
-            self._wipe()
-            print("\n".join(lines), end="", flush=True)
-            self.drew = len(lines)
+            with _pen:
+                self.n += 1
+                if self.held or _moving[-1:] != [self]:
+                    continue
+                lines = self.lines()
+                self.wipe()
+                if lines:
+                    print("\x1b[?25l" + "\n".join(lines), end="", flush=True, file=self.to)
+                    self.drew = len(lines)
 
-    def _wipe(self) -> None:
+    def wipe(self) -> None:
         if self.drew:
-            print("\r" + "\x1b[1A" * (self.drew - 1) + "\x1b[J", end="", flush=True)
+            print("\r" + "\x1b[1A" * (self.drew - 1) + "\x1b[J\x1b[?25h", end="", flush=True, file=self.to)
             self.drew = 0
 
-    def __enter__(self) -> Work:
+    def __enter__(self):
         if self.moves:
-            print("\x1b[?25l", end="")
-            self.thread = threading.Thread(target=self._draw, daemon=True)
+            with _pen:
+                for m in _moving:
+                    m.wipe()
+                _moving.append(self)
+            self.thread = threading.Thread(target=self._run, daemon=True)
             self.thread.start()
-        else:
-            say(f"  {self.what}")
         return self
 
     def __exit__(self, kind, wrong, _) -> None:
         self.over.set()
         if self.moves:
             self.thread.join()
-            self._wipe()
-            print("\x1b[?25h", end="", flush=True)
+            with _pen:
+                self.wipe()
+                _moving.remove(self)
+                for m in _moving:
+                    m.last = time.monotonic()
+
+
+class Beat(_Moves):
+    """Around everything a command does: where nothing has been said for a moment, and nobody is asked, it says that it
+    is at work. So no wait is silent, however little anybody thought of it."""
+
+    def lines(self) -> list[str]:
+        quiet = time.monotonic() - self.last
+        return [f"{SPIN[self.n % 10]} Working…" + (f" {long(quiet)}" if quiet > 5 else "")] if quiet > 0.4 else []
+
+
+class Work(_Moves):
+    """Something that takes a while, on a line of its own that moves, and on one that stays when it is over."""
+
+    def __init__(self, what: str, count: int = 0):
+        super().__init__()
+        self.what, self.count, self.at, self.now = what, count, 0, ""
+        self.began = time.monotonic()
+
+    def say(self, now: str, at: int | None = None) -> None:
+        if not self.moves and now and now != self.now:
+            print(f"  {now}", flush=True, file=self.to)
+        self.now, self.at = now, self.at if at is None else at
+
+    def lines(self) -> list[str]:
+        out = [f"{SPIN[self.n % 10]} " + (f"[{self.at}/{self.count}] {self.now or self.what}" if self.count else self.what)]
+        if self.count:
+            full = round(30 * self.at / self.count)
+            past = time.monotonic() - self.began
+            left = f"  {long(past / self.at * (self.count - self.at))} left" if self.at else ""
+            out.append(f"  {'━' * full}\x1b[2m{'━' * (30 - full)}\x1b[0m{left}")
+        elif self.now:
+            out.append(f"  \x1b[2m{self.now[:wide() - 2]}\x1b[0m")
+        return out
+
+    def __enter__(self) -> Work:
+        if not self.moves:
+            say(f"  {self.what}")
+        return super().__enter__()
+
+    def __exit__(self, kind, wrong, _) -> None:
+        super().__exit__(kind, wrong, _)
         if kind and kind is not KeyboardInterrupt:
             say(f"✕ {self.what.rstrip('…')}")
 

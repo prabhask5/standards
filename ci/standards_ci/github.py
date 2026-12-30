@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import functools
 import json
 import os
 import re
@@ -33,11 +34,20 @@ def token() -> str:
     for name in ("GH_TOKEN", "GITHUB_TOKEN"):
         if os.environ.get(name):
             return os.environ[name]
-    if shutil.which("gh") and not (got := subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)).returncode:
-        return got.stdout.strip()
+    if theirs := _ghs():
+        return theirs
     if said := standard.app():  # `standards setup` was run on this computer
         return app.token(said["id"], said["key"], said["owner"])
     raise Error(401, "not signed in: run `gh auth login`, or `standards setup`")
+
+
+@functools.cache
+def _ghs() -> str:
+    """The token gh keeps, asked for once: on a Mac each time takes a second, and a command makes hundreds of requests."""
+    if not shutil.which("gh"):
+        return ""
+    got = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+    return "" if got.returncode else got.stdout.strip()
 
 
 class _Bare(urllib.request.HTTPRedirectHandler):

@@ -765,6 +765,9 @@ def main(argv: list[str] | None = None) -> int:
             skip |= {"start", "ruleset", "secrets", "files", "night", "audit"}  # it takes its own new versions, and is no project
         print(f"{repo['full_name']} ({f"private, id:{repo['id']}" if repo['private'] else 'public'})")
         gh.said = []
+        if not mine and repo["full_name"] != STANDARDS_REPO and content_of(gh, repo["full_name"], "framework.json", repo["default_branch"])[0]:
+            print("    a standards of its owner's own: it holds the others, and nothing holds it")
+            continue
         if not mine and (other := called(gh, repo)) and other != STANDARDS_REPO:
             print(f"    left to {other}, which it calls")  # its owner has a copy of their own by now, and two would undo each other's work
             continue

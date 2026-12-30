@@ -319,6 +319,14 @@ class Gone(unittest.TestCase):
         with mock.patch.object(reconcile, "GitHub", lambda *_: gh), contextlib.redirect_stdout(out):
             return reconcile.main(["--apply", "--repo", "x", "--only", "settings"]), gh.sent, out.getvalue()
 
+    def test_a_copy_of_the_framework_is_nobodys_to_hold(self):
+        # The first one ever made got a pull request, a CI and a checklist of the repository it replaces.
+        gh, out = FakeGitHub({"/repos/prabhask5/x": repo(), "/repos/prabhask5/x/contents/framework.json?ref=main": {"content": base64.b64encode(b"{}").decode(), "sha": "1"}}), io.StringIO()
+        with mock.patch.object(reconcile, "GitHub", lambda *_: gh), contextlib.redirect_stdout(out):
+            self.assertEqual(reconcile.main(["--apply", "--repo", "x"]), 0, out.getvalue())
+        self.assertEqual(gh.sent, [], out.getvalue())
+        self.assertIn("its owner's own", out.getvalue())
+
     def test_a_private_one_is_asked_for_by_its_number_and_named_in_no_log(self):
         gh, out = FakeGitHub({"/repositories/77": {**repo(), "id": 77, "private": True}}), io.StringIO()
         with mock.patch.object(reconcile, "GitHub", lambda *_: gh), contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
