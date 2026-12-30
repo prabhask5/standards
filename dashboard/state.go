@@ -536,13 +536,27 @@ func (w *Watcher) about(ctx context.Context, name string) error {
 		if had := r.Release; had != nil && next.Release != nil && had.Tag != next.Release.Tag && time.Since(next.Release.Published) < news {
 			defer w.notify.released(name, *next.Release)
 		}
+		if r.Pipeline == "none" && next.Pipeline != "none" {
+			defer w.poke(name + keyRuns) // it was taken in, and its runs are looked at from now on
+		}
 		r.Pipeline, r.Releases, r.OnMerge, r.Standard, r.Release, r.Since, r.Issues, r.Judged = next.Pipeline, next.Releases, next.OnMerge, next.Standard, next.Release, next.Since, next.Issues, next.Judged
+		if w.leftOut(name) {
+			delete(w.state.Runs, name)
+			r.Suites = []Suite{}
+		}
 		w.headline(name) // whether a merge is a release is known now
 	}
 	w.state.mu.Unlock()
 	w.dirty.Store(true)
 	w.show()
 	return nil
+}
+
+// leftOut says whether standards has nothing to do with a repository: its runs are its own, those from before too,
+// and one that goes on or waits there is nobody's business here. Call it with the state locked.
+func (w *Watcher) leftOut(repo string) bool {
+	r := w.state.Repos[repo]
+	return r != nil && r.Pipeline == "none" // ("" is one that nobody has read yet)
 }
 
 func missing(err error) bool {
@@ -572,6 +586,12 @@ type ghRun struct {
 // runs reads the last runs of a repository, and the records of those that have ended.
 func (w *Watcher) runs(ctx context.Context, repo string) error {
 	asked := time.Now()
+	w.state.mu.RLock()
+	out := w.leftOut(repo)
+	w.state.mu.RUnlock()
+	if out {
+		return nil
+	}
 	var got struct {
 		Runs []ghRun `json:"workflow_runs"`
 	}
@@ -634,6 +654,10 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 	}
 
 	w.state.mu.Lock()
+	if w.leftOut(repo) { // its files were read meanwhile
+		w.state.mu.Unlock()
+		return nil
+	}
 	fresh := []Run{}
 	for _, now := range w.state.Runs[repo] { // which may be more than there was when GitHub was asked
 		if r, ok := next[now.ID]; ok && !w.late(runKey(repo, now.ID), asked) && !w.before(r, now) {

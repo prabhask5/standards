@@ -683,7 +683,13 @@ def leave(repo: dict) -> None:
     """The rule goes first: nothing would pass the check it asks for once the file is gone."""
     full, base = repo["full_name"], repo["default_branch"]
     std = tomllib.loads((standard.KIT / "defaults.toml").read_text())
-    for r in _get(f"repos/{full}/rulesets") or []:
+    try:
+        rules = _get(f"repos/{full}/rulesets") or []
+    except github.Error as e:
+        if e.status != 403:
+            raise
+        rules = []  # a private one on GitHub's free plan has none
+    for r in rules:
         if r["name"] == std["ruleset"]["name"]:
             github.call("DELETE", f"repos/{full}/rulesets/{r['id']}")
     with contextlib.suppress(github.Error):
@@ -706,6 +712,10 @@ def leave(repo: dict) -> None:
     with contextlib.suppress(github.Error):  # (a rule of the owner's own may stand in the way: then they merge it)
         github.call("PUT", f"repos/{full}/pulls/{pull['number']}/merge", {"merge_method": "squash"})
         github.call("DELETE", f"repos/{full}/git/refs/heads/{branch}")
+        # What still waits would run a file that is gone: a night, a merge. What runs already comes to its end.
+        for r in github.every(f"repos/{full}/actions/workflows/ci.yml/runs", "workflow_runs", status="queued") if FILES[0] in here else ():
+            with contextlib.suppress(github.Error):  # (it began meanwhile)
+                github.call("POST", f"repos/{full}/actions/runs/{r['id']}/cancel")
 
 
 def remove() -> int:

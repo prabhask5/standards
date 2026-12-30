@@ -239,7 +239,12 @@ class Account:
             r.started.append((m[1], said.get("inputs", {})))
             return done
         if at.startswith("actions/workflows/"):
-            return 200, {"workflow_runs": r.runs}
+            return 200, {"workflow_runs": [x for x in r.runs if q.get("status") in (None, x.get("status"), x.get("conclusion"))]}
+        if m := re.fullmatch(r"actions/runs/(\d+)/cancel", at):
+            next(x for x in r.runs if x["id"] == int(m[1])).update(status="completed", conclusion="cancelled")
+            return 202, None
+        if at.startswith("rulesets") and r.private:
+            return 403, {"message": "Upgrade to GitHub Pro or make this repository public to enable this feature."}
         if m := re.fullmatch(r"rulesets(?:/(\d+))?", at):
             if how == "POST":
                 r.rulesets.append({"id": len(r.rulesets) + 1, **said})

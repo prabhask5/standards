@@ -931,3 +931,46 @@ func TestAnEmptyListIsAnAnswer(t *testing.T) {
 		}
 	}
 }
+
+// The owner leaves one out: what ran there, runs or waits has nothing to do on the dashboard any more.
+func TestARepositoryThatIsLeftOutTakesItsRunsAlong(t *testing.T) {
+	w := signedIn(t)
+	from := func() (n int) {
+		var list struct {
+			Runs []Run `json:"runs"`
+		}
+		w.ask("GET", "runs?most=400", nil, &list)
+		for _, r := range list.Runs {
+			if r.Repo == "alex/harbor" {
+				n++
+			}
+		}
+		return n
+	}
+	had := from()
+	if had == 0 {
+		t.Fatal("there is nothing to take along")
+	}
+	const file = ".github/workflows/ci.yml"
+	text := ""
+	w.fake.Set(func() { text = w.fake.Text("alex/harbor", file); w.fake.File("alex/harbor", file, "name: CI\n") })
+	w.s.watch.one(t.Context(), "alex/harbor"+keyAbout)
+	w.s.watch.one(t.Context(), "alex/harbor"+keyRuns)
+	w.s.watch.putRun(Run{Repo: "alex/harbor", ID: 990001, State: "queued", Created: time.Now()})
+	if n := from(); n != 0 {
+		t.Errorf("%d of its runs are still there", n)
+	}
+	var repos []Repo
+	w.ask("GET", "repos", nil, &repos)
+	for _, r := range repos {
+		if r.Name == "alex/harbor" && (r.Main != "" || r.Nightly != "" || len(r.Suites) != 0) {
+			t.Errorf("it still says %q, %q and %d suites", r.Main, r.Nightly, len(r.Suites))
+		}
+	}
+	w.fake.Set(func() { w.fake.File("alex/harbor", file, text) })
+	w.s.watch.one(t.Context(), "alex/harbor"+keyAbout)
+	w.s.watch.one(t.Context(), "alex/harbor"+keyRuns)
+	if n := from(); n != had {
+		t.Errorf("taken in again it has %d runs, not %d", n, had)
+	}
+}

@@ -717,6 +717,9 @@ func (g *GitHub) Variable(repo, name string) string {
 // File puts a file into a repository, at every commit of it.
 func (g *GitHub) File(repo, path, text string) { g.files[repo+"/"+path] = text }
 
+// Text is what a file says.
+func (g *GitHub) Text(repo, path string) string { return g.files[repo+"/"+path] }
+
 // Began puts a run into a repository, as the newest, with its jobs.
 func (g *GitHub) Began(repo string, run M, jobs ...M) {
 	g.runs[repo] = append([]M{run}, g.runs[repo]...)

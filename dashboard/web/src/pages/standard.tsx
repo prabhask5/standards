@@ -100,7 +100,7 @@ export function StandardPage() {
       </ul>
       <section>
         <h2>Which ones</h2>
-        <p class="quiet">One that is off keeps its code and its tests. Its CI, its branch rule and its settings are its own again.</p>
+        <p class="quiet">One that is off keeps its code and its tests. The CI, the branch rule and the checklist it had from standards go, and its runs leave these pages.</p>
         <ul class="plate settings">
           {data.repos.map((r) => (
             <Row
