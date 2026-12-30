@@ -21,7 +21,7 @@ BUILD_KEYS = {"script", "fetch", "files"}
 TOP_KEYS = {"version", "suite", "build", "release", "hygiene", "generated", "container", "iphone"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
 FORBID_KEYS = {"match", "why", "in", "not-in", "unless"}
-RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include", "mac", "images"}
+RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include", "mac", "images", "run", "version"}
 RELEASE_WHEN = ("asked", "merge")
 IMAGE_NAME = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")  # as registries take them
 PACKAGES = ("deb", "rpm")
@@ -176,6 +176,11 @@ def _release(table: dict, problems: list[str], root: Path | None) -> dict:
             problems.append("release.installer: must be a string")
         elif root is not None and not (root / installer).is_file():
             problems.append(f"release: {installer} does not exist")
+    for key in ("run", "version"):
+        if key in table and not isinstance(table[key], str):
+            problems.append(f"release.{key}: must be a string")
+    if isinstance(table.get("version"), str) and not re.fullmatch(r"\d+\.\d+\.\d+", table["version"]):
+        problems.append(f"release.version: {table['version']!r} is no version such as \"1.0.0\"")
     files = table.get("files", {})
     if not isinstance(files, dict):
         problems.append("release.files: must be a table of file name = binary")

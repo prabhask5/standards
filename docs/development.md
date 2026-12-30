@@ -66,3 +66,13 @@ This repository's CI is the pipeline from the commit under test (`.github/workfl
 ```bash
 gh api -X PATCH repos/<owner>/standards/git/refs/tags/v2 -f sha=<an earlier commit of main> -F force=true
 ```
+
+## A release of the command
+
+What `install.sh` and `standards update` bring to a computer has numbers of its own, and is released when somebody asks: *Release* on this repository's page in the dashboard, or
+
+```bash
+standards release minor        # or patch, major, pre
+```
+
+`patch` is a fix and nothing else, `minor` something new that breaks nothing, `major` a command, a flag or an exit code that is gone or means something else. Everything is tested first, as before every release ([README](../README.md#releases)). One that is bad is withdrawn there, and the one before it is the latest again.

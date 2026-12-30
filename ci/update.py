@@ -8,7 +8,7 @@ call moves (ARCHITECTURE.md § A copy of the framework).
 
 The framework's own repository moves its tag with the second as well, and gives out what the installer fetches:
 
-    update.py --pack OUT --commit SHA   standards.tar.gz and SHA256SUMS, the command and all it needs"""
+    update.py --pack OUT --commit SHA [--version 2.1.0]   standards.tar.gz and SHA256SUMS, the command and all it needs"""
 
 from __future__ import annotations
 
@@ -160,9 +160,9 @@ def move(here: str, sha: str) -> int:
     return 0
 
 
-def pack(out: Path, sha: str) -> None:
-    """The command with everything it needs, the same bytes for the same commit."""
-    day = git("log", "-1", "--format=%cs", sha).replace("-", ".")
+def pack(out: Path, sha: str, version: str = "") -> None:
+    """The command with everything it needs, the same bytes for the same commit. What is no release is called by its day."""
+    day = version or git("log", "-1", "--format=%cs", sha).replace("-", ".")
     when = int(git("log", "-1", "--format=%ct", sha))
     out.mkdir(parents=True, exist_ok=True)
     with (out / "standards.tar.gz").open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as z, tarfile.open(fileobj=z, mode="w") as t:
@@ -183,9 +183,10 @@ def main() -> int:
     ap.add_argument("--move", metavar="SHA")
     ap.add_argument("--pack", metavar="OUT")
     ap.add_argument("--commit", default="HEAD")
+    ap.add_argument("--version", default="")
     args = ap.parse_args()
     if args.pack:
-        pack(Path(args.pack), git("rev-parse", args.commit))
+        pack(Path(args.pack), git("rev-parse", args.commit), args.version)
         return 0
     here = os.environ["GITHUB_REPOSITORY"]
     return move(here, args.move) if args.move else update(here, args.now)
