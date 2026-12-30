@@ -112,8 +112,7 @@ h1,
 .small,
 .state,
 .title,
-.under,
-.text {
+.under {
   overflow-wrap: anywhere;
 }
 h1,
@@ -1136,6 +1135,7 @@ details[open]:not([data-folds]) > summary.suite::before {
   font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 19px;
+  overflow-wrap: normal; /* (a line's number stays on its line) */
   contain: content;
 }
 .line-of {
