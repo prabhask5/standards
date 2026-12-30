@@ -531,5 +531,13 @@ class Tidy(Folder):
         self.assertEqual(tidy.tidy(self.root), [])
 
 
+class Elsewhere(unittest.TestCase):
+    def test_a_folder_of_no_repository_is_not_said_to_be_githubs_answer(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {k: v for k, v in os.environ.items() if k != "GITHUB_REPOSITORY"}
+            done = subprocess.run([sys.executable, str(ROOT / "ci/standards.py"), "why", "1"], cwd=d, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout + done.stderr), (3, "standards: this folder belongs to no repository of GitHub's: it has no remote named origin there\n"))
+
+
 if __name__ == "__main__":
     unittest.main()
