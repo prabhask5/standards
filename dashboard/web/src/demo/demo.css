@@ -8,6 +8,8 @@
   --dot: 12px;
   /* Under the clock. (iOS blurs the first 34px below it in an app from the Home Screen.) */
   --head: calc(8px + env(safe-area-inset-top));
+  /* 42% down the screen, of which the page is not all in an app from the Home Screen (index.tsx: --clock). */
+  --eye: calc(42% - 0.58 * var(--clock, 0px));
   position: fixed;
   inset: 0;
   width: 100%;
@@ -44,7 +46,7 @@
    takes a finger for it is as wide as that margin. (On a phone that is 16px, and the dot smaller for it.) */
 .demo-layer .demo-dot {
   position: absolute;
-  top: 42%;
+  top: var(--eye);
   right: 0;
   z-index: 22;
   width: var(--margin);
@@ -79,7 +81,7 @@
 /* What says that this is the demo, and leads out of it. It grows out of the dot and goes back into it (sign.tsx). */
 .demo-sign {
   position: absolute;
-  top: 42%;
+  top: var(--eye);
   right: 8px;
   z-index: 8;
   display: flex;
@@ -109,9 +111,6 @@
 }
 .demo-sign span {
   padding-right: 6px;
-}
-.demo-sign .code {
-  font-variant-numeric: tabular-nums;
 }
 .demo-sign button {
   height: 44px;

@@ -88,8 +88,7 @@ export function Sign({ listed, list, code }: { listed: boolean; list: (is: boole
         inert={!shown || listed}
         data-on={(shown && !listed) || undefined}
       >
-        <span>Demo</span>
-        {code && <span class="code">{`Passcode ${code}`}</span>}
+        <span>{code ? `Passcode ${code}` : "Demo"}</span>
         <button type="button" onClick={() => (fold(), list(true))}>
           Journeys
         </button>
