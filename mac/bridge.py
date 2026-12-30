@@ -1326,7 +1326,8 @@ class Session:
     def pages(self, seen, until=""):
         """What a web page shows, in Safari or in an app: that is another process's, and the tree of what is on the
         screen stops there. Asked what is at a point, the Simulator does say it, so the screen is felt over: a few
-        points first, and only where they meet something new the rest. `until` ends it once that name was found."""
+        points and two columns first, and only where they meet something new the rest. `until` ends it once that name
+        was found."""
         width, height = next(((c[6], c[7]) for c in seen if c[0] == "Application"), (402, 874))
         there = [c for c in seen if c[0] != "Application" and c[6] * c[7] < width * height / 2]
         found, felt = [], set()
@@ -1359,6 +1360,10 @@ class Session:
             p.stdout.readline()
             for x, y in ((.5, .2), (.15, .15), (.5, .45), (.85, .3), (.2, .6), (.5, .75)):
                 feel(width * x, height * y)
+            for y in range(64, int(height), 24):  # (a short page is a heading at the top, which all of these miss)
+                for x in (.15, .5):
+                    if not found:
+                        feel(width * x, y)
             if found:
                 for y in range(64, int(height), 24):
                     for x in (.08, .3, .5, .7, .92):
@@ -1374,7 +1379,7 @@ class Session:
         finally:
             late.cancel()
             p.kill()
-            p.wait()
+            p.communicate()  # (which closes both ends, and lets a broken one be)
         return sorted(found, key=lambda c: (c[5] // 12, c[4]))
 
     def looks_away(self):

@@ -10,8 +10,10 @@ import struct
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE / "ci"))
@@ -193,6 +195,40 @@ class TheCommand(unittest.TestCase):
             mymac.send(one), mymac.send(one)
             self.assertEqual(len(sent), 2)  # (nothing new is not sent)
 
+
+# AXe as the bridge asks it what is at a point: `THINGS` are what a page shows.
+AXE = """#!/usr/bin/env python3
+import json, re, sys
+print("ready", flush=True)
+for line in sys.stdin:
+    px, py = map(int, re.search(r"--point (\\d+),(\\d+)", line).groups())
+    at = next((t for t in THINGS if t[1] <= px <= t[1] + t[3] and t[2] <= py <= t[2] + t[4]), None)
+    n = {"type": "Text", "AXLabel": at[0], "frame": dict(zip(("x", "y", "width", "height"), at[1:]))} if at else {}
+    print(json.dumps({"data": {"result": n}}), flush=True)
+"""
+
+
+class WhatAPageShows(unittest.TestCase):
+    def read(self, *things, screen=(402, 874)):
+        with tempfile.TemporaryDirectory() as d:
+            axe = Path(d, "axe")
+            axe.write_text(AXE.replace("THINGS", repr(things)))
+            axe.chmod(0o755)
+            with mock.patch.object(bridge, "axe", lambda: str(axe)):
+                return [c[1] for c in bridge.Session.pages(types.SimpleNamespace(udid="FAKE"), [("Application", "Safari", "", "", 0, 0, *screen)])]
+
+    def test_a_page_that_is_only_a_heading(self):
+        self.assertEqual(self.read(("From the session", 8, 80, 250, 38)), ["From the session"])
+
+    def test_a_page_that_is_one_line_in_the_middle_or_at_the_end(self):
+        self.assertEqual(self.read(("404", 180, 610, 42, 24)), ["404"])
+        self.assertEqual(self.read(("Made here", 8, 800, 90, 24)), ["Made here"])
+
+    def test_a_page_with_more_is_read_from_the_top(self):
+        self.assertEqual(self.read(("Title", 8, 80, 250, 38), ("Add", 8, 140, 90, 50), ("0 times", 8, 210, 100, 26)), ["Title", "Add", "0 times"])
+
+    def test_nothing_is_nothing(self):
+        self.assertEqual(self.read(), [])
 
 if __name__ == "__main__":
     unittest.main()
