@@ -190,6 +190,21 @@ For both:
 - **A wrong address** and **a page that breaks** each have a picture of the app's own, one line about it, and a way out: to the first page; *Try again* and *Reload*. What breaks takes only its own page with it: the rest of the app goes on.
 - These pictures are fetched when they are needed. The first page is no heavier for them.
 
+## The icon
+
+An app's icon is its mark, with nothing behind it. There are two drawings of it, by day and by night, each a square of 512 with room around the mark, and every file is made from them by a script of the repository's own. An iPhone app takes its light and its dark icon from the same two.
+
+| Where | What it is |
+|---|---|
+| On an iPhone's Home Screen (`apple-touch-icon`, 180 × 180) | The night drawing on plain black, `#000000`, with no transparency and no round corners. The drawing's square is 84% of the width, in the middle |
+| The manifest's icons for `any` (192 and 512), and the picture of a notification | The same |
+| The manifest's `maskable` icon | The same, but 66%, so that a launcher that cuts a circle cuts nothing of it |
+| The browser's tab | Transparent, in two files, chosen by `media="(prefers-color-scheme: light)"` and `(prefers-color-scheme: dark)` on two `<link rel="icon">`. Cut to the mark and made square again, with about 4% of room |
+| Where a page of the app shows it | The transparent drawing that fits the page behind it, never the black square |
+| At the beginning of the opening | The night drawing, or the day drawing on a light ground. Its parts move as the film has them |
+
+*iOS fills what is transparent in a web app's icon with black. The black is in the picture so that nothing depends on that, and it stays black in light mode too.* A file whose name says nothing of its content (`home-180.png`) is served with `no-cache`, and a new drawing gets a new address, or a browser and whatever stands in front of the app go on showing the old one. An app that is on a Home Screen already keeps the icon it was added with: it is removed and added again.
+
 ## What stays each app's own
 
-Its look: colours, type, icon, the pictures and the films above. Its pages, and the words on them. How a page looks while it loads and when it is empty. Its menus, its shortcuts and its notifications, or that it has none. Its journeys and their stories. What its live stream names, and the words of its errors.
+Its look: colours, type, the icon's drawing, the pictures and the films above. Its pages, and the words on them. How a page looks while it loads and when it is empty. Its menus, its shortcuts and its notifications, or that it has none. Its journeys and their stories. What its live stream names, and the words of its errors.

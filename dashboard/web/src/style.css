@@ -196,6 +196,17 @@ select {
   font-size: 1.0625rem;
   padding: 0 0.75rem 1.25rem;
 }
+.rail .mark::before {
+  content: "";
+  width: 1.5rem;
+  height: 1.5rem;
+  background: url("/icons/tab-day.svg") center / contain no-repeat;
+}
+@media (prefers-color-scheme: dark) {
+  .rail .mark::before {
+    background-image: url("/icons/tab-night.svg");
+  }
+}
 .rail a {
   display: flex;
   align-items: center;

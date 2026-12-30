@@ -91,7 +91,7 @@ const show = (n: Pushed) =>
     body: n.text,
     ...(n.tag ? { tag: n.tag, renotify: !n.silent } : {}),
     silent: !!n.silent,
-    icon: "/icon-192.png",
+    icon: "/icons/any-192.png",
     badge: "/badge.png",
     data: n,
     actions: [

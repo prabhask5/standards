@@ -1425,6 +1425,8 @@ func page(files http.FileSystem) http.Handler {
 			_ = f.Close()
 			if strings.HasPrefix(path, "/assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else { // its name says nothing of what is in it: what stands in front of the dashboard would hand out an old one
+				w.Header().Set("Cache-Control", "no-cache")
 			}
 			http.StripPrefix(strings.TrimSuffix(root, "/"), static).ServeHTTP(w, r)
 			return

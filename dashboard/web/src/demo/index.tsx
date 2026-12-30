@@ -314,7 +314,7 @@ function Rings({ p, done }: { p: Push; done: () => void }) {
         else go(p.link, false, "over");
       }}
     >
-      <img src={address("/icon-192.png")} alt="" width="40" height="40" />
+      <img src={address("/icons/any-192.png")} alt="" width="40" height="40" />
       <span>
         <b>{p.title}</b>
         <time>now</time>

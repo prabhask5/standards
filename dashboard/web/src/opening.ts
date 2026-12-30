@@ -5,8 +5,14 @@ import { still } from "./motion";
 
 const END = 2700;
 const HOUSE = "#143a34";
-const SIGNAL = "#dfe8e4";
+// (the icon's night drawing, icon/icon-night.svg)
+const POST = "#c9dad2";
+const SHADE = "#8fb0a4";
+const SLEEPER = "#5f7f75";
 const GREEN = "#3fbf7f";
+const STRIPE = "#d5f3e2";
+const GLOW = "#fff1b8";
+const LAMP = "#ffd96a";
 const COACH = "#e9f0ec";
 const LIGHT = "#fff6cf";
 
@@ -25,9 +31,9 @@ const any = (a: number, b: number) => {
 };
 
 export function moment(x: CanvasRenderingContext2D, ms: number, W: number, H: number): void {
-  const u = Math.min(330, W * 0.85) / 52; // the icon is 64 wide, and its middle is the page's
-  const X = (a: number) => W / 2 + (a - 32) * u;
-  const Y = (b: number) => H / 2 + (b - 30) * u;
+  const u = Math.min(330, W * 0.85) / 416; // the icon is 512 wide, and its middle is the page's
+  const X = (a: number) => W / 2 + (a - 256) * u;
+  const Y = (b: number) => H / 2 + (b - 256) * u;
   const circle = (a: number, b: number, r: number) => {
     x.beginPath();
     x.arc(a, b, Math.max(0, r), 0, Math.PI * 2);
@@ -51,53 +57,72 @@ export function moment(x: CanvasRenderingContext2D, ms: number, W: number, H: nu
   box(HOUSE, 0, 0, W, H);
   x.save();
   x.translate(0, shakes);
-  x.lineCap = "round";
-  x.strokeStyle = SIGNAL;
   // the line, and its sleepers from the middle outwards
   const laid = eases(from(ms, 60, 620));
   if (laid > 0) {
-    x.lineWidth = 5 * u;
-    line(X(32) - laid * W * 0.75, Y(44), X(32) + laid * W * 0.75, Y(44));
-    x.stroke();
-    x.lineWidth = 3.4 * u;
-    x.globalAlpha = 0.45;
-    const n = Math.ceil(W / u / 16) + 1;
+    const n = Math.ceil(W / u / 148) + 1;
+    x.fillStyle = SLEEPER;
     for (let i = -n; i <= n; i++) {
       const late = Math.abs(i) * 38;
       const down = springs(from(ms, 180 + late, 360 + late));
       if (down <= 0.02) continue;
-      line(X(32 + i * 8), Y(51), X(32 + i * 8), Y(51 + 3 * down));
-      x.stroke();
+      x.beginPath();
+      x.roundRect(X(240 + i * 74), Y(425), 26 * u, 34 * down * u, 9 * u);
+      x.fill();
     }
-    x.globalAlpha = 1;
+    box(POST, X(253) - laid * W * 0.75, Y(392), laid * W * 1.5, 38 * u);
   }
-  // the signal
+  // the signal comes up out of the line
   const up = springs(from(ms, 360, 680));
   const arm = springs(from(ms, 600, 800));
-  const top = 44 - 24 * up;
   if (up > 0.02) {
-    x.lineWidth = 5 * u;
-    line(X(22), Y(44), X(22), Y(top));
-    x.stroke();
+    const top = Y(392 - 232 * up);
+    const part = (of: string, ...at: number[]) => {
+      line(...at);
+      x.closePath();
+      x.fillStyle = of;
+      x.fill();
+    };
+    box(POST, X(150), top, 42 * u, Y(392) - top);
+    box(SHADE, X(176), top, 16 * u, Y(392) - top);
+    const foot = 48 * Math.min(1, up) * u;
+    part(SHADE, X(128), Y(392), X(150), Y(392) - foot, X(192), Y(392) - foot, X(214), Y(392));
+    x.save();
+    x.beginPath();
+    x.rect(0, -H, W, H + Y(392)); // (what is not up yet is behind the line)
+    x.clip();
+    part(SHADE, X(171), top - 100 * u, X(188), top - 60 * u, X(154), top - 60 * u);
     if (arm > 0.02) {
       x.save();
-      x.translate(X(22), Y(top));
-      x.rotate((mix(14, -16.3, springs(from(ms, 880, 1140))) * Math.PI) / 180);
-      x.strokeStyle = ms > 960 ? GREEN : "#e0574b";
-      x.lineWidth = 8 * u;
-      line(0, 0, 25 * u * arm, 0);
-      x.stroke();
+      x.translate(X(171), top);
+      x.rotate((mix(13.3, -17, springs(from(ms, 880, 1140))) * Math.PI) / 180);
+      x.scale(u, u);
+      const clear = ms > 960;
+      const far = 275 * arm;
+      x.beginPath();
+      x.roundRect(-21, -36, 21 + far, 72, 12);
+      x.fillStyle = clear ? GREEN : "#e0574b";
+      x.fill();
+      x.clip();
+      part(clear ? STRIPE : "#f7d9d4", far - 64, -36, far - 30, -36, far - 52, 0, far - 30, 36, far - 64, 36, far - 86, 0);
       x.restore();
     }
-    x.fillStyle = SIGNAL;
-    circle(X(22), Y(top), 5 * u);
-    x.fill();
+    for (const [of, r] of [
+      [SHADE, 50],
+      [GLOW, 32],
+      [LAMP, 22],
+    ] as const) {
+      x.fillStyle = of;
+      circle(X(171), top, r * u);
+      x.fill();
+    }
+    x.restore();
     const lamp = from(ms, 960, 1400);
     if (lamp > 0 && lamp < 1) {
       x.globalAlpha = 1 - lamp;
       x.strokeStyle = GREEN;
-      x.lineWidth = 3 * u * (1 - lamp);
-      circle(X(22), Y(top), (6 + 26 * slows(lamp)) * u);
+      x.lineWidth = 24 * u * (1 - lamp);
+      circle(X(171), top, (58 + 208 * slows(lamp)) * u);
       x.stroke();
       x.globalAlpha = 1;
     }
