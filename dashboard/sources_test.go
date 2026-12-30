@@ -411,7 +411,7 @@ func (f *fakeServices) aRepository(w *world) (here string) {
 	git(here, "remote", "add", "origin", filepath.Join(hub, "alex", "atlas"))
 	kit, root := filepath.Join(f.dir, "kit"), must(filepath.Abs(".."))
 	git(f.dir, "init", "-q", "-b", "main", kit)
-	for _, x := range []string{"ci", "standard.toml", "agents"} {
+	for _, x := range []string{"ci", "defaults.toml", "agents"} {
 		if out, err := exec.Command("cp", "-r", filepath.Join(root, x), kit).CombinedOutput(); err != nil {
 			t.Fatalf("%s", out)
 		}
