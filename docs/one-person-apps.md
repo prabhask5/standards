@@ -28,23 +28,34 @@ There are two kinds of such apps, and a few rules differ:
 - Only **journeys**: somebody uses the app, from a beginning to an end, and it plays by itself like a video. No page of examples, no list of states.
 - Together the journeys show **every** screen, state, message, error, animation and transition, on a phone and on a computer. A test fails when the app can show something that no journey shows.
 - A journey has 4 to 8 **parts**, each with a name. A new screen is reached by pressing what is on the page, never by a jump.
-- The page is as in the real app. It never moves, shrinks or makes room; the bar lies over it. No marks, frames or hints on it, only the finger that presses.
+- **Every page is the page of the live app, to the pixel**: layout, spacing, sizes, words, settings, tips, messages, animations. Nothing moves, shrinks, makes room, is worded otherwise, left out or added because it is the demo, and no style or component of the app asks whether it is. What may differ is where the data comes from, where it is kept, and that nothing reaches the real server or anything of the owner's.
+- **Light and dark stay as the viewer has them**, on every frame: the tap, the card, the load, the first paint. Only a journey or a step that is about light and dark goes to the other one, and back.
 - `/demo` needs nothing outside `/demo`, reaches nothing of the owner's, and works with no signal and from the Home Screen.
-- It lasts until the tab closes or *Exit*. One gets in by *Demo mode* in Settings, or by the address, which is open to anybody.
+- It lasts until the tab closes or *Exit*. One gets in by *Demo mode* in Settings, or by the address, which is open to anybody. In the demo that row is the same, and opens the sign.
+
+**One dot**
+
+All the demo has of its own (the sign, the list, the bar) lies over the page and folds into the same dot, so that what is left is the page alone.
+
+- **The dot** is 20 px, 2 px from the right edge, its middle 42 % down the screen: in the page's own margin, with nothing under it. What takes a finger is 24 px wide, which is the margin, and 72 px high. Where the app's margin is narrower than 24 px both are as wide as that allows; the page is not moved for it.
+- **The sign**, 44 px high and 8 px from the right edge at the dot's height, says *Demo · Journeys · Exit* and has a key that folds it. It grows out of the dot in 260 ms as the demo opens, and goes back into it at the first tap or letter on the page, which does what it was meant to do, or with Escape. From then on it is a dot on every page of that tab, until the dot is tapped.
+- Where the demo asks for a passcode, the sign says it, at the top of the screen, until it was entered. A server that has only the demo has no *Exit*.
+- **The list** covers the page like a page of the app's own, has its own *Close*, and closes to the dot.
+- Nothing of it is behind the clock, or in the first 34 px below that in an app from the Home Screen (iOS 27 blurs them). With Reduce Motion it changes at once.
 
 **The bar**
 
 | | |
 |---|---|
 | Open | 386 px wide on a phone, 420 px in the middle of the top on a computer, 108 px high. First row: what is happening, in one short sentence, then collapse (two arrows that point in) and stop (a door). Second row: journey before, part before, pause or go on, next part, next journey. Below them the line |
-| Collapsed | A circle of 48 px at the top right, where it covers nothing that matters. Its outline is the line, with its parts. A tap opens it. Paused, it has a small play sign inside |
+| Folded | The dot, with the line as a thin ring in it. A tap opens it. Paused, it has a small play sign inside. It stays folded or open from page to page |
 | Between them | One smooth movement of about half a second: the box shrinks while the line curls up into the ring |
 
 - **The line** is cut into the journey's parts, each as long as the part really takes. It fills smoothly with the time, never in steps. A tap on a part goes there; dragging shows the name of the part under the finger, and letting go goes there.
 - **Back is a music player's**, for parts and for journeys: in the first 3 seconds it goes to the one before, later it starts this one again. *Part before* is gray in the first part, *next part* in the last. *Journey before* is gray in the first 3 seconds of the first journey, *next journey* in the last.
 - **A jump really brings the app there**: the steps before it are played at once, unseen, under a card with the part's name. At a journey's start the card has the journey's name, which one of how many, and one line about it. Under a second is the aim, and it is measured.
 - **A touch on the page holds everything that moves**, and *Touch to go on* shows at the bottom. A second touch goes on. At the end of a journey the next one begins.
-- **Stop** ends the journey and stays in the demo, on the page where it was, which can then be used. A small sign at the top says *Demo · Journeys · Exit*. *Journeys* opens the list: *Play all*, *Go on with* the last one, and every journey with its number, name and one line. *Exit* leaves the demo.
+- **Stop** ends the journey and stays in the demo, on the page where it was, which can then be used. *Journeys* on the sign opens the list: *Play all*, *Go on with* the last one, and every journey with its number, name and one line. *Exit* leaves the demo.
 - With Reduce Motion the bar changes its form at once, and the journeys still play.
 
 ## The passcode

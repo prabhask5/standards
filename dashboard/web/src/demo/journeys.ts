@@ -5,8 +5,9 @@
 // length is measured again (lengths.mjs).
 import { plays } from "../opening";
 import { go } from "../router";
+import { BASE } from "../mode";
 import { offerHome } from "../ui";
-import { wear } from "./look";
+import { undress, wearOther } from "./look";
 import { type Find, having, heading, type Journey, type Part, type Step } from "./play";
 import { hasOlder, needs, NO_KEY, pulls, REPO, runs, runsOut, signsNow, TERMS, TOO_LONG } from "./kinds";
 import { drawn, type World } from "./world";
@@ -90,6 +91,12 @@ const main = () => document.querySelector("#app main")?.textContent ?? "";
 const TOP = see(() => document.querySelector("#app main h1"));
 /** Not every repository has as much to draw. */
 const MEASURED = { "alex/harbor": "little", "alex/lantern": "stopped", "alex/standards": "nothing" } as const;
+
+/** What it says once on a device, whether it was said here or not. */
+const offers = () => {
+  localStorage.removeItem(`standards-home-said${BASE}`);
+  offerHome();
+};
 
 export const journeys = (): Journey[] => [
   {
@@ -2042,7 +2049,7 @@ export const journeys = (): Journey[] => [
       },
       {
         says: "Allowed, there is nothing left to say.",
-        do: [mend, HOME, { then: offerHome }],
+        do: [mend, HOME, { then: offers }],
       },
       {
         says: "On an iPhone it says once how to keep it as an app.",
@@ -2221,8 +2228,8 @@ export const journeys = (): Journey[] => [
   },
   {
     id: "night",
-    name: "A busy day, and night",
-    says: "A quiet day gets busy, and then it is dark.",
+    name: "A busy day, in both lights",
+    says: "A quiet day gets busy, and then your phone changes its light.",
     first: (w) => {
       runs(w);
       pulls(w);
@@ -2279,12 +2286,12 @@ export const journeys = (): Journey[] => [
       },
       { says: "Everything that can need you, at once.", do: see(heading("Running now")) },
       {
-        says: "It was a long day.",
-        do: [{ then: () => wear("dark") }, TOP],
+        says: "Your phone changes between light and dark, and standards goes with it.",
+        do: [{ then: wearOther }, TOP],
       },
       {
-        part: "Pull requests by night",
-        says: "The same page by night, and the others after it.",
+        part: "The other light",
+        says: "The same page in the other light, and the others after it.",
         do: [
           {
             then: (w) => {
@@ -2298,11 +2305,11 @@ export const journeys = (): Journey[] => [
       { says: "Every lamp of a pull request.", do: open("Its CI failed") },
       { says: "One of them.", do: { tap: /^CI/ } },
       { says: "Its failure.", do: { tap: /changed files$/ } },
-      { says: "Its changes, in the colours of the night.", do: RUNS },
-      { part: "Runs by night", says: "Every lamp of a run.", do: open("A night with thirty jobs") },
+      { says: "Its changes, in the colours of this light.", do: RUNS },
+      { part: "Runs", says: "Every lamp of a run.", do: open("A night with thirty jobs") },
       { says: "The night's run.", do: [{ then: (w) => w.hold(/\/tests/) }, TESTS] },
-      arrives("The train by night, with its light on."),
-      { part: "Numbers by night", says: "The tests.", do: more("Metrics") },
+      arrives("The train in this light."),
+      { part: "Numbers", says: "The tests.", do: more("Metrics") },
       { says: "The numbers.", do: see(heading("The board")) },
       { says: "The board.", do: see(heading("How runs ended")) },
       { says: "The charts.", do: see(heading("When runs start")) },
@@ -2310,12 +2317,13 @@ export const journeys = (): Journey[] => [
       { part: "The rest", says: "A repository.", do: more("Standards") },
       { says: "Standards.", do: more("Settings") },
       { says: "Settings.", do: setting("Devices") },
-      { part: "Good night", says: "Who is signed in.", do: { tap: "Sign out everywhere" } },
+      { part: "And back", says: "Who is signed in.", do: { tap: "Sign out everywhere" } },
       { says: "A question.", do: { tap: "Stay" } },
-      { says: "And what the phone has by night.", do: rings("3 things from CI") },
+      { says: "And what the phone rings with.", do: rings("3 things from CI") },
       { says: "What came in the quiet hours comes as one, in the morning.", do: [RUNG, ...more("Settings"), setting("Devices")] },
       { says: "The last thing.", do: { tap: "Sign out here" } },
-      { says: "And the door. Good night." },
+      { says: "And the door.", do: { then: undress } },
+      { says: "As your phone has it again." },
     ],
   },
 ];

@@ -129,15 +129,17 @@ The dashboard opens with what it showed last, in gray, and says how old that is.
 
 `/demo` is the whole dashboard over a few invented repositories, to show it to somebody or to look at it yourself. It runs in the browser alone: nothing in it reaches your server's data or GitHub, and it works with no signal once it was open. A new version of it is loaded by itself as you open it.
 
-**Settings, Demo mode, Open** leads there, or the address itself, for somebody who is not signed in. It lasts in that tab until you close it or press **Exit** at the top.
+**Settings, Demo mode, Open** leads there, or the address itself, for somebody who is not signed in. It lasts in that tab until you close it or press **Exit**.
 
-It opens with its **journeys**. Each is one story from its beginning to its end, and plays by itself like a video: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a tunnel, machines for agents, a job of your own, more free machines, looking after it all, what follows a failed night, and a busy day that ends in the dark. Together they show everything the dashboard can look like and every way it moves.
+Every page of it is the dashboard as it is, in the light your device has. A small sign says *Demo · Journeys · Exit*; it folds into a dot at the right edge as soon as you touch the page, and a tap on the dot opens it again.
+
+**Journeys** has the list of them. Each is one story from its beginning to its end, and plays by itself like a video: the first evening, a red morning, a pull request from red to main, what can stand in its way, however a run can go, a release, tests and numbers, an app on your iPhone, a tunnel, machines for agents, a job of your own, more free machines, looking after it all, what follows a failed night, and a busy day in both lights. Together they show everything the dashboard can look like and every way it moves.
 
 - The bar at the top says what is happening. Its keys are a music player's: the journey and the part before, pause, the next part and the next journey. Within three seconds of a beginning, back goes to the one before; later it begins this one again.
 - The line below them is the whole journey, cut into its parts. Tap a part to go there, or draw along the line to see their names.
-- The two arrows fold the bar into a small ring at the top right, whose outline is the line. A tap opens it again.
+- The two arrows fold the bar into the same dot, with the line as a ring in it. A tap opens it again.
 - Touch the page, and everything stands still; touch it again, and it goes on.
-- The door ends the journey and leaves you where it was: press what you like. **Journeys** at the top has the list again, and goes on where you stopped.
+- The door ends the journey and leaves you where it was: press what you like. **Journeys** has the list again, and goes on where you stopped.
 
 On a phone, add `/demo` to the Home Screen to see it as an app.
 

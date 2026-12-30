@@ -89,7 +89,7 @@ async function watch(page: Page) {
           "rings",
           [...app.querySelectorAll(".rings b")]
             .filter((e) => {
-              const bar = document.querySelector(".demo-bar .face:not([inert]), .demo-slip"); // (it lies over the page)
+              const bar = document.querySelector(".demo-bar .face:not([inert])"); // (it lies over the page)
               return e.getBoundingClientRect().top >= (bar?.getBoundingClientRect().bottom ?? 0);
             })
             .map((e) => e.textContent!),

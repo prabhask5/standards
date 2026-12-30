@@ -4,7 +4,6 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { type AppPreview, call, type OnThis, type Phone, type PhoneApp, type Phones, useData } from "../api";
 import { Waiting } from "../loading";
-import { BASE } from "../mode";
 import { lower, raise } from "../motion";
 import { fromHome, iPhone } from "../push";
 import { go, Link } from "../router";
@@ -17,6 +16,8 @@ export const usePhones = () => useData<Phones>("iphone", (w) => w === "iphone");
 /** The device's own part. The demo puts itself in its place. */
 export const device = {
   iPhone,
+  /** iOS asks whether to install it. */
+  open: (link: string) => void (location.href = link),
   /** Safari downloads a profile, and iOS asks about it. (The Home Screen's own window cannot take one; Safari can.) */
   profile: async (at: string): Promise<void> => void (location.href = fromHome() ? at.replace(/^https:/, "x-safari-https:") : at),
 };
@@ -72,7 +73,7 @@ export function Install({
       go={async () => {
         const { link } = await call<{ link: string }>("POST", `iphone/${app.id}/install`, pull ? { pull } : {});
         again();
-        if (!BASE) location.href = link;
+        device.open(link);
       }}
     >
       {children}
@@ -105,7 +106,7 @@ export function InstallOr({ app, main, again }: { app: PhoneApp; main?: boolean;
       </Install>
     );
   return app.here?.state === "has" && app.open ? (
-    <a class="button" href={BASE ? undefined : app.open}>
+    <a class="button" href={app.open}>
       Open
     </a>
   ) : null;
@@ -179,7 +180,7 @@ export function PreviewActs({ app, p, again, main }: { app: PhoneApp; p: AppPrev
   if (!p.here) return null;
   if (p.here.state === "has" && !p.here.newer)
     return (
-      <a class="button" href={BASE ? undefined : p.open}>
+      <a class="button" href={p.open}>
         Open
       </a>
     );

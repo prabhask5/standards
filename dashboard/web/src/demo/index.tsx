@@ -7,19 +7,19 @@ import { createPortal } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { forget, wire } from "../api";
 import { dropLock } from "../lock";
-import { leaveDemo } from "../mode";
 import { keys } from "../passkey";
 import { bell } from "../push";
-import { address, go, shown } from "../router";
-import { silence, toast } from "../ui";
+import { address, go } from "../router";
+import { silence } from "../ui";
 import { app } from "../worker";
 import { Bar } from "./bar";
 import { setPace, wind } from "./clock";
 import "./demo.css";
 import { journeys } from "./journeys";
-import { undress, wear } from "./look";
+import { undress } from "./look";
 import { Hand } from "./play";
 import { Player } from "./player";
+import { Sign, useCode } from "./sign";
 import { type Push, World } from "./world";
 
 /** No device is asked for a passkey here: it says yes after a moment. */
@@ -42,6 +42,9 @@ function lay(over: HTMLElement): void {
 }
 const home = () => document.querySelector<HTMLDialogElement>("dialog[open]") ?? document.body;
 
+/** Says that something would open elsewhere. */
+let stays: (where: string) => void = () => undefined;
+
 export function start(App: ComponentType, root: HTMLElement): void {
   wind();
   // It has invented addresses only, some of which are somebody's on GitHub.
@@ -51,7 +54,7 @@ export function start(App: ComponentType, root: HTMLElement): void {
       const a = (e.target as Element).closest?.("a");
       if (!a?.href || a.origin === location.origin) return;
       e.preventDefault();
-      toast(`The demo stays here. This opens ${a.host || "the app"}.`);
+      stays(a.host || "the app");
     },
     true,
   );
@@ -64,8 +67,8 @@ export function start(App: ComponentType, root: HTMLElement): void {
   };
   // What is pressed in the layer is not pressed in the question it lies in.
   for (const what of ["click", "pointerdown"] as const) layer.addEventListener(what, (e) => e.stopPropagation());
-  render(<Demo App={App} />, root);
   lay(document.body);
+  render(<Demo App={App} />, root);
 }
 
 const all = journeys();
@@ -73,7 +76,8 @@ const all = journeys();
 function Demo({ App }: { App: ComponentType }) {
   const [turn, setTurn] = useState(0);
   const [, draw] = useState(0);
-  const [listed, setListed] = useState(shown() === "/");
+  const [listed, setListed] = useState(false);
+  const [says, setSays] = useState("");
   const finger = useRef<HTMLSpanElement>(null);
   const [rung, setRung] = useState<{ n: number; p: Push }>();
   const [asks, setAsks] = useState<Question & { answer: (yes: boolean) => void }>();
@@ -98,6 +102,7 @@ function Demo({ App }: { App: ComponentType }) {
       return yes ? {} : undefined;
     };
     itsDevice.iPhone = () => w.apps.iphone;
+    itsDevice.open = () => undefined; // (its iPhone is asked by w.apps)
     itsDevice.profile = async () => {
       if (await question(PROFILE)) w.after(2600, () => w.apps.adds());
     };
@@ -125,7 +130,7 @@ function Demo({ App }: { App: ComponentType }) {
       document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((d) => d.close());
       const w = new World();
       take(w);
-      wear("light");
+      undress();
       dropLock();
       silence();
       w.going(true);
@@ -145,6 +150,26 @@ function Demo({ App }: { App: ComponentType }) {
     Object.assign(window, { journeys: play, journeysPace: setPace }); // (for the tests, and for lengths.mjs)
   }, []);
   useEffect(() => void (now ?? undress()), [!now]);
+  const code = useCode(() => world.current!.code);
+  useEffect(() => {
+    stays = (where) => setSays(`The demo stays here. This opens ${where}.`);
+  }, []);
+  useEffect(() => {
+    if (!says) return;
+    const gone = window.setTimeout(() => setSays(""), 4000);
+    return () => window.clearTimeout(gone);
+  }, [says]);
+  // On an iPhone the keyboard moves what is seen, and what lies over the page stays with that.
+  useEffect(() => {
+    const seen = window.visualViewport;
+    const moved = () => (layer.style.top = `${seen!.offsetTop}px`);
+    seen?.addEventListener("resize", moved);
+    seen?.addEventListener("scroll", moved);
+    return () => {
+      seen?.removeEventListener("resize", moved);
+      seen?.removeEventListener("scroll", moved);
+    };
+  }, []);
 
   // A question that closed, or went away with its page, had the layer in it.
   useEffect(() => {
@@ -198,17 +223,12 @@ function Demo({ App }: { App: ComponentType }) {
           ) : (
             <>
               {listed && <List begin={begin} close={() => setListed(false)} />}
-              <div class="demo-slip" role="region" aria-label="The demo">
-                <span>Demo</span>
-                <button type="button" class="show" aria-expanded={listed} onClick={() => setListed(!listed)}>
-                  {listed ? "Close" : "Journeys"}
-                </button>
-                <button type="button" class="out" onClick={leaveDemo}>
-                  Exit
-                </button>
-              </div>
+              <Sign listed={listed} list={setListed} code={code} />
             </>
           )}
+          <p class="demo-says" role="status" data-on={says ? "" : undefined}>
+            {says}
+          </p>
         </>,
         layer,
       )}
@@ -240,7 +260,12 @@ function List({ begin, close }: { begin: (journey: number, part?: number) => voi
   useEffect(() => at.current?.focus({ preventScroll: true }), []);
   return (
     <section class="demo-list" ref={at} tabIndex={-1} aria-label="Journeys" onKeyDown={(e) => e.key === "Escape" && close()}>
-      <h1>Journeys</h1>
+      <header>
+        <h1>Journeys</h1>
+        <button type="button" class="button small" onClick={close}>
+          Close
+        </button>
+      </header>
       <p>All of standards, as you would come by it. They play by themselves. Touch the page, and it stands still.</p>
       <button type="button" class="button main" onClick={() => begin(0)}>
         Play all
@@ -275,7 +300,7 @@ function Rings({ p, done }: { p: Push; done: () => void }) {
       class="rings"
       onClick={() => {
         done();
-        if (p.go) toast(`The demo stays here. This opens ${new URL(p.go.url).host}.`);
+        if (p.go) stays(new URL(p.go.url).host);
         else go(p.link, false, "over");
       }}
     >

@@ -14,7 +14,9 @@ export function turnedOn(): boolean {
     return !!BASE;
   }
 }
-export const enterDemo = () => location.assign(DEMO);
+/** The demo's own sign, which the demo puts here. */
+export const sign = { open: () => undefined as void };
+export const enterDemo = () => (BASE ? sign.open() : location.assign(DEMO));
 export function leaveDemo(): void {
   try {
     sessionStorage.removeItem(ON);

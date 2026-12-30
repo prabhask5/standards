@@ -1,6 +1,6 @@
 // Shows the page by day or by night, whatever the device has. The page asks the browser with media queries, so those
 // are answered here, in its style sheets and where the scripts ask.
-export type Theme = "" | "light" | "dark";
+type Theme = "" | "light" | "dark";
 
 const real = window.matchMedia.bind(window);
 const first = new WeakMap<CSSMediaRule, string>();
@@ -39,6 +39,7 @@ function look(t: Theme): void {
   };
 }
 
-/** It is day or night for as long as a journey says so, whatever the device has. */
-export const wear = (to: Theme) => look(to);
+/** The page changes to what the device does not have now, for a step that is about light and dark. */
+export const wearOther = () => look(real("(prefers-color-scheme: dark)").matches ? "light" : "dark");
+/** It is as the device has it again. */
 export const undress = () => theme && look("");
