@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -117,7 +118,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 	canary := filepath.Join(home, ".standards-canary")
 	_ = os.WriteFile(canary, []byte("secret"), 0o600)
 	defer os.Remove(canary)
-	packed := `{"name":"lantern","private":true,"packageManager":"pnpm@10.12.1","engines":{"node":"22"},"scripts":{"dev":"node server.js"},"dependencies":{"ms":"2.1.3"}}`
+	packed := `{"name":"lantern","private":true,"packageManager":"pnpm@12.21.0","engines":{"node":"22"},"scripts":{"dev":"node server.js"},"dependencies":{"ms":"2.1.3"}}`
 	write("package.json", packed)
 	write("server.js", aServer)
 	write(".gitignore", "node_modules\n")
@@ -126,7 +127,7 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		runs(0, "machine", "start", "mymac")
 		mine(0, "pnpm", "install")
 		has(mine(0, "node", "--version"), "v22.")
-		has(mine(0, "pnpm", "--version"), "10.12.1")
+		has(mine(0, "pnpm", "--version"), "12.21.0")
 		has(runs(0, "machine", "run", "mymac", "--serve", "3000", "--", "pnpm", "dev"), "http://localhost:3000 answers")
 		mine(0, "iphone", "open", "http://localhost:3000")
 		time.Sleep(2 * time.Second)
@@ -150,10 +151,12 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		mine(0, "iphone", "motion", "full")
 		mine(0, "iphone", "swipe", "up")
 		mine(0, "iphone", "record", "shots/it.mp4", "3")
-		for _, f := range []string{"shots/night.png", "shots/it.mp4"} {
-			if s, err := os.Stat(filepath.Join(here, f)); err != nil || s.Size() < 20_000 {
-				wrong(t, "%s: %v", f, err)
-			}
+		if s, err := os.Stat(filepath.Join(here, "shots/night.png")); err != nil || s.Size() < 20_000 {
+			wrong(t, "the picture: %v", err)
+		}
+		// (Of a page that stands still a film is a few kilobytes. One that was cut off has no index, `moov`.)
+		if film, err := os.ReadFile(filepath.Join(here, "shots/it.mp4")); err != nil || !bytes.Contains(film, []byte("moov")) {
+			wrong(t, "the film, %d bytes: %v", len(film), err)
 		}
 		p := w.mac()
 		t.Logf("the page says: %s, %d works, phones %+v, %d past", p.State, len(p.Works), p.Phones, len(p.Past))

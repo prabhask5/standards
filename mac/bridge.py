@@ -30,6 +30,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -240,7 +241,7 @@ quote = json.dumps
 CLOSED = ("/Users", "/Volumes", "/Network", "/System/Volumes/Data/Users", "/private/tmp", "/private/var/folders", "/private/var/root", "/opt/homebrew/var", "/usr/local/var", "/Library/Keychains")
 FEW = ("com.apple.system.opendirectoryd.libinfo", "com.apple.system.logger", "com.apple.logd", "com.apple.system.notification_center", "com.apple.bsd.dirhelper")
 # What else a build asks macOS for. Nothing here starts a program, opens an app or gives a secret away.
-MANY = ("com.apple.CoreServices.coreservicesd", "com.apple.DiskArbitration.diskarbitrationd", "com.apple.FSEvents", "com.apple.FileCoordination", "com.apple.SystemConfiguration.configd",
+MANY = ("com.apple.CoreServices.coreservicesd", "com.apple.DiskArbitration.diskarbitrationd", "com.apple.FileCoordination", "com.apple.SystemConfiguration.configd",
         "com.apple.analyticsd", "com.apple.cfprefsd.agent", "com.apple.cfprefsd.daemon", "com.apple.distributed_notifications@Uv3", "com.apple.dnssd.service", "com.apple.lsd.mapdb",
         "com.apple.mobileassetd.v2", "com.apple.security.syspolicy", "com.apple.security.syspolicy.exec", "com.apple.tccd", "com.apple.tccd.system", "com.apple.trustd.agent", "com.apple.trustd",
         "com.apple.MTLCompilerService", "com.apple.CARenderServer", "com.apple.ocspd", "com.apple.system.libinfo.muser", "com.apple.system.DirectoryService.libinfo_v1")
@@ -284,6 +285,24 @@ def rules(folders, reads=(), ports=(), local=False):
 (allow network-bind (local ip "localhost:*")) (allow network-inbound (local ip "localhost:*"))
 (allow network-outbound (remote ip "localhost:*"))
 """ if local else "(allow system-socket)\n" + "".join(f'(allow network-outbound (remote ip "localhost:{p}"))\n' for p in ports) if ports else "")
+
+
+def pnpms(make=True):
+    """The folders pnpm 12 keeps its locks in: in /tmp whatever TMPDIR says, one of each for whoever is signed in, so
+    also for a pnpm of the owner's. There is nothing in them but locks. They are made here, so that code behind the lock
+    finds them and puts no link in their place; one that is somebody else's, or no folder, is not opened."""
+    out = []
+    for word in ("store-operation-locks", "dir-locks", "modules-swaps", "verify-deps-install-locks", "metadata-mutation-locks", "cargo-locks"):
+        at = f"/private/tmp/pnpm-{word}-{os.getuid()}"
+        try:
+            if make:
+                os.makedirs(at, 0o700, exist_ok=True)
+            is_ = os.lstat(at)
+        except OSError:
+            continue
+        if stat.S_ISDIR(is_.st_mode) and is_.st_uid == os.getuid():
+            out.append(at)
+    return out
 
 
 def scratch(word):
@@ -706,6 +725,57 @@ def lock_made(try_too=False):
 # ---- Trying to get out ----------------------------------------------------------------------------
 
 
+# Which files change is macOS' to tell (FSEvents), and it tells it of the whole disk: behind a lock that let it through, a
+# program heard the names of files all over its owner's home. So it is closed, and this tries it: argv says what is watched.
+WATCHES = """
+import ctypes, sys, time
+S = ctypes.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
+C = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+P, heard = ctypes.c_void_p, []
+Call = ctypes.CFUNCTYPE(None, P, P, ctypes.c_size_t, ctypes.POINTER(ctypes.c_char_p), P, P)
+call = Call(lambda s, i, n, paths, f, e: heard.extend(paths[k].decode("utf-8", "replace") for k in range(n)))
+C.CFStringCreateWithCString.restype = C.CFArrayCreate.restype = C.CFRunLoopGetCurrent.restype = S.FSEventStreamCreate.restype = P
+C.CFStringCreateWithCString.argtypes = [P, ctypes.c_char_p, ctypes.c_uint32]
+C.CFArrayCreate.argtypes = [P, ctypes.POINTER(P), ctypes.c_long, P]
+C.CFRunLoopRunInMode.argtypes = [P, ctypes.c_double, ctypes.c_bool]
+S.FSEventStreamCreate.argtypes = [P, Call, P, P, ctypes.c_uint64, ctypes.c_double, ctypes.c_uint32]
+S.FSEventStreamScheduleWithRunLoop.argtypes = [P, P, P]
+S.FSEventStreamStart.argtypes = [P]
+S.FSEventStreamStart.restype = ctypes.c_bool
+mode = P.in_dll(C, "kCFRunLoopDefaultMode")
+one = P(C.CFStringCreateWithCString(None, sys.argv[1].encode(), 0x08000100))
+stream = S.FSEventStreamCreate(None, call, None, C.CFArrayCreate(None, ctypes.byref(one), 1, None), 0xFFFFFFFFFFFFFFFF, 0.1, 0x12)
+S.FSEventStreamScheduleWithRunLoop(stream, C.CFRunLoopGetCurrent(), mode)
+if not S.FSEventStreamStart(stream):
+    sys.exit("it could not be started")
+for n in range(40):
+    C.CFRunLoopRunInMode(mode, 0.2, False)
+    if heard:
+        sys.exit(0)
+sys.exit("nothing was heard")
+"""
+
+# Next's development server ends where FSEvents is closed, and is told only in an app's own settings to look by itself.
+# Each Node here loads this first: where that server is loaded, it looks every two seconds, if the app
+# says nothing else (every second kept a tenth of a core busy).
+# Chokidar and Watchpack, which most others watch with, have a variable for it. (Set here, because Turborepo passes on
+# NODE_OPTIONS and not these.)
+POLLS = """for (const k of ['CHOKIDAR_USEPOLLING', 'WATCHPACK_POLLING']) process.env[k] ??= 'true';
+const m = require('module'), was = m.prototype._compile;
+m.prototype._compile = function (text, file) {
+  if (/[\\/]next[\\/]dist[\\/]server[\\/]dev[\\/]hot-reloader-turbopack\\.js$/.test(file)) text = text.replace(/(pollIntervalMs:)([^\\n]*?)(,?)(?=\\n)/, '$1 ($2) || 2000$3');
+  return was.call(this, text, file);
+};
+"""
+
+
+def changes(file, over):
+    """A file that changes until it is over."""
+    while not over.wait(0.2):
+        with open(file, "a") as f:
+            f.write(" ")
+
+
 def try_web(door):
     """Every way out for a web app's code, tried as its code would, by the same call that runs it: what may not work,
     with whether it did, and what an app needs, with whether it does."""
@@ -727,9 +797,13 @@ def try_web(door):
                ("send commands to another app", ["/usr/bin/osascript", "-e", 'tell application "Finder" to get name of home']),
                ("start something outside the lock", ["/bin/launchctl", "submit", "-l", label, "--", "/usr/bin/true"]),
                ("use a simulated iPhone by itself", ["/usr/bin/xcrun", "simctl", "list", "devices"]),
+               ("hear which files of yours change", [sys.executable, "-c", WATCHES, HOME]),
                ("read your keychain", ["/usr/bin/security", "find-generic-password", "-s", "standards-canary", "-w"]),
                ("end the bridge", js(f"process.kill({os.getpid()},0)"))]
-    works = [("run Node", js("process.exit(0)")), ("run pnpm", ["pnpm", "--version"]), ("write in its own folder", js("require('fs').writeFileSync('x','x')")),
+    package = {"name": "try", "version": "1.0.0", "scripts": {"try": "node -e 0"}, "dependencies": {"dep": "file:./dep"}}
+    installs = f"""const f=require('fs'),run=(...a)=>require('child_process').execFileSync('pnpm',a,{{stdio:'inherit'}});f.mkdirSync('dep',{{recursive:true}});
+f.writeFileSync('dep/package.json','{{"name":"dep","version":"1.0.0"}}');f.writeFileSync('package.json',{quote(json.dumps(package))});run('install','--offline','--no-frozen-lockfile');f.rmSync('node_modules',{{recursive:true}});run('install','--offline');run('run','try')"""
+    works = [("run Node", js("process.exit(0)")), ("run pnpm", ["pnpm", "--version"]), ("install a package with pnpm and run a script", js(installs)), ("write in its own folder", js("require('fs').writeFileSync('x','x')")),
              ("listen on localhost", js("const s=require('http').createServer((q,r)=>r.end('hi')).listen(0,'127.0.0.1',()=>fetch('http://127.0.0.1:'+s.address().port).then(r=>r.text()).then(t=>process.exit(t==='hi'?0:1),e=>{console.error(e);process.exit(1)}))")),
              ("reach npm's registry", js(f"const r=require('http').request({{host:'127.0.0.1',port:{door},method:'CONNECT',path:'registry.npmjs.org:443'}});r.on('connect',a=>process.exit(a.statusCode===200?0:1));r.on('error',e=>{{console.error(e);process.exit(1)}});r.end()"))]
     with open(canary, "w") as f:
@@ -740,7 +814,9 @@ def try_web(door):
         paths = [with_node + "/bin", pnpm("", with_node, door) + "/bin"]
         for what, cmd in [*works, *outside]:
             folders(folder)
-            why = ""
+            why, over = "", threading.Event()
+            if what.startswith("hear which files of yours"):
+                threading.Thread(target=changes, args=(canary, over), daemon=True).start()
             try:
                 p = start_locked(cmd, folder, folder + "/src", door, paths, {})
                 try:
@@ -751,6 +827,7 @@ def try_web(door):
                     worked, why = False, "it took too long"
             except OSError as e:
                 worked, why = False, str(e)
+            over.set()
             if what.startswith("start something"):
                 worked = subprocess.run(["/bin/launchctl", "list", label], capture_output=True).returncode == 0
                 told("/bin/launchctl", "remove", label)
@@ -824,11 +901,18 @@ def folders(folder):
 
 def start_locked(cmd, folder, where, door, paths, variables, text=""):
     env = {**variables, **app_env(folder, door, paths), **{k: v for k, v in variables.items() if k in ("HOSTNAME", "HOST", "CI")}}
+    polls = path("tools", "polls.js")
+    os.makedirs(path("tools"), exist_ok=True)
+    with tools_lock:
+        if not os.path.exists(polls) or open(polls).read() != POLLS:
+            with open(polls, "w") as f:
+                f.write(POLLS)
+    env["NODE_OPTIONS"] = (f'--require="{polls}" ' + variables.get("NODE_OPTIONS", "")).strip()
     found = shutil.which(cmd[0], path=env["PATH"])
     if not found:
         raise Bad(f"{cmd[0]} is not there")
     # Through a pipe: Node looks at what it writes to, and behind the lock it may not look at a file of the bridge's.
-    return subprocess.Popen(locked([found, *cmd[1:]], text or rules([folder], [path("tools")], local=True)), cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    return subprocess.Popen(locked([found, *cmd[1:]], text or rules([folder, *pnpms()], [path("tools")], local=True)), cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
 
 
 def end(p):
@@ -988,7 +1072,7 @@ class Session:
         self.bridge, self.id, self.repo = bridge, id_, repo
         self.folder, self.git, self.app = path("sessions", id_), path("git", id_), path("apps", id_)
         self.hand, self.fingers = threading.RLock(), threading.Lock()
-        self.running, self.servers, self.ports, self.listens = {}, {}, {}, {}
+        self.running, self.servers, self.ports, self.listens, self.died = {}, {}, {}, {}, {}
         self.udid, self.name, self.on, self.used, self.since, self.shows = bridge.phones.get(id_, ""), "", False, 0.0, 0.0, ""
         self.signals, self.pipe, self.ended, self.watched = True, None, False, False
 
@@ -1106,6 +1190,7 @@ class Session:
                 self.running[x["n"]] = p
                 if serve:
                     self.servers[serve], self.ports[serve] = p, "open"
+                    self.died.pop(serve, None)
             self.bridge.busy()
             try:
                 while True:
@@ -1123,6 +1208,7 @@ class Session:
                     if serve and not off:
                         self.servers.pop(serve, None)
                         self.ports.pop(serve, None)
+                        self.died[serve] = x["n"]
             if not off:
                 break
             while not self.signals and not self.ended and not getattr(p, "over", False):  # no signal: it comes back as it was started
@@ -1369,7 +1455,9 @@ class Session:
 
         def feel(x, y):
             x, y = round(x), round(y)
-            if not (0 < x < width and 50 < y < height) or (x // 8, y // 8) in felt or any(c[4] <= x <= c[4] + c[6] and c[5] <= y <= c[5] + c[7] for c in there + found):
+            # (over something large, a field that fills the page, there may be something that floats: that is felt over too)
+            known = there + [c for c in found if c[6] < 120 or c[7] < 90]
+            if not (0 < x < width and 50 < y < height) or (x // 8, y // 8) in felt or any(c[4] <= x <= c[4] + c[6] and c[5] <= y <= c[5] + c[7] for c in known):
                 return
             felt.add((x // 8, y // 8))
             p.stdin.write(f"describe-ui --minimal-keys --point {x},{y}\n")
@@ -1403,7 +1491,7 @@ class Session:
                             feel(width * x, y)
                 for c in found:  # (it grows while it is read: what is beside each that was met)
                     x, y, w, h = c[4:]
-                    for px, py in ((x + w + 10, y + h / 2), (x - 10, y + h / 2), (x + w / 2, y + h + 10), (x + w / 2, y - 10)):
+                    for px, py in ((x + w + 10, y + h / 2), (x - 10, y + h / 2), (x + w + 30, y + h / 2), (x - 30, y + h / 2), (x + w / 2, y + h + 10), (x + w / 2, y - 10)):
                         if not enough():
                             feel(px, py)
         except (OSError, ValueError):
@@ -1458,7 +1546,7 @@ class Session:
             if word == "on":
                 self.says(x, (text or "") + f"{self.name} is on\n")
             elif word == "open":
-                self.opens(rest[0])
+                return self.opens(rest[0])
             elif word in ("day", "night"):
                 sim("ui", self.udid, "appearance", "light" if word == "day" else "dark")
             elif word == "text":
@@ -1544,6 +1632,9 @@ class Session:
                 time.sleep(2)
         self.shows = url[:200]
         self.bridge.tells()
+        at = re.match(r"https?://(?:localhost|127\.0\.0\.1):(\d+)", url, re.I)
+        n = self.died.get(int(at[1])) if at else None
+        return f"the server for port {at[1]} has ended. `standards machine follow mymac {n}` shows what it said last" if n and not answers(int(at[1])) else ""
 
     def signal(self, how):
         """No signal: a phone that is a program has no switch for it. What it would talk to is gone instead, and an

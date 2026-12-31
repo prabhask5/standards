@@ -43,10 +43,10 @@ The Mac itself has this list and refuses everything else, whoever asks. There is
 | `standards machine show mymac PORT` | `localhost:PORT` of this computer at the same address on the Mac and in its iPhone, until it is stopped: pages, files, streams and WebSockets. `--at` takes another port there |
 | `standards machine open mymac PORT` | The other way round: a server of this session there, here |
 | `standards machine get mymac PATH …` | Files of the copy there |
-| `standards machine start mymac`, `follow mymac [N]`, `stop mymac [N]` | Whether it is there and what it does; what a command prints; the end of one, or of everything of this checkout there |
+| `standards machine start mymac`, `follow mymac [N]`, `stop mymac [N]` | Whether it is there, and what keeps it from working now; what a command prints; the end of one, or of everything of this checkout there |
 
 - **Each checkout has its own folder and its own iPhone**, and sees nothing of another's. The iPhones you made yourself are never touched.
-- **When it cannot be now, it waits in line** and says for what: all iPhones are in use, the Mac sleeps, is paused, on battery. It begins by itself; the place is kept for ten minutes while nobody asks, and the same command goes on with it. `--no-wait` ends with 3 instead.
+- **When it cannot be now, it waits in line** and says for what: all iPhones are in use, the Mac sleeps, is paused, on battery. It begins by itself; the place is kept for ten minutes while nobody asks, and the same command goes on with it. `--no-wait` ends with 3 instead, and leaves nothing in line.
 - **An iPhone nobody used for ten minutes is turned off**, and the next command turns it on again. What a session left goes a day after its last command.
 - **Only your own repositories** can use it: a session shows that it may write to one, as for [any machine](machines.md). You can take each of them out.
 
@@ -56,7 +56,7 @@ How a haptic or a real gesture feels, the camera, Live Activities on the Lock Sc
 
 ## The lock
 
-The code of an app is its authors', and that of its packages is somebody else's. macOS keeps it in (`sandbox-exec`): it reads no file of yours and nothing of your Keychain, writes only in its session's folder, starts no program outside, and reaches only npm's registry and localhost. A package's install script is under the same lock, and so is Git when it writes the checkout.
+The code of an app is its authors', and that of its packages is somebody else's. macOS keeps it in (`sandbox-exec`): it reads no file of yours and nothing of your Keychain, writes only in its session's folder, starts no program outside, and reaches only npm's registry and localhost. It shares one thing with your own programs: the folders in `/tmp` where pnpm keeps its locks (a pnpm of yours may wait a moment for one there, and nothing else is in them). macOS does not tell it which files change, because it would tell of yours too: a development server looks at its own folder every two seconds instead, so what you save shows a moment later. A package's install script is under the same lock, and so is Git when it writes the checkout.
 
 **Each time the bridge starts, it tries every way out itself**, by the same call that runs an app: reading a file of yours, through another program, by a link in place of its folder, a login item, the Keychain, the internet, another app. When one works, nothing is done on the Mac, the dashboard says so and you are notified.
 

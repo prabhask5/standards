@@ -64,6 +64,19 @@ class Tools(unittest.TestCase):
             self.assertEqual(bridge.named(d), ("24.13.0", ""))
 
 
+class Watching(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_nexts_server_looks_by_itself_unless_the_app_says_how_often(self):
+        with tempfile.TemporaryDirectory() as d:
+            server = Path(d, "node_modules/next/dist/server/dev/hot-reloader-turbopack.js")
+            server.parent.mkdir(parents=True)
+            server.write_text("module.exports = (config) => { let o; return {\n  pollIntervalMs: (o = config.watchOptions) == null ? void 0 : o.pollIntervalMs\n} };\n")
+            Path(d, "polls.js").write_text(bridge.POLLS)
+            js = f"const f=require({json.dumps(str(server))});console.log(f({{}}).pollIntervalMs,f({{watchOptions:{{pollIntervalMs:7}}}}).pollIntervalMs,process.env.CHOKIDAR_USEPOLLING)"
+            said = subprocess.run(["node", "-e", js], env={"PATH": os.environ["PATH"], "NODE_OPTIONS": f'--require="{d}/polls.js"'}, capture_output=True, text=True)
+            self.assertEqual(said.stdout, "2000 7 true\n", said.stderr)
+
+
 def binary(kind=2, room=200, linker=True, more=b""):
     """The smallest thing with the shape of a Mach-O binary: a segment with one section, a loader and one library."""
     lib = struct.pack("<IIIIII", 0xC, 56, 24, 2, 0, 0) + b"/usr/lib/libSystem.B.dylib\0".ljust(32, b"\0")
@@ -249,6 +262,18 @@ class TheCommand(unittest.TestCase):
             self.assertEqual(mymac.guarded(lambda: mymac.run(HERE, ["bash", "-c", "ls"])), 3)
         self.assertIn("not on the list", said.getvalue())
 
+    def test_a_command_that_prints_nothing_is_still_heard_of(self):
+        clock, said = [0.0], io.StringIO()
+        answers = [{"begun": True, "came": None, "output": "", "next": 0, "lost": 0, "place": None}] * 10 + [{"begun": True, "came": {"code": 0}, "output": "", "next": 0, "lost": 0, "place": None}]
+
+        def ask(*_, **__):
+            clock[0] += 20
+            return answers.pop(0)
+        one = types.SimpleNamespace(ask=ask, keep=lambda **_: None)
+        with mock.patch.object(mymac.time, "monotonic", lambda: clock[0]), contextlib.redirect_stderr(said):
+            self.assertEqual(mymac.ended(one, 1, args=["iphone", "on"]), {"code": 0})
+        self.assertEqual([line.split(" s.")[0] for line in said.getvalue().splitlines()], [f"  at work on the Mac, and quiet for {s}" for s in (20, 60, 140)])
+
     def test_the_mac_gets_the_files_and_no_history(self):
         with tempfile.TemporaryDirectory() as d:
             root, sent = Path(d, "it"), []
@@ -317,6 +342,10 @@ class WhatAPageShows(unittest.TestCase):
 
     def test_a_page_with_more_is_read_from_the_top(self):
         self.assertEqual(self.read(("Title", 8, 80, 250, 38), ("Add", 8, 140, 90, 50), ("0 times", 8, 210, 100, 26)), ["Title", "Add", "0 times"])
+
+    def test_what_floats_over_a_field_that_fills_the_page(self):
+        bar = [("Demo", 153, 250, 43, 38), ("Journeys", 218, 250, 64, 38), ("Exit", 298, 250, 48, 38)]
+        self.assertEqual(self.read(*bar, ("Your thought", 24, 189, 354, 458), ("Print it", 24, 692, 354, 58)), ["Your thought", "Demo", "Journeys", "Exit", "Print it"])
 
     def test_nothing_is_nothing(self):
         self.assertEqual(self.read(), [])

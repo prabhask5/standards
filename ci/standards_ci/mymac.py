@@ -32,6 +32,7 @@ from . import config, github, hired, iphone, remote
 
 WORD = "mymac"
 KIT = Path(__file__).resolve().parents[2]
+SILENT = 15  # seconds without a word until it is said that a command is still at work
 _bridge = None
 
 
@@ -119,9 +120,10 @@ def send(one: hired.One) -> None:
     one.keep(sent=[commit])
 
 
-def ended(one: hired.One, n: int, out=None, waits: bool = True) -> dict:
-    """Follows a command to its end. While it waits for the Mac it says for what, each time that changes."""
-    at, place, told, begun = 0, "", 0.0, False
+def ended(one: hired.One, n: int, out=None, waits: bool = True, args: list[str] | None = None) -> dict:
+    """Follows a command to its end. While it waits for the Mac it says for what, each time that changes; and that it is
+    at work, where it prints nothing for long."""
+    at, place, told, begun, heard, still = 0, "", 0.0, False, time.monotonic(), 0
     while True:
         got = one.ask("GET", f"/work/{n}?from={at}&wait={hired.WAIT}&place={urllib.parse.quote(place)}", timeout=hired.WAIT + 30)
         if got.get("begun") and not begun:
@@ -135,6 +137,11 @@ def ended(one: hired.One, n: int, out=None, waits: bool = True) -> dict:
             if is_ != place or time.monotonic() - told > 300:
                 place, told = is_, time.monotonic()
                 say(f"  {'; '.join(p['for'])}. " + ("You are next" if p["number"] == 1 else f"You are number {p['number']} in line") + ": this waits, and goes on by itself")
+        if got.get("place") or got["output"]:
+            heard, still = time.monotonic(), 0
+        elif not got["came"] and got.get("begun") and (quiet := int(time.monotonic() - heard)) >= SILENT * 3 ** still:  # (after 15 s, 45 s, 2 minutes, 7 minutes)
+            still += 1
+            say(f"  at work on the Mac, and quiet for {quiet} s" + (". An iPhone that is off is turned on first, which can take some minutes" if (args or [])[:1] == ["iphone"] else ""))
         if out:
             if got["lost"]:
                 out.write(f"\n[… {got['lost']} bytes came too fast and are not here]\n".encode())
@@ -161,7 +168,7 @@ def does(one: hired.One, args: list[str], waits: bool = True, quiet: bool = Fals
     """A command there, as if it ran here: what it prints, and its exit code."""
     n = begins(one, args, waits, **more)
     try:
-        came = ended(one, n, None if quiet else sys.stdout.buffer, waits)
+        came = ended(one, n, None if quiet else sys.stdout.buffer, waits, args)
     except KeyboardInterrupt:
         one.work(do="stop", of=n)
         one.keep(waiting=None)
@@ -385,7 +392,8 @@ def _does(root: Path, args) -> int:
         return run(root, words, args.serve, not args.no_files, not args.no_wait, args.detach)
     if args.what == "start":
         one = session(root)
-        print(f"ready: {one.title}\n" + ", ".join(w for w in one.is_.get("list", []) if not w.startswith("reach ")) + ("" if one.is_.get("apps") else "\niPhone apps are off there: its owner turns them on at the Mac"))
+        hinders = one.ask("GET").get("hinders")
+        print((f"connected, and does nothing now: {hinders}. What is asked for waits" if hinders else f"ready: {one.title}") + "\n" + ", ".join(w for w in one.is_.get("list", []) if not w.startswith("reach ")) + ("" if one.is_.get("apps") else "\niPhone apps are off there: its owner turns them on at the Mac"))
     elif args.what == "get":
         one = had(root)
         got = does(one, ["get", *args.paths])

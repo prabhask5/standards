@@ -1751,7 +1751,7 @@ export const journeys = (): Journey[] => [
                 plugged: true,
                 battery: 65,
                 macos: "27.3",
-                tried: { at: ago(0), ways: 16, worked: ["read a file of yours"] },
+                tried: { at: ago(0), ways: 17, worked: ["read a file of yours"] },
                 trouble: "the lock does not hold: code of an app could read a file of yours",
                 do: "Look for a new version of standards, or ask an agent to look at it.",
               },

@@ -14,7 +14,7 @@ const CHECKS: Mac["says"]["checks"] = [
   { name: "Xcode", ok: true, says: "27.2" },
   { name: "iOS for the Simulator", ok: true, says: "27.2" },
   { name: "Room on its disk", ok: true, says: "212 GB free" },
-  { name: "The lock holds", ok: true, says: "16 ways out tried, none worked" },
+  { name: "The lock holds", ok: true, says: "17 ways out tried, none worked" },
   { name: "Node and pnpm, locked in", ok: true },
   { name: "An iPhone", ok: true, says: "iPhone 18 Pro, on in 9 s" },
   { name: "Safari, and a tap", ok: true },
@@ -80,7 +80,7 @@ export class MacWorld {
     const done = n >= CHECKS.length;
     s.checks = CHECKS.slice(0, n).map((c) => (bad?.name === c.name ? { ...c, ok: false, says: bad.says } : c));
     s.checking = !done;
-    if (n > 3 && !bad) s.tried = { at: ago(0), ways: 16, worked: [] };
+    if (n > 3 && !bad) s.tried = { at: ago(0), ways: 17, worked: [] };
     this.tell();
   }
   says(more: Partial<Mac["says"]>, how: Partial<Pick<Mac, "state" | "when">> = {}): void {
