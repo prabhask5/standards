@@ -398,11 +398,14 @@ func (a *agentAsk) showPull(p spot) (string, error) {
 	}
 	b.say("\n## Description\n\n%s", cmp.Or(plainText(x.Body), "None."))
 	if r := x.Review; r != nil {
-		b.say("\n## Review by %d fresh agents (%s), %s\n\n%s\n%s%s", max(1, r.Agents), r.Agent, ago(r.At), r.Summary, r.Did, map[bool]string{false: "\nIt is of an earlier commit, " + r.Commit + "."}[r.Current])
+		b.say("\n## Review by fresh agents (%d, %s), %s\n\n%s\n%s%s", max(1, r.Agents), r.Agent, ago(r.At), r.Summary, r.Did, map[bool]string{false: "\nIt is of an earlier commit, " + r.Commit + "."}[r.Current]+map[bool]string{true: "\nIt does not count: " + r.Why + "."}[r.Current && r.Is == "due" && r.Why != ""])
 		for _, f := range r.Findings {
 			at := ""
-			if f.File != "" {
+			switch {
+			case f.File != "" && f.Line > 0:
 				at = fmt.Sprintf(" (%s:%d)", f.File, f.Line)
+			case f.File != "":
+				at = " (" + f.File + ")"
 			}
 			b.say("- %s, %s: %s%s %s %s", f.State, cmp.Or(f.Severity, "note"), f.Text, at, f.How, f.Why)
 			if f.Picture != "" {

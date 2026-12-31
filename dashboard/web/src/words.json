@@ -23,7 +23,7 @@
     "due": "Waiting for a review",
     "review": "Waiting for a review",
     "finding": "1 finding is open",
-    "left": "Left",
+    "left": "Left as is",
     "fixed": "Fixed",
     "skipped": "Skipped",
     "timed-out": "Ran out of time",
@@ -38,7 +38,7 @@
     "checking": "GitHub is working out whether it can",
     "standards": "standards could not finish its CI",
     "draft": "It is a draft",
-    "review": "No fresh agent has reviewed it",
+    "review": "No fresh agent has reviewed it as it is now",
     "finding": "A finding of its review is open"
   },
   "mode": {

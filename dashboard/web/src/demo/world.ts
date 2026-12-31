@@ -903,7 +903,7 @@ export class World {
           kind: "review",
           repo: p.repo,
           title: p.title,
-          text: p.merge === "finding" ? "1 finding is open" : "No agent has reviewed it",
+          text: p.merge === "finding" ? "1 finding is open" : "It waits for a review",
           link,
           pull: p,
           at: p.updated,
@@ -1822,7 +1822,8 @@ export class World {
   unreviewed(): void {
     const page = this.pages.get("alex/harbor/41")!;
     delete page.review;
-    Object.assign(page.pull, { merge: "review", review: "due", findings: 0 });
+    Object.assign(page.pull, { merge: "review", review: "due", findings: 0, updated: ago(65 * 60_000) });
+    if (page.run) page.run = { ...page.run, ended: ago(65 * 60_000) };
     this.tell("all");
   }
   anyway(on: boolean): void {

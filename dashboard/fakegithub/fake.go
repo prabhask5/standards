@@ -497,10 +497,6 @@ func (g *GitHub) routes() {
 		g.checks[sha] = append(g.checks[sha], in)
 		answer(w, 201, in)
 	})
-	m.HandleFunc("GET "+base+"compare/{ends...}", func(w http.ResponseWriter, r *http.Request) {
-		_, head, _ := strings.Cut(r.PathValue("ends"), "...")
-		answer(w, 200, M{"status": map[bool]string{true: "ahead", false: "behind"}[g.Unmerged[head]]})
-	})
 	m.HandleFunc("GET "+base+"commits/{sha}", func(w http.ResponseWriter, r *http.Request) {
 		if c := g.Merges[r.PathValue("sha")]; c != nil {
 			answer(w, 200, c)
@@ -531,7 +527,8 @@ func (g *GitHub) routes() {
 			answer(w, 200, M{"commits": append([]M{{"sha": "of the server alone"}}, g.App[repo(r)]...)})
 			return
 		}
-		answer(w, 200, M{"ahead_by": 4})
+		_, head, _ := strings.Cut(r.PathValue("range"), "...")
+		answer(w, 200, M{"ahead_by": 4, "status": map[bool]string{true: "ahead", false: "behind"}[g.Unmerged[head]]})
 	})
 	m.HandleFunc("GET "+base+"git/ref/heads/{branch...}", func(w http.ResponseWriter, r *http.Request) {
 		if at := g.Branches[repo(r)+"/"+r.PathValue("branch")]; at != "" {

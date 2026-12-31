@@ -9,9 +9,12 @@ import (
 )
 
 // reviewing is a dashboard whose App may write checks and whose owner has the review on.
-func reviewing(t *testing.T) *world {
+func reviewing(t *testing.T, there ...func(w *world)) *world {
 	w := signedIn(t)
 	w.asApp("write")
+	for _, f := range there { // what is at GitHub before it looks
+		f(w)
+	}
 	w.lives()
 	w.must(200, "PUT", "settings/review", M{"on": true}, `"review":true`)
 	return w
@@ -22,6 +25,16 @@ func (w *world) lives() {
 	ctx, stop := context.WithCancel(context.Background())
 	w.t.Cleanup(stop)
 	go w.s.watch.run(ctx)
+}
+
+// forgets has it look at every change anew. What GitHub was told stays known.
+func (w *world) forgets() {
+	w.s.watch.weighed.Range(func(k, _ any) bool {
+		if !strings.HasPrefix(k.(string), "said ") {
+			w.s.watch.weighed.Delete(k)
+		}
+		return true
+	})
 }
 
 func (w *world) head(key string) string { w.t.Helper(); return w.known(key).Commit }
@@ -111,7 +124,7 @@ func TestAChangeWaitsForItsReview(t *testing.T) {
 	commit := w.head(harbor)
 	w.lines("harbor", 41, 200, "src/retry.rs")
 	w.fake.Set(func() { w.fake.Forget("harbor", 41) })
-	w.s.watch.weighed.Clear()
+	w.forgets()
 	w.s.watch.poke(harbor)
 	if p := w.stands(harbor, "review"); p.Review != "due" || p.CI != "passed" {
 		t.Errorf("%+v", p)
@@ -154,20 +167,25 @@ func TestWhatNeedsNoReview(t *testing.T) {
 		"prose":                         {900, "docs/a.md", "", "", false},
 		"a lock file":                   {900, "web/package-lock.json", "", "", false},
 		"a style":                       {60, "web/a.css", "", "", true},
-		"Dependabot's":                  {900, "a.go", dependabot, "Bot", false},
-		"Dependabot's with an agent in": {900, "a.go", dependabot, "User", true},
+		"Dependabot's":                  {900, "a.go", dependabot, dependabot, false},
+		"Dependabot's with an agent in": {900, "a.go", dependabot, "x", true},
+		"… and one of nobody's":         {900, "a.go", dependabot, "", true},
+		"an agent's that is an App":     {900, "a.go", "claude[bot]", "claude[bot]", true},
 	} {
 		t.Run(what, func(t *testing.T) {
-			w := reviewing(t)
-			w.lines("harbor", 41, x.lines, x.file)
-			w.fake.Set(func() {
-				w.fake.Forget("harbor", 41)
-				if p := w.fake.Pull("alex/harbor", 41); x.bot != "" {
-					p["user"] = M{"login": x.bot, "type": "Bot"}
-					p["commits"] = []M{{"sha": "a", "author": M{"login": x.bot, "type": "Bot"}}, {"sha": "b", "author": M{"login": "x", "type": x.by}}}
-				}
+			w := reviewing(t, func(w *world) {
+				w.lines("harbor", 41, x.lines, x.file)
+				w.fake.Set(func() {
+					w.fake.Forget("harbor", 41)
+					if p := w.fake.Pull("alex/harbor", 41); x.bot != "" {
+						p["user"] = M{"login": x.bot, "type": "Bot"}
+						p["commits"] = []M{{"sha": "a", "author": M{"login": x.bot, "type": "Bot"}}, {"sha": "b"}}
+						if x.by != "" {
+							p["commits"].([]M)[1]["author"] = M{"login": x.by}
+						}
+					}
+				})
 			})
-			w.s.watch.weighed.Clear()
 			w.s.watch.poke(harbor)
 			w.stands(harbor, map[bool]string{true: "review", false: "ready"}[x.due])
 			w.saysOf(w.head(harbor), map[bool]string{true: "waits: Waiting for a review by fresh agents", false: "No review needed"}[x.due])
@@ -180,20 +198,22 @@ func TestAReviewHoldsWhenGitHubTakesInTheBaseAndNotForMore(t *testing.T) {
 	for what, x := range map[string]struct {
 		by       string
 		unmerged bool
+		unsigned bool
 		holds    bool
-	}{"Update branch": {"web-flow", false, true}, "a merge somebody made": {"alex", false, false}, "another branch taken in": {"web-flow", true, false}} {
+	}{"Update branch": {"web-flow", false, false, true}, "a merge somebody made": {"alex", false, false, false}, "another branch taken in": {"web-flow", true, false, false}, "one that only says it is GitHub's": {"web-flow", false, true, false}} {
 		t.Run(what, func(t *testing.T) {
 			w := reviewing(t)
 			w.lines("harbor", 41, 200, "src/retry.rs")
 			old := w.head(harbor)
 			w.stands(harbor, "ready")
 			w.fake.Set(func() {
-				w.fake.Merges[next] = M{"sha": next, "committer": M{"login": x.by}, "parents": []M{{"sha": old}, {"sha": theirs}}}
+				w.fake.Merges[next] = M{"sha": next, "commit": M{"verification": M{"verified": !x.unsigned}}, "committer": M{"login": x.by}, "parents": []M{{"sha": old}, {"sha": theirs}}}
 				w.fake.Unmerged[theirs] = x.unmerged
 				w.fake.Pull("alex/harbor", 41)["head"].(M)["sha"] = next
 				w.fake.Pass(next)
 			})
 			w.s.watch.poke(harbor)
+			waitFor(t, "the new commit is seen", func() bool { p := w.known(harbor); return p.Commit == next && p.CI == "passed" })
 			w.stands(harbor, map[bool]string{true: "ready", false: "review"}[x.holds])
 		})
 	}
@@ -233,7 +253,7 @@ func TestAnAgentDoesNotGetPastTheReviewByMergeAnyway(t *testing.T) {
 	w.fake.Set(func() {
 		w.fake.Pull("alex/atlas", 211)["commits"] = []M{{"sha": "b", "author": M{"login": "x", "type": "User"}}}
 	})
-	w.s.watch.weighed.Clear()
+	w.forgets()
 	w.s.watch.poke("alex/atlas#211")
 	waitFor(t, "its review is due", func() bool { return w.known("alex/atlas#211").Review == "due" })
 	w.must(200, "PUT", "settings/merge-anyway", M{"on": true}, "")
@@ -306,5 +326,121 @@ func TestWhatCannotBeReadChangesNothing(t *testing.T) {
 	w.fake.Set(func() { w.fake.Broken = true })
 	if _, err := w.s.watch.pull(t.Context(), "alex/harbor", 41); err == nil || w.known(harbor).Review != "reviewed" {
 		t.Errorf("%v, %+v", err, w.known(harbor))
+	}
+}
+
+// Two looks at a time come to say it in either order.
+func TestWhatIsSaidLastIsWhatIsKnown(t *testing.T) {
+	w := reviewing(t)
+	w.lines("harbor", 41, 200, "src/retry.rs")
+	w.stands(harbor, "ready")
+	w.saysOf(w.head(harbor), "Reviewed by fresh agents")
+	old := w.known(harbor)
+	old.Review = "due"
+	w.s.watch.sayReview(t.Context(), &old)
+	if got := w.checked(old.Commit); got != "Reviewed by fresh agents" {
+		t.Errorf("GitHub was told %q by a look that came late", got)
+	}
+}
+
+func TestAReviewOfAnEarlierCommitSaysSo(t *testing.T) {
+	const old, now = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
+	r := reviewIn(reviewMark+"\n"+reviewSaid+`{"v":1,"head":"`+now+`","read":"`+old+`","is":"due","summary":"Fine."} -->`, "OWNER")
+	if r == nil || r.Commit != old {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestItIsNotTurnedOnWhereGitHubWouldHoldNothing(t *testing.T) {
+	w := signedIn(t)
+	w.asApp("read")
+	w.must(409, "PUT", "settings/review", M{"on": true}, "may not write checks")
+}
+
+func TestTurnedOffItLetsGoOfWhatWaits(t *testing.T) {
+	w := reviewing(t)
+	w.lines("harbor", 41, 200, "src/retry.rs")
+	w.fake.Set(func() { w.fake.Forget("harbor", 41) })
+	w.s.watch.poke(harbor)
+	w.stands(harbor, "review")
+	w.saysOf(w.head(harbor), "waits: Waiting for a review by fresh agents")
+	w.must(200, "PUT", "settings/review", M{"on": false}, `"review":false`)
+	w.saysOf(w.head(harbor), "No review needed")
+}
+
+func TestAnAgentReadsTheReviewAndWhatToLookFor(t *testing.T) {
+	c := connected(t, AgentMay{true, true})
+	hello := func() string {
+		_, out := c.rpc("initialize", M{"protocolVersion": "2025-06-18"})
+		return out["result"].(map[string]any)["instructions"].(string)
+	}
+	if !strings.Contains(hello(), "is better for a review") {
+		t.Error("nothing is said of the review while it is off")
+	}
+	c.asApp("write")
+	c.lives()
+	c.must(200, "PUT", "settings/review", M{"on": true}, `"review":true`)
+	if !strings.Contains(hello(), "asks you to start those agents each time") {
+		t.Error("an agent is not told to start them")
+	}
+	c.lines("harbor", 41, 200, "src/retry.rs")
+	c.commented("harbor", 41, c.head(harbor), "open", "OWNER", M{"text": "Retries never stop", "state": "open", "severity": "must", "file": "src/retry.rs"})
+	c.stands(harbor, "finding")
+	c.says("standards_open", M{"link": "harbor#41"}, "Retries never stop (src/retry.rs)", "`standards review`")
+	c.fake.Set(func() {
+		for _, part := range []string{"code", "use", "design"} {
+			c.fake.File("alex/standards", "agents/review/"+part+".md", "What "+part+" looks for")
+		}
+	})
+	c.says("standards_read", M{"what": "review"}, "What code looks for", "What use looks for", "What design looks for")
+}
+
+func TestNobodyLookedAtASmallChange(t *testing.T) {
+	w := reviewing(t)
+	w.lines("harbor", 41, 5, "a.go")
+	for _, is := range []string{"small", "due"} {
+		w.fake.Set(func() {
+			w.fake.SaidNothing("harbor", 41, w.fake.Pull("alex/harbor", 41)["head"].(M)["sha"].(string), is)
+		})
+		var page PullPage
+		w.ask("GET", "pulls/alex/harbor/41", nil, &page)
+		if page.Review != nil || slices.ContainsFunc(page.Talk, func(s Said) bool { return strings.Contains(s.Body, "Review") }) {
+			t.Errorf("%s: the page shows %+v", is, page.Review)
+		}
+	}
+}
+
+func TestAnotherBaseIsAnotherChange(t *testing.T) {
+	w := reviewing(t, func(w *world) {
+		w.lines("harbor", 41, 30, "notes.md")
+		w.fake.Set(func() { w.fake.Forget("harbor", 41) })
+	})
+	w.s.watch.poke(harbor)
+	w.saysOf(w.head(harbor), "No review needed")
+	w.lines("harbor", 41, 500, "a.py")
+	w.s.watch.poke(harbor)
+	w.stands(harbor, "review")
+}
+
+func TestAWordThatDoesNotReachGitHubIsSaidAgain(t *testing.T) {
+	w := reviewing(t)
+	w.s.watch.pause = 50 * time.Millisecond
+	w.lines("harbor", 41, 200, "src/retry.rs")
+	w.stands(harbor, "ready")
+	w.saysOf(w.head(harbor), "Reviewed by fresh agents")
+	p := w.known(harbor)
+	w.s.watch.weighed.Clear()
+	w.s.watch.state.mu.Lock()
+	w.s.watch.state.Pulls[harbor].Checks = nil
+	w.s.watch.state.Pulls[harbor].Review = "due"
+	w.s.watch.state.mu.Unlock()
+	w.fake.Set(func() { w.fake.Broken = true })
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		w.fake.Set(func() { w.fake.Broken = false })
+	}()
+	w.s.watch.sayReview(t.Context(), &p)
+	if got := w.checked(p.Commit); got != "waits: Waiting for a review by fresh agents" {
+		t.Errorf("GitHub was told %q", got)
 	}
 }

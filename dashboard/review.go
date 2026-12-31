@@ -58,6 +58,7 @@ type Review struct {
 	Agent    string    `json:"agent"`
 	Did      string    `json:"did"`
 	Summary  string    `json:"summary"`
+	Why      string    `json:"why,omitempty"` // why it does not count, in the command's words
 	Findings []Finding `json:"findings"`
 	More     int       `json:"more,omitempty"` // findings there was no room for
 	At       time.Time `json:"at"`
@@ -71,6 +72,11 @@ func (r *Review) open() (n int) {
 		}
 	}
 	return n
+}
+
+// said is whether anybody looked: a comment also says of a small change that nobody has to, and of a new one that nobody did.
+func (r *Review) said() bool {
+	return (r.Is == "done" || r.Is == "open" || r.Is == "due") && (r.Summary != "" || len(r.Findings) > 0)
 }
 
 // writes is whether a comment is of somebody who may write to the repository. In a public one anybody can leave what looks
@@ -89,6 +95,7 @@ func reviewIn(body, association string) *Review {
 	}
 	var said struct {
 		Head string `json:"head"`
+		Read string `json:"read"`
 		Review
 	}
 	if json.Unmarshal([]byte(line), &said) != nil || !sha.MatchString(said.Head) {
@@ -96,6 +103,9 @@ func reviewIn(body, association string) *Review {
 	}
 	r := said.Review
 	r.Commit, r.Agent, r.Findings = said.Head, cmp.Or(r.Agent, "a fresh agent"), append([]Finding{}, r.Findings...)
+	if r.Is == "due" && sha.MatchString(said.Read) {
+		r.Commit = said.Read // it is of what was read, and no longer holds for what came since
+	}
 	for i := range r.Findings {
 		if f := &r.Findings[i]; f.State != "left" && f.State != "fixed" {
 			f.State = "open"
@@ -168,7 +178,12 @@ func (w *Watcher) covers(ctx context.Context, repo, said, head string) (bool, er
 	for n := 0; at != said; n++ {
 		var c struct {
 			Committer person `json:"committer"`
-			Parents   []struct {
+			Commit    struct {
+				Verification struct {
+					Verified bool `json:"verified"`
+				} `json:"verification"`
+			} `json:"commit"`
+			Parents []struct {
 				SHA string `json:"sha"`
 			} `json:"parents"`
 		}
@@ -178,7 +193,7 @@ func (w *Watcher) covers(ctx context.Context, repo, said, head string) (bool, er
 		if err := w.gh.Get(ctx, "repos/"+repo+"/commits/"+at, &c); err != nil {
 			return false, err
 		}
-		if len(c.Parents) != 2 || c.Committer.Login != "web-flow" {
+		if len(c.Parents) != 2 || c.Committer.Login != "web-flow" || !c.Commit.Verification.Verified {
 			w.weighed.Store(key, false)
 			return false, nil
 		}
@@ -212,29 +227,30 @@ func (w *Watcher) repoNamed(name string) *Repo {
 	return nil
 }
 
-// needless is whether a change needs no review: it is small, or an App made all of it, Dependabot above all.
+// needless is whether a change needs no review: it is small, or an update of Dependabot's or the dashboard's own App.
 func (w *Watcher) needless(ctx context.Context, p *Pull) (bool, error) {
 	if p.Added+p.Removed <= reviewSmall && p.Files > 0 {
 		return true, nil
 	}
-	key := "needless " + p.Repo + " " + p.Commit
+	key := fmt.Sprintf("needless %s %s %s %d %d", p.Repo, p.Commit, p.Base, p.Added, p.Removed) // (against another base the same commit is another change)
 	if v, known := w.weighed.Load(key); known {
 		return v.(bool), nil
 	}
 	is := false
 	if p.Bot {
 		commits, err := Pages[struct {
-			Author *struct {
-				Type string `json:"type"`
-			} `json:"author"`
-			Parents []struct{} `json:"parents"`
+			Author *person `json:"author"`
 		}](ctx, w.gh, pullPath(p)+"/commits", "", 250)
 		if err != nil {
 			return false, err
 		}
-		is = true
-		for _, c := range commits {
-			is = is && (len(c.Parents) > 1 || c.Author == nil || c.Author.Type != "User")
+		own := ""
+		if v, err := w.store.Settings(); err == nil && v.App != nil {
+			own = v.App.Slug + "[bot]"
+		}
+		is = len(commits) > 0
+		for _, c := range commits { // (a coding agent that works as an App is an agent; nobody's commit is anybody's)
+			is = is && c.Author != nil && (c.Author.Login == dependabot || c.Author.Login == own)
 		}
 	}
 	if !is {
@@ -286,6 +302,7 @@ func (w *Watcher) overdue(now time.Time) {
 		}
 	}
 	w.state.mu.RUnlock()
+	w.forget()
 	for _, p := range those {
 		key := "asks " + pullKey(p.Repo, p.Number) + " " + p.Commit + p.Merge
 		if _, told := w.weighed.LoadOrStore(key, true); told {
@@ -296,16 +313,55 @@ func (w *Watcher) overdue(now time.Time) {
 	}
 }
 
-// sayReview says on GitHub how the review of a commit stands, where that is news.
+// forget lets go of what was remembered of commits long merged. What the owner was asked stays: they are asked once.
+func (w *Watcher) forget() {
+	n := 0
+	w.weighed.Range(func(_, _ any) bool { n++; return n <= 5000 })
+	if n > 5000 {
+		w.weighed.Range(func(k, _ any) bool {
+			if !strings.HasPrefix(k.(string), "asks ") {
+				w.weighed.Delete(k)
+			}
+			return true
+		})
+	}
+}
+
+// sayReview says on GitHub how the review of a commit stands, where that is news. Two looks at the same time can come here
+// in either order, so what is said is what the dashboard knows when it is this one's turn.
 func (w *Watcher) sayReview(ctx context.Context, p *Pull) {
+	for n := range 5 { // (a word that did not reach GitHub would hold a reviewed change until something else happens to it)
+		if w.saidReview(ctx, p) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(w.pause << n):
+		}
+	}
+}
+
+func (w *Watcher) saidReview(ctx context.Context, p *Pull) bool {
 	if p.State != "open" || p.Review == "" || !w.gh.may(ctx, "checks") {
-		return
+		return true
 	}
 	w.saying.Lock()
 	defer w.saying.Unlock()
+	w.state.mu.RLock()
+	now := w.state.Pulls[pullKey(p.Repo, p.Number)]
+	if now != nil {
+		is := *now
+		now = &is
+	}
+	w.state.mu.RUnlock()
+	if now == nil || now.Commit != p.Commit || now.State != "open" || now.Review == "" {
+		return true // (what came since has a look of its own)
+	}
+	p = now
 	key := pullKey(p.Repo, p.Number) + " " + p.Commit
 	if _, let := w.letIn.Load(key); let { // the owner merges it as it is, at this moment
-		return
+		return true
 	}
 	word := p.Review + strconv.Itoa(p.Findings)
 	had := ""
@@ -315,15 +371,15 @@ func (w *Watcher) sayReview(ctx context.Context, p *Pull) {
 		}
 	}
 	if !w.wantsReview() && had != "running" { // (one that was asked for before it was turned off is let go of)
-		return
+		return true
 	}
 	if said, is := w.weighed.Load("said " + key); is && said == word || !is && had == "passed" && (p.Review == "reviewed" || p.Review == "none") {
-		return
+		return true
 	}
 	title, says, conclusion := "Reviewed by fresh agents", "What they found, and what became of it, is in the pull request's conversation.", "success"
 	switch p.Review {
 	case "none":
-		title, says = "No review needed", "The change is small, or an App made it."
+		title, says = "No review needed", "The change is small, or it is an update by Dependabot."
 	case "due":
 		title, conclusion = "Waiting for a review by fresh agents", ""
 		says = "Whoever wrote this change has it reviewed: `standards review` in a checkout says how many fresh agents to start and what to give them, and `standards wait` puts what they found here. " +
@@ -334,9 +390,10 @@ func (w *Watcher) sayReview(ctx context.Context, p *Pull) {
 	}
 	if err := w.checkReview(ctx, p, title, says, conclusion); err != nil {
 		slog.Warn("how a review stands could not be said", "pull", key, "error", err)
-		return
+		return false
 	}
 	w.weighed.Store("said "+key, word)
+	return true
 }
 
 func (w *Watcher) checkReview(ctx context.Context, p *Pull, title, says, conclusion string) error {
@@ -381,6 +438,9 @@ func (s *Server) setReview(w http.ResponseWriter, r *http.Request) (Prefs, error
 	}
 	if !*in.On && by.browser == nil {
 		return Prefs{}, errOnlyOwner
+	}
+	if *in.On && !s.gh.may(r.Context(), "checks") {
+		return Prefs{}, say{409, "GitHub would hold nothing: the dashboard's App may not write checks yet. Give it that right in Settings, under Green without another machine, and turn this on again.", 0}
 	}
 	err = s.store.Change(func(v *Settings) error { v.Review = *in.On; return nil })
 	s.done(r, map[bool]string{true: "turn on", false: "turn off"}[*in.On], "Review before merging", err)
@@ -432,11 +492,17 @@ func (s *Server) mergeUnreviewed(_ http.ResponseWriter, r *http.Request) (*Pull,
 	return s.watch.after("merge", p), nil
 }
 
-func (s *Server) letsIn(ctx context.Context, p *Pull) error {
+func (s *Server) letsIn(ctx context.Context, p *Pull) (err error) {
 	key := pullKey(p.Repo, p.Number) + " " + p.Commit
-	s.watch.letIn.Store(key, true)
-	defer s.watch.letIn.Delete(key) // where it was not merged, the next look says again that the review is due
-	defer s.watch.weighed.Delete("said " + key)
+	if _, at := s.watch.letIn.LoadOrStore(key, true); at {
+		return errors.New("It is being merged already")
+	}
+	defer func() {
+		if err != nil { // it was not merged: the next look says again that the review is due
+			s.watch.weighed.Delete("said " + key)
+			s.watch.letIn.Delete(key)
+		}
+	}()
 	if s.gh.may(ctx, "checks") {
 		s.watch.saying.Lock() // (whoever says something else of it at this moment is let finish)
 		err := s.watch.checkReview(ctx, p, "Merged by the owner as it is", "The owner looked at how the review stands and merged it.", "success")
@@ -445,8 +511,7 @@ func (s *Server) letsIn(ctx context.Context, p *Pull) error {
 			return err
 		}
 	}
-	var err error
-	for n := range 5 { // GitHub takes a moment to count the check
+	for n := range 3 { // GitHub takes a moment to count the check, and until it is merged anybody could
 		if n > 0 {
 			select {
 			case <-ctx.Done():
@@ -464,7 +529,7 @@ func (s *Server) letsIn(ctx context.Context, p *Pull) error {
 
 // unreviewed is told once of each commit that waits for the owner.
 func (n *Notifier) unreviewed(p *Pull) {
-	x := Notice{Kind: "needs", What: "review", Mood: "caution", Title: fmt.Sprintf("%s #%d has no review", short(p.Repo), p.Number), Text: p.Title + ": CI passed an hour ago, and no agent has reviewed it.",
+	x := Notice{Kind: "needs", What: "review", Mood: "caution", Title: fmt.Sprintf("%s #%d waits for a review", short(p.Repo), p.Number), Text: p.Title + ": CI passed an hour ago, and nobody has come to review it.",
 		Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), URL: p.URL, Repo: p.Repo, Pull: p.Number, Commit: p.Commit, Thing: "pull " + pullKey(p.Repo, p.Number)}
 	if p.Merge == "finding" {
 		x.Title, x.Text = fmt.Sprintf("%s #%d: %s", short(p.Repo), p.Number, openFindings(p.Findings)), p.Title+": it is yours to decide."

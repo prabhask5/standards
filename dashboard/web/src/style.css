@@ -585,6 +585,11 @@ main > .plate + .plate {
 .wide-acts {
   --act: 12.75rem;
 }
+@media (max-width: 70rem) {
+  .wide-acts {
+    --how: 11rem;
+  }
+}
 .entry.has-act {
   grid-template-columns: minmax(0, 1fr) var(--how) var(--act);
 }
@@ -1294,8 +1299,10 @@ details[open]:not([data-folds]) > summary.suite::before {
 }
 .with-picture img {
   display: block;
-  max-width: 11rem;
-  max-height: 13rem;
+  width: 11rem;
+  height: 13rem;
+  object-fit: cover;
+  object-position: top;
   border: 1px solid var(--rule);
   border-radius: 8px;
 }

@@ -32,7 +32,7 @@ export function MergeUnreviewed({ p, again }: { p: Pull; again: (now: Pull) => v
       ask={
         open
           ? `CI passed, but ${n > 1 ? "what is open is" : "the finding is"} not mended. The merge is written into the log.`
-          : "CI passed, but no fresh agent has read this change. The merge is written into the log."
+          : "CI passed, but no fresh agent has read it as it is now. The merge is written into the log."
       }
     >
       {open ? `Merge with ${n} ${n > 1 ? "findings" : "finding"} open` : "Merge without a review"}
@@ -48,7 +48,11 @@ const KIND: Record<string, string> = {
   design: "Design",
   docs: "Documents",
 };
-const STATE: Record<Finding["state"], [string, string]> = { open: ["failed", "Open"], left: ["left", "Left"], fixed: ["fixed", "Fixed"] };
+const STATE: Record<Finding["state"], [string, string]> = {
+  open: ["finding", "Open"],
+  left: ["left", "Left as is"],
+  fixed: ["fixed", "Fixed"],
+};
 
 function Found({ f }: { f: Finding }) {
   const [lamp, word] = STATE[f.state];
@@ -61,16 +65,16 @@ function Found({ f }: { f: Finding }) {
       <div class={f.picture ? "with-picture" : undefined}>
         <div>
           <p>{f.text}</p>
-          {(f.file || f.how || f.why) && (
+          {f.why && <p>The agent: {f.why}</p>}
+          {(f.file || f.how) && (
             <p class="under">
               {f.file && <code>{f.file + (f.line ? `:${f.line}` : "")}</code>} {f.how}
-              {f.why && <> The agent: {f.why}</>}
             </p>
           )}
         </div>
         {f.picture && (
           <a href={f.picture} target="_blank" rel="noreferrer">
-            <img src={f.picture} alt={`What was seen: ${f.text}`} loading="lazy" />
+            <img src={f.picture} alt={f.text} loading="lazy" onError={(e) => (e.currentTarget.parentElement!.hidden = true)} />
           </a>
         )}
       </div>
@@ -80,7 +84,7 @@ function Found({ f }: { f: Finding }) {
 
 /** What fresh agents found, and what became of it. Nothing where nobody asks for a review and none was made. */
 export function ReviewPart({ p, review, passed }: { p: Pull; review?: Review; passed?: string }) {
-  if (!review || (review.is === "due" && !review.findings.length)) {
+  if (!review) {
     if (p.state !== "open" || p.review !== "due") return null;
     return (
       <section class="first">
@@ -104,8 +108,8 @@ export function ReviewPart({ p, review, passed }: { p: Pull; review?: Review; pa
   const all = review.findings.length + (review.more ?? 0);
   const parts = [
     count("open") && `${count("open")} open`,
-    count("fixed") + (review.more ?? 0) && `${count("fixed") + (review.more ?? 0)} fixed`,
-    count("left") && `${count("left")} left`,
+    count("fixed") && `${count("fixed")} fixed`,
+    count("left") && `${count("left")} left as is`,
   ].filter(Boolean);
   return (
     <section class="first">
@@ -120,10 +124,20 @@ export function ReviewPart({ p, review, passed }: { p: Pull; review?: Review; pa
             {review.did && `: ${review.did}`}
           </p>
           {p.state === "open" && !review.current && <p class="small">It is of an earlier commit. What came since was not reviewed.</p>}
+          {p.state === "open" && review.current && review.is === "due" && review.why && (
+            <p class="small">{review.why[0]!.toUpperCase() + review.why.slice(1)}.</p>
+          )}
         </li>
         {review.findings.map((f, i) => (
           <Found key={i} f={f} />
         ))}
+        {!!review.more && (
+          <li>
+            <a href={review.url} target="_blank" rel="noreferrer">
+              {review.more} more on GitHub
+            </a>
+          </li>
+        )}
       </ul>
     </section>
   );
@@ -146,7 +160,10 @@ export function ReviewSwitch({ prefs, put }: { prefs: Prefs; put: (now: Prefs) =
         <div class="deck">
           <div>
             <Status of={on ? "passed" : "skipped"} text={on ? "On" : "Off"} />
-            <p class="under">Fresh agents look at every change of more than 10 lines of code. Dependabot’s need none.</p>
+            <p class="under">
+              {on ? "No change" : "Turned on, no change"} of more than 10 lines of code is merged before fresh agents have looked at it.
+              Dependabot’s need none.
+            </p>
           </div>
           <Act
             path="settings/review"

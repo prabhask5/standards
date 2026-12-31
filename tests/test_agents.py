@@ -82,6 +82,10 @@ class Review(Checkout):
 
     def test_what_nobody_should_meet_is_not_the_agents_to_leave(self):
         head = self.commit(40)
+        self.write(head, {"text": "loses a row", "severity": "Must", "state": "left", "why": "rare"})
+        self.assertIn("marked `must` was left", self.due(head))
+        self.write(head, {"text": "loses a row", "severity": "bad", "state": "fixed"})
+        self.assertIn("finding 1: `severity` is one of", self.due(head))
         self.write(head, {"text": "loses a row", "severity": "must", "state": "left", "why": "rare"})
         self.assertIn("marked `must` was left", self.due(head))
         said = review.record(self.root, self.base, head, False)
@@ -128,6 +132,12 @@ class Review(Checkout):
         self.commit(30, "a.css")
         said = command("--root", self.root, "review")[1]
         self.assertIn("standards review design", said)
+        self.part("code", git(self.root, "rev-parse", "HEAD"), {"text": "a", "state": "fixed"})
+        self.part("use", git(self.root, "rev-parse", "HEAD"), {"text": "a", "state": "fixed"}, {"text": "b", "state": "?"}, tried=["it"])
+        self.part("design", git(self.root, "rev-parse", "HEAD"), looked=3)
+        self.assertIn("finding 2 of use", command("--root", self.root, "review", "--check")[1])
+        self.part("use", git(self.root, "rev-parse", "HEAD"), tried=["it"])
+        self.assertIn("nothing is due", command("--root", self.root, "review")[1])
         for part in review.PARTS:
             given = command("--root", self.root, "review", part)[1]
             self.assertIn(review.file_of(part), given)
@@ -135,7 +145,7 @@ class Review(Checkout):
 
     def test_what_the_dashboard_reads_ends_where_it_ends(self):
         head = self.commit(40)
-        self.write(head, {"text": "a --> b ---- <!-- c", "state": "open", "how": "x\u2028y"}, *({"text": "z" * 500, "how": "y" * 500, "state": "fixed"} for _ in range(60)))
+        self.write(head, {"text": "a --> b ---- <!-- c", "state": "open", "how": "x\u2028y"}, *({"text": "-" * 500, "how": ">" * 500, "state": "open"} for _ in range(80)))
         text = review.comment(review.load(self.root), [], head, False, review.record(self.root, self.base, head, False))
         self.assertLess(len(text), 65_000)
         line = text.splitlines()[1]
@@ -174,8 +184,8 @@ class Review(Checkout):
         self.write(head, {"text": "loses the last row", "file": "b.py", "line": 3, "severity": "must", "state": "fixed", "how": "with one row"})
         sent = []
         with mock.patch.object(review.github, "get", return_value=[{"number": 7, "state": "open"}]), \
-                mock.patch.object(review.github, "upsert_comment", side_effect=lambda *a: sent.append(a)), \
-                mock.patch.object(review.github, "call", side_effect=lambda *a: sent.append(a)):
+                mock.patch.object(review.github, "upsert_comment", side_effect=lambda *a, **_: sent.append(a)), \
+                mock.patch.object(review.github, "call", side_effect=lambda *a, **_: sent.append(a)):
             self.assertEqual(review.post(self.root, "o/r", self.base, head), [])
         self.assertEqual(sent[0][:3], ("o/r", 7, review.MARK))
         self.assertIn("✅ fixed · must · `b.py:3` loses the last row with one row", sent[0][3])
@@ -195,6 +205,78 @@ class Review(Checkout):
         self.assertIn(f'"commit": "{head}"', command("--root", self.root, "review")[1])
         self.write(head)
         self.assertEqual(command("--root", self.root, "review", "--check"), (0, "Nothing is due.\n"))
+
+
+    def test_a_review_of_the_change_before_is_none_of_this_one(self):
+        before = self.commit(150)
+        for part in review.PARTS:
+            self.part(part, before, {"text": "of the change before", "state": "open"}, tried=["it"], looked=3)
+        base, head = before, self.commit(160, "c.py")
+        self.assertIn("no fresh agent has reviewed this change", review.due(self.root, base, head))
+        self.part("code", head)
+        self.part("use", head, tried=["it"])
+        self.assertIsNone(review.due(self.root, base, head))
+        self.assertEqual(review.record(self.root, base, head, False)["findings"], [])
+
+    def test_a_commit_nobody_has_was_read_by_nobody(self):
+        head = self.commit(40)
+        self.write("a" * 40)
+        self.assertIn("no fresh agent", self.due(head))
+
+    def test_a_screen_nobody_can_photograph(self):
+        head = self.commit(30, "a.css")
+        self.write(head, looked=0)
+        self.assertIn("pictures were looked at", self.due(head))
+        self.write(head, looked=0, untried="it shows only while a phone rings")
+        self.assertIsNone(self.due(head))
+
+    def test_what_was_found_stays_when_the_change_grows(self):
+        git(self.root, "update-ref", "refs/remotes/origin/main", self.base)
+        self.write(self.commit(40), {"text": "wrong", "state": "open"})
+        head = self.commit(150)
+        command("--root", self.root, "review")
+        self.part("code", head)
+        self.part("use", head, tried=["it"])
+        self.assertIn("1 finding of the review is open", self.due(head))
+
+    def test_a_finding_of_a_small_change_is_dealt_with_too(self):
+        head = self.commit(5)
+        self.write(head, {"text": "wrong", "state": "open"})
+        self.assertIn("1 finding of the review is open", self.due(head))
+        self.write(head, {"text": "wrong", "state": "fixed"})
+        self.assertIsNone(self.due(head))
+
+    def posts(self, head, *there):
+        """What `standards wait` makes of a pull request with these comments."""
+        sent = []
+        with mock.patch.object(github, "get", return_value=[{"number": 7, "state": "open"}]), mock.patch.object(github, "every", return_value=list(there)), \
+                mock.patch.object(github, "call", side_effect=lambda *a, **_: sent.append(a)):
+            due = review.post(self.root, "o/r", self.base, head)
+        return due, [a for a in sent if "comments" in a[1]]
+
+    def test_a_checkout_without_the_review_leaves_the_one_that_is_there(self):
+        head = self.commit(40)
+        self.write(head, {"text": "loses a row", "state": "fixed"})
+        _, sent = self.posts(head)
+        there = {"id": 1, "body": sent[0][2]["body"], "author_association": "OWNER"}
+        (self.root / review.FILE).unlink()
+        due, sent = self.posts(head, there)
+        self.assertEqual(due, [])
+        said = json.loads(sent[0][2]["body"].splitlines()[1].removeprefix(review.SAID).removesuffix(" -->")) if sent else {"is": "done"}
+        self.assertEqual(said["is"], "done")
+        due, sent = self.posts(self.commit(42), there)
+        self.assertEqual(due, [], "a small fix")
+        self.assertIn("loses a row", sent[0][2]["body"])
+        due, sent = self.posts(self.commit(120), there)
+        self.assertIn("more than 10 lines changed since", due[0])
+        self.assertIn("loses a row", sent[0][2]["body"])
+
+    def test_the_comment_is_the_newest_of_somebody_who_may_write(self):
+        head = self.commit(40)
+        self.write(head)
+        of = lambda n, by, kind="User": {"id": n, "body": review.MARK, "author_association": by, "user": {"type": kind}}  # noqa: E731
+        self.assertTrue(self.posts(head, of(1, "OWNER"), of(2, "OWNER"), of(3, "NONE"), of(4, "NONE", "Bot"))[1][0][1].endswith("/2"))
+        self.assertEqual(self.posts(head, of(3, "NONE"))[1][0][0], "POST")
 
 
 class Pictures(Checkout):
@@ -225,7 +307,7 @@ class Pictures(Checkout):
     def post(self, head, number=7):
         """The comment that `standards wait` leaves, or None."""
         sent = []
-        with mock.patch.object(github, "upsert_comment", side_effect=lambda *a: sent.append(a)):
+        with mock.patch.object(github, "upsert_comment", side_effect=lambda *a, **_: sent.append(a)):
             pictures.post(self.root, "o/r", number, head)
         return sent[0][3] if sent else None
 
@@ -245,6 +327,18 @@ class Pictures(Checkout):
         (self.root / pictures.FOLDER / "none.txt").write_text("Only a type changed.\n")
         self.assertIsNone(pictures.due(self.root, self.base, head))
         self.assertIn("No pictures: Only a type changed.", self.post(head))
+
+    def test_a_picture_of_a_finding_is_none_of_the_change(self):
+        head = self.screen()
+        self.take("findings/a.png")
+        self.assertIn("no pictures", pictures.due(self.root, self.base, head))
+        self.assertIsNone(self.post(head))
+        self.take("none.txt")
+        (self.root / pictures.FOLDER / "none.txt").write_text("Only a type changed.\n")
+        self.assertIn("No pictures: Only a type changed.", self.post(head))
+        self.assertIsNone(pictures.due(self.root, self.base, head))
+        (self.root / review.FILE).write_text(json.dumps({"commit": head, "summary": "Fine.", "findings": [{"text": "cut off", "state": "open", "picture": ".qa/pictures/findings/a.png"}]}))
+        self.assertEqual(review.record(self.root, self.base, head, False, "c" * 40)["findings"][0]["picture"], "c" * 40 + "/findings/a.png")
 
     def test_they_lie_on_a_branch_that_shares_nothing_with_the_code(self):
         head = self.screen()
@@ -278,7 +372,7 @@ class Pictures(Checkout):
         self.take("home/phone-day-chromium.png")
         git(self.root, "remote", "set-url", "origin", str(self.root / "gone.git"))
         said = []
-        with mock.patch.object(github, "get", return_value=[{"number": 7, "state": "open"}]), mock.patch.object(github, "upsert_comment"), mock.patch.object(github, "call"):
+        with mock.patch.object(github, "get", return_value=[{"number": 7, "state": "open"}]), mock.patch.object(github, "every", return_value=[]), mock.patch.object(github, "call"):
             review.post(self.root, "o/r", self.base, head, said.append)
         self.assertIn("The pictures are not on the pull request: git push", said[0])
         self.take("home/phone-day-chromium.png", more=b"0" * pictures.LARGEST)

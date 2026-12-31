@@ -28665,8 +28665,8 @@
       "badge": 3
     },
     {
-      "title": "⚠️ harbor #43 has no review",
-      "text": "Orders keep their time zone: CI passed an hour ago, and no agent has reviewed it.",
+      "title": "⚠️ harbor #43 waits for a review",
+      "text": "Orders keep their time zone: CI passed an hour ago, and nobody has come to review it.",
       "link": "/pulls/alex/harbor/43",
       "url": "https://github.com/alex/harbor/pull/43",
       "tag": "pull alex/harbor#43",

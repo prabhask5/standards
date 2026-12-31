@@ -265,7 +265,7 @@ export function pulls(w: World): Record<string, number> {
       talk: [],
       review: review(
         ready.pull,
-        { agents: 1, summary: "Exports can be scheduled. Two things are open." },
+        { agents: 1, summary: "Exports can be scheduled. Two things are open.", more: 5 },
         [...undecided(), ...undecided()].filter((f) => f.state === "open"),
       ),
     },

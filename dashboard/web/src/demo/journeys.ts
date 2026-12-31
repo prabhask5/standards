@@ -444,7 +444,7 @@ export const journeys = (): Journey[] => [
           rings("harbor #44: 1 finding is open"),
         ],
       },
-      { says: "What waits for you is said once: a finding at once,", do: [hush, rings("harbor #43 has no review")] },
+      { says: "What waits for you is said once: a finding at once,", do: [hush, rings("harbor #43 waits for a review")] },
       { says: "and no review when CI passed an hour ago.", do: [hush, HOME] },
       { part: "On Home", says: "Only what waits for you comes to Home.", do: { tap: its("Retries wait longer", "Decide") } },
       { says: "Decide leads to it.", do: [...more("Settings"), setting("Merging by itself")] },

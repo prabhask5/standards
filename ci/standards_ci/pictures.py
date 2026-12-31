@@ -147,12 +147,12 @@ def comment(repo: str, commit: str, files: dict[str, str], head: str) -> str:
 
 def post(root: Path, repo: str, number: int, head: str) -> str | None:
     """Put them on the pull request, and say at which commit they lie. Nothing where there are none and no word about it."""
-    files, why = found(root), none(root)
+    files, why, commit = found(root), none(root), None
     if files:
         commit = put(root, repo, number, files)
         if any(not n.startswith(FINDINGS) for n in files):
             github.upsert_comment(repo, number, MARK, comment(repo, commit, files, head))
-        return commit
+            return commit
     if why:
         github.upsert_comment(repo, number, MARK, f"{MARK}\n### What it looks like\n\nNo pictures: {why}\n")
-    return None
+    return commit

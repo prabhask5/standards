@@ -23,6 +23,7 @@ FILE, LOG = ".qa/review.json", ".qa/log.json"
 SMALL = 10  # lines of code: a change of no more is not worth a reviewer
 ONE = 100  # … and one agent does all of the review of a change of no more than this
 STATES = ("fixed", "left", "open")
+SEVERITIES = ("must", "should", "note")
 PARTS = ("code", "use", "design")
 BRIEFS = Path(__file__).resolve().parents[2] / "agents/review"
 MOST = 60_000  # characters of a comment: GitHub takes 65536
@@ -71,19 +72,36 @@ def _one(path: Path) -> dict | None:
     return d if isinstance(d, dict) and re.fullmatch(r"[0-9a-f]{7,40}", str(d.get("commit", ""))) and isinstance(d.get("findings"), list) else None
 
 
-def load(root: Path) -> dict | None:
-    """The review, or None when there is none or it is not one: what one agent wrote of all of it, or what each wrote of
-    its part. Then it is of the commit the first of them read: whoever read an older one has not seen the rest."""
-    if d := _one(root / FILE):
-        return {**d, "parts": {p: d for p in PARTS}, "agents": [d.get("agent") or "unnamed"]}
-    each = {p: d for p in PARTS if (d := _one(root / file_of(p)))}
+def ours(root: Path, base: str | None, head: str, commit: str) -> bool:
+    """Whether a review of that commit is one of this change: the folder it lies in outlives a branch, and what an agent
+    wrote of the change before says nothing of this one. One whose commit was rewritten counts while it says the same."""
+    if not changes.git(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").strip():
+        return False
+    full = changes.git(root, "rev-parse", commit).strip()
+    if changes.git(root, "merge-base", full, head).strip() == full:
+        return not base or changes.git(root, "merge-base", full, base).strip() != full
+    return code_lines(root, full, head) <= SMALL
+
+
+def load(root: Path, base: str | None = None, head: str = "HEAD") -> dict | None:
+    """The review of this change, or None when there is none: what one agent wrote of all of it, and in place of that what
+    others wrote of a part. It is of the commit the first of them read: whoever read an older one has not seen the rest."""
+    all_, each = _one(root / FILE), {}
+    if all_ and ours(root, base, head, all_["commit"]):
+        each = {p: all_ for p in PARTS}
+    else:
+        all_ = None
+    wanted = needs(root, base, head) if base else PARTS
+    each |= {p: d for p in PARTS if (d := _one(root / file_of(p))) and ours(root, base, head, d["commit"])}
+    each = {p: d for p, d in each.items() if p in wanted}
     if not each:
         return None
-    by = list(each.values())
+    by = list({id(d): d for d in each.values()}.values())
     first = min(by, key=lambda d: _age(root, d["commit"]))
+    before = [] if any(d is all_ for d in by) or not all_ else [all_]  # (what it found stays, also once others took its place)
+    findings = [{**f, "part": next(p for p, x in each.items() if x is d)} if isinstance(f, dict) and d is not all_ else f for d in by + before for f in d["findings"]]
     return {"commit": first["commit"], "agent": by[0].get("agent"), "agents": [d.get("agent") or "unnamed" for d in by], "parts": each,
-            "summary": next((d["summary"] for d in by if d.get("summary")), ""),
-            "findings": [{**f, "part": p} if isinstance(f, dict) else f for p, d in each.items() for f in d["findings"]]}
+            "summary": next((d["summary"] for d in by if d.get("summary")), ""), "findings": findings}
 
 
 def _age(root: Path, commit: str) -> int:
@@ -98,24 +116,29 @@ def needs(root: Path, base: str, head: str) -> list[str]:
 
 def stands(f: dict) -> str:
     """How a finding stands. What nobody should meet is mended, or it is the owner's to decide: an agent cannot leave it."""
-    return "open" if f.get("state") == "left" and f.get("severity") == "must" else f.get("state", "open")
+    return "open" if f.get("state") == "left" and str(f.get("severity")).lower() == "must" else f.get("state", "open")
 
 
 def problems(d: dict, parts: list[str] | None = None) -> list[str]:
     out = [] if d.get("summary") else ["`summary` is empty"]
-    for i, f in enumerate(d["findings"], 1):
-        where = f"finding {i}" + (f" of {f['part']}" if isinstance(f, dict) and f.get("part") else "")
+    counted: dict = {}
+    for f in d["findings"]:
+        part = f.get("part") if isinstance(f, dict) else None
+        counted[part] = counted.get(part, 0) + 1  # (as they stand in the file of that part)
+        where = f"finding {counted[part]}" + (f" of {part}" if part else "")
         if not isinstance(f, dict) or not f.get("text"):
             out.append(f"{where} has no text")
         elif f.get("state") not in STATES:
             out.append(f"{where}: `state` is one of {', '.join(STATES)}")
+        elif str(f.get("severity", "note")).lower() not in SEVERITIES:
+            out.append(f"{where}: `severity` is one of {', '.join(SEVERITIES)}")
         elif f["state"] == "left" and not f.get("why"):
             out.append(f"{where} was left without a `why`")
     each = d.get("parts") or {}
     if "use" in (parts or []) and (u := each.get("use")) and not u.get("tried") and not u.get("untried"):
         out.append("nobody says what was tried by using it (`tried`), or why nothing could be (`untried`)")
-    if "design" in (parts or []) and (u := each.get("design")) and not u.get("looked"):
-        out.append("nobody says how many pictures were looked at (`looked`)")
+    if "design" in (parts or []) and (u := each.get("design")) and not u.get("looked") and not u.get("untried"):
+        out.append("nobody says how many pictures were looked at (`looked`), or why there are none (`untried`)")
     return out
 
 
@@ -151,9 +174,11 @@ def later(root: Path, since: str, head: str) -> int:
 
 def due(root: Path, base: str | None, head: str) -> str | None:
     """Why a review is still to be made, or None. What was fixed after a review is small, or reviewed again."""
-    if not base or code_lines(root, base, head) <= SMALL:
+    if not base:
         return None
-    d, parts = load(root), needs(root, base, head)
+    d, parts, small = load(root, base, head), needs(root, base, head), code_lines(root, base, head) <= SMALL
+    if small and (not d or all(isinstance(f, dict) and stands(f) != "open" for f in d["findings"])):
+        return None  # (nobody has to look at it; what somebody found all the same is dealt with)
     if not d:
         return "no fresh agent has reviewed this change"
     if lacks := [p for p in parts if p not in d["parts"]]:
@@ -181,7 +206,7 @@ def brief(root: Path, base: str, head: str, part: str | None = None) -> str:
     file = file_of(part) if part else FILE
     d = _one(root / file)
     since, again = base, "."
-    if d and d["commit"][:7] != head[:7] and changes.git(root, "cat-file", "-t", d["commit"]).strip() == "commit":
+    if d and d["commit"][:7] != head[:7] and ours(root, base, head, d["commit"]):
         since = d["commit"]
         again = f", which is what changed since the last review. {file} has that review: keep its findings, see for yourself that each one marked fixed is, and add what is new."
     files = len([x for x in changes.git(root, "diff", "--name-only", since, head).splitlines() if x])
@@ -195,8 +220,6 @@ def tells(root: Path, base: str, head: str) -> str:
     if code_lines(root, base, head) <= ONE:
         return "Start one fresh agent, with no memory of this session, and give it exactly this:\n\n" + brief(root, base, head)
     parts = needs(root, base, head)
-    if (root / FILE).exists():
-        (root / FILE).unlink()  # one agent's, of when the change was small: the parts take its place
     many = {2: "two", 3: "three"}[len(parts)]
     return (f"Start {many} fresh agents at once, with no memory of this session, and give each of them exactly what its command prints:\n\n"
             + "\n".join(f"    standards review {p}" for p in parts)
@@ -219,12 +242,14 @@ def words(d: dict) -> str:
 
 def record(root: Path, base: str | None, head: str, small: bool, at: str = "") -> dict:
     """What the dashboard reads: how the review stands for this commit, and what it found."""
-    d, why = load(root), due(root, base, head)
+    d, why = load(root, base, head), due(root, base, head)
     if d is None:
         return {"v": 1, "head": head, "is": "small" if small else "due", "why": why or ""}
     findings = []
     for f in (x for x in d["findings"] if isinstance(x, dict) and x.get("text")):
         one = {k: str(f[k])[:600] for k in ("kind", "severity", "file", "text", "how", "why") if f.get(k)}
+        if "severity" in one:
+            one["severity"] = one["severity"].lower()
         if isinstance(f.get("line"), int):
             one["line"] = f["line"]
         name = str(f.get("picture") or "").removeprefix(pictures.FOLDER + "/")
@@ -234,17 +259,22 @@ def record(root: Path, base: str | None, head: str, small: bool, at: str = "") -
     order = {"open": 0, "left": 1, "fixed": 2}
     findings.sort(key=lambda f: order.get(f["state"], 0))
     is_open = any(f["state"] == "open" for f in findings)
-    return {"v": 1, "head": head, "read": d["commit"], "is": "open" if is_open and why else "due" if why else "done", "why": why or "",
+    return {"v": 1, "head": head, "read": changes.git(root, "rev-parse", d["commit"]).strip() or d["commit"], "is": "open" if is_open and why else "due" if why else "done", "why": why or "",
             "agents": len(d["agents"]), "agent": d.get("agent") or "a fresh agent", "did": words(d), "summary": str(d.get("summary", ""))[:600], "findings": findings}
 
 
 def _hidden(said: dict) -> str:
     """As one line of a comment nobody sees. Two dashes would end it early, so none are left in the texts. The first
-    findings are the open ones: where there are more than a comment holds, fixed ones go."""
-    while len(json.dumps(said, ensure_ascii=False)) > MOST // 2 and said.get("findings"):
+    findings are the open ones: where there are more than a comment holds, the others get shorter, and then fewer."""
+    def line() -> str:
+        text = json.dumps(said, separators=(",", ":"), ensure_ascii=False).replace("--", "-\\u002d").replace(">", "\\u003e").replace("\u2028", " ").replace("\u2029", " ")
+        return f"{SAID}{text} -->"
+
+    if len(line()) > MOST // 2:
+        said = {**said, "findings": [{k: v[:160] if k in ("text", "how", "why") and f["state"] != "open" else v for k, v in f.items()} for f in said.get("findings", [])]}
+    while len(line()) > MOST // 2 and said.get("findings"):
         said = {**said, "findings": said["findings"][:-1], "more": said.get("more", 0) + 1}
-    text = json.dumps(said, separators=(",", ":"), ensure_ascii=False).replace("--", "-\\u002d").replace(">", "\\u003e").replace("\u2028", " ").replace("\u2029", " ")
-    return f"{SAID}{text} -->"
+    return line()
 
 
 def comment(d: dict | None, tried: list, head: str, small: bool = False, said: dict | None = None) -> str:
@@ -254,7 +284,7 @@ def comment(d: dict | None, tried: list, head: str, small: bool = False, said: d
     who = " and ".join(sorted(set(d.get("agents") or [d.get("agent") or "unnamed"])))
     many = len(d.get("agents") or [1])
     out = [*top, f"### Review by {'a fresh agent' if many == 1 else f'{many} fresh agents'} ({who})", "", d.get("summary", ""), ""]
-    if did := words(d):
+    if did := words(d) or (said or {}).get("did"):
         out += [f"_{did[0].upper() + did[1:]}._", ""]
     if not head.startswith(d["commit"]):
         out += [f"_It read `{d['commit'][:7]}`; what came after is small._" if not (said or {}).get("why") else f"_It read `{d['commit'][:7]}`._", ""]
@@ -275,6 +305,30 @@ def comment(d: dict | None, tried: list, head: str, small: bool = False, said: d
     return text if len(text) <= MOST else text[:MOST].rsplit("\n", 1)[0] + "\n\n_The rest is too long for GitHub._"
 
 
+def posted(repo: str, number: int) -> dict | None:
+    """The review that is on the pull request already, as the dashboard reads it."""
+    last = None
+    for c in github.every(f"repos/{repo}/issues/{number}/comments"):
+        body = c["body"].replace("\r\n", "\n")
+        if not body.startswith(f"{MARK}\n{SAID}") or c.get("author_association", "OWNER") not in github.OURS:
+            continue
+        try:
+            last = json.loads(body.split("\n")[1].removeprefix(SAID).removesuffix(" -->"))
+        except ValueError:
+            continue
+    return last if isinstance(last, dict) and last.get("read") and last.get("is") in ("done", "open", "due") else None
+
+
+def carried(root: Path, base: str | None, head: str, had: dict) -> dict:
+    """The same for the newest commit. The reviews lie in the checkout they were written in: a session elsewhere has none
+    of them, and must not take away what is on the pull request."""
+    if had["head"] == head:
+        return had
+    if ours(root, base, head, had["read"]) and later(root, had["read"], head) <= SMALL and had["is"] != "due":
+        return {**had, "head": head}
+    return {**had, "head": head, "is": "due", "why": f"the review read {had['read'][:7]}, and more than {SMALL} lines changed since"}
+
+
 def post(root: Path, repo: str, base: str | None, head: str, out=print) -> list[str]:
     """Put the review and the pictures on the commit's pull request, and say what is still due."""
     pulls = [p for p in github.get(f"repos/{repo}/commits/{head}/pulls") if p["state"] == "open"]
@@ -289,19 +343,23 @@ def post(root: Path, repo: str, base: str | None, head: str, out=print) -> list[
         tried = json.loads((root / LOG).read_text())
     except (OSError, ValueError):
         tried = []
-    d = load(root)
+    d, lacks = load(root, base, head), left(root, base, head)
     small = not d and not due(root, base, head)
     if small and pulls[0].get("user", {}).get("type") == "Bot":
-        return left(root, base, head)
-    said = record(root, base, head, small, at)
-    github.upsert_comment(repo, pulls[0]["number"], MARK, comment(d, tried if isinstance(tried, list) else [], head, small, said))
-    lacks = left(root, base, head)
+        return lacks
+    if d is None and (had := posted(repo, pulls[0]["number"])):
+        said = carried(root, base, head, had)
+        d = {"commit": said["read"], "agents": [said.get("agent") or "unnamed"] * int(said.get("agents") or 1), "summary": said.get("summary", ""), "findings": said.get("findings", [])}
+        pictured = pictures.due(root, base, head)
+        lacks = ([said.get("why") or "a finding of the review on the pull request is open"] if said["is"] != "done" and not small else []) + ([pictured] if pictured else [])
+    else:
+        said = record(root, base, head, small, at)
+    github.upsert_comment(repo, pulls[0]["number"], MARK, comment(d, tried if isinstance(tried, list) else [], head, small, said), bots=False)
     status = {
         "context": STATUS, "state": "pending" if lacks else "success",
         "description": (" and ".join(lacks) or ("a small change: no review needed" if small else f"reviewed by {(d or {}).get('agent') or 'a fresh agent'}"))[:139]}
     try:
         github.call("POST", f"repos/{repo}/statuses/{head}", status)
-    except github.Error as e:
-        if e.status != 403:  # a sign-in that may comment and not set a status: the comment says it, and the dashboard reads that
-            raise
+    except github.Error:
+        pass  # a sign-in that may comment and not set a status: the comment says it, and the dashboard reads that
     return lacks

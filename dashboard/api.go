@@ -669,7 +669,7 @@ func (s *Server) needs() []Need {
 	}
 	for _, p := range pulls {
 		if now := time.Now(); p.asks(now) {
-			n := Need{Kind: "review", Repo: p.Repo, Title: p.Title, Text: "No agent has reviewed it", Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), Pull: &p, At: p.passedAt()}
+			n := Need{Kind: "review", Repo: p.Repo, Title: p.Title, Text: "It waits for a review", Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), Pull: &p, At: p.passedAt()}
 			if p.Merge == "finding" {
 				n.Text = openFindings(p.Findings)
 			}
@@ -719,7 +719,7 @@ func (s *Server) known(repo string) (Repo, error) {
 type Said struct {
 	Author string    `json:"author"`
 	Avatar string    `json:"avatar"`
-	Kind   string    `json:"kind" one:"comment,review,line,standards,agent-review"`
+	Kind   string    `json:"kind" one:"comment,review,line,standards"`
 	State  string    `json:"state,omitempty"`
 	Body   string    `json:"body"`
 	File   string    `json:"file,omitempty"`
@@ -835,15 +835,14 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, *Review, er
 	for i, kind := range kinds {
 		for _, n := range notes[i] {
 			if r := reviewIn(n.Body, n.By); r != nil { // it has a place of its own on the page
-				r.At, r.URL = cmp.Or(n.Last, n.At), n.URL
-				review = r
+				if r.At, r.URL = cmp.Or(n.Last, n.At), n.URL; r.said() {
+					review = r
+				}
 				continue
 			}
 			k, text := kind, n.Body
 			if rest, ok := strings.CutPrefix(text, "<!-- standards:report -->"); ok {
 				k, text = "standards", rest
-			} else if rest, ok := strings.CutPrefix(text, "<!-- standards:review -->"); ok {
-				k, text = "agent-review", rest
 			}
 			if k == "review" && text == "" && n.State == "COMMENTED" {
 				continue // only the frame of its line comments

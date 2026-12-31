@@ -214,6 +214,13 @@ func (g *GitHub) Said(repo string, number int, commit, is, by string, findings .
 		"created_at": g.Now.Add(-15 * time.Minute), "updated_at": g.Now.Add(-15 * time.Minute), "html_url": fmt.Sprintf("https://github.com/%s/%s/pull/%d#issuecomment-9", Owner, repo, number)})
 }
 
+// SaidNothing leaves the comment that `standards wait` makes where nobody has reviewed: the change is small, or it is due.
+func (g *GitHub) SaidNothing(repo string, number int, commit, is string) {
+	at := fmt.Sprintf("%s/%s#%d/comments", Owner, repo, number)
+	g.talk[at] = []M{{"user": user("alex"), "author_association": "OWNER", "body": fmt.Sprintf("<!-- standards:review -->\n<!-- standards:reviewed {\"v\":1,\"head\":%q,\"is\":%q,\"why\":\"\"} -->\n### Review", commit, is), "body_html": "<h3>Review</h3>",
+		"created_at": g.Now, "updated_at": g.Now, "html_url": "https://github.com/"}}
+}
+
 func user(name string) M { return M{"login": name, "avatar_url": ""} }
 
 // New is the fake with its story: twelve weeks of runs, and one of each thing the dashboard shows.

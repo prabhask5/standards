@@ -159,7 +159,7 @@ export interface File {
 export interface Said {
   author: string;
   avatar: string;
-  kind: "comment" | "review" | "line" | "standards" | "agent-review";
+  kind: "comment" | "review" | "line" | "standards";
   state?: string;
   body: string;
   file?: string;
@@ -188,6 +188,8 @@ export interface Review {
   agent: string;
   did: string;
   summary: string;
+  /** Why it does not count, in the command's words. */
+  why?: string;
   findings: Finding[];
   /** For which there was no room. */
   more?: number;

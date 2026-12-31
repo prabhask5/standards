@@ -29,7 +29,7 @@ These rules come with the repository standard ([the standards repository](../REA
 6. **Push, open the pull request, and run `standards wait`** (in the background when your commands have a time limit; it goes on where it was). It posts the review and the pictures on the pull request, and **GitHub refuses a merge without the review** where the owner has that on. After each further push run it again: the review has to be said for the newest commit. **Fix every failure it lists before you push again**, not only the first: each push costs a run.
 7. Done is when `standards wait` says **Green**. Don't merge, tag or release unless you are asked to.
 
-`wait` ends with 0: green; 1: failures, yours; 3: standards or GitHub could not finish, which is **not yours**: change nothing, it is tried again by itself; 4: everything passed, and the review or the pictures are missing or not posted: that is yours, and the pull request cannot be merged before.
+`wait` ends with 0: green; 1: failures, yours; 3: standards or GitHub could not finish, which is **not yours**: change nothing, it is tried again by itself; 4: everything passed, and the review or the pictures are missing or not posted: that is yours, and GitHub refuses a merge without the review.
 
 ## You check everything
 

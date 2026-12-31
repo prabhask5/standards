@@ -190,6 +190,9 @@ def cmd_review(args) -> int:
     if not base or not why and not review.load(root):
         print("Too small a change for a review: nothing to do.")
         return 0
+    if not why and not args.part:
+        print("The review is done, and nothing is due: `standards wait` puts it on the pull request.")
+        return 0
     review.keep_out(root, make=True)
     print(review.brief(root, base, head, args.part) if args.part else review.tells(root, base, head))
     return 0

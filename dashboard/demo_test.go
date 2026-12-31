@@ -296,7 +296,7 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		{"✅", "GitHub is read again", "Everything is current.", true},
 		{"❌", "Your Mac does nothing", "The lock does not hold", false},
 		{"⚠️", "A new version may do more on your Mac", "It waits for your yes.", false},
-		{"⚠️", "harbor #43 has no review", "Orders keep their time zone: CI passed an hour ago, and no agent has reviewed it.", false},
+		{"⚠️", "harbor #43 waits for a review", "Orders keep their time zone: CI passed an hour ago, and nobody has come to review it.", false},
 		{"⚠️", "harbor #44: 1 finding is open", "Exports can be scheduled: it is yours to decide.", false},
 		{"⚠️", "New sign-in", "Firefox on Windows signed in to standards. If that was not you, sign it out in Settings.", false},
 		{"✅", "harbor #39 merged by itself", "Bump rustls from 0.23.31 to 0.23.32", true},

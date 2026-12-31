@@ -358,7 +358,7 @@ const Drop = ({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) => voi
   </Act>
 );
 
-const WHO: Record<string, string> = { standards: "standards", "agent-review": "The agent's review" };
+const WHO: Record<string, string> = { standards: "standards" };
 const SAID: Record<string, string> = { approved: "approved", changes_requested: "asked for changes" };
 
 function Talk({ data: { pull, body, talk, review, run } }: { data: PullPage }) {
