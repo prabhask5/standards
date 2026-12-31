@@ -84,6 +84,7 @@ type Run struct {
 	PullIs   string    `json:"pull_is,omitempty" one:"closed,merged"` // what became of it; nothing for one that is open
 	Recorded bool      `json:"recorded"`                              // the run's record is here
 	Stopping bool      `json:"stopping,omitempty"`                    // it was asked to stop, and still goes on
+	Adding   bool      `json:"adding,omitempty"`                      // everything passed: only the job that adds it up waits for a machine
 	Held     bool      `json:"held,omitempty"`                        // it waits for another run of the same branch, not for a machine
 	Again    bool      `json:"again,omitempty"`                       // nothing failed, something is missing: it is started again by itself
 	Ours     bool      `json:"ours,omitempty"`                        // a night that failed only because standards has a newer version

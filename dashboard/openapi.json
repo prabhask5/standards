@@ -474,6 +474,9 @@
       },
       "Detail": {
         "properties": {
+          "adding": {
+            "type": "boolean"
+          },
           "after": {
             "$ref": "#/components/schemas/After"
           },
@@ -3678,6 +3681,9 @@
       },
       "Run": {
         "properties": {
+          "adding": {
+            "type": "boolean"
+          },
           "again": {
             "type": "boolean"
           },

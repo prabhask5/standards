@@ -63,6 +63,19 @@ export function runs(w: World): Record<string, number> {
     mode: "main",
     title: "Waits for the run before it",
   });
+  const over = from(w.like(REPO, "pr", "passed"), 6 * 60_000);
+  add("adding", over, {
+    ...clean,
+    state: "running",
+    adding: true,
+    ended: undefined as never,
+    recorded: false,
+    title: "Has passed, but for its report",
+    jobs: over.jobs.map((j) => {
+      const { started: _, ended: __, ...waits } = j;
+      return /required/.test(j.name) ? { ...waits, state: "queued" as const } : j;
+    }),
+  });
   add("planned", open, { ...clean, state: "running", jobs: [], title: "Is being planned" });
   // (its first three jobs have just ended, and one has a machine and has said nothing yet)
   const three = Math.max(...bad.jobs.slice(0, 3).map((j) => Date.parse(j.ended!))) - Date.parse(bad.created) + 5000;

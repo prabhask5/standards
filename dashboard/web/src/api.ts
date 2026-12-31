@@ -43,6 +43,8 @@ export interface Run {
   recorded: boolean;
   /** It was asked to stop, and still goes on. */
   stopping?: boolean;
+  /** Everything passed: only the job that adds it up waits for a machine. */
+  adding?: boolean;
   /** It waits for another run of the same branch, not for a machine. */
   held?: boolean;
   /** Nothing in it failed, something is missing, and it is started again by itself. */

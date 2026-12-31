@@ -398,7 +398,8 @@ export const journeys = (): Journey[] => [
       { ...arrives("Runs, before they are read.", { part: "Every kind" }), do: { then: (w) => w.mend() } },
       { says: "One of each kind. A tap anywhere on one opens it.", do: open("Waits for a machine") },
       { says: "It waits for GitHub to give it a machine.", do: [back, open("Waits for the run before it")] },
-      { says: "It waits for the run before it, and names it.", do: [back, open("Is being planned")] },
+      { says: "It waits for the run before it, and names it.", do: [back, open("Has passed, but for its report")] },
+      { says: "All of it passed. Only the job that adds it up waits.", do: [back, open("Is being planned")] },
       { says: "standards works out what has to run.", do: [back, open("Is being cancelled")] },
       {
         part: "Cancelled",
