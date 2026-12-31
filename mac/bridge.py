@@ -1284,24 +1284,24 @@ class Session:
         return text
 
     def wakes(self):
-        """Until it says what is on its screen, whether it does. One that is still starting is waited for: a busy Mac
-        takes minutes. One that is on and says nothing never will until it is started again, however long one waits."""
-        until = time.time() + 660
-        for more in (True, True, False):
-            began, blind = time.time(), 0.0
-            while time.time() < min(began + 300, until):
-                sees = self.sees()
-                if sees:
-                    return True
-                blind = (blind or time.time()) if sees is None else 0.0
-                if blind and time.time() - blind >= 40:
-                    break
-                time.sleep(2)
-            if not more or time.time() >= until:
-                return False
-            log(f"  {self.name} does not say what is on its screen: it is started again")
-            sim("shutdown", self.udid, check=False)
-            sim("bootstatus", self.udid, "-b", limit=600)
+        """Until it says what is on its screen, whether it does. One that is still starting is waited for and left alone:
+        a busy Mac takes minutes, and one that is stopped in the middle hangs the next time. One that is on and says
+        nothing never will until it is started again, however long one waits."""
+        until, blind, again = time.time() + 660, 0.0, 0
+        while time.time() < until:
+            sees = self.sees()
+            if sees:
+                return True
+            blind = (blind or time.time()) if sees is None else 0.0
+            if blind and time.time() - blind >= 40:
+                if again == 2:
+                    return False
+                again, blind = again + 1, 0.0
+                log(f"  {self.name} does not say what is on its screen: it is started again")
+                sim("shutdown", self.udid, check=False)
+                sim("bootstatus", self.udid, "-b", limit=600)
+            time.sleep(2)
+        return False
 
     def turn_off(self):
         with self.fingers:

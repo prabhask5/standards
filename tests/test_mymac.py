@@ -121,10 +121,10 @@ class TheIPhoneThatSaysNothing(unittest.TestCase):
         self.assertTrue(self.one.wakes())
         self.assertEqual(self.did, [])
 
-    def test_one_that_never_stops_starting_is_started_again_and_not_waited_for_all_day(self):
+    def test_one_that_never_stops_starting_is_left_alone_and_not_waited_for_all_day(self):
         self.starts = 9999.0
         self.assertFalse(self.one.wakes())
-        self.assertEqual(self.did.count("shutdown one"), 2)
+        self.assertEqual(self.did, [])
         self.assertLess(self.clock, 700)
 
     def test_one_that_never_does_is_said_in_words_with_what_helps(self):
