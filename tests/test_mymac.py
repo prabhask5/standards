@@ -81,7 +81,7 @@ class TheIPhoneThatSaysNothing(unittest.TestCase):
     BLIND = "Error: No translation object returned for simulator. This means you have likely specified a point onscreen that is invalid"
 
     def setUp(self):
-        self.did, self.blind, self.clock = [], True, 0.0
+        self.did, self.blind, self.clock, self.starts = [], True, 0.0, 0.0
         at = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, at)
 
@@ -92,6 +92,8 @@ class TheIPhoneThatSaysNothing(unittest.TestCase):
             return ""
 
         def run(args, **_):
+            if self.clock < self.starts:
+                return subprocess.CompletedProcess(args, 1, "", "Error: Simulator one is still starting")
             fails = self.blind and args[1] != "displays"
             return subprocess.CompletedProcess(args, 1 if fails else 0, "" if fails else "[]", self.BLIND if fails else "")
 
@@ -113,6 +115,11 @@ class TheIPhoneThatSaysNothing(unittest.TestCase):
         self.assertLess(self.clock, 120)
         self.assertTrue(self.one.wakes())
         self.assertEqual(len(self.did), 2, "one that says it is left alone")
+
+    def test_one_that_is_still_starting_is_waited_for(self):
+        self.blind, self.starts = False, 280.0
+        self.assertTrue(self.one.wakes())
+        self.assertEqual(self.did, [])
 
     def test_one_that_never_does_is_said_in_words_with_what_helps(self):
         self.assertFalse(self.one.wakes())

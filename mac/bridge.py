@@ -65,6 +65,7 @@ class Bad(Exception):
     """It was not done; the text says why, and what helps."""
 
 
+BLIND = "no translation object"  # (what AXe says of an iPhone that is on and does not say what is on its screen)
 SAYS_NOTHING = "the iPhone is on, but does not say what is on its screen. Started again it mostly does: `iphone off`, then `iphone on`"
 
 
@@ -1282,20 +1283,24 @@ class Session:
         self.wakes()
         return text
 
-    def wakes(self, waits=(90, 120, 180)):
-        """Until it says what is on its screen, whether it does. Asked too early, or after a start that went wrong, an
-        iPhone may not say so until it is started again, however long one waits."""
-        for n, most in enumerate(waits):
-            if n:
-                log(f"  {self.name} does not say what is on its screen: it is started again")
-                sim("shutdown", self.udid, check=False)
-                sim("bootstatus", self.udid, "-b", limit=600)
-            began = time.time()
-            while time.time() - began < most:
-                if self.sees():
+    def wakes(self):
+        """Until it says what is on its screen, whether it does. One that is still starting is waited for: a busy Mac
+        takes minutes. One that is on and says nothing never will until it is started again, however long one waits."""
+        for more in (True, True, False):
+            began, blind = time.time(), 0.0
+            while time.time() - began < 300:
+                sees = self.sees()
+                if sees:
                     return True
+                blind = (blind or time.time()) if sees is None else 0.0
+                if blind and time.time() - blind >= 40:
+                    break
                 time.sleep(2)
-        return False
+            if not (blind and more):
+                return False
+            log(f"  {self.name} does not say what is on its screen: it is started again")
+            sim("shutdown", self.udid, check=False)
+            sim("bootstatus", self.udid, "-b", limit=600)
 
     def turn_off(self):
         with self.fingers:
@@ -1305,9 +1310,14 @@ class Session:
         self.bridge.tells()
 
     def sees(self):
-        """That there is a screen is known sooner than what is on it."""
+        """Whether it says what is on its screen; None where it is on and has nothing to say. (That there is a screen is
+        known sooner than what is on it.)"""
         try:
-            return all(subprocess.run([axe(), ask, "--udid", self.udid], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode == 0 for ask in ("displays", "describe-ui"))
+            for ask in ("displays", "describe-ui"):
+                done = subprocess.run([axe(), ask, "--udid", self.udid], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                if done.returncode:
+                    return None if BLIND in done.stderr.lower() else False
+            return True
         except subprocess.TimeoutExpired:
             return False
 
@@ -1318,10 +1328,10 @@ class Session:
                 done = subprocess.run([axe(), args[0], *args[1:], "--udid", self.udid] if "--" not in args else [axe(), args[0], "--udid", self.udid, *args[1:]], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             except subprocess.TimeoutExpired:
                 continue
-            if done.returncode == 0 or not re.search("timed out|still starting|expired|no translation object", done.stderr.lower()):
+            if done.returncode == 0 or not re.search("timed out|still starting|expired|" + BLIND, done.stderr.lower()):
                 return done.returncode, done.stdout if done.returncode == 0 else (done.stderr or done.stdout)
             time.sleep(2)
-            blind = "no translation object" in done.stderr.lower()
+            blind = BLIND in done.stderr.lower()
         return 1, SAYS_NOTHING if blind else "the iPhone did not answer in time"
 
     def screen(self):
