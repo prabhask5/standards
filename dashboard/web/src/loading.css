@@ -451,9 +451,9 @@ main {
     }
   }
   .stops .read .lamp {
-    animation: pops 0.5s cubic-bezier(0.3, 2, 0.5, 1);
+    animation: springs 0.5s cubic-bezier(0.3, 2, 0.5, 1);
   }
-  @keyframes pops {
+  @keyframes springs {
     from {
       scale: 0;
     }
