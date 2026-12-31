@@ -65,6 +65,13 @@ class Bad(Exception):
     """It was not done; the text says why, and what helps."""
 
 
+SAYS_NOTHING = "the iPhone is on, but does not say what is on its screen. Started again it mostly does: `iphone off`, then `iphone on`"
+
+
+class Blind(Bad):
+    """An iPhone is on and does not say what is on its screen, so nothing on it can be found or tapped."""
+
+
 class Gone(Exception):
     """The dashboard does not know this Mac any more."""
 
@@ -1272,10 +1279,23 @@ class Session:
         self.name = next((t["name"] for t in json.loads(sim("list", "-j", "devicetypes"))["devicetypes"] if about and t["identifier"] == about[0].get("deviceTypeIdentifier")), "iPhone")
         self.on, self.used, self.since, self.shows = True, time.time(), time.time(), "its Home Screen"
         self.bridge.tells()
-        began = time.time()  # asked too early, an iPhone may not say what is on its screen until it is started again
-        while time.time() - began < 300 and not self.sees():
-            time.sleep(2)
+        self.wakes()
         return text
+
+    def wakes(self, waits=(90, 120, 180)):
+        """Until it says what is on its screen, whether it does. Asked too early, or after a start that went wrong, an
+        iPhone may not say so until it is started again, however long one waits."""
+        for n, most in enumerate(waits):
+            if n:
+                log(f"  {self.name} does not say what is on its screen: it is started again")
+                sim("shutdown", self.udid, check=False)
+                sim("bootstatus", self.udid, "-b", limit=600)
+            began = time.time()
+            while time.time() - began < most:
+                if self.sees():
+                    return True
+                time.sleep(2)
+        return False
 
     def turn_off(self):
         with self.fingers:
@@ -1285,27 +1305,30 @@ class Session:
         self.bridge.tells()
 
     def sees(self):
+        """That there is a screen is known sooner than what is on it."""
         try:
-            return subprocess.run([axe(), "displays", "--udid", self.udid], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode == 0
+            return all(subprocess.run([axe(), ask, "--udid", self.udid], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode == 0 for ask in ("displays", "describe-ui"))
         except subprocess.TimeoutExpired:
             return False
 
     def finger(self, *args):
+        blind = False
         for _ in range(4):
             try:
                 done = subprocess.run([axe(), args[0], *args[1:], "--udid", self.udid] if "--" not in args else [axe(), args[0], "--udid", self.udid, *args[1:]], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             except subprocess.TimeoutExpired:
                 continue
-            if done.returncode == 0 or not re.search("timed out|still starting|expired", done.stderr.lower()):
+            if done.returncode == 0 or not re.search("timed out|still starting|expired|no translation object", done.stderr.lower()):
                 return done.returncode, done.stdout if done.returncode == 0 else (done.stderr or done.stdout)
             time.sleep(2)
-        return 1, "the iPhone did not answer in time"
+            blind = "no translation object" in done.stderr.lower()
+        return 1, SAYS_NOTHING if blind else "the iPhone did not answer in time"
 
     def screen(self):
         """What is on the screen: every thing with a name, and the address Safari shows, if it is open."""
         code, said = self.finger("describe-ui")
         if code:
-            raise Bad(said.strip()[-600:])
+            raise (Blind if said == SAYS_NOTHING else Bad)(said.strip()[-600:])
         seen, address = [], ""
 
         def look(n):
@@ -1381,6 +1404,25 @@ class Session:
             p.kill()
             p.communicate()  # (which closes both ends, and lets a broken one be)
         return sorted(found, key=lambda c: (c[5] // 12, c[4]))
+
+    def taps(self, url):
+        """The whole of what a session does with one: it is turned on, opens a page, finds what is on it and taps it.
+        The seconds until it was on."""
+        began = time.time()
+        self.turn_on()
+        took = time.time() - began
+        self.opens(url)
+        began = time.time()
+        while not any(c[1] == "Tap me" for c in self.all()):
+            if time.time() - began > 120:
+                raise Bad("a page was opened, and Safari did not show it within two minutes")
+            time.sleep(1)
+        for _ in range(4):  # (Safari's own first tips take the first tap)
+            self.touch("tap", ["Tap me"])
+            time.sleep(1)
+            if any("It works" in c[1] for c in self.all()):
+                return took
+        raise Bad("the page was opened, and a tap did nothing")
 
     def looks_away(self):
         """Safari can be led to a device in the owner's home by a page, and what stands there is not a session's to
@@ -1834,7 +1876,6 @@ class Bridge:
 
     def tries_phone(self, add):
         """An iPhone of the bridge's own is turned on, opens a page and is tapped."""
-        s = Session(self, "try-" + secrets.token_hex(4), "standards")
         listens = socket.create_server(("127.0.0.1", 0))
         page = b"<!doctype html><meta name=viewport content=width=device-width><title>standards</title><button style='font:40px system-ui;margin:80px 40px' onclick=\"this.textContent='It works'\">Tap me</button>"
 
@@ -1848,21 +1889,18 @@ class Bridge:
                 except OSError:
                     return
         threading.Thread(target=serves, daemon=True).start()
+        s = Session(self, "try-" + secrets.token_hex(4), "standards")
         try:
-            began = time.time()
-            s.turn_on()
-            add("An iPhone", True, f"{s.name}, on in {time.time() - began:.0f} s")
-            s.opens(f"http://localhost:{listens.getsockname()[1]}/")
-            began = time.time()
-            while time.time() - began < 120 and not any(c[1] == "Tap me" for c in s.all()):
-                time.sleep(1)
-            for _ in range(4):  # (Safari's own first tips take the first tap)
-                s.touch("tap", ["Tap me"])
-                time.sleep(1)
-                if any("It works" in c[1] for c in s.all()):
-                    break
-            else:
-                raise Bad("the page was opened, and a tap did nothing")
+            try:
+                took = s.taps(f"http://localhost:{listens.getsockname()[1]}/")
+            except Blind:
+                # The one that is kept is what every other is a copy of: it goes, and the next is made from nothing.
+                log("  an iPhone that is a copy does not say what is on its screen: a new one is made")
+                s.finish()
+                self.forgets()
+                s = Session(self, "try-" + secrets.token_hex(4), "standards")
+                took = s.taps(f"http://localhost:{listens.getsockname()[1]}/")
+            add("An iPhone", True, f"{s.name}, on in {took:.0f} s")
             add("Safari, and a tap", True)
             if self.apps_on():
                 self.tries_app(s.udid)
@@ -1884,6 +1922,13 @@ class Bridge:
         finally:
             listens.close()
             s.finish()
+
+    def forgets(self):
+        """The iPhone that is kept to make copies of."""
+        old = read("base.json", {}) or {}
+        if old:
+            sim("delete", old["udid"], check=False)
+            write("base.json", {})
 
     def tries_app(self, udid):
         out, needs = try_app(udid)
