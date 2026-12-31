@@ -160,6 +160,7 @@ data: {"names": ["run:alex/atlas/123"]}
 | The signal is back | *Back online.* How many were sent, or *Everything is new again.* | |
 | There is signal, and the server does not answer | *Your server isn’t answering.* *Nothing is lost. It keeps trying.* | *Try now* |
 | The server refuses something | It keeps things: what was not taken, *It is kept here.* It runs things: *That was not done.* *Nothing was changed.* | *Look*, or *Try again* |
+| It has not answered whether something was done | *No answer yet.* *It may be done all the same. Look before you try again.* | *Try again* |
 | The session ended | *You are signed out.* | *Sign in* |
 | More from another device, while one reads or writes | What, and how much | *Show* |
 | The same words changed on two devices | *Changed on two devices.* *Both are kept.* | *Look* |
@@ -182,6 +183,16 @@ For both:
 - **A change from another device** happens in its place, with a short glow. What one reads or writes never moves: then a message says that there is more.
 - **Signing out with no signal** clears the device at once, and the server is told when there is signal.
 - **A new version** says so and never loads by itself while the app is open.
+
+## Whatever is pressed
+
+- **Nothing waits in silence.** What takes a moment says so where it was pressed, from the press on: a button changes its word (*Stopping…*) and something moves in it; so does the button of a message (*Undoing…*, *Loading it…*). A switch turns at the press, moves until the server has it, and turns back where the server says no. A part of a page that is read by itself shows its shape. What refreshes something that is there already says nothing.
+- **What leaves a list** fades while it is being taken away, and then the others close the gap. The last one, too.
+- **Twice is once.** A thumb that presses twice does a thing once. For 350 ms a second press at the same place does nothing where another element has come under it: a question that has just opened, the row that took the place of the one that went. Keys of a passcode are as fast as somebody likes.
+- **An answer has a limit**: 30 seconds to read something, 90 to do something. After that the server isn't answering, and of something that was to be done it says *No answer yet.* *It may be done all the same. Look before you try again.*
+- **What is sent is what was changed**, not everything the page has: another device may have changed the rest since.
+- **Nothing lies over what can be pressed.** A message waits behind a menu that is open. Whatever one types in has letters of 16 px or more, or Safari on an iPhone zooms the page to it.
+- **Tests use the app like that**, and in Safari's own engine: twice, too early, on two devices, with a server that is slow, refuses, or never answers.
 
 ## Opening, loading, and when a page isn't there
 

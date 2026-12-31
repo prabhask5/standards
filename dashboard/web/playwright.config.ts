@@ -12,6 +12,8 @@ export default defineConfig({
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },
     { name: "phone", testIgnore: /colour/, use: { ...devices["Pixel 7"] } },
+    // (what it is mostly used with. The other tests lean on what only Chromium's tools can do.)
+    { name: "iphone", testMatch: /odd/, use: { ...devices["iPhone 15 Pro"] } },
   ],
   webServer: [
     {

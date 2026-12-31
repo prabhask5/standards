@@ -762,6 +762,10 @@ The interface is kept in the browser by its service worker (`web/sw/worker.ts`),
 
 **Checking one that runs.** `qa.py` comes in with a token, as an app does, and checks what a person would otherwise have to: every route against its description, what a stranger gets, the event stream, the numbers against GitHub's, and with `--press` the buttons, on a pull request it makes and removes. The browser tests run it against the program under test.
 
+`look.py` shows the interface of a checkout over the data of one that runs: a server on this computer hands out what was built and passes on what is read, with the token. Whatever would change something is refused there. `web/look.mjs` walks it.
+
+**Its files go out packed** (`smaller` in `api.go`), once made and then kept. *Cloudflare does it on the way; at home nothing did, and a phone fetched 267 KB in place of 91.*
+
 **Security.** The first visit needs a key from the container's log. A browser that is signed in has a random word in an `HttpOnly`, `SameSite` cookie, and a request that changes something must come from the dashboard's own page. Webhooks count only with GitHub's signature. The App's key stays in `DATA_DIR`. The image is the program alone, without a shell, as a user without rights.
 
 ### The gate without a machine
