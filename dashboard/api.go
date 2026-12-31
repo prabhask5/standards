@@ -185,6 +185,8 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "POST /api/v1/machines/{owner}/{name}/{run}/stop", about{id: "stopMachine", says: "Ends one, and answers how it stands from then on. A run of CI is none: that is stopped with `actOnRun`."}, s.stopMachine)
 	// Your Mac (mac.go). Who may use it, and that there is one, is the owner's alone to say, in a browser.
 	serve(s, m, mine, "GET /api/v1/mac", about{id: "mac", says: "The owner's own Mac: how it stands, what runs there, which iPhones are on, who waits, and what was done in seven days."}, s.macIs)
+	serve(s, m, mine, "GET /api/v1/mac/log", about{id: "macLog", says: "All that happened on the Mac in seven days, a page at a time: the commands, what runs and who waits first, and what it did by no command (an iPhone went off, it slept, a new version came). What a command printed: `commandOutput`.",
+		asks: []param{ofRepo, most("10"), {name: "from", says: "Where the page begins: `next` of the one before it.", number: true}, {name: "until", says: "Nothing later than this moment, so that a page stands still while more happens."}}}, s.macLog)
 	serve(s, m, pages, "POST /api/v1/mac/connect", about{id: "connectMac", says: "A line to paste into the Mac's Terminal. It connects one, once, within ten minutes."}, s.macConnect)
 	serve(s, m, pages, "PUT /api/v1/mac/settings", about{id: "setMac", says: "How many iPhones at once, whether on battery, and which repositories may not use it.", takes: MacSettings{}}, s.macSet)
 	serve(s, m, pages, "POST /api/v1/mac/allow", about{id: "allowMac", says: "Says yes to what a new version of the bridge adds to its list."}, s.macAllow)

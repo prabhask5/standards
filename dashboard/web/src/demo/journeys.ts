@@ -1893,7 +1893,7 @@ export const journeys = (): Journey[] => [
         says: "It added a note. You can only look, or turn the iPhone off.",
         do: { tap: "Turn it off" },
       },
-      { says: "Below: every command, who gave it, and how long it runs.", do: see(heading("Commands")) },
+      { says: "Below: every command, who gave it, and how long it runs.", do: see(heading("What happened")) },
       { says: "What one of them prints, as it comes.", do: command("iphone app tests") },
       { says: "The same page a hired machine has. You can stop it.", do: { tap: "Stop" } },
       {
@@ -1907,7 +1907,7 @@ export const journeys = (): Journey[] => [
               w.mac.waiting("alex/almanac", "iphone app open", "Your Mac: 3 of 3 iPhones are in use", 50_000);
             },
           },
-          see(heading("Commands")),
+          see(heading("What happened")),
         ],
       },
       { says: "No iPhone is free: these two wait, and begin by themselves.", do: { tap: inCommands("alex/almanac", "To the front") } },
@@ -1980,9 +1980,33 @@ export const journeys = (): Journey[] => [
       {
         part: "The week",
         says: "Whose time it was. A repository shows what was done for it.",
-        do: [see(heading("Commands")), { choose: "Repository", to: "alex/lantern" }],
+        do: [
+          {
+            then: (w) => {
+              const lamp = w.mac.sessions[1]!;
+              const taps = ["Hall", "Brighter", "Until midnight", "Garden", "Timer", "Done"];
+              taps.forEach((t, i) => {
+                w.mac.runs(lamp, `iphone tap "${t}"`, { state: "passed", seconds: 2, began: ago((90 + i * 3) * 60_000) }, "");
+                w.mac.runs(lamp, `iphone picture ${i + 1}.png`, { state: "passed", seconds: 3, began: ago((91 + i * 3) * 60_000) }, "");
+              });
+              w.mac.happens("Its iPhone was turned off", "alex/lantern", 80 * 60_000);
+              w.mac.happens("Awake again, after 7 hours", undefined, 200 * 60_000);
+              w.mac.happens("Updated itself to version 4f1c2ab", undefined, 26 * 3_600_000);
+            },
+          },
+          see(heading("What happened")),
+          { choose: "Repository", to: "alex/lantern" },
+        ],
       },
-      { says: "Every command is kept for a week, with what it printed.", do: [TOP, { tap: "Settings", among: "main" }] },
+      {
+        says: "Everything is kept for a week, ten to a page, with what it did by itself.",
+        do: [{ choose: "Repository", to: "Every repository" }, { tap: "Older" }],
+      },
+      {
+        says: "An older page stands still while more happens.",
+        do: [see(having(".pages", "Page 2")), { tap: "Older" }, see(having(".pages", "Page 3")), { tap: "Newer" }, { tap: "Newest" }],
+      },
+      { says: "What a command printed is on its own page.", do: [TOP, { tap: "Settings", among: "main" }] },
       {
         part: "Its settings",
         says: "How many iPhones at once, and whether on battery.",

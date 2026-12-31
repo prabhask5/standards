@@ -3103,11 +3103,37 @@ button.row {
   align-items: baseline;
   padding-block: 0.625rem;
 }
-.commands .what {
-  overflow-wrap: anywhere;
+/* (each as high as the next, so that a page is always as high as the one before it) */
+.commands {
+  --row: 3.75rem;
 }
-.commands .what span {
+.commands > li {
+  align-content: center;
+  height: var(--row);
+  padding-block: 0;
+}
+.commands.paged {
+  min-height: calc(10 * var(--row));
+}
+.commands .what > *,
+.commands .what code {
   display: block;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pages {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.pages span {
+  flex: 1;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 .commands :is(.what span, .whose, .end) {
   color: var(--soft);
@@ -3226,6 +3252,13 @@ section > p.quiet + .plate {
   }
   .commands > li > * {
     grid-column: 1;
+  }
+  .commands {
+    --row: 4.5rem;
+  }
+  .commands > li > .state {
+    grid-area: 2 / 2;
+    justify-self: end;
   }
   .commands > li > .end {
     grid-area: 1 / 2;
