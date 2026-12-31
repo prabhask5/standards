@@ -278,6 +278,21 @@ class Follow(Folder):
         self.assertEqual(self.follow(run={"conclusion": "cancelled"})[0], wait.STANDARDS)
 
 
+class Records(unittest.TestCase):
+    def test_what_many_jobs_left_is_read_at_once_and_said(self):
+        whole, now, said, seen = threading.Barrier(8, timeout=10), [], [], {3}
+
+        def artifact(_repo, ident):
+            whole.wait()  # (one after the other never gets past this)
+            return {"record.json": json.dumps({"id": ident, "tests": [], "steps": []}).encode(), "log.txt": b"x", "plan.json": b"{}"}
+
+        every = [{"id": n, "name": f"standards-job-{n}", "expired": n == 9} for n in range(1, 11)] + [{"id": 11, "name": "pictures", "expired": False}]
+        with mock.patch.object(github, "every", lambda *_a: every), mock.patch.object(github, "artifact", artifact):
+            now = wait.records("alex/atlas", 7, seen, said.append)
+        self.assertEqual([r["id"] for r in now], [1, 2, 4, 5, 6, 7, 8, 10])
+        self.assertEqual((seen, said), ({1, 2, 3, 4, 5, 6, 7, 8, 10}, ["Reading what 8 jobs left at GitHub …"]))
+
+
 class OnCi(Folder):
     """`standards run SUITE --on ci`, with a real repository and a GitHub that only listens."""
 
@@ -390,6 +405,25 @@ class Setup(Folder):
                 else:
                     self.assertRaises(hired.Refused, hired.dashboard)
             self.assertEqual(agents.links(), "")  # none is set up: nothing is asked
+
+    def test_a_checkout_of_the_framework_goes_by_its_owners_standards(self):
+        root = self.root / "framework"
+        root.mkdir()
+        git = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True)
+        git("init", "-q")
+        own = f"{standard.FRAMEWORK.split('/')[0]}/{standard.NAME}"
+        with mock.patch.dict(os.environ, {"STANDARDS_CONFIG": str(self.root / "none")}), mock.patch.object(standard, "KIT", self.root / "kit"), mock.patch.object(standard, "fetched", return_value="[dashboard]") as asks:
+            os.environ.pop("GITHUB_ACTIONS", None)
+            git("remote", "add", "origin", "https://github.com/alex/atlas")
+            self.assertEqual(standard.repository(root), "")
+            asks.assert_not_called()
+            git("remote", "set-url", "origin", f"git@github.com:{standard.FRAMEWORK}.git")
+            self.assertEqual(standard.repository(root), own)
+            asks.return_value = ""  # (they have none)
+            self.assertEqual(standard.repository(root), "")
+            asks.return_value = "[dashboard]"
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+                self.assertEqual(standard.repository(root), "")
 
     def test_a_dashboard_that_does_not_answer_is_not_linked_to(self):
         gone = socket.socket()

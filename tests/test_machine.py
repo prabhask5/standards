@@ -193,6 +193,10 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.watch("sleep 60", idle=0.4)[0], "idle")
         self.assertEqual(self.watch('for i in 1 2 3 4 5 6 7 8; do touch "$MACHINE_ALIVE"; sleep 0.1; done', idle=0.6)[0], "exit")
 
+    def test_a_mac_waits_longer_for_its_first_command(self):
+        self.assertEqual(self.watch("sleep 0.9", idle=0.3, first=5)[0], "exit")
+        self.assertEqual(self.watch('touch "$MACHINE_ALIVE"; sleep 60', idle=0.3, first=5)[0], "idle")
+
     def test_at_the_end_of_its_time_also_when_it_does_not_listen(self):
         left = self.d / "left"
         self.assertEqual(self.watch(f"trap '' TERM; (sleep 3; touch {left}) & sleep 60; sleep 60", ends=0.2)[0], "limit")
@@ -211,7 +215,8 @@ class Needs(unittest.TestCase):
         self.assertEqual((got["go"], got["runs_on"], got["docker"], got["machine"]), ("dashboard/go.mod", "ubuntu-24.04", True, True))
         self.assertTrue(got["node"].endswith("package.json"))
         self.assertIn("ms-playwright", got["cache_paths"])
-        self.assertEqual(machine.needs(ROOT, "macos")["runs_on"], apple.LABEL)
+        mac = machine.needs(ROOT, "macos")  # Xcode and an iPhone are what it is for: nobody waits for the rest there
+        self.assertEqual((mac["runs_on"], mac["tools"], mac["docker"], mac["cache"], mac["jobs"]), (apple.LABEL, "", False, "", ""))
 
     def test_it_can_make_the_release_a_suites_machines_install(self):
         """`machine up` of such a suite builds the packages first."""

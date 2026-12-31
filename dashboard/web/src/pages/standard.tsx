@@ -4,7 +4,7 @@ import { ICONS } from "../icons";
 import { Waiting } from "../loading";
 import { useTries } from "./gate";
 import { go } from "../router";
-import { Act, Press, refused, Rows, Status } from "../ui";
+import { Act, Press, refused, Rows, Status, useSaid } from "../ui";
 import { Part, Row } from "./settings";
 
 export interface HeldTo {
@@ -145,6 +145,7 @@ export function StandardPage() {
 function Others({ now, keep }: { now: string[]; keep: (names: string[]) => Promise<void> }) {
   const [names, setNames] = useState(now.join(" "));
   const { tried, busy, send } = useTries();
+  const said = useSaid(busy);
   const as = names
     .trim()
     .split(/[\s,]+/)
@@ -175,8 +176,8 @@ function Others({ now, keep }: { now: string[]; keep: (names: string[]) => Promi
         </label>
         <div role="alert">{tried.text && !same && <p class="refusal">{tried.text}</p>}</div>
         <div class="acts">
-          <button class={`button ${busy ? "busy" : ""}`} disabled={busy || same} aria-busy={busy}>
-            {busy ? "Keeping…" : "Keep"}
+          <button class={`button ${said ? "busy" : ""}`} disabled={busy || said || same} aria-busy={busy || said}>
+            {said ? "Keeping…" : "Keep"}
           </button>
         </div>
       </form>

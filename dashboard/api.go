@@ -45,11 +45,18 @@ type Server struct {
 	lines       Lines
 	sources     *Sources
 	mac         theMac
-	proving     sync.Mutex    // an agent shows that it may have a machine of another service (lineAway)
-	hiring      sync.Mutex    // one machine is asked for at a time
-	turn        chan struct{} // it may be somebody's turn (waiting.go)
-	api         []route       // everything routes() serves as JSON
-	looks       time.Duration // between two looks at a run that goes on (follow); as often as at everything else unless a test says
+	letting     letting      // agents that want to be connected (agents.go)
+	itself      http.Handler // what routes() made, for what this program asks itself (mcp.go)
+	kit         struct {     // what agents are told, as GitHub has it
+		mu    sync.Mutex
+		files map[string]toldFile
+	}
+	finding finding       // a repository that was made a moment ago (desk.go)
+	proving sync.Mutex    // an agent shows that it may have a machine of another service (lineAway)
+	hiring  sync.Mutex    // one machine is asked for at a time
+	turn    chan struct{} // it may be somebody's turn (waiting.go)
+	api     []route       // everything routes() serves as JSON
+	looks   time.Duration // between two looks at a run that goes on (follow); as often as at everything else unless a test says
 
 	tested  sync.Mutex // indexes, parts
 	indexes map[string]*index
@@ -83,6 +90,7 @@ func (s *Server) routes() http.Handler {
 	s.macRoutes(m)
 	s.appRoutes(m)
 	s.giveRoutes(m)
+	s.agentRoutes(m)
 
 	// Who may come in. The page's own: a token can do none of it. Each says for itself who asks, as everything under
 	// /api does, so that nothing else has to be open.
@@ -204,6 +212,7 @@ func (s *Server) routes() http.Handler {
 	m.Handle("GET /api/v1/openapi.json", s.json(func(http.ResponseWriter, *http.Request) (any, error) { return description, nil }, open))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, say{404, "there is nothing at this address", 0}) })
 	m.Handle("/", s.web)
+	s.itself = m
 	return protect(m)
 }
 
@@ -306,7 +315,8 @@ func (s *Server) json(h handler, d door) http.Handler {
 			return
 		}
 		// (not a 401: an app would take that for the end of its token. What is open to change is the way in.)
-		if word, cookie := token(r); word != "" && !cookie && (d == pages || d == open && r.Method != http.MethodGet) {
+		word, cookie := token(r)
+		if _, passed := r.Context().Value(whoIs{}).(who); (passed || word != "" && !cookie) && (d == pages || d == open && r.Method != http.MethodGet) {
 			fail(w, errBrowserOnly)
 			return
 		}
@@ -1168,6 +1178,8 @@ func (s *Server) done(r *http.Request, action, target string, err error) {
 	e := Entry{At: time.Now().UTC(), Action: action, Target: target, From: strings.TrimSpace(from)}
 	if who, err := s.who(r); err == nil && who.token != nil {
 		e.By = who.token.Name
+	} else if err == nil && who.agent != nil {
+		e.By = who.agent.Name
 	}
 	if err != nil {
 		e.Error = err.Error()

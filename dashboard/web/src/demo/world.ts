@@ -4,8 +4,10 @@ import { AppsWorld } from "./apps";
 import { MacWorld } from "./mac";
 import {
   from,
+  type Agent,
   type Detail,
   type Device,
+  type Entry,
   type File,
   type Going,
   type Hooks,
@@ -38,6 +40,7 @@ import {
   type Week,
 } from "../api";
 import type { FirstRead } from "../loading";
+import { BASE } from "../mode";
 import type { Home } from "../pages/home";
 import type { Session } from "../pages/gate";
 import type { Standard } from "../pages/standard";
@@ -71,12 +74,6 @@ interface Standards {
   incidents: Run[];
   repos: Record<string, number>;
   repository: string;
-}
-interface Entry {
-  at: string;
-  action: string;
-  target: string;
-  error?: string;
 }
 
 /** How the server behaves just now. A scene changes some of it; without one it is as below. */
@@ -268,6 +265,7 @@ export class World {
   /** What this server lets in, beside the browser that shows this. */
   passkeys: Passkey[] = [];
   tokens: Token[] = [];
+  agents: Agent[] = [];
   private signedIn = true;
   private connected = true;
   private set = true;
@@ -704,6 +702,33 @@ export class World {
         this.writes("sign out", this.devices.find((d) => d.id === one)!.name);
         this.bell.devices = this.bell.devices.filter((d) => d.id !== one);
         return (this.devices = this.devices.filter((d) => d.id !== one));
+      case "GET agents":
+        return this.agents;
+      case "POST agents/asks": {
+        if (body["yes"] === undefined && !body["client_id"])
+          throw new No(404, "This program is not known here any more. Connect it again from its side.", "not_there");
+        if (body["yes"] === undefined) return { id: "claude", name: "Claude", host: "claude.ai" };
+        if (body["yes"]) {
+          const a = {
+            id: "claude",
+            name: "Claude",
+            host: "claude.ai",
+            made: ago(0),
+            seen: ago(0),
+            daily: !!body["daily"],
+            lasting: !!body["lasting"],
+          };
+          this.agents = [a, ...this.agents.filter((x) => x.id !== a.id)];
+          this.writes("connect an agent", a.name);
+        }
+        return { to: `${location.origin}${BASE}/settings/agents` };
+      }
+      case `PUT agents/${one}`:
+        this.agents = this.agents.map((a) => (a.id === one ? { ...a, daily: !!body["daily"], lasting: !!body["lasting"] } : a));
+        return this.agents;
+      case `DELETE agents/${one}`:
+        this.writes("disconnect an agent", this.agents.find((a) => a.id === one)!.name);
+        return (this.agents = this.agents.filter((a) => a.id !== one));
       case "GET tokens":
         return this.tokens;
       case "POST tokens": {
@@ -2004,6 +2029,13 @@ export class World {
     this.devices = [...this.devices, { id: String(Date.now()), name, seen: ago(0), this: false }];
     this.tell("devices");
     this.rings("New sign-in", { text: `${name} signed in to standards. If that was not you, sign it out in Settings.` });
+  }
+  /** An agent did something. */
+  agentDid(action: string, target: string, error?: string): void {
+    this.audit = [{ at: ago(0), action, target, by: "Claude", ...(error ? { error } : {}) }, ...this.audit];
+    this.agents = this.agents.map((a) => (a.name === "Claude" ? { ...a, seen: ago(0) } : a));
+    this.tell("log");
+    this.tell("agents");
   }
   /** A program shows its token. */
   uses(name: string): void {

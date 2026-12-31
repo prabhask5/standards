@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import changes, github, machine, night, report, review
@@ -40,17 +41,27 @@ def runs(repo: str, sha: str) -> list[dict]:
             if r["path"].split("@")[0].endswith("/ci.yml") and not machine.is_one(r) and not (r.get("display_title") or "").startswith(night.TITLE) and r["event"] in ("pull_request", "push", "workflow_dispatch", "schedule")]
 
 
-def records(repo: str, run_id: int, seen: set[int]) -> list[dict]:
-    """The job records a run has left since the last look."""
-    out = []
+def records(repo: str, run_id: int, seen: set[int], out_=None) -> list[dict]:
+    """The job records a run has left since the last look. Each is a file of its own at GitHub: many are read at once, and
+    `out_` hears how far that is."""
+    out, new = [], []
     for a in github.every(f"repos/{repo}/actions/runs/{run_id}/artifacts", "artifacts"):
         if a["name"].startswith("standards-job-") and a["id"] not in seen and not a["expired"]:
-            seen.add(a["id"])
-            for name, data in github.artifact(repo, a["id"]).items():
+            new.append(a["id"])
+    if out_ and new:
+        out_(f"Reading what {len(new)} {'job' if len(new) == 1 else 'jobs'} left at GitHub …")
+    began, said = time.monotonic(), time.monotonic()
+    with ThreadPoolExecutor(8) as pool:
+        for n, (ident, files) in enumerate(zip(new, pool.map(lambda i: github.artifact(repo, i), new)), 1):
+            seen.add(ident)
+            for name, data in files.items():
                 if name.endswith(".json") and "/" not in name:
                     d = json.loads(data)
                     if "tests" in d and "steps" in d:
                         out.append(d)
+            if out_ and time.monotonic() - said > 5:
+                said = time.monotonic()
+                out_(f"  {n} of {len(new)}, {said - began:.0f} s")
     return out
 
 

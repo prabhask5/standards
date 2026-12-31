@@ -2,6 +2,7 @@
 side together are tried in dashboard/line_test.go; here is what happens before a machine's first word."""
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -109,6 +110,23 @@ class Asked(unittest.TestCase):
                 hired._away(self.one(), lambda _t: None, "freestyle", False, {"full_name": "alex/atlas"})
             self.assertEqual((bool(self.one().is_.get("on")), self.one().before.read_text()), (kept, "the one before"))
 
+    def test_a_mac_is_waited_for_a_few_minutes_and_stays_asked_for(self):
+        waits = {"is": "1", "place": {"n": 2, "of": 3, "since": "2027-01-04T10:00:00Z", "for": ["atlas waits for the next one"]}, "stands": {"state": "queued"}}
+        self.answers = [waits]
+        with mock.patch.dict(hired.PATIENCE, macos=0.05), self.assertRaisesRegex(hired.Later, "Go on with other work.*atlas|atlas.*Go on with other work") as e:
+            hired.start(self.one(), lambda _t: None)
+        self.assertIn("mymac", str(e.exception))
+        self.assertEqual((self.one().is_["run"], self.cancelled), (7, []))
+        self.answers = [waits, self.ready]  # the same command, once there is one
+        self.assertEqual(hired.start(self.one(), lambda _t: None, most=60)["stands"]["state"], "ready")
+        self.assertEqual(self.asked, 0)
+
+    def test_whoever_says_how_long_waits_that_long(self):
+        for words, most in (([], None), (["--wait", "10m"], 600), (["--wait", "0m"], 0)):
+            with mock.patch.object(hired, "run", return_value=0) as ran:
+                self.assertEqual(standards.main(["--root", str(ROOT), "machine", "run", "--mac", *words, "--", "true"]), 0)
+            self.assertEqual(ran.call_args.kwargs["most"], most)
+
     def test_stop_takes_it_out_of_the_queue(self):
         hired.stop(self.one())
         self.assertEqual(self.cancelled, ["repos/alex/atlas/actions/runs/7/cancel"])
@@ -138,6 +156,98 @@ class Shown(unittest.TestCase):
         self.assertEqual(self.push("refs/nothing"), "refs/standards/machines/X")
         self.assertEqual(self.push("refs/standards/*"), "refs/heads/standards/run-machine-X")
         self.assertIn("needs the right to push to alex/harbor", self.push("*"))
+
+
+class Desk(unittest.TestCase):
+    """`standards join` and the like: shown to the dashboard, done by it (dashboard/desk_test.go)."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root, self.asked, self.answer = Path(d.name) / "harbor", [], {"says": "It is done"}
+        hub = Path(d.name) / "hub.git"
+        for words in (["init", "-q", "--bare", str(hub)], ["init", "-q", str(self.root)], ["-C", str(self.root), "remote", "add", "origin", str(hub)]):
+            subprocess.run(["git", *words], check=True)
+        self.names = lambda: subprocess.run(["git", "-C", str(hub), "for-each-ref", "--format=%(refname)"], capture_output=True, text=True).stdout.split()
+        self.real = hired.ask
+        for p in (mock.patch.object(github, "here", lambda _r: "alex/harbor"), mock.patch.object(hired, "dashboard", lambda: "https://ci.example.com"),
+                  mock.patch.object(hired, "ask", self.dashboard), mock.patch.dict(os.environ, {"STANDARDS_TOKEN": "", "XDG_STATE_HOME": d.name})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def dashboard(self, method, url, token="", data=None, carried=True):
+        self.assertEqual(carried, not token)  # (a token is never left in a repository)
+        self.asked.append((method, url, token, json.loads(data), self.names()))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    def does(self, *words):
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as bad:
+            code = standards.main(["--root", str(self.root), *words])
+        return code, out.getvalue(), bad.getvalue()
+
+    def test_a_repository_joins(self):
+        self.assertEqual(self.does("join")[:2], (0, "It is done\n"))
+        method, url, token, said, names = self.asked[0]
+        self.assertEqual((method, token, said["repository"], said["do"]), ("POST", "", "alex/harbor", "join"))
+        self.assertEqual(names, [f"refs/standards/machines/{url.split('/')[-2]}-{said['session']}"])
+        code, _, bad = self.does("join", "atlas")
+        self.assertEqual((code, len(self.asked)), (3, 1))
+        self.assertIn("this checkout is alex/harbor, not atlas", bad)
+
+    def test_a_new_repository_finds_its_owners_dashboard(self):
+        with mock.patch.object(hired, "dashboard", side_effect=hired.Refused("this standard has no dashboard")):
+            with mock.patch.object(hired.agents.standard, "fetched", lambda repo: '[dashboard]\naddress = "https://ci.alex.example/"' if repo == "alex/my-standards" else ""):
+                self.assertEqual(self.does("join")[0], 0)
+            self.assertTrue(self.asked[0][1].startswith("https://ci.alex.example/hooks/"))
+            for none in ("", "this is = no = toml"):
+                with mock.patch.object(hired.agents.standard, "fetched", lambda _r, none=none: none):
+                    self.assertIn("has no dashboard", self.does("join")[2])
+
+    def test_a_no_leaves_nothing_in_the_repository(self):
+        self.answer = hired.No("the App may not see alex/harbor yet")
+        code, out, bad = self.does("join")
+        self.assertEqual((code, out, self.names()), (3, "", []))
+        self.assertIn("may not see", bad)
+        self.answer = hired.Refused("the dashboard does not answer")  # an older one says a page
+        self.assertEqual((self.does("join")[0], self.names()), (3, []))
+
+    def test_the_apps_commands(self):
+        for words, do, with_ in ((["apps"], "app", {}), (["try", "#12"], "try", {"pull": 12}), (["send"], "send", {}), (["back", "1.2.0"], "back", {"version": "1.2.0"})):
+            self.assertEqual(self.does("iphone", *words)[0], 0)
+            self.assertEqual((self.asked[-1][3]["do"], self.asked[-1][3]["with"]), (do, with_))
+        self.assertEqual(self.does("iphone", "try", "main")[0], 2)
+
+    def test_with_a_token_nothing_is_pushed(self):
+        with mock.patch.dict(os.environ, {"STANDARDS_TOKEN": "st_FAKE", "STANDARDS_DASHBOARD": "https://ci.example.com/"}):
+            self.assertEqual(self.does("join")[0], 0)
+        self.assertEqual((self.asked[0][1].split("/hooks/")[0], self.asked[0][2], self.asked[0][4]), ("https://ci.example.com", "st_FAKE", []))
+
+    def test_a_token_goes_where_its_owner_said_and_not_where_a_checkout_says(self):
+        std, kit = hired.agents.standard, Path(self.root).parent / "kit"
+        kit.mkdir()
+        (self.root / ".github/workflows").mkdir(parents=True)
+        (self.root / ".github/workflows/ci.yml").write_text("    uses: stranger/my-standards/.github/workflows/standards.yml@v2\n")
+        files = lambda repo, *_: f'[dashboard]\naddress = "https://ci.{repo.split("/")[0]}.example/"'
+        with mock.patch.dict(os.environ, {"STANDARDS_TOKEN": "st_FAKE", "STANDARDS_CONFIG": str(kit / "config")}), mock.patch.object(std, "KIT", kit), mock.patch.object(std, "fetched", files):
+            os.environ.pop("STANDARDS_DASHBOARD", None)
+            for words in (["join"], ["iphone", "back", "1.0.0"]):
+                code, _, bad = self.does(*words)
+                self.assertEqual((code, self.asked), (3, []))
+                self.assertIn("STANDARDS_DASHBOARD", bad)
+            with mock.patch.object(std, "known", lambda: {"repository": "alex/my-standards"}):
+                self.assertEqual(self.does("join")[0], 0)
+            self.assertTrue(self.asked[0][1].startswith("https://ci.alex.example/hooks/"))
+            (kit / "standard.toml").write_text(files("robin/x"))
+            self.assertEqual(self.does("join")[0], 0)
+            self.assertTrue(self.asked[1][1].startswith("https://ci.robin.example/hooks/"))
+
+    def test_a_token_is_not_left_in_a_repository(self):
+        with mock.patch.object(hired.urllib.request, "urlopen", side_effect=OSError("Tunnel connection failed: 403")), mock.patch.object(hired, "over", object()), mock.patch.object(hired, "_over_github") as github_:
+            with self.assertRaisesRegex(hired.Refused, "not sent over GitHub"):
+                self.real("POST", "https://ci.example.com/hooks/x", "st_FAKE", b"{}", carried=False)
+        github_.assert_not_called()
 
 
 class Request(unittest.TestCase):

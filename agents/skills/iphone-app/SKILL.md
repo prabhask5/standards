@@ -44,14 +44,15 @@ That is a small app that works. Open its pull request before you change much, so
 4. **What you tried by hand becomes a test**: `Tests/Core` for rules, `Tests/Screens` for a walk through the app. `Tests/App` is for what needs the app and no finger.
 5. `standards check --cover`, a review, the push, `standards wait`, as for every change. The pull request then has a picture of each step, before and after, by day and by night.
 
-**When there is no Mac** (`standards machine` waits in line for one, and ends with 3 where no waiting helps), go on with `Core` and push: CI has a Mac for the pull request, and its pictures show the same. Ask for the Mac early and in the background (`standards machine start --mac`), because GitHub may take minutes to give one. End it with `standards machine stop`.
+**Which Mac.** First the own Mac of the person you work for (`--on mymac`). One of GitHub's only where that is not connected, asleep or paused, or never runs the command you need. The command waits 3 minutes for it and then ends with 3; it stays asked for, and the same command within half an hour goes on with it. Until then go on with `Core` and push: CI has a Mac for the pull request, and its pictures show the same. Ask for it early and in the background (`standards machine start --mac`). It has Xcode, an iPhone and AXe; packages it fetches only when your command does. End it with `standards machine stop`.
 
 ## How it gets onto the iPhone
 
 You do nothing for this, and there is nothing to add for it.
 
-- **Each push to a pull request** hands the app over by itself, and it stands on the page of apps and on the dashboard under its number. The owner presses *Try*, it is signed, and they install it beside the real app. It opens in its demo, with nothing of theirs in it.
+- **Each push to a pull request** hands the app over by itself, and it stands on the page of apps and on the dashboard under its number. The owner presses *Try*, or you say `standards iphone try <number>`; it is signed, and they install it beside the real app. `standards iphone send <number>` rings their iPhone with it. It opens in its demo, with nothing of theirs in it.
 - **A merge** that changes the app is its next version once `main` is green. It is signed by itself, and the owner hears that it is ready.
+- **`standards iphone apps`** says how it stands: versions, what is being signed, what is in the way, which iPhones have it. `standards iphone back <version>` has an earlier version come out again. That needs an API token of the dashboard (`STANDARDS_TOKEN`), or they press it on the app's page.
 - **Before the owner has Apple's membership** everything works but signing: the app is built, tested and photographed, and waits on the page. That is no failure and nothing to work around. Don't ask for keys, a team or a certificate, and don't sign it another way. Say in one line of your report what only a real iPhone can show: pushes, Live Activities, how a gesture or a haptic feels.
 
 ## What makes it a good app

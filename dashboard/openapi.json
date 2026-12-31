@@ -62,6 +62,140 @@
         ],
         "type": "object"
       },
+      "AgentAnswer": {
+        "properties": {
+          "daily": {
+            "type": "boolean"
+          },
+          "lasting": {
+            "type": "boolean"
+          },
+          "yes": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "yes",
+          "daily",
+          "lasting"
+        ],
+        "type": "object"
+      },
+      "AgentAsking": {
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "host"
+        ],
+        "type": "object"
+      },
+      "AgentAsks": {
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "code_challenge": {
+            "type": "string"
+          },
+          "code_challenge_method": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "resource": {
+            "type": "string"
+          },
+          "response_type": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id",
+          "redirect_uri",
+          "response_type",
+          "code_challenge",
+          "code_challenge_method"
+        ],
+        "type": "object"
+      },
+      "AgentGoes": {
+        "properties": {
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
+      "AgentLine": {
+        "properties": {
+          "daily": {
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lasting": {
+            "type": "boolean"
+          },
+          "made": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "seen": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "host",
+          "made",
+          "seen",
+          "daily",
+          "lasting"
+        ],
+        "type": "object"
+      },
+      "AgentMay": {
+        "properties": {
+          "daily": {
+            "type": "boolean"
+          },
+          "lasting": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "daily",
+          "lasting"
+        ],
+        "type": "object"
+      },
       "AnywayDo": {
         "properties": {
           "on": {
@@ -5020,6 +5154,238 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/agents": {
+      "get": {
+        "operationId": "agents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "The programs that are connected, the one that was used last first."
+      }
+    },
+    "/api/v1/agents/asks": {
+      "post": {
+        "operationId": "agentAsks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAsks"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAsking"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "A program wants to be connected: who it is, as its address said. Nothing is allowed by it."
+      }
+    },
+    "/api/v1/agents/asks/{id}": {
+      "post": {
+        "operationId": "answerAgent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentGoes"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Lets it in, or not, and to what. Answers where the browser has to go next."
+      }
+    },
+    "/api/v1/agents/{id}": {
+      "delete": {
+        "operationId": "dropAgent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Disconnects one, at once."
+      },
+      "put": {
+        "operationId": "changeAgent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentMay"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "What one may do from now on."
+      }
+    },
     "/api/v1/audit": {
       "get": {
         "operationId": "audit",

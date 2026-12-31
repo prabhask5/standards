@@ -246,6 +246,9 @@ func (s *Server) room(ctx context.Context, exact bool) (Room, error) {
 		switch {
 		case p.Waits > 0:
 			p.Why = "CI waits for a runner"
+			if p.Waits > 1 {
+				p.Why = fmt.Sprintf("%d jobs of CI wait for a runner", p.Waits)
+			}
 		case len(p.Going) >= p.Most:
 			p.Why = "as many as there may be at once are there"
 		default:

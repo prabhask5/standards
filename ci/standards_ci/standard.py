@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import time
 import tomllib
 import urllib.error
@@ -85,7 +86,22 @@ def repository(root: Path | str = ".") -> str:
             break
     if said := known().get("repository"):
         return said
-    return mine
+    return mine or _beside(root)
+
+
+def _beside(root: Path | str) -> str:
+    """In a checkout of the framework itself, which calls nobody's standards: those of whoever owns it, where they have some."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        return ""  # (its own runs go by the framework's settings alone)
+    try:
+        url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r"[:/]([^/:]+/[^/]+?)(\.git)?/?$", url)
+    if not m or m[1] != FRAMEWORK:
+        return ""
+    theirs = f"{FRAMEWORK.split('/')[0]}/{NAME}"
+    return theirs if fetched(theirs) else ""
 
 
 def _kits() -> str:

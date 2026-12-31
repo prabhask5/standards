@@ -1,8 +1,8 @@
 # The standards dashboard
 
-One page for everything that happens after a push: what waits for you, every pull request with its conversation, changes and CI, every run live, flaky and quarantined tests, how fast CI answers, releases, and standards itself. It sends notifications to your phone and your computer, and opens with no signal. It is one small container with one data directory, and it is optional: pull requests are checked the same without it, and agents never read it.
+One page for everything that happens after a push: what waits for you, every pull request with its conversation, changes and CI, every run live, flaky and quarantined tests, how fast CI answers, releases, and standards itself. It sends notifications to your phone and your computer, and opens with no signal. It is one small container with one data directory, and it is optional: pull requests are checked the same without it.
 
-It is for one person. Whoever has the passcode can merge, release and close.
+It is for one person. Whoever has the passcode can merge, release and close. Claude and other chat apps can be [connected to it](connector.md), as far as you let each.
 
 ## Run it
 
@@ -39,11 +39,11 @@ Make it an **application**, not a compose service, so it gets Dokploy's health c
 4. Domain: `ci.example.com`, container port `8080`, HTTPS on.
 5. Health check path: `/health/live`.
 
-With [dokploy-bridge](https://github.com/prabhask5/dokploy-bridge), this description on the application puts Cloudflare Access in front of it and leaves open what GitHub, an uptime monitor and [apps](#for-other-programs) call, and [the demo](#the-demo) (leave out `/api/v1` if you use no app, and `/demo` if nobody but you is to see one):
+With [dokploy-bridge](https://github.com/prabhask5/dokploy-bridge), this description on the application puts Cloudflare Access in front of it and leaves open what GitHub, an uptime monitor, [apps](#for-other-programs) and [connected agents](connector.md) call, and [the demo](#the-demo) (leave out `/api/v1` if you use no app, `/demo` if nobody but you is to see one, and the last four if you connect no agent). Each of these checks for itself who asks:
 
 ```
 access: protected
-exempt: /hooks, /api/v1, /demo
+exempt: /hooks, /api/v1, /demo, /mcp, /oauth/token, /oauth/register, /.well-known
 health: /health
 ```
 
@@ -189,6 +189,10 @@ The nightly run itself stays failed among the runs and in the numbers. The next 
 
 On the failed nightly's page, **Check the fix** starts the same check now: for a merge standards does not connect with the suite, or after you cancelled one. It is greyed while nothing was merged since.
 
+## Connected agents
+
+Claude and other chat apps can read the dashboard's links and act on them. **[docs/connector.md](connector.md)** says how to connect one, what it can do and what it never can.
+
 ## For other programs
 
 The page is a client of its own API, and an app may be another: everything the page shows and does is there. An app needs only the dashboard's address and a token, and `/api/v1` open to it. **[How an iPhone app uses it](iphone-app.md)**, step by step.
@@ -222,7 +226,7 @@ data: {"names": ["pull:alex/atlas#7", "notice"]}
 | `iphone` | The iPhone apps, their versions, icons and signatures, and what a pull request makes of one (`pulls/owner/name/7/iphone`); home |
 | `notice` | The notices |
 | `settings`, `log`, `standards` | The settings; `audit`; which commit of standards is in use |
-| `devices`, `tokens`, `passkeys` | Who may come in and which devices ring, for the page |
+| `agents`, `devices`, `tokens`, `passkeys` | Who may come in and which devices ring, for the page |
 | `machines` | GitHub's machines that stay: whose each is and what it does, whether there is room for one more, and what is left of the free minutes ([docs/machines.md](machines.md)) |
 | `github` | How GitHub is read: home's `synced` and `deaf`, and `settings/hooks`. At most once a minute |
 | `first` | How far the first reading of GitHub is (home) |

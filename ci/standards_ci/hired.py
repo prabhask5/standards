@@ -28,6 +28,7 @@ from pathlib import Path
 from . import agents, config, door, github, machine, machines, post, remote, worker
 
 COMES = 25 * 60     # seconds a machine may take to be there: GitHub gives up on a Mac after 15 minutes
+PATIENCE = {"macos": 3 * 60}  # … and for how long this waits for one, unless it is told: work goes on without a Mac
 WAIT = 20
 WORDS = {"asked": "waits for GitHub"}
 
@@ -40,12 +41,20 @@ class No(Refused):
     """The dashboard said no: nothing was begun. After any other failure something may have been."""
 
 
+class Later(Refused):
+    """Not now. What was asked for stays asked for: the same command again goes on with it."""
+
+
 class Dropped(Exception):
     """GitHub gave up on it before it was there."""
 
 
 class Lost(Exception):
     """The machine is gone, or the dashboard does not know it any more."""
+
+
+def say(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
 
 
 def dashboard() -> str:
@@ -85,9 +94,11 @@ def _over_github(url: str, reason) -> None:
     print(f"{host} cannot be reached from here, so GitHub carries it, over {over.repo}. Everything takes some seconds longer", file=sys.stderr, flush=True)
 
 
-def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60, to: Path | None = None, tries: int = 6):
+def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60, to: Path | None = None, tries: int = 6, carried: bool = True):
+    """One question to the dashboard. With `carried` false it never goes over GitHub: what is said there stays in a
+    repository, which is no place for a secret that lasts."""
     for n in range(1, tries + 1):
-        if over:
+        if over and carried:
             try:
                 return _posted(method, url, secret, data, timeout, to)
             except post.Away as e:
@@ -115,6 +126,8 @@ def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60,
                 raise (No if e.code < 500 else Refused)(f"the dashboard answered {e.code}: {said}") from None
         except (OSError, ValueError) as e:
             reason = str(getattr(e, "reason", e))
+            if post.unreachable(reason) and not carried:
+                raise Refused(f"{urllib.parse.urlsplit(url).netloc} cannot be reached from here ({reason}), and an API token is not sent over GitHub") from None
             if post.unreachable(reason):
                 _over_github(url, reason)
                 continue
@@ -219,10 +232,13 @@ def fits(one: One, on: str, long: bool) -> bool:
     return (not on or on == has) and not (long and has == "github")
 
 
-def start(one: One, say=lambda text: print(text, file=sys.stderr, flush=True), on: str = "", long: bool = False, waits: bool = True, what: str = "") -> dict:
+def start(one: One, say=lambda text: print(text, file=sys.stderr, flush=True), on: str = "", long: bool = False, waits: bool = True, what: str = "", most: float | None = None) -> dict:
     """The machine of this checkout, once it is ready; a new one where there is none. Where none is free it waits in
-    line for one, for as long as somebody asks; whoever was cut off meanwhile goes on with the place that is there."""
+    line for one, for as long as somebody asks, or `most` seconds; whoever was cut off meanwhile goes on with the place
+    that is there."""
     now, asked = one.stands(), time.time()
+    most = PATIENCE.get(one.system) if most is None else most or None
+    until = time.monotonic() + most if most else None
     if now and not fits(one, on, long):
         raise Refused("this checkout has a machine of " + one.title + " already: `standards machine stop` ends it, and then another can come")
     if not now:
@@ -239,16 +255,18 @@ def start(one: One, say=lambda text: print(text, file=sys.stderr, flush=True), o
         say(f"The one asked for before still waits for GitHub: {one.url}")
     try:
         try:
-            return _ready(one, now, say)
+            return _ready(one, now, say, until)
         except Dropped:
             if not waits:
                 raise Refused("GitHub had no machine to give, or it did not begin. Try again, or run it here") from None
             one.forget()
             say("GitHub had none to give. It is asked for again, and keeps its place")
             _line(one, say, on, long, what, int(time.time() - asked))
-            return _ready(one, {"is": "", "stands": {"state": "asked"}}, say)
+            return _ready(one, {"is": "", "stands": {"state": "asked"}}, say, until)
     except KeyboardInterrupt:
         stop(one)
+        raise
+    except Later:
         raise
     except BaseException:
         if now["stands"]["state"] != "ready":
@@ -265,6 +283,16 @@ def _clock(at: str) -> str:
     return datetime.fromisoformat(re.sub(r"\.\d+", "", at).replace("Z", "+00:00")).astimezone().strftime("%H:%M")
 
 
+def _names(id_: str, session: str) -> tuple[str, str]:
+    return f"refs/standards/machines/{id_}-{session}", f"refs/heads/standards/run-machine-{id_}-{session}"
+
+
+def unshows(one: One, id_: str, session: str) -> None:
+    """Takes the name away again, where the dashboard said no before it looked."""
+    for name in _names(id_, session):
+        subprocess.run(["git", "push", "--quiet", "--no-verify", "origin", f":{name}"], cwd=one.root, capture_output=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+
 def _shows(one: One, repo: str) -> tuple[str, str, str]:
     """That this may be done here is shown by a name in the repository that says which machine, and with what secret's
     fingerprint: whoever may push can leave it there, nobody else can, and it holds nothing. The dashboard takes it
@@ -274,7 +302,7 @@ def _shows(one: One, repo: str) -> tuple[str, str, str]:
     nothing = subprocess.run(["git", "mktree"], cwd=one.root, input=b"", capture_output=True).stdout.decode().strip()
     who = {f"GIT_{w}_{k}": v for w in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "standards"), ("EMAIL", "standards@example.com"))}
     commit = remote._git(one.root, "commit-tree", nothing, "-m", "A machine is asked for [skip ci]", env=who)
-    for name in (f"refs/standards/machines/{id_}-{session}", f"refs/heads/standards/run-machine-{id_}-{session}"):  # (some sessions may push branches and nothing else)
+    for name in _names(id_, session):  # (some sessions may push branches and nothing else)
         try:
             remote._git(one.root, "push", "--quiet", "--no-verify", "origin", f"{commit}:{name}")
             break
@@ -295,6 +323,7 @@ def _asks(one: One, path: str, about: dict, on: str, long: bool, **more) -> dict
     try:
         return ask("POST", f"{at}/hooks/machines/{id_}/{path}", data=json.dumps({"repository": repo, "session": session, "system": one.system, "on": on, "long": long, "branch": branch, **more}).encode())
     except No:
+        unshows(one, id_, session)
         one.forget()
         if had:  # what the machine before it said can still be asked for
             one.before.write_bytes(had)
@@ -344,8 +373,9 @@ def _begin(one: One, say, on: str = "", long: bool = False) -> bool:
     return True
 
 
-def _ready(one: One, now: dict, say) -> dict:
+def _ready(one: One, now: dict, say, until: float | None = None) -> dict:
     began, looked, said = time.monotonic(), time.monotonic(), 0.0
+    began0, doing = began, ""
     inline = now["stands"]["state"] == "queued"
     while now["stands"]["state"] != "ready":
         state = now["stands"]["state"]
@@ -354,17 +384,22 @@ def _ready(one: One, now: dict, say) -> dict:
             if why == "stopped":
                 raise Refused(f"no machine: {says}. Ask before you try again")
             raise Refused(f"no machine: {says}. No waiting helps: run it here" if why == "full" else f"the machine did not come up: {says}")
+        if until and time.monotonic() > until:
+            raise Later(f"no {'Mac' if one.system == 'macos' else 'machine'} yet, after {round((time.monotonic() - began0) / 60) or 1} minutes: {doing or 'GitHub has none to give'}. Go on with other work. It stays asked for: "
+                        "the same command within half an hour goes on with it" + (", and `standards machine run mymac` is quicker where the owner's own Mac is connected" if one.system == "macos" else ""))
         try:
-            new = one.ask("GET", f"?wait={WAIT}&was={urllib.parse.quote(now['is'])}", timeout=WAIT + 30)
+            new = one.ask("GET", f"?wait={WAIT if not until else max(1, min(WAIT, int(until - time.monotonic())))}&was={urllib.parse.quote(now['is'])}", timeout=WAIT + 30)
             if not one.is_.get("called"):
                 one.keep(called=True)
             place, is_ = new.get("place"), new["stands"]["state"]
             if is_ == "queued" and place and (new["is"] != now["is"] or time.monotonic() - said > 300):
                 said = time.monotonic()
+                doing = f"{_number(new)}" + (f" ({'; '.join(place['for'])})" if place["for"] else "")
                 say(f"  {_number(new)}, since {_clock(place['since'])}" + (f" ({'; '.join(place['for'])})" if place["for"] else ""))
             elif is_ == "asked" and state == "queued":
                 say("  it is your turn: GitHub is getting it ready")
             elif new["is"] != now["is"] and is_ != "queued" and new["stands"].get("doing"):
+                doing = f"it gets ready ({new['stands']['doing']})"
                 say(f"  {new['stands']['doing']}")
             if is_ == "queued":  # (GitHub's time begins with one's turn)
                 began, inline = time.monotonic(), True
@@ -452,11 +487,11 @@ def answers(one: One, n: int, port: int, within: str = "", patience: int = 120) 
             return
 
 
-def run(one: One, command: list[str], files: bool = True, name: str = "", within: str = "", serve: int = 0, detach: bool = False, holds: int | None = None, keep: list[str] | None = None, on: str = "", long: bool = False, waits: bool = True) -> int:
+def run(one: One, command: list[str], files: bool = True, name: str = "", within: str = "", serve: int = 0, detach: bool = False, holds: int | None = None, keep: list[str] | None = None, on: str = "", long: bool = False, waits: bool = True, most: float | None = None) -> int:
     """The command on the machine, as if it ran here: its output, and its exit code. `name` is what the owner sees
     instead of the command; `within`, a virtual machine there that `up` left."""
     line = command[0] if len(command) == 1 else shlex.join(command)
-    now = start(one, on=on, long=long, waits=waits, what=name or line)
+    now = start(one, on=on, long=long, waits=waits, what=name or line, most=most)
     if holds is not None:
         hold(one, holds)
     if files:
@@ -562,7 +597,7 @@ def command(root: Path, args) -> int:
                 if within and getattr(args, "keep", None):
                     raise Refused("--keep takes files of the machine itself, not of a virtual machine on it")
                 return run(one, line, not args.no_files and not within, within=within, serve=getattr(args, "serve", 0), detach=getattr(args, "detach", False),
-                           holds=getattr(args, "hold", None), keep=getattr(args, "keep", None), on=getattr(args, "on", ""), long=getattr(args, "long", False), waits=not getattr(args, "no_wait", False))
+                           holds=getattr(args, "hold", None), keep=getattr(args, "keep", None), on=getattr(args, "on", ""), long=getattr(args, "long", False), waits=not getattr(args, "no_wait", False), most=getattr(args, "wait", None))
             except Lost as e:
                 raise Refused(f"the machine is gone ({e}). What ran there ended with it; run this again for a new one") from None
         if args.what == "up":
@@ -582,7 +617,7 @@ def command(root: Path, args) -> int:
             except Lost:
                 raise Refused(f"what command {n} said is not kept any more: that is an hour after the machine has ended") from None
         if args.what == "start":
-            now = start(one, on=args.on, long=args.long, waits=not getattr(args, "no_wait", False))
+            now = start(one, on=args.on, long=args.long, waits=not getattr(args, "no_wait", False), most=getattr(args, "wait", None))
             if args.hold is not None:
                 hold(one, args.hold)
             print("ready: " + ", ".join(f"{k} {v}" for k, v in (now["stands"].get("tools") or {}).items()))
