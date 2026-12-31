@@ -1,5 +1,5 @@
 // The owner's own Mac in the demo: who uses it, what stands on its iPhones, and what its bridge would say.
-import type { Command, Mac, MacCommand, MacSettings, Machine, Place } from "../api";
+import type { Command, Mac, MacCommand, MacLog, MacLogged, MacSettings, Machine, Place } from "../api";
 import type { World } from "./world";
 
 const MINUTE = 60_000;
@@ -39,6 +39,7 @@ export class MacWorld {
   private readonly on = new Map<number, { shows: string; of: Shown; tapped: boolean; since: string }>();
   private waits: Place[] = [];
   private asked?: string;
+  private events: NonNullable<MacLogged["event"]>[] = [];
   /** For how long the next line to paste is good. */
   good = 10 * MINUTE;
 
@@ -106,6 +107,11 @@ export class MacWorld {
     if (phone) this.on.set(m.run, { ...phone, tapped: false, since: ago(12 * MINUTE) });
     this.tell();
     return m;
+  }
+  /** Something it did by no command. */
+  happens(text: string, repo?: string, since = 0): void {
+    this.events.push({ at: ago(since), text, repo });
+    this.tell();
   }
   taps(m: Machine): void {
     const p = this.on.get(m.run);
@@ -197,6 +203,29 @@ export class MacWorld {
       ...rest,
     };
   }
+  log(repo: string, from: number, until: string): MacLog {
+    const its = (x: { repo?: string }) => !repo || x.repo === repo;
+    const went = (c: MacCommand): MacLogged => ({ at: c.began, command: c });
+    const works = this.all((c) => c.state === "runs");
+    const done = this.all((c) => c.state !== "runs" && c.state !== "waits");
+    const first: MacLogged[] = [
+      ...works.filter(its).map(went),
+      ...this.waits.map((p, i) => ({ at: p.since, waits: { ...p, number: i + 1 } })).filter((x) => its(x.waits)),
+    ];
+    const past = [...done.filter(its).map(went), ...this.events.filter(its).map((event) => ({ at: event.at, event }))]
+      .filter((x) => !until || x.at <= until)
+      .sort((a, b) => b.at.localeCompare(a.at));
+    const to = from ? from + 10 : Math.max(10 - first.length, 1);
+    const page = from ? 1 + Math.ceil(from / 10) : 1;
+    return {
+      page,
+      pages: page + Math.ceil(Math.max(past.length - to, 0) / 10),
+      next: to < past.length ? to : undefined,
+      entries: [...(from ? [] : first), ...past.slice(from, to)],
+      until: until || ago(0),
+      repos: [...new Set([...works, ...done, ...this.waits, ...this.events].flatMap((x) => x.repo ?? []))].sort(),
+    };
+  }
   picture(path: string): Response {
     const p = this.on.get(Number(path.split("/").at(-2)));
     return p ? new Response(new Blob([glass(p.of, p.tapped)], { type: "image/svg+xml" })) : new Response(null, { status: 404 });
@@ -216,14 +245,21 @@ export class MacWorld {
       return { line: "curl -fsSL https://ci.example.com/hooks/mac/K7QM-24XD | sh", until: this.asked };
     }
     const is = this.is!;
-    if (what === "phones") this.on.delete(Number(run));
-    else if (what === "settings") is.set = body as unknown as MacSettings;
+    if (what === "phones") {
+      this.on.delete(Number(run));
+      this.happens("Its iPhone was turned off, by you", `${repo}/${name}`);
+    } else if (what === "settings") is.set = body as unknown as MacSettings;
     else if (what === "pause") {
       Object.assign(is, { state: "paused", when: ago(0) });
+      this.happens("Paused");
       if (body["now"]) this.ends();
-    } else if (what === "resume") is.state = "idle";
-    else if (what === "stop") this.ends();
-    else if (what === "allow") {
+    } else if (what === "resume") {
+      is.state = "idle";
+      this.happens("Went on after the pause");
+    } else if (what === "stop") {
+      this.ends();
+      this.happens("Everything was stopped");
+    } else if (what === "allow") {
       is.says.list = [...is.says.list, ...(is.says.wants ?? [])];
       is.says.wants = [];
     } else if (what === "check") Object.assign(is.says, { checking: true, checks: [] });
@@ -231,6 +267,7 @@ export class MacWorld {
     else if (method === "DELETE") {
       this.is = undefined;
       this.on.clear();
+      this.events = [];
       this.sessions.splice(0);
     }
     this.w.writes(

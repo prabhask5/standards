@@ -2,11 +2,11 @@
 // may be used for is under Settings.
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { call, type Mac, type MacCommand, type MacSettings, type Place, shot, useData } from "../api";
+import { call, type Mac, type MacCommand, type MacLog, type MacLogged, type MacSettings, type Place, shot, useData } from "../api";
 import { Waiting } from "../loading";
 import { lower, raise } from "../motion";
 import { Link } from "../router";
-import { Act, Command, Empty, Entries, Entry, lasted, More, Press, Rows, Sheet, Status, Time, toast, untell } from "../ui";
+import { Act, Command, Empty, Entries, Entry, lasted, Press, Rows, Sheet, Status, Time, toast, untell } from "../ui";
 import { clock, place, WENT } from "./machines";
 import { Part, Row } from "./settings";
 
@@ -109,9 +109,9 @@ const Line = ({ of: c, after }: { of: MacCommand; after: () => void }) => (
   <li>
     <div class="what">
       <Link to={`${place({ repo: c.repo, run: c.session })}?command=${c.number}`} class="plain">
-        <code>{c.run}</code>
+        <code title={c.run}>{c.run}</code>
       </Link>
-      {c.says && <span>{c.says}</span>}
+      {c.says && <span title={c.says}>{c.says}</span>}
     </div>
     <span class="whose">{c.repo}</span>
     <Status
@@ -150,7 +150,7 @@ const Line = ({ of: c, after }: { of: MacCommand; after: () => void }) => (
 const Waits = ({ of: p, after }: { of: Place; after: () => void }) => (
   <li>
     <div class="what">
-      <code>{p.what}</code>
+      <code title={p.what}>{p.what}</code>
       <span>{p.for.map((x) => x.replace(/^Your Mac: /, "")).join(", ")}</span>
     </div>
     <span class="whose">{p.repo}</span>
@@ -175,6 +175,98 @@ const Waits = ({ of: p, after }: { of: Place; after: () => void }) => (
     </span>
   </li>
 );
+
+/** What it did by no command: an iPhone went off, it slept, a new version came. */
+const Happened = ({ of: e }: { of: NonNullable<MacLogged["event"]> }) => (
+  <li>
+    <div class="what">
+      <p title={e.text}>{e.text}</p>
+    </div>
+    <span class="whose">{e.repo ?? "Your Mac"}</span>
+    <span />
+    <span class="end">
+      <Time at={e.at} />
+    </span>
+  </li>
+);
+
+/** All that happened there in a week, ten at a time and always as high. The first page goes on by itself. An older one
+ * stands still while more happens. */
+function Log({ week, after }: { week: Mac["week"]; after: () => void }) {
+  const [repo, setRepo] = useState("");
+  const [at, setAt] = useState<{ from: number[]; until: string }>({ from: [], until: "" });
+  const from = at.from.at(-1) ?? 0;
+  const ask = new URLSearchParams({ ...(repo && { repo }), ...(from && { from: String(from), until: at.until }) }).toString();
+  const { data, error, again } = useData<MacLog>(`mac/log${ask && `?${ask}`}`, (w) => w === "mac", { keep: true });
+  const changed = () => (void again(), after());
+  const repos = data?.repos ?? [];
+  // (pressed again before the page came, it would go by what the one before said)
+  const turned = useRef<MacLog | null>(null);
+  const older = () => {
+    if (turned.current === data) return;
+    turned.current = data ?? null;
+    setAt({ from: [...at.from, data!.next!], until: at.until || data!.until });
+  };
+  const newest = () => ((turned.current = null), setAt({ from: [], until: "" }));
+  const newer = () => ((turned.current = null), at.from.length > 1 ? setAt({ ...at, from: at.from.slice(0, -1) }) : newest());
+  return (
+    <section>
+      <div class="with-filter">
+        <h2>What happened</h2>
+        {(repos.length > 1 || repo) && (
+          <select
+            class="filter"
+            aria-label="Repository"
+            value={repo}
+            onChange={(e) => {
+              setRepo(e.currentTarget.value);
+              newest();
+            }}
+          >
+            <option value="">Every repository</option>
+            {repos.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {!data ? (
+        <Waiting like="mac" error={error} again={again} />
+      ) : data.entries.length ? (
+        <ul class={`plate commands ${data.pages > 1 ? "paged" : ""}`}>
+          {data.entries.map((x) =>
+            x.command ? (
+              <Line of={x.command} after={changed} key={`${x.command.session}/${x.command.number}`} />
+            ) : x.waits ? (
+              <Waits of={x.waits} after={changed} key={x.waits.id} />
+            ) : (
+              <Happened of={x.event!} key={`${x.at} ${x.event!.text}`} />
+            ),
+          )}
+        </ul>
+      ) : (
+        <Empty title="Nothing this week" />
+      )}
+      {data && data.pages > 1 && (
+        <nav class="pages" aria-label="Pages">
+          <button type="button" class="button" disabled={!from} onClick={newest}>
+            Newest
+          </button>
+          <button type="button" class="button" disabled={!from} onClick={newer}>
+            Newer
+          </button>
+          <span>{`Page ${data.page} of ${data.pages}`}</span>
+          <button type="button" class="button" disabled={!data.next} onClick={older}>
+            Older
+          </button>
+        </nav>
+      )}
+      {week.length > 0 && <p class="quiet below">{`This week: ${week.map((w) => `${w.repo} ${lasted(w.seconds)}`).join(", ")}.`}</p>}
+    </section>
+  );
+}
 
 /** Pausing asks one thing, where something runs: whether that may finish. */
 function Pause({ of: m, put }: { of: Mac; put: (m: Mac) => void }) {
@@ -251,18 +343,11 @@ const Problem = ({
 
 export function MacPage() {
   const { data: m, error, again, put } = useMac();
-  const [asked, setAsked] = useState("");
-  const [most, setMost] = useState(10);
   if (!m) return <Waiting like="mac" error={error} again={again} />;
   const now = (to: Mac) => put(() => to);
   if (!m.connected) return <MacSettingsPage />;
   const s = m.says;
   const away = m.state === "asleep" || m.state === "off";
-  const its = (c: { repo: string }) => !asked || c.repo === asked;
-  const past = m.past.filter(its);
-  const works = m.works.filter(its);
-  const line = m.line.filter(its);
-  const repos = [...new Set([...m.week, ...m.works, ...m.line, ...m.past].map((x) => x.repo))].sort();
   return (
     <>
       <header class="head">
@@ -339,46 +424,7 @@ export function MacPage() {
           </div>
         )}
       </section>
-      <section>
-        <div class="with-filter">
-          <h2>Commands</h2>
-          {(repos.length > 1 || asked) && (
-            <select
-              class="filter"
-              aria-label="Repository"
-              value={asked}
-              onChange={(e) => {
-                setAsked(e.currentTarget.value);
-                setMost(10);
-              }}
-            >
-              <option value="">Every repository</option>
-              {repos.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-        {works.length + line.length + past.length ? (
-          <ul class="plate commands">
-            {works.map((c) => (
-              <Line of={c} after={again} key={`${c.session}/${c.number}`} />
-            ))}
-            {line.map((p) => (
-              <Waits of={p} after={again} key={p.id} />
-            ))}
-            {past.slice(0, most).map((c) => (
-              <Line of={c} after={again} key={`${c.session}/${c.number}`} />
-            ))}
-          </ul>
-        ) : (
-          <Empty title="None this week" />
-        )}
-        <More shown={Math.min(most, past.length)} total={past.length} more={() => setMost(most + 20)} busy={false} />
-        {m.week.length > 0 && <p class="quiet below">{`This week: ${m.week.map((w) => `${w.repo} ${lasted(w.seconds)}`).join(", ")}.`}</p>}
-      </section>
+      <Log week={m.week} after={again} />
     </>
   );
 }
