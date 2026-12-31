@@ -92,6 +92,14 @@ class Copy(unittest.TestCase):
         self.update()
         self.assertEqual(self.started, [])
 
+    def test_what_python_leaves_beside_the_files_is_not_taken_along(self):
+        left = self.at / "ci/standards_ci/__pycache__/own.cpython-312.pyc"
+        left.parent.mkdir()
+        left.write_bytes(b"\0")  # as an update before this one committed it
+        self.commit("standards 2026.12.02")
+        self.update()
+        self.assertEqual([f for f in self.git("ls-files").splitlines() if "__pycache__" in f], [])
+
     def test_one_that_breaks_a_plan_is_not_even_tried(self):
         self.bad = 1
         told = []
