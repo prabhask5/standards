@@ -746,7 +746,8 @@ main > .plate + .plate {
 .button.danger {
   color: var(--danger);
 }
-.button:disabled {
+/* (what was pressed a moment ago keeps its look until it says what it does) */
+.button:disabled:not([aria-busy="true"]) {
   background: var(--sunk);
   border-color: var(--rule);
   color: var(--idle);
@@ -864,6 +865,10 @@ main > .plate + .plate {
     width 1s linear,
     fill 0.3s;
 }
+/* (a long run moves by less than one can see in a second, and would keep the browser busy for it all the time) */
+.line.slow :is(.job, .now) {
+  transition: none;
+}
 .line .never {
   fill: transparent;
   stroke: var(--c, var(--idle));
@@ -909,18 +914,28 @@ main > .plate + .plate {
 .tabs button[aria-selected="true"] {
   color: var(--ink);
 }
+/* (one pixel wide, and drawn out: a width would have the page laid out again for every frame) */
 .tabs > i {
   position: absolute;
   inset: auto auto 0 0;
+  width: 1px;
   height: 3px;
   background: var(--ink);
-  transition:
-    translate 0.28s cubic-bezier(0.32, 0.72, 0, 1),
-    width 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+  transform-origin: 0 0;
+  transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
 }
-/* What the chosen tab holds comes in softly: the line under the tabs says where one is. */
-.tabbed {
-  animation: shows 0.22s ease-out;
+.late {
+  animation: shows 0.24s ease-out;
+}
+/* What goes while the next is drawn under it (motion.ts, melts). It lies where it was, and not on the bar. */
+.melts {
+  position: fixed;
+  display: block;
+  max-width: none;
+  margin: 0;
+  overflow: clip;
+  pointer-events: none;
+  z-index: 1;
 }
 
 .field {
@@ -1061,7 +1076,7 @@ legend {
   height: 100%;
   border-radius: 4px;
   background: var(--clear);
-  transition: width 0.4s;
+  transition: translate 0.4s;
 }
 .fuel.low i {
   background: var(--caution);
@@ -1613,9 +1628,11 @@ table.list {
 .count-up .ghost {
   visibility: hidden;
 }
+/* (its room is given, so that a number that counts has nothing else laid out anew) */
 .count-up > :last-child {
   position: absolute;
-  left: 0;
+  inset: 0;
+  contain: layout size style;
 }
 .sr {
   position: absolute;
@@ -1842,7 +1859,8 @@ table.list {
 /* A chart draws itself once, when it comes on the screen: lamps light along the line, runs fall into
    place, bars grow, lines are drawn. */
 @media (prefers-reduced-motion: no-preference) {
-  .tile {
+  /* (the plates stay: only what is written on them comes) */
+  .tile > .on {
     animation: arrive 0.5s calc(var(--i) * 55ms) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
   @keyframes arrive {
@@ -1964,6 +1982,17 @@ dialog .acts.acts .button.button {
   background: var(--sure);
   border-color: var(--sure);
   color: #fff;
+}
+/* What a switch or a tick brings with it (ui.tsx, Room). The space over it is its own, or it would come at once. */
+.stack > .room {
+  margin-top: -1rem;
+}
+.stack > .room > div {
+  padding-top: 1rem;
+}
+.room > .after-list {
+  margin-top: 0;
+  padding-top: 1rem;
 }
 .after-list {
   margin-top: 1rem;
@@ -2151,15 +2180,23 @@ dialog .acts.acts .button.button {
   filter: grayscale(0.85) opacity(0.72);
 }
 /* What changed somewhere else: a light goes by in its place. */
-.entry.glows {
+/* (the light is painted once, and only fades) */
+.entry.glows::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: inherit;
+  box-shadow:
+    0 0 0 2px var(--clear),
+    0 0 0 7px color-mix(in srgb, var(--clear) 26%, transparent);
   animation: glows 1.6s ease-out;
 }
 @keyframes glows {
   0%,
   45% {
-    box-shadow:
-      0 0 0 2px var(--clear),
-      0 0 0 7px color-mix(in srgb, var(--clear) 26%, transparent);
+    opacity: 1;
   }
 }
 /* On the keypad the keys are where a message would be. */
@@ -2574,10 +2611,10 @@ button.setting {
 [aria-checked="true"] > .switch::before {
   translate: 1.25rem;
 }
-/* It turned at the press, and the server is being told. */
-[aria-busy="true"] > .switch {
+/* It turned at the press, into the colour it will have, and the server is being told: that is said once it takes longer
+   than one would notice. */
+.switch {
   position: relative;
-  background: color-mix(in srgb, var(--moving) 45%, var(--off));
 }
 [aria-busy="true"] > .switch::after {
   content: "";
@@ -2587,7 +2624,9 @@ button.setting {
   height: 3px;
   border-radius: 2px;
   background: var(--moving);
-  animation: along 0.9s ease-in-out infinite alternate;
+  animation:
+    shows 0.2s 0.5s backwards,
+    along 0.9s ease-in-out infinite alternate;
 }
 .setting:disabled[aria-busy="true"] {
   opacity: 1;
@@ -2740,11 +2779,9 @@ html[data-goes="out"]::view-transition-old(root) {
 html[data-goes="out"]::view-transition-new(root) {
   animation: aside 0.36s cubic-bezier(1, 0, 0.68, 0.28) reverse both;
 }
-html[data-goes="over"]::view-transition-old(root) {
-  animation: shows 0.12s ease-in reverse both;
-}
+/* (the one before stays whole under it: two that are half there are a moment that is nearly empty) */
 html[data-goes="over"]::view-transition-new(root) {
-  animation: shows 0.2s 0.06s ease-out both;
+  animation: shows 0.2s ease-out both;
 }
 @keyframes from-right {
   from {
@@ -3071,9 +3108,13 @@ html[data-goes="over"]::view-transition-new(root) {
     gap: 0.75rem;
   }
   .tile {
+    padding: 0.875rem;
+  }
+  .waiting .tile,
+  .tile > .on {
     display: grid;
     grid-template-rows: auto auto 1fr auto auto;
-    padding: 0.875rem;
+    height: 100%;
   }
   .tile .name {
     font-size: 0.875rem;

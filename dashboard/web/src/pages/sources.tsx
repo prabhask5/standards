@@ -4,7 +4,7 @@ import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { call, type Room, type Source, type SourceState, useData } from "../api";
 import { Waiting } from "../loading";
-import { Act, Press, Rows, Status, toast } from "../ui";
+import { Act, Late, Press, Rows, Status, toast } from "../ui";
 import { dayOf } from "./iphone";
 import { hoursLeft } from "./machines";
 import { Part, Row } from "./settings";
@@ -127,10 +127,9 @@ export function SourcesPage() {
 function Chats() {
   const { data, again } = useData<Room>("machines", (w) => w === "machines");
   const [owner = ""] = (useData<{ repository: string }>("standards").data?.repository ?? "").split("/");
-  if (!data) return null;
   const name = `${owner}/standards-line`;
   return (
-    <section>
+    <Late there={!!data}>
       <h2>Chats that reach only GitHub</h2>
       <p class="quiet">
         A chat on claude.ai goes only where you let it. Let it come here: on claude.ai under Settings, Capabilities, Allow network egress,
@@ -140,33 +139,33 @@ function Chats() {
         <Row
           name="Until then, over GitHub"
           says={
-            data.post === "private" ? (
+            data?.post === "private" ? (
               <Status of="passed" text={`Through ${name}, some seconds slower`} />
-            ) : data.post === "public" ? (
+            ) : data?.post === "public" ? (
               <Status of="failed" text={`${name} is public, so it is not used. Make it private`} />
             ) : (
               "A private repository of yours carries what is asked for, some seconds slower. Nothing is ever read from it but that"
             )
           }
         >
-          {data.post !== "private" && (
+          {data?.post !== "private" && (
             <a
               class="button small"
               target="_blank"
               rel="noreferrer"
               onClick={() => setTimeout(again, 20_000)}
               href={
-                data.post === "public"
+                data?.post === "public"
                   ? `https://github.com/${name}/settings`
                   : `https://github.com/new?name=standards-line&visibility=private&description=${encodeURIComponent("what sessions ask of standards")}`
               }
             >
-              {data.post === "public" ? "Its settings" : "Make it"}
+              {data?.post === "public" ? "Its settings" : "Make it"}
             </a>
           )}
         </Row>
       </Rows>
-    </section>
+    </Late>
   );
 }
 
@@ -270,7 +269,7 @@ export function SourcePage({ name }: { name: Source["name"] }) {
                 <p class="title strong">{hoursLeft(x.hours)}</p>
                 <p class="under">{`They start over on ${dayOf(x.hours.again)}. The last ones are kept back, so that no job is cut off.`}</p>
                 <div class={`fuel ${x.hours.left < x.hours.of / 5 ? "low" : ""}`}>
-                  <i style={{ width: `${(100 * x.hours.left) / x.hours.of}%` }} />
+                  <i style={{ translate: `${(100 * x.hours.left) / x.hours.of - 100}%` }} />
                 </div>
               </div>
             </section>

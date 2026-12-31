@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
-import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useMelts } from "../motion";
 import { type State, useData, type Week } from "../api";
 import { About, Card, Count, lines, Stage, ticks, type Tipped, useGlides, useGoes, useStage } from "../charts";
 import { go, useAsked } from "../router";
@@ -126,6 +127,7 @@ export function MetricsPage() {
 
 function Charts({ n, of }: { n: Numbers; of: string }) {
   const at = useGlides<HTMLDivElement>(".tile, .chart");
+  useMelts(at);
   if (!n.runs.length)
     return (
       <Empty title="There is nothing to measure here yet">
@@ -133,7 +135,7 @@ function Charts({ n, of }: { n: Numbers; of: string }) {
       </Empty>
     );
   return (
-    <div class="tabbed" ref={at}>
+    <div ref={at}>
       <div class="tiles">
         {TILES.map((t, i) => (
           <Tile key={t.id} n={n} at={i} {...t} />
@@ -199,29 +201,31 @@ function Tile({ n, id: key, name, says, as, down, at }: { n: Numbers; at: number
   const lastAt = values.findLastIndex((v) => v !== null);
   return (
     <div class="tile plate" style={{ "--i": at }}>
-      <p class="name">{name}</p>
-      <p class="big">{now === null ? <span class="quiet">None yet</span> : <Count to={now} as={as} go={stage.seen} />}</p>
-      <p class="small quiet">{says}</p>
-      <div ref={stage.at} class={`stage spark ${stage.seen ? "in" : ""}`} aria-hidden="true">
-        {stage.width > 0 && known.length > 0 && (
-          <Spark key={stage.been.current.about} stage={stage} width={W}>
-            {bridges.map((d) => (
-              <path key={d} class="bridge" d={d} />
-            ))}
-            <path class="series drawn" d={solid} pathLength={1} />
-            <circle class="dot pop" cx={x(lastAt)} cy={y(values[lastAt]!)} r="3.5" />
-          </Spark>
-        )}
+      <div class="on">
+        <p class="name">{name}</p>
+        <p class="big">{now === null ? <span class="quiet">None yet</span> : <Count to={now} as={as} go={stage.seen} />}</p>
+        <p class="small quiet">{says}</p>
+        <div ref={stage.at} class={`stage spark ${stage.seen ? "in" : ""}`} aria-hidden="true">
+          {stage.width > 0 && known.length > 0 && (
+            <Spark key={stage.been.current.about} stage={stage} width={W}>
+              {bridges.map((d) => (
+                <path key={d} class="bridge" d={d} />
+              ))}
+              <path class="series drawn" d={solid} pathLength={1} />
+              <circle class="dot pop" cx={x(lastAt)} cy={y(values[lastAt]!)} r="3.5" />
+            </Spark>
+          )}
+        </div>
+        <p class="small trend">
+          {Math.abs(change) >= 0.01 ? (
+            <span
+              class={better ? "good" : "worse"}
+            >{`${change > 0 ? "Up" : "Down"} ${Math.round(Math.abs(change) * 100)}% on the week before`}</span>
+          ) : (
+            <span class="quiet">{before === null || now === null ? "Nothing to compare with yet" : "As the week before"}</span>
+          )}
+        </p>
       </div>
-      <p class="small trend">
-        {Math.abs(change) >= 0.01 ? (
-          <span
-            class={better ? "good" : "worse"}
-          >{`${change > 0 ? "Up" : "Down"} ${Math.round(Math.abs(change) * 100)}% on the week before`}</span>
-        ) : (
-          <span class="quiet">{before === null || now === null ? "Nothing to compare with yet" : "As the week before"}</span>
-        )}
-      </p>
     </div>
   );
 }
@@ -772,8 +776,9 @@ function Table({ weeks, step }: { weeks: Week[]; step: number }) {
     { id: "checks" as Key, name: "Checks on main", as: whole },
   ];
   const at = useGlides<HTMLDivElement>(".plate");
+  useMelts(at);
   return (
-    <div class="tabbed" ref={at}>
+    <div ref={at}>
       <div class="plate" style={{ overflowX: "auto" }}>
         <table class="list">
           <thead>
@@ -786,7 +791,7 @@ function Table({ weeks, step }: { weeks: Week[]; step: number }) {
               ))}
             </tr>
           </thead>
-          <tbody key={useContext(About)} class="tabbed">
+          <tbody>
             {weeks.toReversed().map((w) => (
               <tr key={w.start}>
                 <td class="whole">{day(w.start)}</td>

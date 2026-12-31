@@ -272,7 +272,7 @@ test("where there is nothing to show, the page says why", async ({ page }) => {
   }
   await page.goto(INSIDE.find((x) => x.startsWith("/pulls/"))!);
   await page.getByRole("tab", { name: "CI" }).click();
-  await expect(page.locator(".empty")).toBeVisible();
+  await expect(page.locator("main .empty")).toBeVisible();
   await page.getByRole("tab", { name: /changed/ }).click();
   await expect(page.getByText("It changes nothing")).toBeVisible();
 });
@@ -845,7 +845,7 @@ test("signing out everywhere asks, and every device is at the door at once", asy
   const other = await context.newPage();
   await enter(other);
   await page.goto("/settings/devices");
-  const rows = page.locator(".settings > li");
+  const rows = page.locator("main .settings > li");
   await expect(rows.first()).toContainText("This one");
   const n = await rows.count();
   expect(n).toBeGreaterThan(1);

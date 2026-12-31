@@ -1,10 +1,10 @@
 import DOMPurify from "dompurify";
-import { type ComponentChildren, toChildArray } from "preact";
+import { type ComponentChildren, type JSX, toChildArray } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ICONS } from "./icons";
 import { heardAt } from "./kept";
 import { BASE } from "./mode";
-import { EASE, glide, hurries, lower, pulls, raise, still } from "./motion";
+import { EASE, glide, hurries, lower, pulls, raise, still, useMelts } from "./motion";
 import { address, back, behind, go, inHere, Link } from "./router";
 import {
   call,
@@ -355,16 +355,17 @@ export function Press({
     }
   };
   const off = useOff();
+  const said = useSaid(busy);
   return (
     <button
       type="button"
-      class={`button ${kind} ${busy ? "busy" : ""}`}
-      disabled={busy || !!off}
+      class={`button ${kind} ${said ? "busy" : ""}`}
+      disabled={busy || said || !!off}
       title={off}
-      aria-busy={busy}
+      aria-busy={busy || said}
       onClick={() => void press()}
     >
-      {busy ? doing : children}
+      {said ? doing : children}
     </button>
   );
 }
@@ -414,6 +415,7 @@ export function Act<T>({
   children: ComponentChildren;
 }) {
   const [busy, setBusy] = useState(false);
+  const said = useSaid(busy);
   const none = useOff();
   const off = not ?? (by ? undefined : none);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -460,9 +462,9 @@ export function Act<T>({
     <>
       <button
         type="button"
-        class={`button ${kind} ${small ? "small" : ""} ${busy ? "busy" : ""}`}
-        disabled={busy || !!off}
-        aria-busy={busy}
+        class={`button ${kind} ${small ? "small" : ""} ${said ? "busy" : ""}`}
+        disabled={busy || said || !!off}
+        aria-busy={busy || said}
         title={off}
         onClick={() => {
           setAsked(undefined);
@@ -470,7 +472,7 @@ export function Act<T>({
           else void go();
         }}
       >
-        {busy ? doing : children}
+        {said ? doing : children}
       </button>
       {ask && (
         <Sheet at={dialog} title={it.title}>
@@ -566,8 +568,75 @@ export function Tabs<T extends string>({ of, now, choose }: { of: [T, string][];
           {name}
         </button>
       ))}
-      {at && <i style={{ translate: `${at.x}px`, width: `${at.w}px` }} />}
+      {at && <i style={{ transform: `translateX(${at.x}px) scaleX(${at.w})` }} />}
     </div>
+  );
+}
+
+const SOON = 200; // ms: what is done by then is not worth a word
+const LONG = 450; // ms that a word stays, once it is there
+/** Whether to say that something is being done. An answer that comes at once would only make the words flicker. */
+export function useSaid(busy: boolean): boolean {
+  const [said, setSaid] = useState(false);
+  const since = useRef(0);
+  useEffect(() => {
+    if (busy === said) return;
+    const wait = busy ? SOON : Math.max(0, LONG - (Date.now() - since.current));
+    const timer = window.setTimeout(() => {
+      since.current = Date.now();
+      setSaid(busy);
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [busy, said]);
+  return said;
+}
+
+/** What is there only while something is on: it makes its room in one movement, and gives it back so. */
+export function Room({ when, children }: { when: boolean; children: ComponentChildren }) {
+  const at = useRef<HTMLDivElement>(null);
+  const [there, setThere] = useState(when);
+  const was = useRef(when);
+  const last = useRef(children);
+  if (when) last.current = children;
+  if (when && !there) setThere(true);
+  useLayoutEffect(() => {
+    if (was.current === when) return;
+    was.current = when;
+    const el = at.current;
+    const moves = el && glide(el, when ? 0 : el.offsetHeight, when ? undefined : 0);
+    if (when) return;
+    const gone = () => {
+      if (was.current) return; // (it was wanted again meanwhile)
+      if (el) el.style.display = "none";
+      setThere(false);
+    };
+    if (moves) moves.onfinish = gone;
+    else gone();
+  }, [when, there]);
+  if (!there) return null;
+  return (
+    <div class="room" ref={at} inert={!when}>
+      {last.current}
+    </div>
+  );
+}
+
+/** What the chosen tab holds. The next one is drawn under it while it goes. Its `key` says which it is. */
+export function Tabbed({ children }: { children: ComponentChildren }) {
+  const at = useRef<HTMLDivElement>(null);
+  useMelts(at);
+  return <div ref={at}>{children}</div>;
+}
+
+/** A part that is read by itself and may not be there at all, so that nothing is said while it is read: it comes softly.
+ *  With `there` it was known already, and is simply there. */
+export function Late({ there, children, ...rest }: { there: boolean; children: ComponentChildren } & JSX.IntrinsicElements["section"]) {
+  const [had] = useState(there);
+  if (!there) return null;
+  return (
+    <section {...rest} class={`${rest.class ?? ""} ${had ? "" : "late"}`}>
+      {children}
+    </section>
   );
 }
 
@@ -848,6 +917,7 @@ function cut(name: string, most: number): string {
   const it = /\((.+)\)$/.exec(name)?.[1] ?? name;
   return it.length > most ? `${it.slice(0, most - 1).trimEnd()}…` : it;
 }
+const SEEN = 0.5; // pixels in a second that one sees moving
 /** The line: each job over the run's time. A thin rail while it waits for a runner, a train while it
  *  runs. What a person sees at once is where the time went, and where it stopped. */
 export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: State; live: boolean; tall?: boolean }) {
@@ -872,7 +942,7 @@ export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: S
   const step = [1, 2, 5, 10, 15, 30, 60].find((s) => minutes / s <= (narrow ? 4 : 8)) ?? 120;
   return (
     <svg
-      class="line"
+      class={(W - left) / ((to - from) / 1000) < SEEN ? "line slow" : "line"}
       viewBox={`0 0 ${W} ${H + (tall ? 22 : 0)}`}
       role="img"
       aria-label={`${jobs.length} jobs over ${lasted((to - from) / 1000)}`}
