@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "fakes"))
 import somebodys  # noqa: E402
 
 STD = standard.over(tomllib.loads((ROOT / "defaults.toml").read_text()), {
-    "owner": "prabhask5",
+    "owner": "kim",
     "audit": {"license_holder": "Claude Code", "checkable": {"only": {"A demo of every screen and state, on invented data": ["lantern", "harbor", "standards"]}}},
     "repos": {"papers": {"skip": ["ruleset", "secret_scanning", "files", "audit", "secrets"], "leave": ["allow_auto_merge"]},
               "standards": {"skip": ["files"], "audit_exempt": ["Dockerfile | install.sh | deploy | */Dockerfile | wrangler.jsonc | wrangler.toml"]},
@@ -28,7 +28,7 @@ STD = standard.over(tomllib.loads((ROOT / "defaults.toml").read_text()), {
 
 
 def setUpModule():
-    for p in somebodys.settings({**STD, "owner": "prabhask5"}):
+    for p in somebodys.settings({**STD, "owner": "kim"}):
         p.start()
         unittest.addModuleCleanup(p.stop)
 
@@ -57,19 +57,19 @@ class FakeGitHub(reconcile.GitHub):
 
 
 def repo(**kw) -> dict:
-    r = {"full_name": "prabhask5/x", "name": "x", "id": 7, "private": False, "default_branch": "main", "description": "What it is.",
-         "owner": {"login": "prabhask5"}, **{k: v for k, v in STD["settings"].items()}}
+    r = {"full_name": "kim/x", "name": "x", "id": 7, "private": False, "default_branch": "main", "description": "What it is.",
+         "owner": {"login": "kim"}, **{k: v for k, v in STD["settings"].items()}}
     r.update(kw)
     return r
 
 
 class People(unittest.TestCase):
-    ME = {"login": "prabhask5", "permissions": {"admin": True, "push": True}}
+    ME = {"login": "kim", "permissions": {"admin": True, "push": True}}
     ALEX = {"login": "alex", "permissions": {"admin": False, "push": True}}
     READER = {"login": "sam", "permissions": {"pull": True, "push": False}}
 
     def look(self, people, invited=(), std=STD):
-        gh = FakeGitHub({"/repos/prabhask5/x/collaborators": people, "/repos/prabhask5/x/invitations": list(invited)})
+        gh = FakeGitHub({"/repos/kim/x/collaborators": people, "/repos/kim/x/invitations": list(invited)})
         reconcile.step_people(gh, repo(), std)
         return gh
 
@@ -80,8 +80,8 @@ class People(unittest.TestCase):
 
     def test_anybody_else_fails_the_run_and_is_named_only_where_the_owner_looks(self):
         invited = [{"invitee": {"login": "robin"}, "permissions": "write"}, {"invitee": {"login": "sam"}, "permissions": "read"}]
-        gh = FakeGitHub({"/user/repos": [repo()], "/repos/prabhask5/x": repo(),
-                         "/repos/prabhask5/x/collaborators": [self.ME, self.ALEX], "/repos/prabhask5/x/invitations": invited})
+        gh = FakeGitHub({"/user/repos": [repo()], "/repos/kim/x": repo(),
+                         "/repos/kim/x/collaborators": [self.ME, self.ALEX], "/repos/kim/x/invitations": invited})
         with mock.patch.object(reconcile, "GitHub", lambda token, apply: gh), contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(reconcile.main(["--apply", "--only", "people"]), 1)
         self.assertEqual(len(gh.said), 1)
@@ -95,7 +95,7 @@ class Settings(unittest.TestCase):
     def test_only_differences_are_sent(self):
         gh = FakeGitHub({})
         reconcile.step_settings(gh, repo(allow_merge_commit=True), STD)
-        self.assertEqual(gh.sent, [("PATCH", "/repos/prabhask5/x", {"allow_merge_commit": False})])
+        self.assertEqual(gh.sent, [("PATCH", "/repos/kim/x", {"allow_merge_commit": False})])
 
     def test_left_settings_are_not_sent(self):
         std = {**STD, "repos": {"x": {"leave": ["allow_auto_merge"]}}}
@@ -131,53 +131,53 @@ STUB = {"content": base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).de
 
 class Ruleset(unittest.TestCase):
     def test_waits_while_other_ci_runs_the_repository(self):
-        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows": [{"name": "old-ci.yml"}],
-                         "/repos/prabhask5/x/rulesets": []})
+        gh = FakeGitHub({"/repos/kim/x/contents/.github/workflows": [{"name": "old-ci.yml"}],
+                         "/repos/kim/x/rulesets": []})
         reconcile.step_ruleset(gh, repo(), STD)
         self.assertEqual(gh.sent, [])
 
-    OLD_CI = {"/repos/prabhask5/x/contents/.github/workflows": [{"name": "old-ci.yml"}],
-              "/repos/prabhask5/x/contents/.github/workflows/ci.yml?ref=main": {
+    OLD_CI = {"/repos/kim/x/contents/.github/workflows": [{"name": "old-ci.yml"}],
+              "/repos/kim/x/contents/.github/workflows/ci.yml?ref=main": {
                   "content": base64.b64encode(b"jobs: {required: {}}").decode(), "sha": "o"},
-              "/repos/prabhask5/x/contents/.github/workflows/ci.yml?ref=abc": STUB,
-              "/repos/prabhask5/x/rulesets": [{"id": 7, "name": "main"}]}
+              "/repos/kim/x/contents/.github/workflows/ci.yml?ref=abc": STUB,
+              "/repos/kim/x/rulesets": [{"id": 7, "name": "main"}]}
 
     @staticmethod
-    def pr(number, ref, repo_name="prabhask5/x", sha="abc"):
+    def pr(number, ref, repo_name="kim/x", sha="abc"):
         return {"number": number, "head": {"ref": ref, "sha": sha, "repo": {"full_name": repo_name}}}
 
     def test_a_migration_pull_request_makes_it_ready(self):
-        gh = FakeGitHub({**self.OLD_CI, "/repos/prabhask5/x/pulls": [self.pr(9, "standards")]})
+        gh = FakeGitHub({**self.OLD_CI, "/repos/kim/x/pulls": [self.pr(9, "standards")]})
         self.assertEqual(reconcile.pipeline_ready(gh, repo()), (True, "#9 brings the shared pipeline"))
         reconcile.step_ruleset(gh, repo(), STD)
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [
-            ("POST", "/repos/prabhask5/x/rulesets"), ("DELETE", "/repos/prabhask5/x/rulesets/7")])
+            ("POST", "/repos/kim/x/rulesets"), ("DELETE", "/repos/kim/x/rulesets/7")])
 
     def test_the_reconcilers_own_stub_and_forks_do_not_count(self):
         prs = [self.pr(2, reconcile.BRANCH), self.pr(5, "standards", repo_name="someone/x")]
-        gh = FakeGitHub({**self.OLD_CI, "/repos/prabhask5/x/pulls": prs})
+        gh = FakeGitHub({**self.OLD_CI, "/repos/kim/x/pulls": prs})
         self.assertFalse(reconcile.pipeline_ready(gh, repo())[0])
         reconcile.step_ruleset(gh, repo(), STD)
         self.assertEqual(gh.sent, [])
 
     def test_a_pull_request_without_the_stub_does_not_count(self):
-        gh = FakeGitHub({**self.OLD_CI, "/repos/prabhask5/x/pulls": [self.pr(4, "feature", sha="def")]})
+        gh = FakeGitHub({**self.OLD_CI, "/repos/kim/x/pulls": [self.pr(4, "feature", sha="def")]})
         self.assertFalse(reconcile.pipeline_ready(gh, repo())[0])
 
     def test_applies_at_once_to_a_repository_without_ci(self):
-        gh = FakeGitHub({"/repos/prabhask5/x/rulesets": []})
+        gh = FakeGitHub({"/repos/kim/x/rulesets": []})
         reconcile.step_ruleset(gh, repo(), STD)
-        self.assertEqual([(m, p) for m, p, _ in gh.sent], [("POST", "/repos/prabhask5/x/rulesets")])
+        self.assertEqual([(m, p) for m, p, _ in gh.sent], [("POST", "/repos/kim/x/rulesets")])
 
     def test_creates_and_replaces_old_protection(self):
-        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": STUB,
-                         "/repos/prabhask5/x/rulesets": [{"id": 7, "name": "main"}],
-                         "/repos/prabhask5/x/branches/main/protection": {"url": "…"}})
+        gh = FakeGitHub({"/repos/kim/x/contents/.github/workflows/ci.yml": STUB,
+                         "/repos/kim/x/rulesets": [{"id": 7, "name": "main"}],
+                         "/repos/kim/x/branches/main/protection": {"url": "…"}})
         reconcile.step_ruleset(gh, repo(), STD)
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [
-            ("POST", "/repos/prabhask5/x/rulesets"),
-            ("DELETE", "/repos/prabhask5/x/rulesets/7"),
-            ("DELETE", "/repos/prabhask5/x/branches/main/protection")])
+            ("POST", "/repos/kim/x/rulesets"),
+            ("DELETE", "/repos/kim/x/rulesets/7"),
+            ("DELETE", "/repos/kim/x/branches/main/protection")])
         body = gh.sent[0][2]
         checks = next(r for r in body["rules"] if r["type"] == "required_status_checks")
         self.assertEqual(checks["parameters"]["required_status_checks"], [{"context": "ci / required", "integration_id": 15368}])
@@ -185,15 +185,15 @@ class Ruleset(unittest.TestCase):
 
     def test_existing_matching_ruleset_is_kept(self):
         want = reconcile.desired_ruleset(STD)
-        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": STUB,
-                         "/repos/prabhask5/x/rulesets": [{"id": 3, "name": want["name"]}],
-                         "/repos/prabhask5/x/rulesets/3": {**want, "id": 3}})
+        gh = FakeGitHub({"/repos/kim/x/contents/.github/workflows/ci.yml": STUB,
+                         "/repos/kim/x/rulesets": [{"id": 3, "name": want["name"]}],
+                         "/repos/kim/x/rulesets/3": {**want, "id": 3}})
         reconcile.step_ruleset(gh, repo(), STD)
         self.assertEqual(gh.sent, [])
 
     def test_private_on_free_plan_is_reported_not_failed(self):
-        gh = FakeGitHub({"/repos/prabhask5/x/contents/.github/workflows/ci.yml": STUB,
-                         "/repos/prabhask5/x/rulesets": reconcile.GitHubError(403, "Upgrade to GitHub Pro")})
+        gh = FakeGitHub({"/repos/kim/x/contents/.github/workflows/ci.yml": STUB,
+                         "/repos/kim/x/rulesets": reconcile.GitHubError(403, "Upgrade to GitHub Pro")})
         reconcile.step_ruleset(gh, repo(private=True), STD)
         self.assertEqual(gh.sent, [])
 
@@ -209,9 +209,9 @@ class MergeAnyway(unittest.TestCase):
     def run_with(self, said, there=(), unreadable=None, installed=True):
         """What the rule of a repository lets through afterwards, and what the run said."""
         name = STD["ruleset"]["name"]
-        data = {"/user/repos": [repo()], "/repos/prabhask5/x": repo(), "/repos/prabhask5/x/contents/.github/workflows/ci.yml": STUB,
-                "/repos/prabhask5/x/rulesets": [{"id": 3, "name": name}],
-                "/repos/prabhask5/x/rulesets/3": {**reconcile.desired_ruleset(STD), "bypass_actors": list(there), "id": 3}}
+        data = {"/user/repos": [repo()], "/repos/kim/x": repo(), "/repos/kim/x/contents/.github/workflows/ci.yml": STUB,
+                "/repos/kim/x/rulesets": [{"id": 3, "name": name}],
+                "/repos/kim/x/rulesets/3": {**reconcile.desired_ruleset(STD), "bypass_actors": list(there), "id": 3}}
         if said is not None:
             data[self.SAID] = {"value": said if isinstance(said, str) else json.dumps(said)}
         if unreadable:
@@ -271,7 +271,7 @@ class Gate(unittest.TestCase):
     """Whose check the rule asks for: the dashboard's while it is there, else the job's own."""
     AT = f"/repos/{reconcile.STANDARDS_REPO}/actions/variables/{reconcile.GATE}"
 
-    def ask(self, value='{"app": 42, "repos": ["prabhask5/x"]}', answers=(b"ok\n",), address="https://ci.example.com/"):
+    def ask(self, value='{"app": 42, "repos": ["kim/x"]}', answers=(b"ok\n",), address="https://ci.example.com/"):
         gh, asked = FakeGitHub({self.AT: {"value": value}} if value else {}), []
 
         def answer(request, timeout):
@@ -286,8 +286,8 @@ class Gate(unittest.TestCase):
             return reconcile.dashboard_gate(gh, address, sleep=lambda s: None), asked
 
     def test_only_a_dashboard_that_answers_counts(self):
-        self.assertEqual(self.ask(), ((42, {"prabhask5/x"}), ["https://ci.example.com/hooks/gate"]))
-        self.assertEqual(self.ask(answers=(OSError("down"), b"ok"))[0], (42, {"prabhask5/x"}), "it was being updated")
+        self.assertEqual(self.ask(), ((42, {"kim/x"}), ["https://ci.example.com/hooks/gate"]))
+        self.assertEqual(self.ask(answers=(OSError("down"), b"ok"))[0], (42, {"kim/x"}), "it was being updated")
         self.assertIsNone(self.ask(answers=(OSError("down"),))[0])
         self.assertIsNone(self.ask(answers=(b"<!doctype html>",))[0], "a sign-in in front of it")
         for more in ({"value": ""}, {"address": ""}, {"value": '{"app": 42, "repos": []}'}):
@@ -302,7 +302,7 @@ class Gate(unittest.TestCase):
                 if refuses and method == "POST" and '"integration_id": 42' in json.dumps(body):
                     raise reconcile.GitHubError(422, "Integration is not installed")
                 return got
-        gh = Refusing({"/repos/prabhask5/x/contents/.github/workflows/ci.yml?ref=main": STUB, "/repos/prabhask5/x/rulesets": []})
+        gh = Refusing({"/repos/kim/x/contents/.github/workflows/ci.yml?ref=main": STUB, "/repos/kim/x/rulesets": []})
         gh.gate = gate
         with contextlib.redirect_stdout(io.StringIO()):
             reconcile.step_ruleset(gh, repo(), STD)
@@ -311,9 +311,9 @@ class Gate(unittest.TestCase):
     def test_the_rule(self):
         job, dash = [{"context": "ci / required", "integration_id": 15368}], [{"context": "standards / required", "integration_id": 42}]
         self.assertEqual(self.rule(None), [job])
-        self.assertEqual(self.rule((42, {"prabhask5/x"})), [dash])
-        self.assertEqual(self.rule((42, {"prabhask5/another"})), [job])
-        self.assertEqual(self.rule((42, {"prabhask5/x"}), refuses=True), [dash, job], "the App is not installed there")
+        self.assertEqual(self.rule((42, {"kim/x"})), [dash])
+        self.assertEqual(self.rule((42, {"kim/another"})), [job])
+        self.assertEqual(self.rule((42, {"kim/x"}), refuses=True), [dash, job], "the App is not installed there")
 
     def test_the_two_programs_name_the_check_alike(self):
         said = (ROOT / "dashboard/gate.go").read_text()
@@ -323,13 +323,13 @@ class Gate(unittest.TestCase):
 
 class Gone(unittest.TestCase):
     def main_of(self, answer):
-        gh, out = FakeGitHub({"/repos/prabhask5/x": answer}), io.StringIO()
+        gh, out = FakeGitHub({"/repos/kim/x": answer}), io.StringIO()
         with mock.patch.object(reconcile, "GitHub", lambda *_: gh), contextlib.redirect_stdout(out):
             return reconcile.main(["--apply", "--repo", "x", "--only", "settings"]), gh.sent, out.getvalue()
 
     def test_a_copy_of_the_framework_is_nobodys_to_hold(self):
         # The first one ever made got a pull request, a CI and a checklist of the repository it replaces.
-        gh, out = FakeGitHub({"/repos/prabhask5/x": repo(), "/repos/prabhask5/x/contents/framework.json?ref=main": {"content": base64.b64encode(b"{}").decode(), "sha": "1"}}), io.StringIO()
+        gh, out = FakeGitHub({"/repos/kim/x": repo(), "/repos/kim/x/contents/framework.json?ref=main": {"content": base64.b64encode(b"{}").decode(), "sha": "1"}}), io.StringIO()
         with mock.patch.object(reconcile, "GitHub", lambda *_: gh), contextlib.redirect_stdout(out):
             self.assertEqual(reconcile.main(["--apply", "--repo", "x"]), 0, out.getvalue())
         self.assertEqual(gh.sent, [], out.getvalue())
@@ -340,7 +340,7 @@ class Gone(unittest.TestCase):
         with mock.patch.object(reconcile, "GitHub", lambda *_: gh), contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
             reconcile.main(["--apply", "--repo", "id:77", "--only", "people"])
         said = out.getvalue()
-        self.assertLess(said.index("::add-mask::prabhask5/x\n::add-mask::x\n"), said.index("prabhask5/x (private, id:77)"))
+        self.assertLess(said.index("::add-mask::kim/x\n::add-mask::x\n"), said.index("kim/x (private, id:77)"))
 
     def test_a_repository_deleted_since_the_run_was_asked_for_is_nothing_to_do(self):
         code, sent, said = self.main_of(reconcile.GitHubError(404, "Not Found"))
@@ -358,12 +358,12 @@ class Files(unittest.TestCase):
 
     def main_with(self, hook_mode="100755", prs=()):
         return {
-            "/repos/prabhask5/x/contents/.github/workflows/ci.yml": {"content": self.STUB, "sha": "s"},
-            "/repos/prabhask5/x/contents/.githooks/pre-push": {"content": self.HOOK, "sha": "h"},
-            "/repos/prabhask5/x/git/trees/main": {"tree": [
+            "/repos/kim/x/contents/.github/workflows/ci.yml": {"content": self.STUB, "sha": "s"},
+            "/repos/kim/x/contents/.githooks/pre-push": {"content": self.HOOK, "sha": "h"},
+            "/repos/kim/x/git/trees/main": {"tree": [
                 {"path": ".github/workflows/ci.yml", "mode": "100644", "type": "blob"},
                 {"path": ".githooks/pre-push", "mode": hook_mode, "type": "blob"}]},
-            "/repos/prabhask5/x/pulls": list(prs),
+            "/repos/kim/x/pulls": list(prs),
         }
 
     def test_the_hook_template_is_executable(self):
@@ -372,13 +372,13 @@ class Files(unittest.TestCase):
         self.assertEqual(reconcile.mode_of("templates/ci.yml"), "100644")
 
     def test_opens_a_pull_request_with_the_stub_and_the_hook(self):
-        gh = FakeGitHub({"/repos/prabhask5/x/pulls": [],
-                         "/repos/prabhask5/x/git/ref/heads/main": {"object": {"sha": "abc"}},
-                         "/repos/prabhask5/x/git/commits/abc": {"tree": {"sha": "t0"}}})
+        gh = FakeGitHub({"/repos/kim/x/pulls": [],
+                         "/repos/kim/x/git/ref/heads/main": {"object": {"sha": "abc"}},
+                         "/repos/kim/x/git/commits/abc": {"tree": {"sha": "t0"}}})
         reconcile.step_files(gh, repo(), STD)
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [
-            ("POST", "/repos/prabhask5/x/git/trees"), ("POST", "/repos/prabhask5/x/git/commits"),
-            ("POST", "/repos/prabhask5/x/git/refs"), ("POST", "/repos/prabhask5/x/pulls")])
+            ("POST", "/repos/kim/x/git/trees"), ("POST", "/repos/kim/x/git/commits"),
+            ("POST", "/repos/kim/x/git/refs"), ("POST", "/repos/kim/x/pulls")])
         tree = gh.sent[0][2]
         self.assertEqual(tree["base_tree"], "t0")
         entries = {e["path"]: e for e in tree["tree"]}
@@ -397,8 +397,8 @@ class Files(unittest.TestCase):
 
     def test_a_hook_that_is_not_executable_is_fixed(self):
         data = self.main_with(hook_mode="100644")
-        data["/repos/prabhask5/x/git/ref/heads/main"] = {"object": {"sha": "abc"}}
-        data["/repos/prabhask5/x/git/commits/abc"] = {"tree": {"sha": "t0"}}
+        data["/repos/kim/x/git/ref/heads/main"] = {"object": {"sha": "abc"}}
+        data["/repos/kim/x/git/commits/abc"] = {"tree": {"sha": "t0"}}
         gh = FakeGitHub(data)
         reconcile.step_files(gh, repo(), STD)
         tree = gh.sent[0][2]["tree"]
@@ -407,52 +407,52 @@ class Files(unittest.TestCase):
 
     def test_an_open_pull_request_is_updated_not_duplicated(self):
         data = self.main_with()
-        del data["/repos/prabhask5/x/contents/.githooks/pre-push"]  # the hook changed in the template
-        data["/repos/prabhask5/x/pulls"] = [{"number": 9}]
-        data["/repos/prabhask5/x/git/ref/heads/standard/files"] = {"object": {"sha": "b1"}}
-        data["/repos/prabhask5/x/git/trees/standard/files"] = {"tree": []}
-        data["/repos/prabhask5/x/git/commits/b1"] = {"tree": {"sha": "t1"}}
+        del data["/repos/kim/x/contents/.githooks/pre-push"]  # the hook changed in the template
+        data["/repos/kim/x/pulls"] = [{"number": 9}]
+        data["/repos/kim/x/git/ref/heads/standard/files"] = {"object": {"sha": "b1"}}
+        data["/repos/kim/x/git/trees/standard/files"] = {"tree": []}
+        data["/repos/kim/x/git/commits/b1"] = {"tree": {"sha": "t1"}}
         gh = FakeGitHub(data)
         reconcile.step_files(gh, repo(), STD)
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [
-            ("POST", "/repos/prabhask5/x/git/trees"), ("POST", "/repos/prabhask5/x/git/commits"),
-            ("PATCH", "/repos/prabhask5/x/git/refs/heads/standard/files")])
+            ("POST", "/repos/kim/x/git/trees"), ("POST", "/repos/kim/x/git/commits"),
+            ("PATCH", "/repos/kim/x/git/refs/heads/standard/files")])
 
     def test_a_pull_request_that_conflicts_starts_again_from_the_default_branch(self):
         data = self.main_with(hook_mode="100644")
-        data["/repos/prabhask5/x/pulls"] = [{"number": 9}]
-        data["/repos/prabhask5/x/pulls/9"] = {"number": 9, "mergeable": False}
-        data["/repos/prabhask5/x/git/ref/heads/standard/files"] = {"object": {"sha": "b1"}}
-        data["/repos/prabhask5/x/git/ref/heads/main"] = {"object": {"sha": "abc"}}
-        data["/repos/prabhask5/x/git/commits/abc"] = {"tree": {"sha": "t0"}}
+        data["/repos/kim/x/pulls"] = [{"number": 9}]
+        data["/repos/kim/x/pulls/9"] = {"number": 9, "mergeable": False}
+        data["/repos/kim/x/git/ref/heads/standard/files"] = {"object": {"sha": "b1"}}
+        data["/repos/kim/x/git/ref/heads/main"] = {"object": {"sha": "abc"}}
+        data["/repos/kim/x/git/commits/abc"] = {"tree": {"sha": "t0"}}
         gh = FakeGitHub(data)
         reconcile.step_files(gh, repo(), STD)
         self.assertEqual(gh.sent[1][2]["parents"], ["abc"])
-        self.assertEqual((gh.sent[2][1], gh.sent[2][2]["force"]), ("/repos/prabhask5/x/git/refs/heads/standard/files", True))
+        self.assertEqual((gh.sent[2][1], gh.sent[2][2]["force"]), ("/repos/kim/x/git/refs/heads/standard/files", True))
         self.assertEqual(len(gh.sent), 3)
 
     def test_a_branch_left_without_a_pull_request_starts_again_from_the_default_branch(self):
         data = self.main_with(hook_mode="100644")
-        data["/repos/prabhask5/x/git/ref/heads/standard/files"] = {"object": {"sha": "old"}}
-        data["/repos/prabhask5/x/git/ref/heads/main"] = {"object": {"sha": "abc"}}
-        data["/repos/prabhask5/x/git/commits/abc"] = {"tree": {"sha": "t0"}}
+        data["/repos/kim/x/git/ref/heads/standard/files"] = {"object": {"sha": "old"}}
+        data["/repos/kim/x/git/ref/heads/main"] = {"object": {"sha": "abc"}}
+        data["/repos/kim/x/git/commits/abc"] = {"tree": {"sha": "t0"}}
         gh = FakeGitHub(data)
         reconcile.step_files(gh, repo(), STD)
         self.assertEqual(gh.sent[1][2]["parents"], ["abc"])
         self.assertTrue(gh.sent[2][2]["force"])
-        self.assertEqual(gh.sent[3][1], "/repos/prabhask5/x/pulls")
+        self.assertEqual(gh.sent[3][1], "/repos/kim/x/pulls")
 
     def test_moot_pull_request_is_closed(self):
         gh = FakeGitHub(self.main_with(prs=[{"number": 9}]))
         reconcile.step_files(gh, repo(), STD)
         self.assertEqual([(m, p) for m, p, _ in gh.sent], [
-            ("PATCH", "/repos/prabhask5/x/pulls/9"), ("DELETE", "/repos/prabhask5/x/git/refs/heads/standard/files")])
+            ("PATCH", "/repos/kim/x/pulls/9"), ("DELETE", "/repos/kim/x/git/refs/heads/standard/files")])
 
 
 class Start(unittest.TestCase):
     """A repository that was just made."""
 
-    AT = "/repos/prabhask5/x/git"
+    AT = "/repos/kim/x/git"
 
     def files(self, gh, path):
         """What was committed: path → (mode, content)."""
@@ -475,7 +475,7 @@ class Start(unittest.TestCase):
         call = gh.call
         gh.call = lambda m, p, b=None, ok404=False: (call(m, p, b, ok404), {"commit": {"sha": "first"}})[1] if m == "PUT" else call(m, p, b, ok404)
         reconcile.step_start(gh, repo(), STD)
-        self.assertEqual(gh.sent[0][:2], ("PUT", "/repos/prabhask5/x/contents/LICENSE"))
+        self.assertEqual(gh.sent[0][:2], ("PUT", "/repos/kim/x/contents/LICENSE"))
         self.assertEqual(sorted(self.files(gh, f"{self.AT}/trees")), [".githooks/pre-push", ".github/workflows/ci.yml"])
         self.assertEqual(gh.sent[2][2]["parents"], ["first"])
 
@@ -485,7 +485,7 @@ class Start(unittest.TestCase):
         gh = FakeGitHub(data)
         reconcile.step_start(gh, repo(), STD)
         self.assertNotIn("LICENSE", self.files(gh, f"{self.AT}/trees"))
-        gh = FakeGitHub({**data, "/repos/prabhask5/x/contents/.github/workflows": [{"name": "old.yml"}]})
+        gh = FakeGitHub({**data, "/repos/kim/x/contents/.github/workflows": [{"name": "old.yml"}]})
         reconcile.step_start(gh, repo(), STD)
         self.assertEqual(gh.sent, [])
 
@@ -513,8 +513,8 @@ class OwnPullRequest(unittest.TestCase):
     """The reconciler's own pull request merges by itself, and only that."""
 
     def merges(self, changed=(".github/workflows/ci.yml",), name="ci / required", conclusion="success", **pull):
-        gh = FakeGitHub({"/repos/prabhask5/x/pulls/4": {"head": {"sha": "h"}, "mergeable": True, **pull}, "/repos/prabhask5/x/pulls/4/files": [{"filename": f} for f in changed],
-                         "/repos/prabhask5/x/actions/runs": {"workflow_runs": [{"id": 9}]}, "/repos/prabhask5/x/actions/runs/9/jobs": {"jobs": [{"name": name, "conclusion": conclusion}]}})
+        gh = FakeGitHub({"/repos/kim/x/pulls/4": {"head": {"sha": "h"}, "mergeable": True, **pull}, "/repos/kim/x/pulls/4/files": [{"filename": f} for f in changed],
+                         "/repos/kim/x/actions/runs": {"workflow_runs": [{"id": 9}]}, "/repos/kim/x/actions/runs/9/jobs": {"jobs": [{"name": name, "conclusion": conclusion}]}})
         did = reconcile.merge_ours(gh, repo(), STD, 4, set(STD["files"].values()))
         self.assertEqual(did, [m for m, p, _ in gh.sent if p.endswith("/pulls/4/merge")] == ["PUT"])
         return did
@@ -530,19 +530,19 @@ class OwnPullRequest(unittest.TestCase):
 
 class Checklist(unittest.TestCase):
     def test_what_is_there_and_what_is_not_is_kept_for_the_dashboard(self):
-        gh = FakeGitHub({"/repos/prabhask5/x/git/trees/main": {"tree": [{"path": "README.md"}]}, "/repos/prabhask5/x/issues": []})
+        gh = FakeGitHub({"/repos/kim/x/git/trees/main": {"tree": [{"path": "README.md"}]}, "/repos/kim/x/issues": []})
         reconcile.step_audit(gh, repo(), STD)
         gh.note(reconcile.NAMES["files"], False, "ci.yml: pull request #4 brings it")
         reconcile.keep_checklist(gh, repo())
         method, path, body = gh.sent[-1]
-        self.assertEqual((method, path), ("POST", "/repos/prabhask5/x/actions/variables"))
+        self.assertEqual((method, path), ("POST", "/repos/kim/x/actions/variables"))
         said = {x["name"]: (x["ok"], x["says"]) for x in json.loads(body["value"])}
         self.assertEqual((said["README.md"], said["ARCHITECTURE.md"]), ((True, ""), (False, "missing")))
         self.assertEqual(said[reconcile.NAMES["files"]], (False, "ci.yml: pull request #4 brings it"))
         self.assertEqual(gh.changes, 1)  # the audit's issue; the note is none
 
     def test_the_same_is_not_written_again(self):
-        gh = FakeGitHub({"/repos/prabhask5/x/actions/variables/STANDARD_CHECKLIST": {"value": '[{"name":"a","ok":true,"says":""}]'}})
+        gh = FakeGitHub({"/repos/kim/x/actions/variables/STANDARD_CHECKLIST": {"value": '[{"name":"a","ok":true,"says":""}]'}})
         gh.note("a", True)
         reconcile.keep_checklist(gh, repo())
         self.assertEqual(gh.sent, [])
@@ -550,23 +550,23 @@ class Checklist(unittest.TestCase):
 
 class Leftovers(unittest.TestCase):
     def test_a_runs_branch_goes_after_a_day(self):
-        at = "/repos/prabhask5/x/git/commits/"
-        gh = FakeGitHub({"/repos/prabhask5/x/git/matching-refs/heads/standards/run-": [
+        at = "/repos/kim/x/git/commits/"
+        gh = FakeGitHub({"/repos/kim/x/git/matching-refs/heads/standards/run-": [
             {"ref": "refs/heads/standards/run-old", "object": {"sha": "a"}}, {"ref": "refs/heads/standards/run-new", "object": {"sha": "b"}}],
-            "/repos/prabhask5/x/branches": [], at + "a": {"committer": {"date": "2026-12-20T00:00:00Z"}}, at + "b": {"committer": {"date": "2026-12-21T12:00:00Z"}}})
+            "/repos/kim/x/branches": [], at + "a": {"committer": {"date": "2026-12-20T00:00:00Z"}}, at + "b": {"committer": {"date": "2026-12-21T12:00:00Z"}}})
         reconcile.step_leftovers(gh, repo(), STD, now=1797897600)  # 2026-12-22T00:00Z
-        self.assertEqual([p for _, p, _ in gh.sent], ["/repos/prabhask5/x/git/refs/heads/standards/run-old"])
+        self.assertEqual([p for _, p, _ in gh.sent], ["/repos/kim/x/git/refs/heads/standards/run-old"])
 
     def test_the_pictures_of_a_pull_request_go_two_weeks_after_it_ended(self):
         ref = "refs/heads/standards/pictures-"
-        gh = FakeGitHub({"/repos/prabhask5/x/git/matching-refs/heads/standards/pictures-": [{"ref": f"{ref}{n}"} for n in (1, 2, 3, 4, "mine")],
-                         "/repos/prabhask5/x/branches": [], "/repos/prabhask5/x/pulls/1": {"closed_at": "2026-12-07T00:00:00Z"}, "/repos/prabhask5/x/pulls/2": {"closed_at": "2026-12-09T00:00:00Z"},
-                         "/repos/prabhask5/x/pulls/3": {"closed_at": None}})  # 4 was never a pull request
+        gh = FakeGitHub({"/repos/kim/x/git/matching-refs/heads/standards/pictures-": [{"ref": f"{ref}{n}"} for n in (1, 2, 3, 4, "mine")],
+                         "/repos/kim/x/branches": [], "/repos/kim/x/pulls/1": {"closed_at": "2026-12-07T00:00:00Z"}, "/repos/kim/x/pulls/2": {"closed_at": "2026-12-09T00:00:00Z"},
+                         "/repos/kim/x/pulls/3": {"closed_at": None}})  # 4 was never a pull request
         reconcile.step_leftovers(gh, repo(), STD, now=1797897600)  # 2026-12-22T00:00Z
         self.assertEqual([p.rpartition("-")[2] for _, p, _ in gh.sent], ["1", "4"])
 
     NOW = 1797897600  # 2026-12-22T00:00Z
-    AT = "/repos/prabhask5/x"
+    AT = "/repos/kim/x"
 
     def goes(self, branches, closed=(), open_=(), pushed=None, std=STD, **more):
         """Which of these branches go. `closed` and `open_`: (branch, its last commit, when it ended or what it goes into)."""
@@ -574,8 +574,8 @@ class Leftovers(unittest.TestCase):
             return {"number": n, "head": {"ref": head, "sha": sha}, "base": {"ref": "main"}, **kw}
         gh = FakeGitHub({f"{self.AT}/branches": [{"name": "main", "commit": {"sha": "m"}}] + [{"name": b, "commit": {"sha": f"sha-{b}"}, **more} for b in branches],
                          f"{self.AT}/pulls?state=open": [pull(9, h, "x", base={"ref": b}) for h, b in open_],
-                         **{f"{self.AT}/pulls?state=closed&head=prabhask5%3A{b.replace('/', '%2F')}": [pull(7, b, sha, closed_at=at)] for b, sha, at in closed},
-                         **{f"{self.AT}/pulls?state=closed&head=prabhask5%3A{b.replace('/', '%2F')}": [] for b in branches if b not in [c[0] for c in closed]},
+                         **{f"{self.AT}/pulls?state=closed&head=kim%3A{b.replace('/', '%2F')}": [pull(7, b, sha, closed_at=at)] for b, sha, at in closed},
+                         **{f"{self.AT}/pulls?state=closed&head=kim%3A{b.replace('/', '%2F')}": [] for b in branches if b not in [c[0] for c in closed]},
                          **{f"{self.AT}/activity?ref=refs%2Fheads%2F{b.replace('/', '%2F')}&per_page=1": [{"timestamp": at}] for b, at in (pushed or {}).items()}})
         reconcile.step_leftovers(gh, repo(), std, now=self.NOW)
         self.assertEqual({m for m, _, _ in gh.sent} - {"DELETE"}, set())
@@ -608,11 +608,11 @@ class Leftovers(unittest.TestCase):
 
 
 class Night(unittest.TestCase):
-    CI = {"/repos/prabhask5/x/contents/.github/workflows/ci.yml": {"content": base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode(), "sha": "s"}}
-    RUNS = "/repos/prabhask5/x/actions/workflows/ci.yml/runs"
+    CI = {"/repos/kim/x/contents/.github/workflows/ci.yml": {"content": base64.b64encode((ROOT / "templates/ci.yml").read_bytes()).decode(), "sha": "s"}}
+    RUNS = "/repos/kim/x/actions/workflows/ci.yml/runs"
 
     def look(self, *runs, ci=None):
-        gh = FakeGitHub({**(self.CI if ci is None else ci), self.RUNS: {"workflow_runs": [{"event": e, "display_title": t, "name": "CI", "status": (s or ["completed"])[0]} for e, t, *s in runs]}, "/repos/prabhask5/x/issues": []})
+        gh = FakeGitHub({**(self.CI if ci is None else ci), self.RUNS: {"workflow_runs": [{"event": e, "display_title": t, "name": "CI", "status": (s or ["completed"])[0]} for e, t, *s in runs]}, "/repos/kim/x/issues": []})
         reconcile.step_night(gh, repo(), now=1797897600)
         return gh.sent
 
@@ -626,7 +626,7 @@ class Night(unittest.TestCase):
 
     def test_a_repository_without_a_night_gets_it(self):
         self.assertEqual(self.look(("push", "Nightly"), ("workflow_dispatch", "One suite, unit")),
-                         [("POST", "/repos/prabhask5/x/actions/workflows/ci.yml/dispatches", {"ref": "main", "inputs": {"mode": "nightly"}})])
+                         [("POST", "/repos/kim/x/actions/workflows/ci.yml/dispatches", {"ref": "main", "inputs": {"mode": "nightly"}})])
 
     def test_one_that_does_not_call_the_pipeline_has_none(self):
         self.assertEqual(self.look(ci={}), [])
@@ -639,7 +639,7 @@ class Night(unittest.TestCase):
         runs = [{"event": "workflow_dispatch", "display_title": "Nightly fix: unit", "status": s, "conclusion": c, "created_at": a, "updated_at": b} for s, c, a, b in checks]
         runs.append({"event": "workflow_dispatch", "display_title": "Nightly", "status": "completed", "conclusion": "failure", "created_at": "2026-12-21T00:00:00Z", "updated_at": "2026-12-21T02:00:00Z"})
         gh = FakeGitHub({**self.CI, self.RUNS: {"workflow_runs": runs}, f"/repos/{reconcile.STANDARDS_REPO}/commits/v2": {"sha": tag, "commit": {"committer": {"date": moved}}},
-                         "/repos/prabhask5/x/issues": [{"body": reconcile.night.MARK + reconcile.night.note(state), "user": {"type": by}, "number": 3}]})
+                         "/repos/kim/x/issues": [{"body": reconcile.night.MARK + reconcile.night.note(state), "user": {"type": by}, "number": 3}]})
         if refuses:
             gh.write = mock.Mock(side_effect=reconcile.GitHubError(422, "Unexpected inputs provided"))
         with contextlib.redirect_stdout(io.StringIO()):
@@ -674,9 +674,9 @@ class Audit(unittest.TestCase):
     def test_lists_what_is_missing_and_a_wrong_license(self):
         # A holder other than standard.toml's is wrong, even the previous one.
         lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Prabhas Kurapati\n").decode()
-        gh = FakeGitHub({"/repos/prabhask5/x/git/trees/main": self.tree("README.md", "LICENSE", "Dockerfile"),
-                         "/repos/prabhask5/x/contents/LICENSE": {"content": lic, "sha": "l"},
-                         "/repos/prabhask5/x/issues": []})
+        gh = FakeGitHub({"/repos/kim/x/git/trees/main": self.tree("README.md", "LICENSE", "Dockerfile"),
+                         "/repos/kim/x/contents/LICENSE": {"content": lic, "sha": "l"},
+                         "/repos/kim/x/issues": []})
         reconcile.step_audit(gh, repo(), STD)
         (method, _, body), = gh.sent
         self.assertEqual(method, "POST")
@@ -687,19 +687,19 @@ class Audit(unittest.TestCase):
     def test_closes_the_issue_when_complete(self):
         lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Claude Code\n").decode()
         paths = ["README.md", "LICENSE", "CLAUDE.md", "ARCHITECTURE.md", "tests/ci.toml", "docs/development.md", ".githooks/pre-push", "install.sh"]
-        gh = FakeGitHub({"/repos/prabhask5/x/git/trees/main": self.tree(*paths),
-                         "/repos/prabhask5/x/contents/LICENSE": {"content": lic, "sha": "l"},
-                         "/repos/prabhask5/x/issues": [{"number": 5, "title": "Repository standards", "body": "…"}]})
+        gh = FakeGitHub({"/repos/kim/x/git/trees/main": self.tree(*paths),
+                         "/repos/kim/x/contents/LICENSE": {"content": lic, "sha": "l"},
+                         "/repos/kim/x/issues": [{"number": 5, "title": "Repository standards", "body": "…"}]})
         reconcile.step_audit(gh, repo(), STD)
-        self.assertEqual(gh.sent[0][:2], ("PATCH", "/repos/prabhask5/x/issues/5"))
+        self.assertEqual(gh.sent[0][:2], ("PATCH", "/repos/kim/x/issues/5"))
 
     def lacks(self, name, *paths):
         """What the issue of a repository that has everything else says an agent cannot check by itself."""
         lic = base64.b64encode(b"MIT License\n\nCopyright (c) 2026 Claude Code\n").decode()
         full = ["README.md", "LICENSE", "CLAUDE.md", "ARCHITECTURE.md", "docs/development.md", ".githooks/pre-push", "Dockerfile"]
-        gh = FakeGitHub({f"/repos/prabhask5/{name}/git/trees/main": self.tree(*full, *paths),
-                         f"/repos/prabhask5/{name}/contents/LICENSE": {"content": lic, "sha": "l"}, f"/repos/prabhask5/{name}/issues": []})
-        reconcile.step_audit(gh, repo(full_name=f"prabhask5/{name}", name=name), STD)
+        gh = FakeGitHub({f"/repos/kim/{name}/git/trees/main": self.tree(*full, *paths),
+                         f"/repos/kim/{name}/contents/LICENSE": {"content": lic, "sha": "l"}, f"/repos/kim/{name}/issues": []})
+        reconcile.step_audit(gh, repo(full_name=f"kim/{name}", name=name), STD)
         said = [line.removeprefix("- [ ] ").split()[0:2] for _, _, body in gh.sent for line in body["body"].splitlines() if line.startswith("- [ ]")]
         self.assertEqual([n["name"].split()[0:2] for n in gh.said if not n["ok"]], said)
         return [" ".join(x) for x in said]
@@ -723,7 +723,7 @@ class Listing(unittest.TestCase):
     def test_a_compliant_repository_from_the_list_changes_nothing(self):
         # /user/repos gives abbreviated objects (no merge settings); the full object is compliant.
         abbreviated = {k: v for k, v in repo().items() if not k.startswith(("allow_", "squash_", "delete_", "pull_request_"))}
-        fake = FakeGitHub({"/user/repos": [abbreviated], "/repos/prabhask5/x": repo()})
+        fake = FakeGitHub({"/user/repos": [abbreviated], "/repos/kim/x": repo()})
         original = reconcile.GitHub
         reconcile.GitHub = lambda token, apply: fake
         try:

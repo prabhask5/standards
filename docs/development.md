@@ -1,10 +1,10 @@
 # Developing the standards
 
-`CLAUDE.md` covers the rules; this page covers the commands.
+This page covers the commands. [`CLAUDE.md`](../CLAUDE.md) has the rules a change follows, for people and for coding agents, and [`ARCHITECTURE.md`](../ARCHITECTURE.md) says how every part works and why.
 
 ## Prerequisites
 
-Python 3.11 or newer; the pipeline uses only its standard library. The tests of the adapters run the real tools and skip those that are not here: Rust with cargo-nextest, Go, Node, CMake with clang, Docker. Go 1.24 and Node 22 for the dashboard.
+Python 3.11 or newer; the pipeline uses only its standard library. The tests of the adapters run the real tools and skip those that are not here: Rust with cargo-nextest, Go, Node, CMake with clang, Docker. For the dashboard Go, 1.21 or newer (it fetches the version that `dashboard/go.mod` names by itself), and Node 22.12 or newer.
 
 ## Setup
 
@@ -52,7 +52,8 @@ DATA_DIR=/tmp/dashboard GITHUB_API=http://localhost:8081 GITHUB_TOKEN=FAKE go ru
 go test ./...                       # the server
 UPDATE_GOLDEN=1 go test -run TheDescription .   # openapi.json, after a change to the API: look at what changes for apps
 UPDATE_GOLDEN=1 go test -run TheDemo .          # what the demo shows (web/src/demo/story.json), when an answer has other fields
-(cd web && npx playwright test)     # the interface, on a desktop and a phone
+(cd web && npx playwright install chromium webkit)   # once: its browsers
+(cd web && npx playwright test)     # the interface, on a desktop, a phone and in Safari's engine
 ```
 
 While you work on the interface, `npm run dev` in `web` serves it with the running program behind it. With `SLOW=300ms`, the invented GitHub takes that long for every answer, to look at what is on the page meanwhile.

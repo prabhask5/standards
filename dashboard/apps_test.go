@@ -25,7 +25,7 @@ type app struct {
 func (w *world) letIn() *app {
 	w.t.Helper()
 	var got TokenMade
-	if status, text := w.ask("POST", "tokens", TokenIn{"DevRex  on\niPhone"}, &got); status != 200 {
+	if status, text := w.ask("POST", "tokens", TokenIn{"Pocket  on\niPhone"}, &got); status != 200 {
 		w.t.Fatalf("%d %s", status, text)
 	}
 	return &app{w, got.Token, got.ID}
