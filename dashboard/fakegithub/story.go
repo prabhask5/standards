@@ -204,7 +204,7 @@ const description = `<p dir="auto">Rows are cleaned on every core, so an import 
 
 // Said leaves the comment `standards wait` writes: what fresh agents found in a pull request, at a commit of it.
 func (g *GitHub) Said(repo string, number int, commit, is, by string, findings ...M) {
-	said, err := json.Marshal(M{"v": 1, "head": commit, "read": commit, "is": is, "agents": 2, "agent": "Claude Code", "did": "read the code, used it in 9 ways", "summary": "Retries wait longer each time. I would merge it.", "findings": append([]M{}, findings...)})
+	said, err := json.Marshal(M{"v": 1, "head": commit, "read": commit, "is": is, "why": map[bool]string{true: "a part is missing"}[is == "due"], "agents": 2, "agent": "Claude Code", "did": "read the code, used it in 9 ways", "summary": "Retries wait longer each time. I would merge it.", "findings": append([]M{}, findings...)})
 	if err != nil {
 		panic(err)
 	}

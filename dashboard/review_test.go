@@ -169,6 +169,7 @@ func TestWhatNeedsNoReview(t *testing.T) {
 		"a style":                       {60, "web/a.css", "", "", true},
 		"Dependabot's":                  {900, "a.go", dependabot, dependabot, false},
 		"Dependabot's with an agent in": {900, "a.go", dependabot, "x", true},
+		"the dashboard's own App's":     {900, "a.go", "dash[bot]", "dash[bot]", false},
 		"… and one of nobody's":         {900, "a.go", dependabot, "", true},
 		"an agent's that is an App":     {900, "a.go", "claude[bot]", "claude[bot]", true},
 	} {
@@ -343,6 +344,12 @@ func TestWhatIsSaidLastIsWhatIsKnown(t *testing.T) {
 	}
 }
 
+func TestAnAgentReadsThatAReviewDoesNotCount(t *testing.T) {
+	c := connected(t, AgentMay{true, true})
+	c.fake.Set(func() { c.fake.Said("harbor", 41, c.head(harbor), "due", "OWNER", M{"text": "x", "state": "fixed"}) })
+	c.says("standards_open", M{"link": "harbor#41"}, "It does not count")
+}
+
 func TestAReviewOfAnEarlierCommitSaysSo(t *testing.T) {
 	const old, now = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
 	r := reviewIn(reviewMark+"\n"+reviewSaid+`{"v":1,"head":"`+now+`","read":"`+old+`","is":"due","summary":"Fine."} -->`, "OWNER")
@@ -423,17 +430,15 @@ func TestAnotherBaseIsAnotherChange(t *testing.T) {
 }
 
 func TestAWordThatDoesNotReachGitHubIsSaidAgain(t *testing.T) {
-	w := reviewing(t)
+	w := signedIn(t)
+	w.asApp("write")
 	w.s.watch.pause = 50 * time.Millisecond
-	w.lines("harbor", 41, 200, "src/retry.rs")
-	w.stands(harbor, "ready")
-	w.saysOf(w.head(harbor), "Reviewed by fresh agents")
+	w.must(200, "PUT", "settings/review", M{"on": true}, `"review":true`) // (nobody looks by itself here)
 	p := w.known(harbor)
-	w.s.watch.weighed.Clear()
 	w.s.watch.state.mu.Lock()
-	w.s.watch.state.Pulls[harbor].Checks = nil
 	w.s.watch.state.Pulls[harbor].Review = "due"
 	w.s.watch.state.mu.Unlock()
+	p.Review = "due"
 	w.fake.Set(func() { w.fake.Broken = true })
 	go func() {
 		time.Sleep(120 * time.Millisecond)
@@ -442,5 +447,25 @@ func TestAWordThatDoesNotReachGitHubIsSaidAgain(t *testing.T) {
 	w.s.watch.sayReview(t.Context(), &p)
 	if got := w.checked(p.Commit); got != "waits: Waiting for a review by fresh agents" {
 		t.Errorf("GitHub was told %q", got)
+	}
+	w.s.watch.letIn.Store(harbor+" "+p.Commit, true) // the owner merges it at this moment
+	w.s.watch.weighed.Clear()
+	n := len(w.fake.ChecksOf(p.Commit))
+	w.s.watch.sayReview(t.Context(), &p)
+	if len(w.fake.ChecksOf(p.Commit)) != n {
+		t.Error("the owner's merge is talked over")
+	}
+}
+
+func TestWhatIsRememberedIsLetGoOfAndNobodyIsAskedTwice(t *testing.T) {
+	w := signedIn(t)
+	for i := range 5001 {
+		w.s.watch.weighed.Store("said "+itoa(int64(i)), "due0")
+	}
+	w.s.watch.weighed.Store("asks one", true)
+	w.s.watch.overdue(time.Now())
+	_, asked := w.s.watch.weighed.Load("asks one")
+	if _, said := w.s.watch.weighed.Load("said 7"); said || !asked {
+		t.Errorf("said is kept: %v, asked is kept: %v", said, asked)
 	}
 }

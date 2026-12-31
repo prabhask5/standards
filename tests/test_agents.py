@@ -184,6 +184,7 @@ class Review(Checkout):
         self.write(head, {"text": "loses the last row", "file": "b.py", "line": 3, "severity": "must", "state": "fixed", "how": "with one row"})
         sent = []
         with mock.patch.object(review.github, "get", return_value=[{"number": 7, "state": "open"}]), \
+                mock.patch.object(review.github, "every", return_value=[]), \
                 mock.patch.object(review.github, "upsert_comment", side_effect=lambda *a, **_: sent.append(a)), \
                 mock.patch.object(review.github, "call", side_effect=lambda *a, **_: sent.append(a)):
             self.assertEqual(review.post(self.root, "o/r", self.base, head), [])
@@ -217,6 +218,44 @@ class Review(Checkout):
         self.part("use", head, tried=["it"])
         self.assertIsNone(review.due(self.root, base, head))
         self.assertEqual(review.record(self.root, base, head, False)["findings"], [])
+
+    def test_after_a_squash_merge_the_next_small_change_has_none(self):
+        git(self.root, "switch", "-qc", "one")
+        self.write(self.commit(60), {"text": "old", "severity": "must", "state": "left", "why": "w"})
+        git(self.root, "switch", "-q", "main")
+        git(self.root, "merge", "-q", "--squash", "one")
+        base = self.commit()
+        git(self.root, "switch", "-qc", "two")
+        head = self.commit(5, "c.py")
+        self.assertIsNone(review.due(self.root, base, head))
+        self.assertIsNone(review.load(self.root, base, head))
+
+    def test_a_rebase_or_an_amend_keeps_the_review(self):
+        git(self.root, "switch", "-qc", "change")
+        self.write(self.commit(60), {"text": "loses a row", "severity": "must", "state": "open"})
+        git(self.root, "switch", "-q", "main")
+        main = self.commit(90, "theirs.py")
+        git(self.root, "switch", "-q", "change")
+        git(self.root, "rebase", "-q", "main")
+        head = git(self.root, "rev-parse", "HEAD")
+        self.assertIn("1 finding of the review is open", review.due(self.root, main, head))
+        self.assertIn(f"git diff {main[:12]}..{head}", review.brief(self.root, main, head))
+        self.assertIn("keep its findings", review.brief(self.root, main, head))
+        old = json.loads((self.root / review.FILE).read_text())["commit"]
+        self.write(old, {"text": "loses a row", "severity": "must", "state": "fixed"})
+        self.assertIsNone(review.due(self.root, main, head), "line for line the same change")
+        (self.root / "b.py").write_text("".join(f"y{i} = {i}\n" for i in range(80)))
+        git(self.root, "commit", "-qa", "--amend", "--no-edit")
+        self.assertIn("more than 10 lines changed since", review.due(self.root, main, git(self.root, "rev-parse", "HEAD")))
+
+    def test_a_change_that_shrinks_is_reviewed_by_one(self):
+        head = self.commit(150)
+        self.part("code", head, {"text": "wrong", "state": "fixed"})
+        self.part("use", head, tried=["it"])
+        head = self.commit(60)
+        self.write(head)
+        self.assertIsNone(self.due(head))
+        self.assertEqual([f["text"] for f in review.load(self.root, self.base, head)["findings"]], ["wrong"])
 
     def test_a_commit_nobody_has_was_read_by_nobody(self):
         head = self.commit(40)
@@ -260,16 +299,49 @@ class Review(Checkout):
         _, sent = self.posts(head)
         there = {"id": 1, "body": sent[0][2]["body"], "author_association": "OWNER"}
         (self.root / review.FILE).unlink()
-        due, sent = self.posts(head, there)
-        self.assertEqual(due, [])
-        said = json.loads(sent[0][2]["body"].splitlines()[1].removeprefix(review.SAID).removesuffix(" -->")) if sent else {"is": "done"}
-        self.assertEqual(said["is"], "done")
+        self.assertEqual(self.posts(head, there), ([], []), "nothing is written for the same commit")
+        self.assertIn("ran it", there["body"])
+        stranger = {**there, "author_association": "NONE"}
+        self.assertIn("no fresh agent", self.posts(head, stranger)[0][0])
         due, sent = self.posts(self.commit(42), there)
         self.assertEqual(due, [], "a small fix")
         self.assertIn("loses a row", sent[0][2]["body"])
+        self.assertIn("ran it", sent[0][2]["body"], "what can be read there stays whole")
         due, sent = self.posts(self.commit(120), there)
         self.assertIn("more than 10 lines changed since", due[0])
         self.assertIn("loses a row", sent[0][2]["body"])
+
+    def test_an_older_review_here_does_not_take_a_newer_ones_place(self):
+        old = self.commit(40)
+        self.write(old)
+        before = (self.root / review.FILE).read_text()
+        head = self.commit(90)
+        self.write(head, {"text": "loses a row", "state": "fixed"})
+        there = {"id": 1, "body": self.posts(head)[1][0][2]["body"], "author_association": "OWNER"}
+        (self.root / review.FILE).write_text(before)
+        self.assertEqual(self.posts(head, there), ([], []))
+        self.write(head, {"text": "found since", "state": "open"})
+        due, sent = self.posts(head, there)
+        self.assertIn("is open", due[0])
+        self.assertIn("found since", sent[0][2]["body"])
+
+    def test_an_open_finding_on_the_pull_request_holds_a_small_change_too(self):
+        head = self.commit(5)
+        self.write(head, {"text": "wrong", "state": "wontfix"})
+        self.assertIn("`state` is one of", self.due(head))
+        self.write(head, {"text": "wrong", "state": "open"})
+        there = {"id": 1, "body": self.posts(head)[1][0][2]["body"], "author_association": "OWNER"}
+        (self.root / review.FILE).unlink()
+        self.assertIn("is open", self.posts(head, there)[0][0])
+
+    def test_a_status_github_refuses_is_no_reason_to_say_it_was_not_posted(self):
+        head = self.commit(40)
+        self.write(head)
+        def call(method, path, *_):
+            if "statuses" in path:
+                raise github.Error(404, "no")
+        with mock.patch.object(github, "get", return_value=[{"number": 7, "state": "open"}]), mock.patch.object(github, "every", return_value=[]), mock.patch.object(github, "call", side_effect=call):
+            self.assertEqual(review.post(self.root, "o/r", self.base, head), [])
 
     def test_the_comment_is_the_newest_of_somebody_who_may_write(self):
         head = self.commit(40)

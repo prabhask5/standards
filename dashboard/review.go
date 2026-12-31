@@ -440,7 +440,7 @@ func (s *Server) setReview(w http.ResponseWriter, r *http.Request) (Prefs, error
 		return Prefs{}, errOnlyOwner
 	}
 	if *in.On && !s.gh.may(r.Context(), "checks") {
-		return Prefs{}, say{409, "GitHub would hold nothing: the dashboard's App may not write checks yet. Give it that right in Settings, under Green without another machine, and turn this on again.", 0}
+		return Prefs{}, say{409, "GitHub would hold nothing: the dashboard's App may not write checks yet. Settings says how, beside \"Green pull requests wait for one more machine\". Then turn this on again.", 0}
 	}
 	err = s.store.Change(func(v *Settings) error { v.Review = *in.On; return nil })
 	s.done(r, map[bool]string{true: "turn on", false: "turn off"}[*in.On], "Review before merging", err)

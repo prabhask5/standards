@@ -74,7 +74,13 @@ function Found({ f }: { f: Finding }) {
         </div>
         {f.picture && (
           <a href={f.picture} target="_blank" rel="noreferrer">
-            <img src={f.picture} alt={f.text} loading="lazy" onError={(e) => (e.currentTarget.parentElement!.hidden = true)} />
+            <img
+              src={f.picture}
+              alt={f.text}
+              loading="lazy"
+              onLoad={({ currentTarget: i }) => i.classList.toggle("tall", i.naturalHeight > 1.6 * i.naturalWidth)}
+              onError={(e) => (e.currentTarget.parentElement!.hidden = true)}
+            />
           </a>
         )}
       </div>
@@ -124,9 +130,7 @@ export function ReviewPart({ p, review, passed }: { p: Pull; review?: Review; pa
             {review.did && `: ${review.did}`}
           </p>
           {p.state === "open" && !review.current && <p class="small">It is of an earlier commit. What came since was not reviewed.</p>}
-          {p.state === "open" && review.current && review.is === "due" && review.why && (
-            <p class="small">{review.why[0]!.toUpperCase() + review.why.slice(1)}.</p>
-          )}
+          {p.state === "open" && review.current && review.is === "due" && <p class="small">It is not complete yet.</p>}
         </li>
         {review.findings.map((f, i) => (
           <Found key={i} f={f} />

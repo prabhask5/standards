@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 from . import changes, github, pictures
@@ -74,39 +75,52 @@ def _one(path: Path) -> dict | None:
 
 def ours(root: Path, base: str | None, head: str, commit: str) -> bool:
     """Whether a review of that commit is one of this change: the folder it lies in outlives a branch, and what an agent
-    wrote of the change before says nothing of this one. One whose commit was rewritten counts while it says the same."""
-    if not changes.git(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").strip():
+    wrote of the change before says nothing of this one. A commit that was rewritten since (an amend, a rebase) is still
+    in the branch's own history, which git keeps for each; a new branch has a new one."""
+    if not (full := _full(root, commit)):
         return False
-    full = changes.git(root, "rev-parse", commit).strip()
-    if changes.git(root, "merge-base", full, head).strip() == full:
-        return not base or changes.git(root, "merge-base", full, base).strip() != full
-    return code_lines(root, full, head) <= SMALL
+    if _within(root, full, head):
+        return not base or not _within(root, full, base)
+    branch = changes.git(root, "symbolic-ref", "--quiet", "--short", "HEAD").strip()
+    return bool(branch) and full in changes.git(root, "log", "--walk-reflogs", "--format=%H", f"refs/heads/{branch}", "--").split()
+
+
+def _full(root: Path, commit: str) -> str:
+    return changes.git(root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}").strip()
+
+
+def _within(root: Path, commit: str, later: str) -> bool:
+    return changes.git(root, "merge-base", commit, later).strip() == commit
 
 
 def load(root: Path, base: str | None = None, head: str = "HEAD") -> dict | None:
-    """The review of this change, or None when there is none: what one agent wrote of all of it, and in place of that what
-    others wrote of a part. It is of the commit the first of them read: whoever read an older one has not seen the rest."""
-    all_, each = _one(root / FILE), {}
-    if all_ and ours(root, base, head, all_["commit"]):
-        each = {p: all_ for p in PARTS}
-    else:
-        all_ = None
-    wanted = needs(root, base, head) if base else PARTS
-    each |= {p: d for p in PARTS if (d := _one(root / file_of(p))) and ours(root, base, head, d["commit"])}
-    each = {p: d for p, d in each.items() if p in wanted}
+    """The review of this change, or None when there is none. Each part is said by whoever read the newest commit: one
+    agent that looked at all of it, or the one for that part. What others found before stays. It is of the commit the
+    first of them read: whoever read an older one has not seen the rest."""
+    there = {p: d for p in (None, *PARTS) if (d := _one(root / (file_of(p) if p else FILE))) and ours(root, base, head, d["commit"])}
+    each = {}
+    for p in needs(root, base, head) if base else PARTS:
+        if told := [there[x] for x in (p, None) if x in there]:
+            each[p] = max(told, key=lambda d: _age(root, d["commit"]))
     if not each:
         return None
     by = list({id(d): d for d in each.values()}.values())
     first = min(by, key=lambda d: _age(root, d["commit"]))
-    before = [] if any(d is all_ for d in by) or not all_ else [all_]  # (what it found stays, also once others took its place)
-    findings = [{**f, "part": next(p for p, x in each.items() if x is d)} if isinstance(f, dict) and d is not all_ else f for d in by + before for f in d["findings"]]
+    findings, had = [], {f.get("text") for d in by for f in d["findings"] if isinstance(f, dict)}
+    for d in by + [d for d in there.values() if not any(d is x for x in by)]:
+        part = next(p for p, x in there.items() if x is d)
+        for f in d["findings"]:
+            text = f.get("text") if isinstance(f, dict) else None
+            if not text or text not in had or any(d is x for x in by):
+                findings.append({**f, "part": part} if part and isinstance(f, dict) else f)
     return {"commit": first["commit"], "agent": by[0].get("agent"), "agents": [d.get("agent") or "unnamed" for d in by], "parts": each,
             "summary": next((d["summary"] for d in by if d.get("summary")), ""), "findings": findings}
 
 
-def _age(root: Path, commit: str) -> int:
-    said = changes.git(root, "rev-list", "--count", commit).strip()
-    return int(said) if said else 0
+def _age(root: Path, commit: str) -> tuple[int, int]:
+    """Which of two commits is the newer: a rewritten one is no descendant of the one before."""
+    when, many = changes.git(root, "show", "-s", "--format=%ct", commit).strip(), changes.git(root, "rev-list", "--count", commit).strip()
+    return int(when or 0), int(many or 0)
 
 
 def needs(root: Path, base: str, head: str) -> list[str]:
@@ -116,7 +130,8 @@ def needs(root: Path, base: str, head: str) -> list[str]:
 
 def stands(f: dict) -> str:
     """How a finding stands. What nobody should meet is mended, or it is the owner's to decide: an agent cannot leave it."""
-    return "open" if f.get("state") == "left" and str(f.get("severity")).lower() == "must" else f.get("state", "open")
+    state = f.get("state")
+    return "open" if state not in STATES or state == "left" and str(f.get("severity")).lower() == "must" else state
 
 
 def problems(d: dict, parts: list[str] | None = None) -> list[str]:
@@ -156,11 +171,26 @@ def _count(numstat: str) -> int:
     return total
 
 
-def later(root: Path, since: str, head: str) -> int:
-    """How many lines of code were written on this branch after a commit. What came in from the base by a merge is no part
-    of the change, and was reviewed where it was made; what somebody changed in the merge itself is."""
-    if changes.git(root, "merge-base", since, head).strip() != changes.git(root, "rev-parse", since).strip():
-        return code_lines(root, since, head)  # the branch was written anew
+def _lines(root: Path, since: str, to: str) -> Counter:
+    """The lines of code a change adds and removes, each with its file."""
+    out, at = Counter(), ""
+    for row in changes.git(root, "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", since, to).splitlines():
+        if row.startswith("diff --git "):
+            at = row.rpartition(" b/")[2]
+            at = at if CODE.search(at) and not MADE.search(at) else ""
+        elif at and row[:1] in "+-" and not row.startswith(("+++ ", "--- ")):
+            out[at, row] += 1
+    return out
+
+
+def later(root: Path, since: str, head: str, base: str | None = None) -> int:
+    """How many lines of code were written on this branch after a commit. What came in from the base by a merge or a rebase
+    is no part of the change, and was reviewed where it was made; what somebody changed in the merge itself is."""
+    if not _within(root, _full(root, since), head):  # the branch was written anew: what the change is now, against what it was
+        if not base:
+            return code_lines(root, since, head)
+        was, now = _lines(root, changes.git(root, "merge-base", since, base).strip() or base, since), _lines(root, base, head)
+        return ((was - now) + (now - was)).total()
     total = 0
     theirs = [r for r in ("origin/HEAD", "origin/main", "origin/master") if changes.git(root, "rev-parse", "--verify", "--quiet", r).strip()][:1]
     for row in changes.git(root, "rev-list", "--parents", f"{since}..{head}", *(["--not", *theirs] if theirs else [])).splitlines():
@@ -190,7 +220,7 @@ def due(root: Path, base: str | None, head: str) -> str | None:
         return f"{n} finding{'s' if n > 1 else ''} of the review {'are' if n > 1 else 'is'} open: fix each, or set its state to `left` and say why"
     if n := sum(stands(f) == "open" for f in d["findings"]):
         return f"{n} finding{'s' if n > 1 else ''} marked `must` {'were' if n > 1 else 'was'} left: fix {'them' if n > 1 else 'it'}, or ask the owner, who alone can merge it so"
-    if not head.startswith(d["commit"]) and later(root, d["commit"], head) > SMALL:
+    if not head.startswith(d["commit"]) and later(root, d["commit"], head, base) > SMALL:
         return f"the review read {d['commit'][:7]}, and more than {SMALL} lines changed since"
     return None
 
@@ -207,8 +237,8 @@ def brief(root: Path, base: str, head: str, part: str | None = None) -> str:
     d = _one(root / file)
     since, again = base, "."
     if d and d["commit"][:7] != head[:7] and ours(root, base, head, d["commit"]):
-        since = d["commit"]
-        again = f", which is what changed since the last review. {file} has that review: keep its findings, see for yourself that each one marked fixed is, and add what is new."
+        since = d["commit"] if _within(root, _full(root, d["commit"]), head) else base  # (written anew: the old commit has no part of it)
+        again = f"{', which is what changed since the last review' if since != base else ', all of it: its commits were rewritten since the last review'}. {file} has that review: keep its findings, see for yourself that each one marked fixed is, and add what is new."
     files = len([x for x in changes.git(root, "diff", "--name-only", since, head).splitlines() if x])
     names = {"code": "reading the code", "use": "using it", "design": "how it looks"}
     return BRIEF.format(file=file, since=since[:12], head=head, root=root, files=files, again=again, names=", ".join(names[p] for p in parts),
@@ -284,7 +314,7 @@ def comment(d: dict | None, tried: list, head: str, small: bool = False, said: d
     who = " and ".join(sorted(set(d.get("agents") or [d.get("agent") or "unnamed"])))
     many = len(d.get("agents") or [1])
     out = [*top, f"### Review by {'a fresh agent' if many == 1 else f'{many} fresh agents'} ({who})", "", d.get("summary", ""), ""]
-    if did := words(d) or (said or {}).get("did"):
+    if did := words(d):
         out += [f"_{did[0].upper() + did[1:]}._", ""]
     if not head.startswith(d["commit"]):
         out += [f"_It read `{d['commit'][:7]}`; what came after is small._" if not (said or {}).get("why") else f"_It read `{d['commit'][:7]}`._", ""]
@@ -305,28 +335,38 @@ def comment(d: dict | None, tried: list, head: str, small: bool = False, said: d
     return text if len(text) <= MOST else text[:MOST].rsplit("\n", 1)[0] + "\n\n_The rest is too long for GitHub._"
 
 
-def posted(repo: str, number: int) -> dict | None:
-    """The review that is on the pull request already, as the dashboard reads it."""
+def posted(repo: str, number: int) -> tuple[dict, str] | None:
+    """The review that is on the pull request already, as the dashboard reads it, and the whole comment."""
     last = None
     for c in github.every(f"repos/{repo}/issues/{number}/comments"):
         body = c["body"].replace("\r\n", "\n")
         if not body.startswith(f"{MARK}\n{SAID}") or c.get("author_association", "OWNER") not in github.OURS:
             continue
         try:
-            last = json.loads(body.split("\n")[1].removeprefix(SAID).removesuffix(" -->"))
+            last = json.loads(body.split("\n")[1].removeprefix(SAID).removesuffix(" -->")), body
         except ValueError:
             continue
-    return last if isinstance(last, dict) and last.get("read") and last.get("is") in ("done", "open", "due") else None
+    return last if last and isinstance(last[0], dict) and last[0].get("read") and last[0].get("is") in ("done", "open", "due") else None
 
 
 def carried(root: Path, base: str | None, head: str, had: dict) -> dict:
     """The same for the newest commit. The reviews lie in the checkout they were written in: a session elsewhere has none
-    of them, and must not take away what is on the pull request."""
+    of them, or older ones, and must not take away what is on the pull request."""
     if had["head"] == head:
         return had
-    if ours(root, base, head, had["read"]) and later(root, had["read"], head) <= SMALL and had["is"] != "due":
+    if _full(root, had["read"]) and later(root, had["read"], head, base) <= SMALL:
         return {**had, "head": head}
     return {**had, "head": head, "is": "due", "why": f"the review read {had['read'][:7]}, and more than {SMALL} lines changed since"}
+
+
+def better(root: Path, here: dict | None, why: str | None, there: dict) -> bool:
+    """Whether what is on the pull request says more than what lies here: nothing does, or it is older and not enough."""
+    if here is None:
+        return True
+    if not why or there["is"] != "done" or not _full(root, there["read"]) or _age(root, here["commit"]) > _age(root, there["read"]):
+        return False
+    known = {f.get("text") for f in there.get("findings", [])}
+    return bool(there.get("more")) or all(str(f.get("text", ""))[:160] in {str(k)[:160] for k in known} for f in here["findings"] if isinstance(f, dict))
 
 
 def post(root: Path, repo: str, base: str | None, head: str, out=print) -> list[str]:
@@ -347,14 +387,16 @@ def post(root: Path, repo: str, base: str | None, head: str, out=print) -> list[
     small = not d and not due(root, base, head)
     if small and pulls[0].get("user", {}).get("type") == "Bot":
         return lacks
-    if d is None and (had := posted(repo, pulls[0]["number"])):
-        said = carried(root, base, head, had)
-        d = {"commit": said["read"], "agents": [said.get("agent") or "unnamed"] * int(said.get("agents") or 1), "summary": said.get("summary", ""), "findings": said.get("findings", [])}
-        pictured = pictures.due(root, base, head)
-        lacks = ([said.get("why") or "a finding of the review on the pull request is open"] if said["is"] != "done" and not small else []) + ([pictured] if pictured else [])
+    had = posted(repo, pulls[0]["number"])
+    there = carried(root, base, head, had[0]) if had else None
+    if had and better(root, d, due(root, base, head), there):
+        lacks = [there.get("why") or "a finding of the review on the pull request is open"] if there["is"] == "open" or there["is"] == "due" and not small else []
+        lacks += [w for w in [pictures.due(root, base, head)] if w]
+        d = {"agent": there.get("agent")}
+        body = "\n".join([MARK, _hidden(there), *had[1].split("\n")[2:]])  # (what can be read there is more than what the line above holds)
     else:
-        said = record(root, base, head, small, at)
-    github.upsert_comment(repo, pulls[0]["number"], MARK, comment(d, tried if isinstance(tried, list) else [], head, small, said), bots=False)
+        body = comment(d, tried if isinstance(tried, list) else [], head, small, record(root, base, head, small, at))
+    github.upsert_comment(repo, pulls[0]["number"], MARK, body, bots=False)
     status = {
         "context": STATUS, "state": "pending" if lacks else "success",
         "description": (" and ".join(lacks) or ("a small change: no review needed" if small else f"reviewed by {(d or {}).get('agent') or 'a fresh agent'}"))[:139]}

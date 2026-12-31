@@ -1823,7 +1823,8 @@ export class World {
     const page = this.pages.get("alex/harbor/41")!;
     delete page.review;
     Object.assign(page.pull, { merge: "review", review: "due", findings: 0, updated: ago(65 * 60_000) });
-    if (page.run) page.run = { ...page.run, ended: ago(65 * 60_000) };
+    const run = page.run && this.details.get(`${page.run.repo}/${page.run.id}`);
+    if (run) run.ended = ago(65 * 60_000);
     this.tell("all");
   }
   anyway(on: boolean): void {

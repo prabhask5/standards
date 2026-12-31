@@ -1301,10 +1301,15 @@ details[open]:not([data-folds]) > summary.suite::before {
   display: block;
   width: 11rem;
   height: 13rem;
-  object-fit: cover;
+  object-fit: scale-down;
   object-position: top;
+  background: var(--sunk);
   border: 1px solid var(--rule);
   border-radius: 8px;
+}
+/* (one of a whole page would be a sliver: its top is shown, and a press opens all of it) */
+.with-picture img.tall {
+  object-fit: cover;
 }
 @media (max-width: 40rem) {
   .plate > .finding {

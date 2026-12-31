@@ -270,7 +270,11 @@ export function pulls(w: World): Record<string, number> {
       ),
     },
   );
-  add("waiting", { title: "Its CI is running", merge: "waiting", ci: "running", review: "due" }, { review: undefined });
+  add(
+    "waiting",
+    { title: "Its CI is running", merge: "waiting", ci: "running", review: "due" },
+    { review: { ...ready.review!, is: "due" } },
+  );
   add("failing", { title: "Its CI failed", merge: "failing", ci: "failed", review: "reviewed" }, { ...talked, talk: said });
   add(
     "standards",
