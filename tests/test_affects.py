@@ -214,6 +214,9 @@ class Affected(unittest.TestCase):
     def test_a_file_that_is_no_python_runs_everything(self):
         self.assertEqual(self.tried(self.repo.commit(**{"ci/other.sh": "x\n"})), "all")
 
+    def test_what_python_makes_of_its_files_matters_to_none(self):
+        self.assertFalse(affects.Change(self.repo.root, self.repo.old, self.repo.commit(**{"ci/__pycache__/affects.cpython-312.pyc": "made of it"})).any)
+
     def test_words_and_what_people_do_matter_to_no_suite(self):
         self.assertEqual(self.tried(self.repo.change("ci/standards_ci/go.py", "Runs.", "Runs it.")), [])
         self.assertEqual(self.tried(self.repo.change("ci/standards_ci/ship.py", "return 1", "return 2")), [])

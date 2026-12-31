@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -48,6 +49,8 @@ def write(into: Path, name: str, framework: str, commit: str, version: str, root
     new = copied(name, root)
     for gone in had - new.keys():
         (into / gone).unlink(missing_ok=True)
+    for made in [d for f in FOLDERS for d in (into / f).rglob("__pycache__")]:  # (what Python left there would be committed)
+        shutil.rmtree(made, ignore_errors=True)
     for at, (mode, text) in new.items():
         to = into / at
         to.parent.mkdir(parents=True, exist_ok=True)

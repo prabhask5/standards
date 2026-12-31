@@ -516,7 +516,7 @@ Everybody's repositories call a standards repository of their owner's own, `my-s
 `ci/update.py` runs in the copy (`update.yml`):
 
 1. **A change of the settings alone** takes the tag along at once: nothing in them can break a pipeline, and a switch should count from the next run on.
-2. **The framework's tag has moved**: its files are fetched at that commit, and that version itself writes them over the ones that are there (`own.py --into`). What it no longer has goes, `standard.toml` stays.
+2. **The framework's tag has moved**: its files are fetched at that commit, and that version itself writes them over the ones that are there (`own.py --into`). What it no longer has goes, `standard.toml` stays. What Python makes of the files there (`__pycache__`) goes, too: committed, it would differ with every version, and the canary would take each one for a change of the whole pipeline.
 3. **`neighbours.py` looks first.** What would break a plan does not even come in: an issue says why, and the next version is looked at anew.
 4. **It is pushed to `main` as the App**, since a job's own token may not change a workflow, and [the canary](#the-canary) begins. When nothing turned red, `update.py --move` moves the tag, to exactly that commit, or to a later one where only the settings changed meanwhile.
 

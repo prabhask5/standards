@@ -152,7 +152,7 @@ class Change:
         if listed is None:
             self.everything = [f"{old} is not known here"]
             return
-        files = {f: how for how, f in (line.split("\t", 1) for line in listed.splitlines()) if PIPELINE.match(f)}
+        files = {f: how for how, f in (line.split("\t", 1) for line in listed.splitlines()) if PIPELINE.match(f) and "__pycache__" not in f}
         self.any = bool(files)
         if not files:
             return
