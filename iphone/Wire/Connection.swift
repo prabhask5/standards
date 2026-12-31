@@ -64,7 +64,7 @@ public struct Connection: Sendable {
       switch error {
       case .gate, .signedOut: throw .gate
       case .refused(let no) where no.status == 403: throw .gate
-      case .notUnderstood, .refused: throw .nothing
+      case .notUnderstood, .notKept, .refused: throw .nothing
       default: throw .trouble(error)
       }
     }
@@ -158,6 +158,13 @@ public struct Connection: Sendable {
     default: changes ? .unanswered : .notAnswering
     }
   }
+}
+
+// So that no log and no crash report has the token.
+extension Connection: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+  public var description: String { "Connection(\(address.name))" }
+  public var debugDescription: String { description }
+  public var customMirror: Mirror { Mirror(self, children: ["address": address.name]) }
 }
 
 struct TookTooLong: Error {}

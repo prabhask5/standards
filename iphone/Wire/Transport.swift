@@ -78,6 +78,11 @@ public final class Network: NSObject, Transport, URLSessionDataDelegate {
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { head in
         tasks.withLock { $0[task.taskIdentifier] = Open(head: head) }
+        // Called off a moment ago, it may have ended before anybody was there to be told.
+        if Task.isCancelled {
+          tasks.withLock { $0.removeValue(forKey: task.taskIdentifier) }?.head?
+            .resume(throwing: CancellationError())
+        }
         task.resume()
       }
     } onCancel: {

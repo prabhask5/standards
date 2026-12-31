@@ -51,7 +51,9 @@ extension Holding.Base {
 extension Holding {
   var json: JSON {
     [
-      "base": base.json, "next": next?.json ?? .null, "step": .int(Int64(step)),
+      "base": base.json,
+      "next": next.map { ["base": $0.base.json, "shown": .bool($0.isShown)] } ?? .null,
+      "step": .int(Int64(step)),
       "waiting": .list(waiting.map(\.json)),
       "landed": .list(landed.map { ["c": $0.change.json, "s": .int(Int64($0.step))] }),
       "refused": .list(
@@ -67,8 +69,11 @@ extension Holding {
     self.base = base
     self.step = Int(step)
     if let next = json["next"], !next.isNull {
-      guard let next = Base(json: next) else { return nil }
-      self.next = next
+      guard let base = next["base"].flatMap(Base.init(json:)), let shown = next["shown"]?.bool
+      else {
+        return nil
+      }
+      self.next = Next(base: base, isShown: shown)
     }
     self.waiting = waiting.compactMap(Change.init(json:))
     self.landed = landed.compactMap { one in
@@ -96,6 +101,7 @@ extension Holding.Entry {
       [
         "arrived": [
           "asked": .int(Int64(page.asked)), "anew": .bool(page.anew), "last": .bool(page.isLast),
+          "first": .bool(page.isFirst),
           "rows": Holding.Base.json(page.rows), "marks": .object(page.marks),
           "gone": .object(page.gone.mapValues { .list($0.map(JSON.text)) }),
         ]
@@ -116,12 +122,13 @@ extension Holding.Entry {
       self = .whole(holding)
     case "arrived":
       guard let asked = it["asked"]?.int, let anew = it["anew"]?.bool, let last = it["last"]?.bool,
+        let first = it["first"]?.bool,
         let rows = Holding.Base.rows(it["rows"]), let marks = it["marks"]?.object,
         let gone = it["gone"]?.object
       else { return nil }
       self = .arrived(
         Arrival(
-          asked: Int(asked), anew: anew, isLast: last, rows: rows,
+          asked: Int(asked), anew: anew, isFirst: first, isLast: last, rows: rows,
           gone: gone.mapValues { ($0.list ?? []).compactMap(\.text) }, marks: marks))
     case "did":
       guard let change = Change(json: it) else { return nil }

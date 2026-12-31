@@ -30,6 +30,11 @@ public actor Outbox {
   private var pausing: Task<Void, any Error>?
   /// Something was put on the shelf while the last look at it was already over.
   private var again = false
+  private var isStopped = false
+  /// The server said how long to wait: nothing shortens that.
+  private var isTold = false
+  /// What became of some, that could not be written down yet. They are not sent again for that.
+  private var unwritten: [(id: String, answer: Answer)] = []
 
   /// `most` go at once: 100 for Feed and Cascade, 1 for a server that takes each by itself. `drained` is called when
   /// something was taken and nothing waits: it is time to pull.
@@ -45,11 +50,13 @@ public actor Outbox {
     self.drained = drained
   }
 
-  /// Something was done, the signal is back, or the app was opened: send now, without waiting for the pause to end.
+  /// Something was done, the signal is back, or the app was opened: send now, without waiting for the pause to end, but
+  /// where the server itself said how long.
   public func now() {
     guard state != .signedOut else { return }
+    isStopped = false
     again = true
-    pausing?.cancel()
+    if !isTold { pausing?.cancel() }
     if running == nil { running = Task { await self.goOn() } }
   }
 
@@ -60,6 +67,8 @@ public actor Outbox {
   }
 
   public func stop() {
+    isStopped = true
+    again = false
     running?.cancel()
     pausing?.cancel()
   }
@@ -67,13 +76,26 @@ public actor Outbox {
   private func goOn() async {
     defer {
       running = nil
-      if state != .signedOut { state = .resting }
+      isTold = false
+      if state != .signedOut {
+        state = .resting
+        // (stopped, and asked to go on before this one had ended)
+        if again, !isStopped { running = Task { await self.goOn() } }
+      }
     }
     var failures = 0
     var alone = false  // one of them is not to be, and which one shows when each goes by itself
     var took = false
     while !Task.isCancelled {
       again = false
+      if !unwritten.isEmpty {
+        guard await write() else {
+          failures += 1
+          await pause(.notKept, after: failures)
+          continue
+        }
+        took = true
+      }
       let some = Array(await shelf.now.waiting.prefix(alone ? 1 : most))
       if some.isEmpty {
         if again { continue }
@@ -88,22 +110,13 @@ public actor Outbox {
       var why: Trouble?
       do {
         let answers = try await send(some)
-        var settled = 0
-        for change in some {
-          switch answers[change.id] {
-          case .taken:
-            try? await shelf.taken(change.id)
-            took = true
-          case .refused(let no): try? await shelf.refused(change.id, no)
-          case nil: continue
-          }
-          settled += 1
-        }
+        unwritten = some.compactMap { change in answers[change.id].map { (change.id, $0) } }
         alone = false
-        if settled == 0 { why = .notUnderstood }
+        if unwritten.isEmpty { why = .notUnderstood }
       } catch {
         why = error as? Trouble ?? .unanswered
       }
+      if Task.isCancelled { return }
       guard let why else {
         failures = 0
         continue
@@ -116,20 +129,44 @@ public actor Outbox {
         if some.count > 1 {
           alone = true
         } else {
-          try? await shelf.refused(some[0].id, no)
+          unwritten = [(some[0].id, .refused(no))]
           alone = false
         }
         continue
       }
       failures += 1
-      var pause = min(first * (1 << min(failures - 1, 16)), longest)
-      if case .wait(let seconds, _) = why { pause = max(pause, .seconds(seconds)) }
-      let nap = Self.nap(pause)
-      pausing = nap
-      state = .pausing(why, pause)
-      _ = await nap.result
-      pausing = nil
+      await pause(why, after: failures)
     }
+  }
+
+  /// False where the shelf could not: what is left is tried again.
+  private func write() async -> Bool {
+    while let (id, answer) = unwritten.first {
+      do {
+        switch answer {
+        case .taken: try await shelf.taken(id)
+        case .refused(let no): try await shelf.refused(id, no)
+        }
+      } catch {
+        return false
+      }
+      unwritten.removeFirst()
+    }
+    return true
+  }
+
+  private func pause(_ why: Trouble, after failures: Int) async {
+    var pause = min(first * (1 << min(failures - 1, 16)), longest)
+    if case .wait(let seconds, _) = why {
+      pause = max(pause, .seconds(seconds))
+      isTold = true
+    }
+    let nap = Self.nap(pause)
+    pausing = nap
+    state = .pausing(why, pause)
+    _ = await nap.result
+    pausing = nil
+    isTold = false
   }
 
   private nonisolated static func nap(_ time: Duration) -> Task<Void, any Error> {

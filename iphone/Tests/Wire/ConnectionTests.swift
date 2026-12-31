@@ -62,7 +62,7 @@ import Testing
     (reply(302, "", ["Location": "https://login.example.com"]), .gate),
     (reply(200, "<html>", ["Content-Type": "text/html"]), .gate),
     (reply(403, "<html>", ["Content-Type": "text/html"]), .gate),
-    (reply(404, "{}"), .nothing),
+    (reply(404, "{}"), .nothing), (reply(401, "who?"), .nothing),
     (reply(200, #"{"hello":1}"#), .nothing),
   ]) func aWrongAddressSaysWhatIsWrong(gets: Reply, expected: NotThisOne) async throws {
     let one = try connection(FakeServer { _, _ in .says(gets) })
@@ -88,7 +88,29 @@ import Testing
     let busy = Trouble.of(status: 503, headers: ["retry-after": "7"], body: Data(), now: now)
     #expect(busy == .wait(seconds: 7, .init(status: 503, code: "", message: "")))
     #expect(busy.isPassing)
-    #expect(Trouble.of(status: 401, headers: [:], body: Data(), now: now) == .signedOut)
+  }
+
+  /// What a proxy says while the server behind it is replaced ends nothing: no token, and nothing that waits.
+  @Test(arguments: [
+    reply(404, "404 page not found", ["Content-Type": "text/plain"]), reply(502, "Bad Gateway"),
+    reply(401, "Unauthorized"), reply(400, "{}"),
+    reply(403, "<html>", ["Content-Type": "text/html"]),
+    reply(400, #"{"error":"bad"}"#), reply(429, "slow down"), reply(503), reply(405),
+    reply(409, #"{"error":{"message":"no word"}}"#),
+  ]) func onlyTheServersOwnWordIsFinal(gets: Reply) async throws {
+    let one = try connection(FakeServer { _, _ in .says(gets) })
+    let why = await #expect(throws: Trouble.self) { try await one.act("POST", "notes") }
+    #expect(why?.isPassing == true, "\(String(describing: why))")
+  }
+
+  @Test func theServersOwnWordIsFinal() async throws {
+    let word = Data(#"{"error":{"code":"signed_out","message":"Sign in first."}}"#.utf8)
+    let now = Date()
+    #expect(Trouble.of(status: 401, headers: [:], body: word, now: now) == .signedOut)
+    #expect(!Trouble.of(status: 400, headers: [:], body: word, now: now).isPassing)
+    #expect(
+      Trouble.of(status: 429, headers: [:], body: word, now: now)
+        == .wait(seconds: 5, .init(status: 429, code: "signed_out", message: "Sign in first.")))
   }
 
   @Test func whatWasToBeDoneAndHadNoAnswerMayBeDone() async throws {
@@ -127,8 +149,10 @@ import Testing
     let mine = Account(address: try Address(typed: "a.example.com"), token: "fd_secret")
     mine.keep(in: vault)
     #expect(Account.kept(in: vault) == mine)
-    var printed = "\(mine) \(String(reflecting: mine))"
+    let one = Connection(address: mine.address, token: mine.token, transport: Network())
+    var printed = "\(mine) \(String(reflecting: mine)) \(one) \(String(reflecting: one)) \([one])"
     dump(mine, to: &printed)
+    dump(one, to: &printed)
     #expect(!printed.contains("secret"))
     Account.forget(in: vault)
     #expect(Account.kept(in: vault) == nil)

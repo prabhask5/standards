@@ -120,7 +120,7 @@ Pushes, Live Activities and widgets are ready for every app without a word.
 
 | Suite | On | What it shows |
 |---|---|---|
-| `iphone-lint` | Linux | The format; a reason for what iOS asks; no file that nothing builds |
+| `iphone-lint` | Linux | The format; a reason for what iOS asks; no file that nothing builds; no step in what people install |
 | `iphone-core` | Linux | `Core/` builds, and `Tests/Core` pass |
 | `iphone-build` | Mac | It builds as it is released |
 | `iphone-unit` | Mac | `Tests/App` |
@@ -137,7 +137,7 @@ Every app opens without a server, on invented data, for the tests, the pictures 
 - `ios/App/Demo/steps.json` lists every screen and state: `[{"id": "empty", "name": "Nothing yet"}]`. An `id` is small letters, digits and dashes. A new screen or state gets a line there in the same pull request.
 - `-demo <id>` opens the app at that step, and `-still` lets nothing move: no animation, no clock that runs, no blinking. The data is the same each time, dates too.
 - A menu *Show…* jumps to each step.
-- **All of its code stands in `#if STEPS`**, in `App/Demo` and where the app asks for `Standards.demo`. `STEPS` is set in what is built for the simulator and in a pull request's preview. In the version that `main` makes, for you and for whoever you share it with, that code does not exist, and the other files of `App/Demo` are left out; `iphone-build` looks that they are.
+- **All of its code stands in `#if STEPS`**, in `App/Demo` and where the app asks for `Standards.demo`. `STEPS` is set in what is built for the simulator and in a pull request's preview. In the version that `main` makes, for you and for whoever you share it with, that code does not exist, `Standards.demo` is nil, and the other files of `App/Demo` are left out, those in its folders too. `iphone-lint` finds code of the steps outside `#if STEPS`, and `iphone-build` a file of theirs in the app. A picture there is a file of its own, in no asset catalog.
 
 ## The module `Standards`
 
@@ -196,7 +196,7 @@ try await server.read("notes", as: [Note].self)       // 30 seconds at most; `ac
 | `Address`, `Account`, `Vault` | What was typed becomes one address: https, or http for this computer alone. Both together, in the shared keychain; the token is in no print and no crash report |
 | `Connection`, `Trouble`, `Network` | Every request with the token, and what went wrong by what the app does about it: no signal, no answer, *it may be done all the same*, stopped token, wait so long, refused. No redirect is followed, and nothing is cached |
 | `Live`, `Reach` | The one stream: back after 1 to 30 seconds, dead after 45 of silence, let go after 30 out of sight; and what to say of it, not at the first failure |
-| `Shelf`, `Outbox` | For an app that keeps things: rows as the server has them, over them what was done here, field by field, in a file that loses nothing when the app ends; and what sends it in order |
+| `Shelf`, `Outbox` | For an app that keeps things: rows as the server has them, over them what was done here, field by field, in a file that loses nothing when the app ends; and what sends it in order. After damage to the file (`damaged` says where it was put) there are no marks: pull anew |
 | `LastState` | For an app that runs things: the last answers, in no backup, gone with the token |
 | `Presses`, `JustCame`, `Messages` | Twice is once; a wait shows from 120 ms on; one message at a time, 4 seconds, 6 with *Undo* |
 

@@ -16,8 +16,10 @@ public enum Trouble: Error, Equatable, Sendable {
   case refused(Refusal)
   /// A page or a redirect where JSON should be: a sign-in stands in front of `/api`.
   case gate
-  /// What came is not what the app understands.
+  /// What came is not what the app understands, or not its server's word: a proxy says 404 while a server is replaced.
   case notUnderstood
+  /// The iPhone could not write it down: its disk is full, say.
+  case notKept
 
   public struct Refusal: Equatable, Sendable {
     public let status: Int
@@ -36,29 +38,30 @@ public enum Trouble: Error, Equatable, Sendable {
   /// Whether the same thing may work later. What is final leaves a queue.
   public var isPassing: Bool {
     switch self {
-    case .noSignal, .notAnswering, .unanswered, .wait, .gate, .notUnderstood: true
+    case .noSignal, .notAnswering, .unanswered, .wait, .gate, .notUnderstood, .notKept: true
     case .refused(let no): no.status >= 500 || no.status == 408 || no.status == 425
     case .signedOut: false
     }
   }
 
-  /// The error of an answer that is none of 2xx or 304.
+  /// The error of an answer that is none of 2xx or 304. **Only the server's own word is final**, in the one shape its
+  /// errors have: whatever a proxy in front of it says instead may be over in a moment.
   static func of(status: Int, headers: [String: String], body: Data, now: Date) -> Trouble {
-    if status == 401 { return .signedOut }
     struct Envelope: Decodable {
       struct Inner: Decodable {
-        let code: String?
+        let code: String
         let message: String?
       }
       let error: Inner
     }
     let said = try? JSONDecoder().decode(Envelope.self, from: body).error
-    let plain = Refusal(status: status, code: said?.code ?? "", message: said?.message ?? "")
-    if [429, 503].contains(status), let after = seconds(headers["retry-after"], now: now) {
-      return .wait(seconds: after, plain)
-    }
-    if said == nil, (300..<400).contains(status) || isPage(headers) && status < 500 { return .gate }
-    return .refused(plain)
+    let refusal = Refusal(status: status, code: said?.code ?? "", message: said?.message ?? "")
+    let after = seconds(headers["retry-after"], now: now)
+    if status == 429 { return .wait(seconds: after ?? 5, refusal) }
+    if status == 503, let after { return .wait(seconds: after, refusal) }
+    if said != nil { return status == 401 ? .signedOut : .refused(refusal) }
+    if (300..<400).contains(status) || isPage(headers) && status < 500 { return .gate }
+    return .notUnderstood
   }
 
   static func isPage(_ headers: [String: String]) -> Bool {

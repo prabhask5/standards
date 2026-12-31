@@ -101,7 +101,8 @@ import Testing
   }
 
   @Test(.timeLimit(.minutes(1))) func aTokenThatWasStoppedIsNotTriedAgain() async throws {
-    let server = FakeServer { _, _ in .says(reply(401)) }
+    let no = #"{"error":{"code":"signed_out","message":"Sign in first."}}"#
+    let server = FakeServer { _, _ in .says(reply(401, no)) }
     let live = Live(try connection(server), rules: Self.rules())
     #expect(await Self.first(2, of: live.words()) == [.connecting, .signedOut])
     await live.sight(true)
@@ -110,21 +111,61 @@ import Testing
     #expect(server.asked.count == 1)
   }
 
-  @Test(.timeLimit(.minutes(1))) func itWaitsAsLongAsTheServerSaysAndNowIsNow() async throws {
+  @Test(.timeLimit(.minutes(1))) func itWaitsAsLongAsTheServerSaysAndNobodyHurriesIt() async throws
+  {
     let server = FakeServer { _, time in
-      time == 1 ? .says(reply(429, "", ["Retry-After": "3000"])) : .pours([Self.ready], stays: true)
+      time == 1 ? .says(reply(429, "", ["Retry-After": "1"])) : .pours([Self.ready], stays: true)
     }
-    let live = Live(try connection(server), rules: Self.rules())
+    let live = Live(
+      try connection(server), rules: Self.rules { $0.lookWithout = .milliseconds(50) })
     var words = await live.words().makeAsyncIterator()
     #expect(await words.next() == .connecting)
-    guard case .lost(.wait(3000, _), again: .seconds(3000)) = await words.next() else {
+    let began = ContinuousClock.now
+    guard case .lost(.wait(1, _), again: .seconds(1)) = await words.next() else {
       Issue.record("it did not take the server's word")
       return
     }
     await live.now()
+    await live.sight(true)
+    // And the app is not told to look meanwhile: that would ask the same server.
     #expect(await words.next() == .connecting)
+    #expect(ContinuousClock.now - began >= .milliseconds(900))
     #expect(await words.next() == .ready(Data("{}".utf8)))
     await live.stop()
+  }
+
+  @Test(.timeLimit(.minutes(1))) func anyOtherPauseEndsWhenItIsToBeNow() async throws {
+    let server = FakeServer { _, time in
+      time == 1 ? .fails(.cannotConnectToHost) : .pours([Self.ready], stays: true)
+    }
+    let live = Live(
+      try connection(server),
+      rules: Self.rules {
+        $0.first = .seconds(600)
+        $0.longest = .seconds(600)
+      })
+    var words = await live.words().makeAsyncIterator()
+    #expect(await words.next() == .connecting)
+    #expect(await words.next() == .lost(.notAnswering, again: .seconds(600)))
+    await live.now()
+    #expect(await words.next() == .connecting)
+    await live.stop()
+  }
+
+  @Test(.timeLimit(.minutes(1))) func whoeverListensMayJustGoAway() async throws {
+    let server = FakeServer { _, _ in .pours([Self.ready], stays: false) }
+    weak var gone: Live?
+    do {
+      let live = Live(try connection(server), rules: Self.rules())
+      gone = live
+      let reads = Task { for await _ in await live.words() {} }
+      #expect(await eventually { server.asked.count > 2 })
+      reads.cancel()
+    }
+    #expect(await eventually { gone == nil })
+    let asked = server.asked.count
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(server.asked.count == asked)
   }
 
   @Test(.timeLimit(.minutes(1))) func outOfSightItIsLetGoAndBackItBeginsAnew() async throws {

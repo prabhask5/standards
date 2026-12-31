@@ -212,20 +212,21 @@ def capabilities(app: App, part: str = "") -> list[str]:
 # ---- The Xcode project ----------------------------------------------------------------------------
 
 
-def package(app: App, tests: bool) -> str:
-    """The Swift package of what has no screen, which Linux builds too, and of the module every app gets."""
+def package(app: App, tests: bool, preview: bool = False) -> str:
+    """The Swift package of what has no screen, which Linux builds too, and of the modules every app gets."""
     q = json.dumps
     names = {p: re.sub(r"\.git$", "", a).rstrip("/").rpartition("/")[2] for p, (a, _) in app.packages.items()}
     needs = ", ".join(f".product(name: {q(p)}, package: {q(names[p])})" for p in app.packages)
     strict = "swiftSettings: [.treatAllWarnings(as: .error)]"
     needs = ", ".join(x for x in ('"Wire"', needs) if x)
+    steps = '.define("STEPS")' if preview else '.define("STEPS", .when(configuration: .debug))'  # as the app has it (`released`)
     lines = ["// swift-tools-version: 6.2", "import PackageDescription", "", "var products: [Product] = []", "var targets: [Target] = []",
              'products.append(.library(name: "Wire", targets: ["Wire"]))', f'targets.append(.target(name: "Wire", {strict}))']
     if app.core:
         lines += ['products.append(.library(name: "Core", targets: ["Core"]))', f'targets.append(.target(name: "Core", dependencies: [{needs}], {strict}))']
         if tests:
             lines.append('targets.append(.testTarget(name: "CoreTests", dependencies: ["Core"]))')
-    lines += ["#if !os(Linux)", 'products.append(.library(name: "Standards", targets: ["Standards"]))', f'targets.append(.target(name: "Standards", dependencies: ["Wire"], {strict}))', "#endif", "",
+    lines += ["#if !os(Linux)", 'products.append(.library(name: "Standards", targets: ["Standards"]))', f'targets.append(.target(name: "Standards", dependencies: ["Wire"], swiftSettings: [.treatAllWarnings(as: .error), {steps}]))', "#endif", "",
               f'let package = Package(name: "Kit", platforms: [.iOS({q(IOS)}), .macOS("26.0")], products: products,',
               "  dependencies: [" + ", ".join(f".package(url: {q(a)}, exact: {q(v)})" for a, v in sorted(set(app.packages.values()))) + "],", "  targets: targets, swiftLanguageModes: [.v6])", ""]
     return "\n".join(lines)
@@ -234,9 +235,30 @@ def package(app: App, tests: bool) -> str:
 def released(app: App) -> dict:
     """How the app is built that people install. Its steps are for the tests, the pictures and the previews: their code
     stands in `#if STEPS`, and their files are left out here."""
-    demo = app.ios / "App/Demo"
-    files = sorted(f.name for f in demo.iterdir() if f.suffix != ".swift") if demo.is_dir() else []
-    return {"SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited)", "EXCLUDED_SOURCE_FILE_NAMES": [f"*/App/Demo/{n}" for n in files]}
+    return {"SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited)", "EXCLUDED_SOURCE_FILE_NAMES": [f"*/App/{f.relative_to(app.ios / 'App')}" for f in of_the_steps(app.root)]}
+
+
+def of_the_steps(root: Path) -> list[Path]:
+    """The files of App/Demo that are no Swift, in its folders too."""
+    return sorted(f for f in (root / "ios/App/Demo").rglob("*") if f.is_file() and f.suffix != ".swift" and f.name != ".DS_Store")
+
+
+def shown_to_all(text: str, wanted: re.Pattern) -> list[int]:
+    """The lines of Swift that have this and are compiled without `STEPS` too."""
+    out, inside = [], []  # for each #if around a line: whether STEPS alone lets it in
+    for n, line in enumerate(re.sub(r"/\*.*?\*/", lambda m: "\n" * m[0].count("\n"), text, flags=re.S).splitlines(), 1):
+        word = re.match(r"\s*#(if|elseif|else|endif)\b\s*(.*)", line)
+        code = line.split("//")[0].strip()
+        if not word:
+            if code and not any(inside) and wanted.search(code):
+                out.append(n)
+        elif word[1] == "if":
+            inside.append(bool(re.match(r"STEPS\s*(&&|//|$)", word[2])))
+        elif word[1] == "endif":
+            del inside[-1:]
+        elif inside:
+            inside[-1] = word[1] == "elseif" and bool(re.match(r"STEPS\s*(&&|//|$)", word[2]))
+    return out
 
 
 def uid(*parts: str) -> str:
@@ -352,7 +374,7 @@ def write(app: App, at: Path, preview: bool = False, budgets: bool = True) -> Pa
         shutil.copytree(app.ios / "Tests/Core", kit / "Tests/CoreTests")
     for module in ("Standards", "Wire"):
         shutil.copytree(KIT / "iphone" / module, kit / "Sources" / module)
-    (kit / "Package.swift").write_text(package(app, tests))
+    (kit / "Package.swift").write_text(package(app, tests, preview))
     here = at / "App.xcodeproj"
     made = project(app, at, budgets, preview)
     names = [o["name"] for o in made["objects"].values() if o["isa"] == "PBXNativeTarget" and "bundle" in o["productType"]]

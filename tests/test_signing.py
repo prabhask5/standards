@@ -388,6 +388,18 @@ class Signing(unittest.TestCase):
             self.assertNotRegex(line, r"(?i)notes|secret|alex")
 
 
+class Dressed(unittest.TestCase):
+    def test_a_version_from_before_loses_its_steps_and_a_preview_keeps_them(self):
+        for what, there in (({"version": "1.0.0"}, False), ({"pull": 7}, True)):
+            with tempfile.TemporaryDirectory() as d:
+                at = Path(d) / "App.app"
+                at.mkdir()
+                (at / "steps.json").write_text("[]")
+                (at / "Info.plist").write_bytes(plistlib.dumps({}))
+                signing.dress(at, iphone.App("Notes", "notes"), {**what, "build": 1, "updates": "", "key": "", "ends": ""})
+                self.assertEqual((at / "steps.json").exists(), there)
+
+
 class Numbers(unittest.TestCase):
     def test_the_next_version(self):
         self.assertEqual(signing.next_version({}), "1.0.0")

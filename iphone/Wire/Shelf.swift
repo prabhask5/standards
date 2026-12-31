@@ -1,5 +1,9 @@
 import Foundation
 
+#if canImport(Glibc)
+  import Glibc
+#endif
+
 public typealias Row = [String: JSON]
 
 /// Something the owner did, that is shown at once and sent when it can be.
@@ -40,7 +44,10 @@ public struct Change: Equatable, Sendable, Identifiable {
 public struct Arrival: Equatable, Sendable {
   /// What `Shelf.asks()` gave before the first page was asked for.
   public let asked: Int
-  /// It begins anew: whatever is not in this pull is gone.
+  /// The first page of its pull. One before it that was cut off is forgotten then.
+  public let isFirst: Bool
+  /// Its pull begins anew: whatever is not in it is gone. Said of each of its pages. Its marks count from the last page
+  /// on, so that one that was cut off is asked for anew.
   public let anew: Bool
   /// No page comes after it.
   public let isLast: Bool
@@ -50,10 +57,12 @@ public struct Arrival: Equatable, Sendable {
   public let marks: Row
 
   public init(
-    asked: Int, anew: Bool = false, isLast: Bool = true, rows: [String: [String: Row]] = [:],
+    asked: Int, anew: Bool = false, isFirst: Bool = true, isLast: Bool = true,
+    rows: [String: [String: Row]] = [:],
     gone: [String: [String]] = [:], marks: Row = [:]
   ) {
     self.asked = asked
+    self.isFirst = isFirst
     self.anew = anew
     self.isLast = isLast
     self.rows = rows
@@ -75,6 +84,15 @@ public struct Holding: Equatable, Sendable {
   struct Base: Equatable, Sendable {
     var rows: [String: [String: Row]] = [:]
     var marks: Row = [:]
+
+    mutating func take(_ page: Arrival) {
+      for (table, new) in page.rows { rows[table, default: [:]].merge(new) { $1 } }
+      for (table, ids) in page.gone { for id in ids { rows[table]?[id] = nil } }
+    }
+  }
+  struct Next: Equatable, Sendable {
+    var base = Base()
+    let isShown: Bool
   }
   struct Landed: Equatable, Sendable {
     let change: Change
@@ -83,8 +101,9 @@ public struct Holding: Equatable, Sendable {
 
   /// The server's word.
   var base = Base()
-  /// A pull that begins anew, until its last page: what is shown stays meanwhile.
-  var next: Base?
+  /// A pull that begins anew, until its last page. What is shown stays meanwhile, but where there was nothing: then its
+  /// rows are shown as they come, and only its marks wait here.
+  var next: Next?
   /// Not sent yet, in order.
   public internal(set) var waiting: [Change] = []
   /// Taken by the server, and not come back yet.
@@ -147,22 +166,23 @@ public struct Holding: Equatable, Sendable {
 
   private mutating func arrive(_ page: Arrival) -> Set<String> {
     var touched = Set(page.rows.keys).union(page.gone.keys)
-    // (The very first pull is shown page by page: there is nothing to keep in its place.)
-    if page.anew, next == nil, !base.rows.isEmpty { next = Base() }
-    let aside = next != nil
-    var to = next ?? base
-    for (table, rows) in page.rows { to.rows[table, default: [:]].merge(rows) { $1 } }
-    for (table, ids) in page.gone { for id in ids { to.rows[table]?[id] = nil } }
-    to.marks.merge(page.marks) { $1 }
-    if aside, !page.isLast {
-      next = to
-      return []
+    if page.isFirst { next = page.anew ? Next(isShown: base.rows.isEmpty) : nil }
+    if var new = next, page.anew {
+      new.base.marks.merge(page.marks) { $1 }
+      if new.isShown { base.take(page) } else { new.base.take(page) }
+      next = page.isLast ? nil : new
+      if page.isLast {
+        touched.formUnion(base.rows.keys)
+        base = Base(rows: new.isShown ? base.rows : new.base.rows, marks: new.base.marks)
+      } else if !new.isShown {
+        return []
+      }
+    } else if page.anew {
+      return []  // its first page never came: it is asked for anew
+    } else {
+      base.take(page)
+      base.marks.merge(page.marks) { $1 }
     }
-    if aside {
-      touched.formUnion(base.rows.keys)
-      next = nil
-    }
-    base = to
     if page.isLast {
       let there = landed.filter { $0.step <= page.asked }
       touched.formUnion(there.flatMap { $0.change.touches.map(\.table) })
@@ -173,7 +193,7 @@ public struct Holding: Equatable, Sendable {
 }
 
 /// Keeps a `Holding` in a file: each change is one record at its end, written before it is shown, so that whatever ends
-/// the app, what was typed is there. A record that was cut off is dropped with nothing else.
+/// the app, what was typed is there. A record that was cut off at the end is dropped with nothing else.
 public actor Shelf {
   public enum Wrong: Error, Equatable, Sendable {
     /// A newer version of the app wrote it. It was put aside and is not written over.
@@ -181,6 +201,10 @@ public actor Shelf {
   }
 
   static let mark = Data("shelf\u{1}".utf8)
+
+  /// The file as it was, where a part of it could not be read: what else was in it is here. The next pull has no marks
+  /// to go on from, and begins anew.
+  public nonisolated let damaged: URL?
 
   private let file: URL
   private var handle: FileHandle
@@ -190,6 +214,7 @@ public actor Shelf {
   private var fresh: UInt64
   private var listeners: [Int: AsyncStream<Set<String>>.Continuation] = [:]
   private var count = 0
+  private var isBroken = false
 
   /// Everything that is in memory now. A value: it stays as it was while the shelf goes on.
   public var now: Holding { holding }
@@ -201,21 +226,30 @@ public actor Shelf {
     self.file = file
     var found = Holding()
     var good = 0
-    if let data = try? Data(contentsOf: file), !data.isEmpty {
-      if data.starts(with: Self.mark) {
-        good = Self.mark.count
-        while let (record, next) = Self.record(in: data, at: good) {
-          guard let entry = JSON(parsing: record).flatMap(Holding.Entry.init(json:)) else {
-            // Whole, and not to be understood: only a newer version writes that.
-            throw try Self.putAside(file)
-          }
-          _ = found.take(entry)
-          good = next
-        }
-      } else {
-        throw try Self.putAside(file)
+    var copy: URL?
+    let data: Data
+    do {
+      data = try Data(contentsOf: file)
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      data = Data()  // and only then it is a new one: what cannot be read now may be read later
+    }
+    if !data.isEmpty {
+      guard data.starts(with: Self.mark) else { throw try Self.putAside(file) }
+      let (entries, end, isWhole) =
+        try Self.entries(in: data) ?? { throw try Self.putAside(file) }()
+      for entry in entries { _ = found.take(entry) }
+      good = end
+      if !isWhole {
+        let to = Self.beside(file, "damaged")
+        try files.copyItem(at: file, to: to)
+        copy = to
+        found.next = nil
+        found.base.marks = [:]
+        try Self.whole(found).write(to: file, options: .atomic)
+        good = try Data(contentsOf: file).count
       }
     }
+    damaged = copy
     if good == 0 {
       try Self.mark.write(to: file, options: .atomic)
       good = Self.mark.count
@@ -254,15 +288,19 @@ public actor Shelf {
   /// Signed out: nothing of it stays.
   public func clear() throws {
     let tables = Set(holding.base.rows.keys)
+    try rewrite(Holding())
     holding = Holding()
-    try rewrite()
     tell(tables)
   }
 
   // MARK: The file
 
+  /// For a test: the disk is full.
+  func breaks(_ now: Bool) { isBroken = now }
+
   private func keep(_ entry: Holding.Entry) throws {
     let record = Self.framed(entry.json.data)
+    if isBroken { throw CocoaError(.fileWriteOutOfSpace) }
     do {
       try handle.write(contentsOf: record)
       try handle.synchronize()
@@ -273,32 +311,72 @@ public actor Shelf {
     }
     end += UInt64(record.count)
     let tables = holding.take(entry)
-    if end > max(fresh * 3, 1_000_000) { try? rewrite() }
+    if end > max(fresh * 3, 1_000_000), (try? rewrite(holding)) == nil {
+      fresh = end  // no room for a second one now: the file goes on as it is
+    }
     tell(tables)
   }
 
   private func tell(_ tables: Set<String>) { for tap in listeners.values { tap.yield(tables) } }
 
-  /// The file anew, with what counts alone. The old one stays until the new one is whole.
-  private func rewrite() throws {
-    let whole = Self.mark + Self.framed(Holding.Entry.whole(holding).json.data)
-    try whole.write(to: file, options: .atomic)
-    Self.protect(file)
-    let new = try FileHandle(forUpdating: file)
-    try new.seekToEnd()
+  private static func whole(_ holding: Holding) -> Data {
+    mark + framed(Holding.Entry.whole(holding).json.data)
+  }
+
+  /// The file anew, with what counts alone. The new one is whole and open before it takes the place of the old one: a
+  /// handle of a file that is gone would take every change and keep none.
+  private func rewrite(_ holding: Holding) throws {
+    let whole = Self.whole(holding)
+    let beside = file.appendingPathExtension("new")
+    let new: FileHandle
+    do {
+      try whole.write(to: beside)
+      Self.protect(beside)
+      new = try FileHandle(forUpdating: beside)
+      try new.seekToEnd()
+      try new.synchronize()
+      guard rename(beside.path, file.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    } catch {
+      try? FileManager.default.removeItem(at: beside)
+      throw error
+    }
     try? handle.close()
     handle = new
     end = UInt64(whole.count)
     fresh = end
   }
 
-  private static func putAside(_ file: URL) throws -> Wrong {
-    var to = file.appendingPathExtension("newer")
+  /// Every record there is, where the last one ends, and whether nothing between them was lost. One that is cut off at
+  /// the end was being written as the app ended. Nil: only a newer version writes what is whole and not understood.
+  private static func entries(in data: Data) throws -> ([Holding.Entry], Int, Bool)? {
+    var (out, at, end, isWhole) = ([Holding.Entry](), mark.count, mark.count, true)
+    while at < data.count {
+      if let (body, next) = record(in: data, at: at), !body.isEmpty {
+        guard let entry = JSON(parsing: body).flatMap(Holding.Entry.init(json:)) else { return nil }
+        if at != end { isWhole = false }
+        out.append(entry)
+        at = next
+        end = next
+      } else {
+        if at == end, isComplete(in: data, at: at) { isWhole = false }
+        at += 1  // the next one begins somewhere after it
+      }
+    }
+    return (out, end, isWhole)
+  }
+
+  private static func beside(_ file: URL, _ word: String) -> URL {
+    var to = file.appendingPathExtension(word)
     var n = 1
     while FileManager.default.fileExists(atPath: to.path) {
       n += 1
-      to = file.appendingPathExtension("newer-\(n)")
+      to = file.appendingPathExtension("\(word)-\(n)")
     }
+    return to
+  }
+
+  private static func putAside(_ file: URL) throws -> Wrong {
+    let to = beside(file, "newer")
     try FileManager.default.moveItem(at: file, to: to)
     return .newer(putAside: to)
   }
@@ -320,16 +398,19 @@ public actor Shelf {
     return out + body
   }
 
+  private static func number(in data: Data, at: Int) -> UInt32 {
+    (0..<4).reduce(0) { $0 | UInt32(data[data.startIndex + at + $1]) << (8 * UInt32($1)) }
+  }
+  /// As many bytes as it says are there, whatever they are.
+  private static func isComplete(in data: Data, at start: Int) -> Bool {
+    start + 8 <= data.count && Int(number(in: data, at: start)) <= data.count - start - 8
+  }
   static func record(in data: Data, at start: Int) -> (Data, Int)? {
-    func number(_ at: Int) -> UInt32 {
-      (0..<4).reduce(0) { $0 | UInt32(data[data.startIndex + at + $1]) << (8 * UInt32($1)) }
-    }
-    guard start + 8 <= data.count else { return nil }
-    let size = Int(number(start))
-    guard size <= data.count - start - 8 else { return nil }
+    guard isComplete(in: data, at: start) else { return nil }
+    let size = Int(number(in: data, at: start))
     let from = data.startIndex + start + 8
     let body = data[from..<(from + size)]
-    return sum(body) == number(start + 4) ? (Data(body), start + 8 + size) : nil
+    return sum(body) == number(in: data, at: start + 4) ? (Data(body), start + 8 + size) : nil
   }
 
   private static let table: [UInt32] = (0..<256).map { n in

@@ -10,12 +10,15 @@ import Testing
       touches: [.init("thoughts", row, fields)], at: Date(timeIntervalSince1970: 0))
   }
   static func page(
-    _ rows: [String: Row], asked: Int = 0, anew: Bool = false, last: Bool = true, seq: Int64 = 1
+    _ rows: [String: Row], asked: Int = 0, anew: Bool = false, first: Bool = true,
+    last: Bool = true,
+    seq: Int64 = 1
   )
     -> Arrival
   {
     Arrival(
-      asked: asked, anew: anew, isLast: last, rows: ["thoughts": rows], marks: ["seq": .int(seq)])
+      asked: asked, anew: anew, isFirst: first, isLast: last, rows: ["thoughts": rows],
+      marks: ["seq": .int(seq)])
   }
 
   let file = folder().appendingPathComponent("feed.shelf")
@@ -65,12 +68,84 @@ import Testing
     try await shelf.arrived(Self.page(["a": ["body": "new"]], anew: true, last: false, seq: 8))
     #expect(await shelf.now.rows("thoughts").count == 2)
     #expect(await shelf.now.marks["seq"] == 5)
+    try await shelf.arrived(Self.page(["c": ["body": "c"]], anew: true, first: false, seq: 9))
+    #expect(await shelf.now.rows("thoughts").mapValues { $0["body"] } == ["a": "new", "c": "c"])
+    #expect(await shelf.now.marks["seq"] == 9)
+  }
+
+  @Test(arguments: [false, true]) func onePullThatWasCutOffIsForgottenByTheNext(anew: Bool)
+    async throws
+  {
+    let shelf = try Shelf(at: file)
+    try await shelf.arrived(Self.page(["a": ["body": "a"], "b": ["body": "b"]], seq: 5))
+    try await shelf.arrived(
+      Self.page(["a": ["body": "a"], "x": ["body": "x"]], anew: true, last: false, seq: 8))
     // The app was ended in the middle: it asks again from where it really is.
     let again = try Shelf(at: file)
     #expect(await again.now.marks["seq"] == 5)
-    try await again.arrived(Self.page(["c": ["body": "c"]], seq: 9))
-    #expect(await again.now.rows("thoughts").keys.sorted() == ["a", "c"])
+    try await again.arrived(Self.page(["c": ["body": "c"]], anew: anew, seq: 9))
+    #expect(await again.now.rows("thoughts").keys.sorted() == (anew ? ["c"] : ["a", "b", "c"]))
     #expect(await again.now.marks["seq"] == 9)
+  }
+
+  @Test func theFirstPullOfAllIsShownAsItComesAndCountsWhenItIsWhole() async throws {
+    let shelf = try Shelf(at: file)
+    try await shelf.arrived(Self.page(["a": ["body": "a"]], anew: true, last: false, seq: 8))
+    #expect(await shelf.now.rows("thoughts").count == 1)
+    #expect(try await Shelf(at: file).now.marks.isEmpty, "the rest would never be asked for")
+    try await shelf.arrived(
+      Arrival(asked: 0, anew: true, isFirst: false, rows: ["thoughts": ["b": [:]]]))
+    #expect(try await Shelf(at: file).now.marks["seq"] == 8)
+    #expect(await shelf.now.rows("thoughts").count == 2)
+  }
+
+  @Test func whatCannotBeReadIsNotTakenForNothing() async throws {
+    // It leads to itself, so that nobody can read it, also who may read everything; and it could be written over.
+    try FileManager.default.createDirectory(
+      at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: file, withDestinationURL: file)
+    #expect(throws: CocoaError.self) { try Shelf(at: file) }
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: file.path) == file.path)
+  }
+
+  @Test func aDamagedRecordTakesNoOtherWithIt() async throws {
+    let shelf = try Shelf(at: file)
+    try await shelf.arrived(Self.page(["r": ["body": "r"]], seq: 5))
+    var ends = [try Data(contentsOf: file).count]
+    for n in 1...4 {
+      try await shelf.did(Self.edit("\(n)", "a", ["n": .int(Int64(n))]))
+      ends.append(try Data(contentsOf: file).count)
+    }
+    let whole = try Data(contentsOf: file)
+    // In its words, in its sum, in its length, and in the last one of all.
+    for (spot, left) in [
+      (ends[1] + 20, ["1", "3", "4"]), (ends[1] + 5, ["1", "3", "4"]),
+      (ends[1] + 1, ["1", "3", "4"]),
+      (ends[3] + 20, ["1", "2", "3"]),
+    ] {
+      var bad = whole
+      bad[spot] ^= 1
+      try bad.write(to: file)
+      let found = try Shelf(at: file)
+      #expect(await found.now.waiting.map(\.id) == left, "\(spot)")
+      #expect(await found.now.rows("thoughts")["r"] != nil)
+      #expect(
+        await found.now.marks.isEmpty, "what the server said may be in the lost one: pull anew")
+      #expect(try Data(contentsOf: #require(found.damaged)) == bad)
+      #expect(try Shelf(at: file).damaged == nil)
+      #expect(try await Shelf(at: file).now.waiting.map(\.id) == left)
+    }
+  }
+
+  @Test func aFileThatCannotBeWrittenAnewGoesOnAsItIs() async throws {
+    let shelf = try Shelf(at: file)
+    // Nothing can be written beside it: a folder with something in it has the name.
+    let beside = file.appendingPathExtension("new")
+    try FileManager.default.createDirectory(
+      at: beside.appendingPathComponent("x"), withIntermediateDirectories: true)
+    let long = JSON.text(String(repeating: "x", count: 400_000))
+    for n in 1...5 { try await shelf.did(Self.edit("\(n)", "a", ["t": long])) }
+    #expect(try await Shelf(at: file).now.waiting.count == 5)
   }
 
   @Test func whereverTheFileIsCutAllBeforeIsThere() async throws {
@@ -124,6 +199,19 @@ import Testing
     #expect(await changes.next() == ["thoughts"])
     try await shelf.taken("1")
     #expect(await changes.next() == [])
+  }
+
+  @Test func aLongKeyIsKeptAndNoOtherIsTakenForIt() async throws {
+    let at = folder()
+    let last = LastState(in: at)
+    let long = String(repeating: "pulls/", count: 60)
+    await last.keep(Data("1".utf8), for: long + "1")
+    await last.keep(Data("2".utf8), for: long + "2")
+    await last.write()
+    let again = LastState(in: at)
+    #expect(await again.last(long + "1")?.body == Data("1".utf8))
+    #expect(await again.last(long + "2")?.body == Data("2".utf8))
+    #expect(await again.last(long + "3") == nil)
   }
 
   @Test func theLastStateIsThereNextTimeAndGoesAltogether() async throws {
@@ -239,5 +327,73 @@ import Testing
     #expect(await shelf.now.waiting.count == 2)
     await box.signedIn()
     #expect(await eventually { await shelf.now.waiting.isEmpty })
+  }
+
+  /// A full disk, as far as a program can tell: every write to it fails.
+  @Test(.timeLimit(.minutes(1))) func whatCannotBeWrittenDownIsNotSentAgainAndAgain() async throws {
+    let (shelf, sent) = (try await Self.filled(2), Sent())
+    await shelf.breaks(true)
+    let box = Outbox(shelf, most: 100, first: .milliseconds(20), longest: .milliseconds(20)) {
+      some in
+      _ = await sent.add(some)
+      return Dictionary(uniqueKeysWithValues: some.map { ($0.id, Outbox.Answer.taken) })
+    }
+    await box.now()
+    #expect(await eventually { await box.state == .pausing(.notKept, .milliseconds(20)) })
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(await sent.all == [["1", "2"]])
+    #expect(await shelf.now.waiting.count == 2)
+    await shelf.breaks(false)
+    #expect(await eventually { await shelf.now.waiting.isEmpty })
+    #expect(await sent.all == [["1", "2"]])
+  }
+
+  @Test(.timeLimit(.minutes(1))) func stoppedAndAskedToGoOnItGoesOn() async throws {
+    let (shelf, sent) = (try await Self.filled(1), Sent())
+    let (gate, open) = AsyncStream<Void>.makeStream()
+    let box = Outbox(shelf, most: 100, first: .seconds(600), longest: .seconds(600)) { some in
+      if await sent.add(some) == 1 {
+        for await _ in gate { break }
+        throw Trouble.unanswered
+      }
+      return [some[0].id: Outbox.Answer.taken]
+    }
+    await box.now()
+    #expect(await eventually { await sent.all.count == 1 })
+    await box.stop()
+    await box.now()
+    open.yield()
+    #expect(await eventually { await shelf.now.waiting.isEmpty })
+    #expect(await sent.all == [["1"], ["1"]])
+  }
+
+  @Test(.timeLimit(.minutes(1))) func aServerThatSaidHowLongIsNotHurried() async throws {
+    let (shelf, sent) = (try await Self.filled(1), Sent())
+    let box = Outbox(shelf, most: 100, first: .milliseconds(1)) { some in
+      _ = await sent.add(some)
+      throw Trouble.wait(seconds: 600, .init(status: 429, code: "", message: ""))
+    }
+    await box.now()
+    #expect(await eventually { if case .pausing = await box.state { true } else { false } })
+    for _ in 0..<5 { await box.now() }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await sent.all.count == 1)
+    await box.stop()
+  }
+
+  @Test(.timeLimit(.minutes(1))) func aProxysWordLeavesEverythingWaiting() async throws {
+    let shelf = try await Self.filled(3)
+    let one = try connection(
+      FakeServer { _, _ in .says(reply(404, "404 page not found", ["Content-Type": "text/plain"])) }
+    )
+    let box = Outbox(shelf, most: 100, first: .seconds(600), longest: .seconds(600)) { _ in
+      try await one.act("POST", "notes")
+      return [:]
+    }
+    await box.now()
+    #expect(await eventually { if case .pausing = await box.state { true } else { false } })
+    #expect(await shelf.now.waiting.count == 3)
+    #expect(await shelf.now.refused.isEmpty)
+    await box.stop()
   }
 }

@@ -8,6 +8,8 @@ public actor LastState {
     public let etag: String?
     /// When the server said it.
     public let at: Date
+    /// Which it is: the name of a file has room for the beginning of a long one alone.
+    let key: String
   }
 
   private let folder: URL
@@ -23,7 +25,7 @@ public actor LastState {
   }
 
   public func keep(_ body: Data, etag: String? = nil, for key: String, at: Date = Date()) {
-    held[key] = Kept(body: body, etag: etag, at: at)
+    held[key] = Kept(body: body, etag: etag, at: at, key: key)
     unwritten.insert(key)
     guard writing == nil else { return }
     writing = Task { [every] in
@@ -35,7 +37,7 @@ public actor LastState {
   public func last(_ key: String) -> Kept? {
     if let it = held[key] { return it }
     guard let data = try? Data(contentsOf: place(key)),
-      let it = try? PropertyListDecoder().decode(Kept.self, from: data)
+      let it = try? PropertyListDecoder().decode(Kept.self, from: data), it.key == key
     else { return nil }
     held[key] = it
     return it
@@ -53,17 +55,17 @@ public actor LastState {
       about.isExcludedFromBackup = true
       try? here.setResourceValues(about)
     #endif
-    for key in unwritten {
+    for key in Array(unwritten) {
       guard let kept = held[key], let data = try? PropertyListEncoder().encode(kept) else {
         continue
       }
       #if os(iOS)
-        try? data.write(to: place(key), options: [.atomic, .completeFileProtection])
+        let how: Data.WritingOptions = [.atomic, .completeFileProtection]
       #else
-        try? data.write(to: place(key), options: .atomic)
+        let how: Data.WritingOptions = .atomic
       #endif
+      if (try? data.write(to: place(key), options: how)) != nil { unwritten.remove(key) }
     }
-    unwritten = []
   }
 
   public func forgetAll() {
@@ -75,6 +77,10 @@ public actor LastState {
   }
 
   private func place(_ key: String) -> URL {
-    folder.appendingPathComponent(key.utf8.map { String(format: "%02x", $0) }.joined())
+    let sum = key.utf8.reduce(UInt64(0xcbf2_9ce4_8422_2325)) {
+      ($0 ^ UInt64($1)) &* 0x100_0000_01b3
+    }
+    let begins = key.utf8.prefix(60).map { String(format: "%02x", $0) }.joined()
+    return folder.appendingPathComponent(begins + "-" + String(sum, radix: 16))
   }
 }

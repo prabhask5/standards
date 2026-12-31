@@ -17,15 +17,19 @@ public enum Standards {
     return number > 0 ? number : nil
   }
 
-  /// The step of the demo the app opens with, or nil when it opens as itself: the one it was told
-  /// (`-demo <id>`), and in a preview the first, until `leaveDemo()`.
+  /// The step the app opens with, or nil when it opens as itself: the one it was told (`-demo <id>`), and in a
+  /// preview the first, until `leaveDemo()`. Always nil in an app people install.
   public static var demo: String? {
     #if targetEnvironment(simulator)
       _ = Measure.asked
     #endif
-    if let told = argument("-demo") { return told }
-    return preview != nil && !UserDefaults.standard.bool(forKey: "standards.demo.left")
-      ? steps.first?.id : nil
+    #if STEPS
+      if let told = argument("-demo") { return told }
+      return preview != nil && !UserDefaults.standard.bool(forKey: "standards.demo.left")
+        ? steps.first?.id : nil
+    #else
+      return nil
+    #endif
   }
 
   /// The owner of a preview went on to the app itself; it opens there from now on.
