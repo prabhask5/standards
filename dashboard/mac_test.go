@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -211,6 +213,68 @@ func TestWhatIsStoppedWhileItWaitsNeverBegins(t *testing.T) {
 	b.says.Plugged = true
 	if g := b.next().Work; done(g) != "npm test" {
 		t.Fatalf("the Mac was given: %s", done(g))
+	}
+}
+
+// The log has all that happened there, a page at a time, and one that is read stands still.
+func TestTheLogOfTheMac(t *testing.T) {
+	w := signedIn(t)
+	b := w.aMac()
+	id, secret := w.onMac("alex/atlas")
+	for i := range 23 {
+		w.wants(id, secret, "npm", fmt.Sprint("test ", i))
+		for _, x := range b.next().Work {
+			b.came(x, 0)
+		}
+	}
+	page := func(ask string) (out MacLog) {
+		t.Helper()
+		if code, text := w.ask("GET", "mac/log"+ask, nil, &out); code != 200 {
+			t.Fatalf("%d %s", code, text)
+		}
+		return
+	}
+	says := func(e MacLogged) string {
+		switch {
+		case e.Event != nil:
+			return strings.TrimSpace(e.Event.Repo + " " + e.Event.Text)
+		case e.Waits != nil:
+			return "waits " + e.Waits.What
+		}
+		return e.Command.Command.Run
+	}
+	one := page("")
+	if one.Page != 1 || one.Pages != 3 || one.Next != 10 || len(one.Entries) != 10 || says(one.Entries[0]) != "npm test 22" {
+		t.Fatalf("%+v", one)
+	}
+	until := "until=" + url.QueryEscape(one.Entries[0].At.Format(time.RFC3339Nano))
+	two := page("?from=10&" + until)
+	if last := page("?from=20"); last.Page != 3 || last.Pages != 3 || last.Next != 0 || len(last.Entries) != 3 {
+		t.Errorf("%+v", last)
+	}
+	w.wants(id, secret, "npm", "more")
+	b.next()
+	b.says.Phones = []MacPhone{{Line: id, Name: "iPhone 18 Pro", Since: time.Now()}}
+	b.next()
+	b.says.Phones, b.says.Version = nil, "2"
+	b.next()
+	w.ask("POST", "mac/pause", MacDo{}, nil)
+	w.wants(id, secret, "npm", "last")
+	got := []string{}
+	for _, e := range page("?most=6").Entries {
+		got = append(got, says(e))
+	}
+	if want := []string{"npm more", "waits npm last", "Paused", "alex/atlas Its iPhone was turned off", "Updated itself to version 2", "alex/atlas Its iPhone is on"}; !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	if again := page("?from=10&" + until); again.Page != 2 || again.Pages != 3 || says(again.Entries[0]) != says(two.Entries[0]) || says(again.Entries[9]) != says(two.Entries[9]) {
+		t.Errorf("the page moved: %+v", again)
+	}
+	if past := page("?from=500"); len(past.Entries) != 0 || past.Next != 0 {
+		t.Errorf("past its end: %+v", past)
+	}
+	if none := page("?repo=alex/harbor"); len(none.Entries) != 0 || none.Pages != 1 || !slices.Equal(none.Repos, []string{"alex/atlas"}) {
+		t.Errorf("%+v", none)
 	}
 }
 
