@@ -18,7 +18,7 @@ With a sign-in in front of the dashboard, such as Cloudflare Access, `/mcp`, `/o
 |---|---|
 | Read everything | Always. Pull requests with their conversation and changes, runs and each failure, tests, repositories, machines, iPhone apps, the log |
 | Everyday things | Run again, try, stop, take in the base branch, quarantine a test, run a command on a machine, send an app |
-| Lasting things | Merge ("Merge anyway" too, where you have it on), close, release, take a release back, let a repository join or leave, change settings, disconnect the Mac |
+| Lasting things | Merge ("Merge anyway" too, where you have it on), close, release, take a release back, let a repository join or leave, share an app with somebody or stop it, change settings, disconnect the Mac |
 
 Both switches are on when you connect, and each can be turned off, then or later under **Settings → Connected agents**. There you also see when an agent last did something. **Disconnect** ends its access at once.
 

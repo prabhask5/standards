@@ -463,8 +463,8 @@ func TestEveryDeedHasARoute(t *testing.T) {
 	}
 	for _, d := range deeds {
 		for _, kind := range d.on {
-			if kind == "app" || kind == "machine" || d.name == "try" || d.name == "change" {
-				continue // (what they are about is not here: apps_test.go and machines_test.go have those)
+			if kind == "app" || kind == "apps" || kind == "person" || kind == "machine" || d.name == "try" || d.name == "change" {
+				continue // (what they are about is not here: apps_test.go, sharing_test.go and machines_test.go have those)
 			}
 			method, path, _, err := d.asks(a, spot{kind: kind, repo: repo, id: "7"})
 			if kind == "tests" && d.name != "let-all-out" {

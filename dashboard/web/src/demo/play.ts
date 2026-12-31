@@ -71,7 +71,7 @@ export const heading = (words: string) => () =>
 export function field(what: Find): HTMLInputElement | HTMLSelectElement | undefined {
   if (typeof what !== "string" || /^[.#[]/.test(what)) return find(what) as HTMLInputElement;
   const root = document.querySelector("dialog[open]") ?? document.getElementById("app")!;
-  const all = [...root.querySelectorAll<HTMLInputElement>("input, select")];
+  const all = [...root.querySelectorAll<HTMLInputElement>("input, select, textarea")];
   return all.find((e) => e.getAttribute("aria-label") === what || e.closest("label")?.textContent?.trim().startsWith(what));
 }
 export const targetOf = (p: Part | undefined): HTMLElement | undefined =>

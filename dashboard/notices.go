@@ -17,7 +17,7 @@ import (
 type Notice struct {
 	ID     int64     `json:"id"` // grows with each
 	Kind   string    `json:"kind" one:"needs,ci,system,iphone,merged"`
-	What   string    `json:"what" one:"ready,merged,main,green,release,released,nightly,failed,held,app,phone,ends,trouble,membership,reconciler,github,command,mac,signin"`
+	What   string    `json:"what" one:"ready,merged,main,green,release,released,nightly,failed,held,app,phone,person,ends,trouble,membership,reconciler,github,command,mac,signin"`
 	Mood   string    `json:"mood" one:"good,caution,bad"` // how to look: a check, a warning, a cross
 	Title  string    `json:"title"`
 	Text   string    `json:"text"`

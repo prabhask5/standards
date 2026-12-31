@@ -11,6 +11,13 @@ import Testing
     #expect(Invented.notes.all.count == 3)
   }
 
+  @Test func anAppThatIsNotSharedAnyMoreSaysSoUntilItIs() {
+    Updates.shared.pretend(closed: "Alex")
+    #expect(Updates.shared.closed == "Alex")
+    Updates.shared.pretend()
+    #expect(Updates.shared.closed == nil)
+  }
+
   @Test func whatThePartsShareIsKeptAndForgotten() {
     #expect(Standards.shared.set(["a": 1], for: "test"))
     #expect(Standards.shared.value([String: Int].self, for: "test") == ["a": 1])

@@ -39,11 +39,11 @@ Make it an **application**, not a compose service, so it gets Dokploy's health c
 4. Domain: `ci.example.com`, container port `8080`, HTTPS on.
 5. Health check path: `/health/live`.
 
-With [dokploy-bridge](https://github.com/prabhask5/dokploy-bridge), this description on the application puts Cloudflare Access in front of it and leaves open what GitHub, an uptime monitor, [apps](#for-other-programs) and [connected agents](connector.md) call, and [the demo](#the-demo) (leave out `/api/v1` if you use no app, `/demo` if nobody but you is to see one, and the last four if you connect no agent). Each of these checks for itself who asks:
+With [dokploy-bridge](https://github.com/prabhask5/dokploy-bridge), this description on the application puts Cloudflare Access in front of it and leaves open what GitHub, an uptime monitor, [apps](#for-other-programs) and [connected agents](connector.md) call, and [the demo](#the-demo), and lets people you [share an app](iphone.md#sharing-an-app) with open their page (leave out `/api/v1` if you use no app, `/demo` if nobody but you is to see one, `/get` if you share no app, and the last four if you connect no agent). Each of these checks for itself who asks:
 
 ```
 access: protected
-exempt: /hooks, /api/v1, /demo, /mcp, /oauth/token, /oauth/register, /.well-known
+exempt: /hooks, /api/v1, /demo, /get, /mcp, /oauth/token, /oauth/register, /.well-known
 health: /health
 ```
 
@@ -168,6 +168,7 @@ It compares every answer with [the description](../dashboard/openapi.json) and, 
 | Tests | Failing, flaky, quarantined and slow tests, each with its last runs | Quarantine, let one or all decide again |
 | Metrics | The last 7 days, 30 days or 12 weeks, whichever suits the runs there are, or the one you choose: every run by day and by how long it took, how often main passed, time until the first failure and of a whole run against their targets, waiting for a machine, the cache, what was tried again, where the minutes go. As charts, or as numbers | |
 | Repositories | Each repository: main, nightly, latest release, suites, what the standard asks of it that is not so yet, and its iPhone app: the version, what each iPhone has, until when it opens | Release (one at a time; it says which dependency updates wait and would not be in it), withdraw a release, run the nightly, run one suite on a branch, check its settings; of an iPhone app go back to an earlier version, withdraw the newest, release what is in none, turn its pushes off |
+| iPhone apps | Your [iPhone apps](iphone.md), your iPhones, and whom you [share apps](iphone.md#sharing-an-app) with: what they have, and until when it opens | Install, update and renew; share apps with somebody, copy their link, allow their new iPhone, stop sharing |
 | Your Mac | [Your own Mac](mac.md), under Machines: how it stands, its iPhones live, every command and what it prints, who waits, the past week | Stop one or all, turn an iPhone off, pause it, move who waits, connect it and say what it may be used for (Settings → Your Mac) |
 | Machines | The [machines that stay](machines.md): yours and your agents'. One of them: each command and what it prints, the ports of its servers, the pictures an agent fetched, and the files a command was to keep, for a week also after the machine has ended. Who waits for one, and what for | Move somebody to the front of the line or take them out; run a command, on the machine that is there for the branch or a new one, and be told when it ends; run it again, stop it, download what it left, end a machine |
 | Standards | The runs standards held up (those in which nothing of the repository failed; the metrics count the same), and which commit every repository runs | Have every repository run another commit |

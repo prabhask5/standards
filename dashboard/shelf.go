@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,23 +51,29 @@ type some map[string]any
 
 // Shelf holds the apps, their files, and the iPhones. One lock around all of it: nothing in it can be half true.
 type Shelf struct {
-	mu   sync.Mutex
-	is   shelf
-	said time.Time // when a page last heard of bytes
+	mu    sync.Mutex
+	is    shelf
+	asked []askedWord // apps that were sent to a browser, to learn whose iPhone they are on (guests.go)
+	said  time.Time   // when a page last heard of bytes
 }
 
 type shelf struct {
 	Apps    []*shelfApp            `json:"apps"`
 	Phones  []*shelfPhone          `json:"phones"`
-	On      map[string]string      `json:"on"`      // which iPhone a signed-in browser is on
-	Devices map[string]string      `json:"devices"` // which iPhone calls itself this, to its apps
-	Keys    map[string]shelfKey    `json:"keys"`    // by the sha256 of what was signed into an app
+	People  []*shelfPerson         `json:"people,omitempty"` // whom apps are shared with (people.go)
+	Owner   string                 `json:"owner,omitempty"`  // what they are told the owner is called
+	On      map[string]string      `json:"on"`               // which iPhone a signed-in browser is on
+	Devices map[string]string      `json:"devices"`          // which iPhone calls itself this, to its apps
+	Sure    map[string]bool        `json:"sure,omitempty"`   // of those, the ones that a browser on it said, or that were there before anything was shared
+	Keys    map[string]shelfKey    `json:"keys"`             // by the sha256 of what was signed into an app
 	Links   map[string]*shelfLink  `json:"links"`
 	Invites map[string]shelfInvite `json:"invites"`
 	Apple   struct {
 		Trouble    *phoneTrouble `json:"trouble,omitempty"`
 		Membership string        `json:"membership,omitempty"`
 	} `json:"apple"`
+
+	near map[string]map[string]time.Time // when somebody's page was last open in which network, by their iPhone. It is not kept
 }
 
 // shelfFile is a file of an app, in `apps/`.
@@ -119,7 +126,8 @@ type shelfVersion struct {
 	File    shelfFile   `json:"file"`
 	Gone    bool        `json:"gone,omitempty"` // withdrawn
 	Bundle  string      `json:"bundle"`
-	Phones  []string    `json:"phones"` // that it was signed for
+	Phones  []string    `json:"phones"`          // that it was signed for
+	Needs   string      `json:"needs,omitempty"` // the iOS it needs at least
 }
 
 type shelfPreview struct {
@@ -146,6 +154,7 @@ type shelfHere struct {
 	Version string `json:"version"`
 	Build   int    `json:"build"`
 	At      int64  `json:"at"`
+	Seen    int64  `json:"seen,omitempty"` // when it was opened last
 }
 
 // shelfWant is what somebody pressed, and the next signing does.
@@ -162,7 +171,11 @@ type shelfPhone struct {
 	IOS   string `json:"ios"`
 	Added int64  `json:"added"`
 	Seen  int64  `json:"seen"`
-	State string `json:"state"`
+	State string `json:"state"`           // `asks`: somebody's new one, that the owner has not allowed yet
+	Guest bool   `json:"guest,omitempty"` // somebody's an app is shared with, and not the owner's
+	Was   string `json:"was,omitempty"`   // the fingerprint of one that is gone
+	Gone  int64  `json:"gone,omitempty"`
+	Back  bool   `json:"back,omitempty"` // it was gone once: what is on it is still told so when it goes again
 }
 
 type shelfKey struct {
@@ -183,7 +196,9 @@ type shelfLink struct {
 
 type shelfInvite struct {
 	Until   time.Time `json:"until"`
-	Browser string    `json:"browser"` // that asked for it
+	Browser string    `json:"browser"`          // that asked for it
+	Person  string    `json:"person,omitempty"` // or whom it is for
+	Guest   string    `json:"guest,omitempty"`  // and which browser of theirs
 }
 
 func (s *Server) loadApps() error {
@@ -206,11 +221,27 @@ func (h *shelf) whole() {
 	if h.Keys == nil {
 		h.Keys = map[string]shelfKey{}
 	}
+	if h.Sure == nil {
+		h.Sure = map[string]bool{}
+	}
+	if h.near == nil {
+		h.near = map[string]map[string]time.Time{}
+	}
 	if h.Links == nil {
 		h.Links = map[string]*shelfLink{}
 	}
 	if h.Invites == nil {
 		h.Invites = map[string]shelfInvite{}
+	}
+	for _, p := range h.People {
+		for _, m := range []*map[string]int64{&p.Apps, &p.Left} {
+			if *m == nil {
+				*m = map[string]int64{}
+			}
+		}
+		if p.Took == nil {
+			p.Took = map[string]int{}
+		}
 	}
 	for _, a := range h.Apps {
 		if a.Making == nil {
@@ -286,7 +317,11 @@ func (a *shelfApp) offered() []*shelfVersion {
 func (h *shelf) board() *phoneBoard {
 	b := &phoneBoard{Phones: []boardPhone{}, Apps: []boardApp{}}
 	b.Apple.Trouble, b.Apple.Membership = h.Apple.Trouble, h.Apple.Membership
+	guest := map[string]bool{} // (those are shown with whom they belong to)
 	for _, p := range h.Phones {
+		if guest[p.ID] = p.Guest || p.Gone != 0; guest[p.ID] {
+			continue
+		}
 		b.Phones = append(b.Phones, boardPhone{ID: p.ID, Name: p.Name, State: p.State, Added: p.Added, IOS: p.IOS, Seen: p.Seen})
 	}
 	for _, a := range h.Apps {
@@ -299,6 +334,9 @@ func (h *shelf) board() *phoneBoard {
 			}
 		}
 		for _, x := range a.Here {
+			if guest[x.Phone] {
+				continue
+			}
 			one.Here = append(one.Here, boardHere{Phone: x.Phone, Pull: x.Pull, Version: x.Version, Build: x.Build, At: x.At, Ends: a.Ends[x.Build]})
 		}
 		for _, p := range a.Previews {
@@ -313,23 +351,36 @@ func (h *shelf) board() *phoneBoard {
 
 // changes does something to the shelf, keeps it, and says so everywhere.
 func (s *Server) shelves(change func(h *shelf) error) error {
-	s.shelf.mu.Lock()
-	if err := change(&s.shelf.is); err != nil {
-		s.shelf.mu.Unlock()
-		return err
-	}
-	err := s.store.save(appsFile, &s.shelf.is)
-	raw, _ := json.Marshal(s.shelf.is.board()) // (a copy: what is shown is read without this lock)
-	s.shelf.mu.Unlock()
+	raw, err := s.changed(change)
 	if err != nil {
-		slog.Error("the iPhone apps cannot be kept", "error", err)
-		return errors.New("the data directory cannot be written")
+		return err
 	}
 	var b phoneBoard
 	_ = json.Unmarshal(raw, &b)
 	s.phonesSaid(&b)
 	s.hub.tell("iphone")
 	return nil
+}
+
+// changed is what is shown after a change that was kept. (Whatever happens inside, the lock is given back.)
+func (s *Server) changed(change func(h *shelf) error) ([]byte, error) {
+	s.shelf.mu.Lock()
+	defer s.shelf.mu.Unlock()
+	if err := change(&s.shelf.is); err != nil {
+		return nil, err
+	}
+	if err := s.store.save(appsFile, &s.shelf.is); err != nil {
+		slog.Error("the iPhone apps cannot be kept", "error", err)
+		return nil, errors.New("the data directory cannot be written")
+	}
+	return json.Marshal(s.shelf.is.board()) // (a copy: what is shown is read without this lock)
+}
+
+// shelfHas reads the shelf.
+func (s *Server) shelfHas(at func(h *shelf)) {
+	s.shelf.mu.Lock()
+	defer s.shelf.mu.Unlock()
+	at(&s.shelf.is)
 }
 
 // ---- Files ------------------------------------------------------------------------------------------
@@ -406,7 +457,8 @@ func (s *Server) tidyApps(now time.Time) {
 	s.shelf.mu.Lock()
 	h, old := &s.shelf.is, false
 	for k, l := range h.Links {
-		if now.Sub(l.Made) > 24*time.Hour {
+		// (what was fetched whole says for longer whose iPhone an app is on, once that is opened: `which`)
+		if age := now.Sub(l.Made); age > 24*time.Hour && l.Ended.IsZero() || age > fetchedKnown {
 			delete(h.Links, k)
 			old = true
 		}
@@ -417,6 +469,24 @@ func (s *Server) tidyApps(now time.Time) {
 			old = true
 		}
 	}
+	last := map[string]string{} // (of what was fetched whole, the last of each app on each iPhone says enough)
+	for k, l := range h.Links {
+		if l.Ended.IsZero() || now.Sub(l.Made) < time.Hour {
+			continue
+		}
+		of := l.App + " " + itoa(int64(l.Pull)) + " " + l.Phone
+		if had := h.Links[last[of]]; had != nil && had.Ended.After(l.Ended) {
+			delete(h.Links, k)
+		} else {
+			if had != nil {
+				delete(h.Links, last[of])
+			}
+			last[of] = k
+			continue
+		}
+		old = true
+	}
+	old = h.peopleTidy(now) || old
 	known := map[string]bool{}
 	for _, a := range h.Apps {
 		s.prune(a, now)
@@ -479,6 +549,7 @@ type appAbout struct {
 	Ends    string      `json:"ends"`
 	Bundle  string      `json:"bundle"`
 	Key     string      `json:"key"`
+	Needs   string      `json:"needs"`
 	Phones  []string    `json:"phones"`
 	SHA     string      `json:"sha"`
 }
@@ -653,11 +724,11 @@ func (s *Server) signedApp(said appAbout, f shelfFile) (refused string) {
 			if !appVersion.MatchString(said.Version) {
 				return errors.New("no such version")
 			}
-			v := &shelfVersion{said.Version, said.Build, said.Commit, now.UnixMilli(), said.Ends, said.Notes, f, false, said.Bundle, said.Phones}
+			v := &shelfVersion{said.Version, said.Build, said.Commit, now.UnixMilli(), said.Ends, said.Notes, f, false, said.Bundle, said.Phones, said.Needs}
 			a.Versions = slices.DeleteFunc(a.Versions, func(x *shelfVersion) bool {
 				if x.Version == v.Version {
 					s.drop(x.File)
-					v.At = x.At
+					v.At, v.Gone = x.At, x.Gone // (withdrawn, it stays so however often it is signed)
 					return true
 				}
 				return false
@@ -689,7 +760,11 @@ func (s *Server) appsWork() some {
 	defer s.shelf.mu.Unlock()
 	h := &s.shelf.is
 	phones, wanted, apps := []some{}, []some{}, []some{}
-	for _, p := range h.Phones {
+	mine := []string{} // what is tried is for the owner alone
+	for _, p := range h.allowed() {
+		if !p.Guest {
+			mine = append(mine, p.ID)
+		}
 		phones = append(phones, some{"id": p.ID, "udid": p.UDID, "name": p.Name, "state": p.State})
 	}
 	for _, a := range h.Apps {
@@ -712,7 +787,7 @@ func (s *Server) appsWork() some {
 		for _, p := range a.Previews {
 			previews = append(previews, some{"pull": p.Pull, "state": p.State, "build": p.Build, "ends": p.Ends, "commit": p.Commit, "signed": p.Signed, "file": p.File.Name, "version": p.Version})
 		}
-		apps = append(apps, some{"id": a.ID, "number": a.Number, "repo": a.Repo, "name": a.Name, "ended": a.Ended, "builds": a.Builds, "built": built, "versions": versions, "previews": previews})
+		apps = append(apps, some{"id": a.ID, "number": a.Number, "repo": a.Repo, "name": a.Name, "ended": a.Ended, "builds": a.Builds, "built": built, "versions": versions, "previews": previews, "phones": h.phonesOf(a.ID), "mine": mine})
 	}
 	return some{"apple": h.Apple, "phones": phones, "wanted": wanted, "apps": apps}
 }
@@ -837,14 +912,34 @@ func (h *shelf) link(app string, pull int, phone string, now time.Time) string {
 	if l.File.Name == "" {
 		return ""
 	}
+	return h.linked(l)
+}
+
+// linkTo is the same for one version, on the iPhone of somebody it was signed for.
+func (h *shelf) linkTo(a *shelfApp, v *shelfVersion, phone string, now time.Time) string {
+	return h.linked(&shelfLink{App: a.ID, Phone: phone, Made: now, File: v.File, Build: v.Build})
+}
+
+func (h *shelf) linked(l *shelfLink) string {
 	for k, x := range h.Links { // (what was pressed before, and is not being fetched, is not said any more)
-		if x.App == app && x.Pull == pull && x.Phone == phone && x.Bytes == 0 {
+		if x.App == l.App && x.Pull == l.Pull && x.Phone == l.Phone && x.Bytes == 0 {
 			delete(h.Links, k)
 		}
 	}
 	word := random(24)
 	h.Links[word] = l
 	return word
+}
+
+// phonesOf are the iPhones an app is signed for.
+func (h *shelf) phonesOf(app string) []string {
+	out := []string{}
+	for _, p := range h.allowed() {
+		if h.shares(app, p.ID) {
+			out = append(out, p.ID)
+		}
+	}
+	return out
 }
 
 func (s *Server) itms(word string) string {
@@ -872,6 +967,11 @@ func (s *Server) appsFetch(w http.ResponseWriter, r *http.Request) {
 	}
 	link := *l
 	a := s.shelf.is.app(link.App)
+	if p := s.shelf.is.phone(link.Phone); a == nil || p != nil && p.Guest && !s.shelf.is.shares(link.App, link.Phone) {
+		s.shelf.mu.Unlock()
+		plain(w, 404, "this link has ended") // (it was stopped since it was pressed)
+		return
+	}
 	name, version, bundle := a.Name, "0.0.0", ""
 	if link.Pull > 0 {
 		name += fmt.Sprintf(" #%d", link.Pull)
@@ -974,7 +1074,14 @@ func (s *Server) taken(word string, to int64) {
 	}
 	s.shelf.mu.Unlock()
 	if ends {
-		_ = s.shelves(func(*shelf) error { return nil })
+		_ = s.shelves(func(h *shelf) error {
+			for _, p := range h.People { // (iOS does not say that it is installed: what arrived whole is taken to be)
+				if p.Phone != "" && p.Phone == l.Phone && l.Pull == 0 {
+					p.Took[l.App] = l.Build
+				}
+			}
+			return nil
+		})
 	} else if tells {
 		s.hub.tell("iphone")
 	}
@@ -1061,17 +1168,47 @@ func (s *Server) appAsks(w http.ResponseWriter, r *http.Request) {
 	out := some{"version": said.Version, "build": said.Build, "notes": []string{}, "page": s.address + "/apps/" + id}
 	_ = s.shelves(func(h *shelf) error {
 		a, now := h.app(id), time.Now()
-		phone := h.which(said.Phone, said.Model, k)
-		if p := h.phone(phone); p != nil {
+		if a == nil {
+			return errNotThere
+		}
+		phone, may := h.which(said.Phone, said.Model, k, said.Build, network(cameFrom(r)))
+		p := h.phone(phone)
+		if p != nil {
 			p.Seen = now.UnixMilli()
 			if k.Pull > 0 { // one name for all previews: the one before is gone
 				a.Here = slices.DeleteFunc(a.Here, func(x *shelfHere) bool { return x.Phone == phone && x.Pull > 0 && x.Pull != k.Pull })
 			}
 			if had := a.has(phone, k.Pull); had == nil {
-				a.Here = append(a.Here, &shelfHere{phone, k.Pull, said.Version, said.Build, now.UnixMilli()})
+				a.Here = append(a.Here, &shelfHere{phone, k.Pull, said.Version, said.Build, now.UnixMilli(), 0})
 			} else if had.Build != said.Build {
 				had.Version, had.Build, had.At = said.Version, said.Build, now.UnixMilli()
 			}
+			a.has(phone, k.Pull).Seen = now.UnixMilli()
+			may = []string{phone}
+		}
+		have, guests := 0, false
+		for _, x := range may {
+			if h.shares(id, x) {
+				have++
+			}
+			guests = guests || h.phone(x).Guest
+		}
+		sure := len(h.People) == 0 || p != nil && !p.Guest && h.Sure[said.Phone]
+		switch {
+		case p != nil && p.Guest:
+			out["page"] = h.guestPageOf(s, phone)
+		case !sure && said.Phone != "": // its browser may know more (guests.go, guestMine)
+			out["page"] = s.address + "/get/mine?d=" + s.asksWhose(said.Phone, said.Model, id)
+		}
+		out["shared"] = guests || p == nil && len(h.People) > 0
+		// The key is in every copy of the app, and what else is said here anybody can say. So nothing can be fetched by it
+		// once the app is somebody's too: Install leads to a page, whose cookie shows more. Whoever is taken for somebody with whom
+		// it is not shared any more hears of nothing new, and one that surely is closes (iphone/Standards/Updates.swift).
+		if len(h.People) > 0 && have < max(1, len(may)) {
+			if len(may) > 0 && have == 0 {
+				out["closed"], out["by"] = true, h.Owner
+			}
+			return nil
 		}
 		notes := []shelfNote{}
 		if k.Pull > 0 {
@@ -1079,14 +1216,20 @@ func (s *Server) appAsks(w http.ResponseWriter, r *http.Request) {
 				out["version"], out["build"], notes = "0.0.0", p.Build, p.Notes
 			}
 		} else if all := a.offered(); len(all) > 0 {
-			out["version"], out["build"], notes = all[0].Version, all[0].Build, all[0].Notes
+			v := all[0]
+			if p != nil && p.Guest {
+				v = a.newest(phone) // (what is not signed for them yet is no news)
+			}
+			if v != nil {
+				out["version"], out["build"], notes = v.Version, v.Build, v.Notes
+			}
 		}
 		texts := []string{}
 		for _, n := range notes {
 			texts = append(texts, n.Text)
 		}
 		out["notes"] = texts
-		if said.Install {
+		if said.Install && sure {
 			if word := h.link(id, k.Pull, phone, now); word != "" {
 				out["install"] = s.itms(word)
 			}
@@ -1097,33 +1240,107 @@ func (s *Server) appAsks(w http.ResponseWriter, r *http.Request) {
 	reply(w, out)
 }
 
-// which iPhone it is. Apps don't know the number it is on the list with, so it is the one that fetched this app.
-func (h *shelf) which(device, model string, k shelfKey) string {
+const fetchedKnown = 60 * 24 * time.Hour
+
+// which iPhone it is. Apps don't know the number it is on the list with. It is the one that says the same name for itself
+// as before; else one of this model that fetched this app and was not opened since. Where that can be more than one,
+// the one whose page was open in the same network a moment ago, where no other's ever was; else all of them are the answer, and nothing is kept: a guess
+// would be believed for ever.
+func (h *shelf) which(device, model string, k shelfKey, build int, from string) (is string, may []string) {
 	if device == "" {
-		return ""
+		return "", nil
 	}
-	if p := h.Devices[device]; p != "" {
-		return p
+	if p := h.Devices[device]; h.phone(p) != nil {
+		return p, nil
 	}
-	alike := []string{}
+	named := map[string]bool{}
+	for _, p := range h.Devices {
+		named[p] = true
+	}
+	alike, last := []string{}, map[string]time.Time{}
 	for _, p := range h.Phones {
-		if p.Model == model {
+		if p.Model == model && p.State != "asks" {
 			alike = append(alike, p.ID)
 		}
 	}
-	found, last := "", time.Time{}
 	for _, l := range h.Links {
-		if l.App == k.App && l.Pull == k.Pull && l.Ended.After(last) && slices.Contains(alike, l.Phone) {
-			found, last = l.Phone, l.Ended
+		if l.App == k.App && l.Pull == k.Pull && l.Ended.After(last[l.Phone]) {
+			last[l.Phone] = l.Ended
 		}
 	}
-	if found == "" && len(alike) == 1 {
-		found = alike[0]
+	if len(h.People) == 0 {
+		// (all of them are the owner's: the one that fetched last)
+		for _, p := range alike {
+			if is == "" || last[p].After(last[is]) {
+				is = p
+			}
+		}
+		if is != "" && (len(alike) == 1 || !last[is].IsZero()) {
+			h.names(device, is)
+			return is, nil
+		}
+		return "", nil
 	}
-	if found != "" {
-		h.Devices[device] = found
+	a := h.app(k.App)
+	fetched := func(p string) bool {
+		seen := time.Time{}
+		if x := a.has(p, k.Pull); x != nil {
+			seen = at(cmp.Or(x.Seen, x.At))
+		}
+		if named[p] {
+			return last[p].After(seen) // (it was deleted and fetched again, and calls itself something new)
+		}
+		return !last[p].IsZero() || slices.ContainsFunc(h.People, func(x *shelfPerson) bool { return x.Phone == p && x.Took[k.App] == build })
 	}
-	return found
+	for _, p := range alike {
+		if fetched(p) {
+			may = append(may, p)
+		}
+	}
+	near := slices.DeleteFunc(slices.Clone(may), func(p string) bool { return from == "" || h.near[p][from].IsZero() })
+	if len(near) == 1 && time.Since(h.near[near[0]][from]) < linkLasts {
+		may = near
+	}
+	if len(may) == 1 {
+		h.names(device, may[0])
+		return may[0], nil
+	}
+	if len(may) == 0 && len(alike) == 1 && !h.phone(alike[0]).Guest { // the owner's own, after it was set up anew
+		return "", alike
+	}
+	return "", may
+}
+
+// openIn remembers where a page was open.
+func (h *shelf) openIn(phone, network string, now time.Time) {
+	if len(h.near[phone]) >= 50 || h.near[phone] == nil {
+		h.near[phone] = map[string]time.Time{}
+	}
+	h.near[phone][network] = now
+}
+
+// names keeps what an iPhone calls itself to the owner's apps, which is one thing at a time.
+func (h *shelf) names(device, phone string) {
+	for k, p := range h.Devices {
+		if p == phone {
+			delete(h.Devices, k)
+			delete(h.Sure, k)
+		}
+	}
+	h.Devices[device] = phone
+}
+
+// network is what the requests of one iPhone have in common, also where each has an address of its own (IPv6).
+func network(from string) string {
+	at, err := netip.ParseAddr(from)
+	if err != nil {
+		return ""
+	}
+	if at = at.Unmap(); at.Is6() {
+		p, _ := at.Prefix(64)
+		return p.String()
+	}
+	return at.String()
 }
 
 // ---- The iPhones --------------------------------------------------------------------------------------
@@ -1147,7 +1364,7 @@ func (s *Server) phoneInvite(_ http.ResponseWriter, r *http.Request) (PhoneInvit
 		return PhoneInvite{}, err
 	}
 	word, until := random(24), time.Now().Add(inviteLasts).UTC()
-	err = s.shelves(func(h *shelf) error { h.Invites[word] = shelfInvite{until, me.browser.ID}; return nil })
+	err = s.shelves(func(h *shelf) error { h.Invites[word] = shelfInvite{Until: until, Browser: me.browser.ID}; return nil })
 	return PhoneInvite{s.address + hooksOfTheApp + "/add/" + word, until}, err
 }
 
@@ -1162,7 +1379,7 @@ func (s *Server) invited(word string) bool {
 func (s *Server) phoneProfile(w http.ResponseWriter, r *http.Request) {
 	word := r.PathValue("invite")
 	if !s.invited(word) {
-		sentencePage(w, 404, "This link has ended", "Press Add an iPhone in the dashboard once more.")
+		sentencePage(w, 404, "This link has ended", "Go back to the page you came from, and ask for it once more.")
 		return
 	}
 	host := strings.TrimPrefix(strings.TrimPrefix(s.address, "https://"), "http://")
@@ -1210,41 +1427,70 @@ func (s *Server) phoneAnswers(w http.ResponseWriter, r *http.Request) {
 		plain(w, 400, "this is not an iPhone")
 		return
 	}
+	news, asks := Notice{}, false
 	err := s.shelves(func(h *shelf) error {
 		i, ok := h.Invites[word]
 		if !ok {
 			return errNotThere
 		}
 		delete(h.Invites, word)
+		if x := h.person(i.Person); i.Person != "" && (x == nil || x.Over != 0) {
+			return errNotThere // (stopped since: its number is not kept)
+		}
 		now := time.Now().UnixMilli()
-		at := slices.IndexFunc(h.Phones, func(p *shelfPhone) bool { return strings.EqualFold(p.UDID, udid) })
+		is := fingerprint(strings.ToUpper(udid))
+		at := slices.IndexFunc(h.Phones, func(p *shelfPhone) bool { return strings.EqualFold(p.UDID, udid) || p.Was == is })
 		if at < 0 {
-			h.Phones = append(h.Phones, &shelfPhone{ID: random(9), UDID: udid, Model: model, Name: cmp.Or(models[model], "iPhone"), Added: now, State: "new"})
+			h.Phones = append(h.Phones, &shelfPhone{ID: random(9), UDID: udid, Model: model, Name: cmp.Or(models[model], "iPhone"), Added: now, State: "new", Guest: i.Person != ""})
 			at = len(h.Phones) - 1
+			if i.Person != "" {
+				h.Phones[at].State = "asks"
+			}
 		}
 		p := h.Phones[at]
+		if p.Gone != 0 { // it was here once
+			p.Back = true
+			p.UDID, p.Was, p.Gone, p.State = udid, "", 0, map[bool]string{true: "asks", false: "new"}[i.Person != ""]
+		}
 		p.IOS, p.Seen = said("VERSION"), now
+		if i.Person != "" {
+			news = h.claims(i, p, time.UnixMilli(now))
+			asks = p.State == "asks"
+			return nil
+		}
 		h.On[i.Browser] = p.ID
+		if p.Guest = false; p.State == "asks" {
+			p.State = "new"
+		}
 		return nil
 	})
 	if err != nil {
 		plain(w, 404, "this link has ended")
 		return
 	}
-	s.signs()
+	if news.Title != "" {
+		s.notify.say("person "+word, news)
+	}
+	if !asks { // (Apple hears of it once the owner said yes)
+		s.signs()
+	}
 	http.Redirect(w, r, s.address+hooksOfTheApp+"/added", http.StatusMovedPermanently)
 }
 
 func (s *Server) phoneAdded(w http.ResponseWriter, _ *http.Request) {
-	sentencePage(w, 200, "This iPhone is added", "The rest is in the dashboard, which has gone on by itself: open it again where you were.")
+	sentencePage(w, 200, "This iPhone is added", "The page you came from has gone on by itself: open it again.")
 }
 
 // sentencePage is a page for somebody who is not signed in: a sentence.
-func sentencePage(w http.ResponseWriter, code int, title, text string) {
+func sentencePage(w http.ResponseWriter, code int, title, text string, press ...string) {
+	form := ""
+	for _, x := range press { // (it is sent to where the page is)
+		form = `<form method="post"><button>` + escaped(x) + `</button></form>`
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,viewport-fit=cover"><title>%s</title><style>:root{color-scheme:light dark}body{font:17px/1.5 system-ui;margin:0;min-height:100svh;display:grid;place-content:center;padding:2rem;max-width:24rem;margin-inline:auto}h1{font-size:1.5rem;margin:0 0 .5rem}p{margin:0 0 1rem;opacity:.8}</style><h1>%s</h1><p>%s</p><p><a href="/apps">The dashboard</a></p></html>`, escaped(title), escaped(title), escaped(text))
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,viewport-fit=cover"><title>%s</title><style>:root{color-scheme:light dark}body{font:17px/1.5 system-ui;margin:0;min-height:100svh;display:grid;place-content:center;padding:2rem;max-width:24rem;margin-inline:auto}h1{font-size:1.5rem;margin:0 0 .5rem}p{margin:0 0 1rem;opacity:.8}button{font:inherit;font-weight:600;min-height:3rem;width:100%%;border:0;border-radius:6px;background:#17473d;color:#fff}</style><h1>%s</h1><p>%s</p>%s</html>`, escaped(title), escaped(title), escaped(text), form)
 }
 
 // PhoneNamed changes an iPhone: its name, or that this browser is on it.
@@ -1288,6 +1534,15 @@ func (s *Server) phoneRemove(_ http.ResponseWriter, r *http.Request) (Phones, er
 		}
 		name = p.Name
 		h.Phones = slices.DeleteFunc(h.Phones, func(x *shelfPhone) bool { return x.ID == id })
+		for _, x := range h.People { // (somebody's link that was tried on it)
+			if x.Asks == id {
+				x.Asks = ""
+			}
+			if x.Phone == id {
+				x.Phone, x.Took = "", map[string]int{}
+			}
+			x.Keys = slices.DeleteFunc(x.Keys, func(k shelfGuest) bool { return k.Phone == id })
+		}
 		for _, a := range h.Apps {
 			a.Here = slices.DeleteFunc(a.Here, func(x *shelfHere) bool { return x.Phone == id })
 		}

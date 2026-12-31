@@ -28,6 +28,7 @@ const KIND: Record<Need["kind"], string> = {
   apple: "failed",
   app: "ready",
   renew: "none",
+  person: "due",
 };
 
 function headline(needs: number, first: boolean): string {
@@ -88,7 +89,11 @@ export function HomePage() {
               {...(n.link === "/" ? {} : { to: n.link })}
               title={n.title}
               lines={[
-                n.repo ? short(n.repo) + (n.pull ? ` #${n.pull.number}` : "") : "For every iPhone app",
+                n.repo
+                  ? short(n.repo) + (n.pull ? ` #${n.pull.number}` : "")
+                  : n.kind === "person"
+                    ? "iPhone apps"
+                    : "For every iPhone app",
                 n.days !== undefined && daysLeft(n.days),
               ]}
               state={<Status of={KIND[n.kind]} text={n.text} />}
@@ -97,6 +102,10 @@ export function HomePage() {
                 n.kind === "app" || n.kind === "renew" ? (
                   <Link to="/apps" class={`button ${n.kind === "app" ? "main" : ""}`}>
                     Install
+                  </Link>
+                ) : n.kind === "person" ? (
+                  <Link to={n.link} class="button main">
+                    See it
                   </Link>
                 ) : n.url ? (
                   <a class="button" href={n.url}>
@@ -127,7 +136,7 @@ export function HomePage() {
       <section>
         <h2>Running now</h2>
         {data.going.length + data.signing.length === 0 ? (
-          <Empty title="Nothing is running">A run shows here from the moment something is pushed, until it has ended.</Empty>
+          <Empty title="Nothing" />
         ) : (
           <Entries>
             {data.signing.map((s) => (

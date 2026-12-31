@@ -131,7 +131,7 @@ class Asked(unittest.TestCase):
     def test_a_mac_is_waited_for_a_few_minutes_and_stays_asked_for(self):
         waits = {"is": "1", "place": {"n": 2, "of": 3, "since": "2027-01-04T10:00:00Z", "for": ["atlas waits for the next one"]}, "stands": {"state": "queued"}}
         self.answers = [waits]
-        with mock.patch.dict(hired.PATIENCE, macos=0.05), self.assertRaisesRegex(hired.Later, "Go on with other work.*atlas|atlas.*Go on with other work") as e:
+        with mock.patch.dict(hired.PATIENCE, macos=0.5), self.assertRaisesRegex(hired.Later, "Go on with other work.*atlas|atlas.*Go on with other work") as e:
             hired.start(self.one(), lambda _t: None)
         self.assertIn("mymac", str(e.exception))
         self.assertEqual((self.one().is_["run"], self.cancelled), (7, []))
@@ -232,7 +232,9 @@ class Desk(unittest.TestCase):
         self.assertEqual((self.does("join")[0], self.names()), (3, []))
 
     def test_the_apps_commands(self):
-        for words, do, with_ in ((["apps"], "app", {}), (["try", "#12"], "try", {"pull": 12}), (["send"], "send", {}), (["back", "1.2.0"], "back", {"version": "1.2.0"})):
+        for words, do, with_ in ((["apps"], "app", {}), (["try", "#12"], "try", {"pull": 12}), (["send"], "send", {}), (["back", "1.2.0"], "back", {"version": "1.2.0"}),
+                                (["people"], "people", {}), (["share", "Sam", "--apps", "harbor, lantern", "--note", "Hi"], "share", {"name": "Sam", "apps": ["harbor", "lantern"], "note": "Hi"}),
+                                (["link", "Sam"], "link", {"name": "Sam"}), (["unshare", "Sam"], "unshare", {"name": "Sam"}), (["unshare", "Sam", "--apps", "harbor"], "unshare", {"name": "Sam", "apps": ["harbor"]})):
             self.assertEqual(self.does("iphone", *words)[0], 0)
             self.assertEqual((self.asked[-1][3]["do"], self.asked[-1][3]["with"]), (do, with_))
         self.assertEqual(self.does("iphone", "try", "main")[0], 2)

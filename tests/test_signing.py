@@ -277,6 +277,29 @@ class Signing(unittest.TestCase):
         self.assertEqual(self.page.work["phones"][1]["state"], "ready")
         self.assertEqual(self.page.signed[-1][0]["phones"], ["p1", "p2"])
 
+    def test_a_shared_app_is_signed_for_whoever_has_it_and_the_others_are_not(self):
+        self.page.work["phones"] += [{"id": "sam", "udid": "00008150-9999888877776666", "name": "iPhone 17", "state": "ready"}]
+        self.page.work["apps"][0].update(phones=["p1", "sam"], mine=["p1"])
+        self.page.work["apps"].append({**self.page.app("other", 2), "phones": ["p1"], "mine": ["p1"]})
+        self.page.files["other"] = built(self.dir, id="other")
+        self.page.work["apps"][1]["built"] = [self.page.main(A, file="other")]
+        self.hub.tags["other"] = {"1.0.0": A}
+        self.sign()
+        self.assertEqual({a["app"]: a["phones"] for a, *_ in self.page.signed}, {"notes": ["p1", "sam"], "other": ["p1"]})
+        self.assertEqual(self.sign(), [], "nothing is left to do")
+        both, mine = [{"id": "p1"}, {"id": "sam"}], [{"id": "p1"}]
+        self.assertEqual(signing.whose(self.page.work["apps"][0], both, "mine"), mine)  # what a pull request makes of it
+        self.assertEqual(signing.whose({}, both), both)  # a dashboard from before sharing
+
+    def test_a_version_that_was_withdrawn_is_signed_for_nobody(self):
+        version = lambda v, commit, gone, phones: {"version": v, "commit": commit, "gone": gone, "file": v, "sha": v, "phones": phones, "notes": [], "ends": "2027-12-01"}
+        app = {"ended": False, "built": [], "versions": [version("1.5.0", B, True, ["p1"]), version("1.4.0", A, False, ["p1"])]}
+        due = lambda *phones, day="2027-01-01": [(d["why"], d["version"]) for d in signing.due(app, {"1.4.0": A, "1.5.0": B}, [*phones], date.fromisoformat(day))]
+        self.assertEqual(due("p1", "sam"), [("phones", "1.4.0")])
+        self.assertEqual((due("p1"), due("p1", day="2027-11-20")), ([], [("renew", "1.4.0")]))
+        app["versions"][1]["gone"] = True
+        self.assertEqual(due("p1", "sam"), [])
+
     # ---- When something goes wrong ------------------------------------------------------------------
 
     def test_one_app_that_fails_never_holds_up_another(self):

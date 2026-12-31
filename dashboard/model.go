@@ -165,6 +165,7 @@ type Check struct {
 type Repo struct {
 	Name      string    `json:"name"`
 	Private   bool      `json:"private"`
+	About     string    `json:"about,omitempty"` // its description at GitHub
 	Default   string    `json:"default"`
 	Pushed    time.Time `json:"pushed"`
 	Pipeline  string    `json:"pipeline" one:"standards,none"`

@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useMelts } from "../motion";
 import { type State, useData, type Week } from "../api";
-import { About, Card, Count, lines, Stage, ticks, type Tipped, useGlides, useGoes, useStage } from "../charts";
+import { About, Card, lines, Stage, ticks, type Tipped, useGlides, useGoes, useStage } from "../charts";
 import { go, useAsked } from "../router";
 import { Asking, Empty, short } from "../ui";
 import { RepoFilter } from "./runs";
@@ -44,7 +44,7 @@ const percent = (v: number) => `${Math.round(v * 100)}%`;
 const whole = (v: number) => Math.round(v).toLocaleString();
 
 /** The last seven days in eight numbers, each with its line over the time that is shown. `down` is for those that are better when small. */
-const TILES: { id: Key; name: string; says: string; as: (v: number) => string; down?: boolean }[] = [
+const MEASURES: { id: Key; name: string; says: string; as: (v: number) => string; down?: boolean }[] = [
   { id: "main", name: "Main passed", says: "of the default branches' runs", as: percent },
   { id: "answer", name: "Until the first failure", says: "from the push", as: minutes, down: true },
   { id: "whole", name: "A pull request's run", says: "from the push to the verdict", as: minutes, down: true },
@@ -91,7 +91,7 @@ export function MetricsPage() {
       <header class="head">
         <div>
           <h1>Metrics</h1>
-          <p>The numbers are of the last seven days, and times are the middle one.</p>
+          <p>Times are the middle one of all runs.</p>
         </div>
         <div class="acts">
           <RepoFilter value={repo} set={setRepo} />
@@ -126,7 +126,7 @@ export function MetricsPage() {
 }
 
 function Charts({ n, of }: { n: Numbers; of: string }) {
-  const at = useGlides<HTMLDivElement>(".tile, .chart");
+  const at = useGlides<HTMLDivElement>(".measures tr, .chart");
   useMelts(at);
   if (!n.runs.length)
     return (
@@ -136,11 +136,23 @@ function Charts({ n, of }: { n: Numbers; of: string }) {
     );
   return (
     <div ref={at}>
-      <div class="tiles">
-        {TILES.map((t, i) => (
-          <Tile key={t.id} n={n} at={i} {...t} />
-        ))}
-      </div>
+      <table class="plate measures">
+        <thead>
+          <tr>
+            <td />
+            <th scope="col">This week</th>
+            <th scope="col">Week before</th>
+            <th scope="col" class="drawn-at">
+              {SPANS.find(([d]) => d === n.days)?.[1] ?? "Over time"}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {MEASURES.map((t) => (
+            <Measure key={t.id} n={n} {...t} />
+          ))}
+        </tbody>
+      </table>
       <div class="charts">
         <Board n={n} />
         <Scatter n={n} />
@@ -183,7 +195,7 @@ function Charts({ n, of }: { n: Numbers; of: string }) {
   );
 }
 
-function Tile({ n, id: key, name, says, as, down, at }: { n: Numbers; at: number } & (typeof TILES)[number]) {
+function Measure({ n, id: key, name, says, as, down }: { n: Numbers } & (typeof MEASURES)[number]) {
   const stage = useStage();
   const weeks = begun(n.weeks, (w) => !!w[key]);
   const values = weeks.map((w) => w[key]);
@@ -196,15 +208,18 @@ function Tile({ n, id: key, name, says, as, down, at }: { n: Numbers; at: number
   const least = Math.min(...known, most * 0.6);
   const W = Math.max(stage.width, 1);
   const x = (i: number) => 3 + (i / Math.max(1, weeks.length - 1)) * (W - 6);
-  const y = (v: number) => 33 - ((v - least) / (most - least || 1)) * 28;
+  const y = (v: number) => 25 - ((v - least) / (most - least || 1)) * 20;
   const { solid, bridges } = lines(values, x, y);
   const lastAt = values.findLastIndex((v) => v !== null);
   return (
-    <div class="tile plate" style={{ "--i": at }}>
-      <div class="on">
-        <p class="name">{name}</p>
-        <p class="big">{now === null ? <span class="quiet">None yet</span> : <Count to={now} as={as} go={stage.seen} />}</p>
-        <p class="small quiet">{says}</p>
+    <tr>
+      <th scope="row">
+        {name} <span>{says}</span>
+      </th>
+      {/* (a tenth more or less is how weeks differ; beyond that a worse one is marked) */}
+      <td class={!better && Math.abs(change) >= 0.1 ? "now worse" : "now"}>{now === null ? "None yet" : as(now)}</td>
+      <td class="was">{before === null ? "–" : as(before)}</td>
+      <td class="drawn-at">
         <div ref={stage.at} class={`stage spark ${stage.seen ? "in" : ""}`} aria-hidden="true">
           {stage.width > 0 && known.length > 0 && (
             <Spark key={stage.been.current.about} stage={stage} width={W}>
@@ -212,21 +227,12 @@ function Tile({ n, id: key, name, says, as, down, at }: { n: Numbers; at: number
                 <path key={d} class="bridge" d={d} />
               ))}
               <path class="series drawn" d={solid} pathLength={1} />
-              <circle class="dot pop" cx={x(lastAt)} cy={y(values[lastAt]!)} r="3.5" />
+              <circle class="dot pop" cx={x(lastAt)} cy={y(values[lastAt]!)} r="3" />
             </Spark>
           )}
         </div>
-        <p class="small trend">
-          {Math.abs(change) >= 0.01 ? (
-            <span
-              class={better ? "good" : "worse"}
-            >{`${change > 0 ? "Up" : "Down"} ${Math.round(Math.abs(change) * 100)}% on the week before`}</span>
-          ) : (
-            <span class="quiet">{before === null || now === null ? "Nothing to compare with yet" : "As the week before"}</span>
-          )}
-        </p>
-      </div>
-    </div>
+      </td>
+    </tr>
   );
 }
 
@@ -234,7 +240,7 @@ function Spark({ stage, width, children }: { stage: ReturnType<typeof useStage>;
   const drawing = useRef<SVGSVGElement>(null);
   useGoes(drawing, stage);
   return (
-    <svg ref={drawing} class="drawing" width={width} height="38">
+    <svg ref={drawing} class="drawing" width={width} height="30">
       {children}
     </svg>
   );
@@ -771,7 +777,7 @@ function Amount({
 
 function Table({ weeks, step }: { weeks: Week[]; step: number }) {
   const columns = [
-    ...TILES,
+    ...MEASURES,
     { id: "minutes" as Key, name: "Machine minutes", as: whole },
     { id: "checks" as Key, name: "Checks on main", as: whole },
   ];

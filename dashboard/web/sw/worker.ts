@@ -14,7 +14,7 @@ const PAGE = HOME || "/";
 const OURS = `standards${HOME}-app-`;
 const MINE = OURS + VERSION;
 /** What the server answers itself, and what may stand in front of it. */
-const NOT_OURS = HOME ? /^\/demo\/api\// : /^\/(api|hooks|health|setup|cdn-cgi|demo)(\/|$)/;
+const NOT_OURS = HOME ? /^\/demo\/api\// : /^\/(api|hooks|health|setup|cdn-cgi|demo|get)(\/|$)/;
 
 /** As it is on the server, and never a sign-in page that a request was sent on to. */
 async function get(path: string): Promise<Response> {

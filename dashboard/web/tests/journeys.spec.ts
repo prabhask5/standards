@@ -25,6 +25,8 @@ const NOT_SHOWN: Record<string, string> = {
   "when I say so": "the word for it in the API, which a switch shows",
   "This browser does not let the page copy.": "the browser's own refusal",
   "new pull requests.": "“1 new run.” is shown, which is the same sentence",
+  "Send the link": "the phone's own sheet, which only a browser that has one is offered",
+  ", for your iPhone": "what is written in that sheet",
   "One pull request is": "“3 pull requests are” is shown, which is the same sentence",
   "One job passed in an earlier attempt and was": "“2 jobs passed” is shown, which is the same sentence",
 };
@@ -34,7 +36,7 @@ function sentences(): string[] {
   const out = new Set<string>();
   for (const f of under(SRC).filter((f) => f.endsWith(".tsx") && !f.includes("/demo/"))) {
     const see = (n: ts.Node) => {
-      if (ts.isCallExpression(n) && /^console\.|\bclosest$/.test(n.expression.getText())) return; // nothing the page shows
+      if (ts.isCallExpression(n) && /^console\.|\bclosest$|^useGlides$/.test(n.expression.getText())) return; // nothing the page shows
       let words = "";
       if (ts.isJsxText(n))
         words = n.text
@@ -57,7 +59,11 @@ const SAYS = sentences();
 /** Every notification there is (../../demo_test.go records one of each). */
 const RINGS = (JSON.parse(read("demo/story.json")) as { pushes: { title: string }[] }).pushes.map((p) => p.title);
 /** Whichever pull request or version it is about. */
-const kind = (title: string) => title.replace(/\w+ #\d+/, "#").replace(/\w+ \d+\.\d+\.\d+/, "an app");
+const kind = (title: string) =>
+  title
+    .replace(/\w+ #\d+/, "#")
+    .replace(/\w+ \d+\.\d+\.\d+/, "an app")
+    .replace(/\w+ (?=opened your link|took their iPhone|has a new iPhone)/, "somebody ");
 
 const seen = { says: new Set<string>(), lamps: new Set<string>(), moves: new Set<string>(), rings: new Set<string>() };
 /** Writes down what shows, for as long as the page is open. */

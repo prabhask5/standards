@@ -151,7 +151,11 @@ test("what somebody reads does not move: a line says that there is more", async 
   const top = page.locator(".entry").first();
   await expect(top).toBeVisible();
   await page.mouse.move(400, 400);
-  await page.evaluate(() => window.scrollTo(0, 500));
+  await expect(async () => {
+    await page.evaluate(() => window.scrollTo(0, 500)); // (a page that has just opened goes to its top once more)
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => scrollY)).toBe(500);
+  }).toPass();
   const at = () => page.evaluate(() => [...document.querySelectorAll(".entry")].slice(5, 8).map((e) => e.getBoundingClientRect().top));
   const before = await at();
   more = 2;

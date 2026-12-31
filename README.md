@@ -24,7 +24,7 @@ Three questions, about five minutes, and every repository of yours has one small
 - **Fast by itself.** It learns how long each test takes, runs only what a change can affect, splits slow suites over several machines and puts quick ones together on one. Nobody tunes it.
 - **Flaky tests are handled honestly.** A failed test runs once more, alone. If it passes, it is reported as flaky and doesn't block. What fails on `main` though it passed on the pull request with the same code, and a budget anywhere, gets one more try on a new machine; after two flakes in two weeks it is quarantined until it has been clean for twenty runs.
 - **Releases with one button or one command**: binaries, `.deb` and `.rpm`, crates, checksums and attestations. The version is worked out, never typed.
-- **iPhone apps without the App Store.** A folder `ios/` and three lines, and an app is built, tested, photographed, signed and on your iPhone, from your own page. [How](docs/iphone.md).
+- **iPhone apps without the App Store.** A folder `ios/` and three lines, and an app is built, tested, photographed, signed and on your iPhone, from your own page, or on the iPhone of somebody you choose. [How](docs/iphone.md).
 - **Made for coding agents.** The rules, skills and hooks that teach an agent the loop come [with it](#for-coding-agents).
 
 **What you need**: a GitHub account, and a Mac or Linux computer with Python 3.11 or newer. No server: jobs run on GitHub's machines, or [on yours](docs/self-hosting.md) if you like. Only the dashboard wants one: a single small container, for amd64 and arm64.

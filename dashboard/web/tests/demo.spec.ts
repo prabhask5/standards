@@ -265,12 +265,15 @@ test("stopped, one is where it was and can press everything, and can go on with 
 test("a journey that ends is followed by the next one, and after the last the list is there", async ({ page }) => {
   test.setTimeout(120_000);
   await open(page);
-  await page.evaluate(() => {
+  const at = await page.evaluate(() => {
     const w = window;
     w.journeysPace(8);
-    w.journeys.start(w.journeys.names().indexOf("machines"), 4);
+    const i = w.journeys.names().indexOf("machines");
+    w.journeys.start(i); // (then its last part)
+    w.journeys.start(i, w.journeys.parts.length - 1);
+    return i;
   });
-  await expect.poll(async () => (await now(page)).journey, { timeout: 60_000 }).toBe(9 + 1);
+  await expect.poll(async () => (await now(page)).journey, { timeout: 60_000, intervals: [100] }).toBe(at + 1);
   await page.evaluate(() => {
     const w = window;
     w.journeys.start(w.journeys.names().length - 1, 7);

@@ -205,7 +205,7 @@ export interface Repo {
   open_pulls: number;
 }
 export interface Need {
-  kind: "merge" | "red" | "release" | "nightly" | "standards" | "apple" | "app" | "renew";
+  kind: "merge" | "red" | "release" | "nightly" | "standards" | "apple" | "app" | "renew" | "person";
   repo: string;
   title: string;
   text: string;
@@ -302,6 +302,36 @@ export interface Phones {
   apps: PhoneApp[];
   trouble?: Trouble;
   membership?: string;
+  /** Whom apps are shared with. */
+  people: Person[];
+  /** New iPhones in a year, theirs too, and how many Apple takes. */
+  used: number;
+  most: number;
+}
+/** Somebody apps are shared with. */
+export interface Person {
+  id: string;
+  name: string;
+  note?: string;
+  link: string;
+  state: "waiting" | "ended" | "checking" | "ready" | "asks" | "left";
+  until?: string;
+  phone?: string;
+  ios?: string;
+  since?: string;
+  /** The iPhone that waits to be allowed. */
+  new?: string;
+  new_id?: string;
+  apps: PersonApp[];
+}
+export interface PersonApp {
+  id: string;
+  name: string;
+  state: "none" | "signing" | "taken" | "has" | "old" | "over";
+  version?: string;
+  newest?: string;
+  seen?: string;
+  ends?: string;
 }
 export interface Shot {
   before?: string;

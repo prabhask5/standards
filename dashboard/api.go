@@ -47,6 +47,7 @@ type Server struct {
 	mac         theMac
 	letting     letting      // agents that want to be connected (agents.go)
 	itself      http.Handler // what routes() made, for what this program asks itself (mcp.go)
+	missed      misses       // links that nobody has (guests.go)
 	kit         struct {     // what agents are told, as GitHub has it
 		mu    sync.Mutex
 		files map[string]toldFile
@@ -168,6 +169,10 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, pages, "POST /api/v1/iphones", about{id: "addPhone", says: "A profile that asks an iPhone which one it is, to open there in Safari within half an hour. It installs nothing. The browser that asks is taken to be on that iPhone."}, s.phoneInvite)
 	serve(s, m, pages, "PUT /api/v1/iphones/{id}", about{id: "changePhone", says: "Names one, or says that this browser is on it.", takes: PhoneNamed{}, path: idOf}, s.phoneChange)
 	serve(s, m, pages, "DELETE /api/v1/iphones/{id}", about{id: "removePhone", says: "Takes one off the list. What is on it goes on opening until its signature ends.", path: idOf}, s.phoneRemove)
+	serve(s, m, mine, "POST /api/v1/people", about{id: "shareApps", says: "Shares apps with somebody, and answers with the link to give to them. The first iPhone that opens it is theirs; one that nobody opened ends after seven days.", takes: Sharing{}}, s.shareMade)
+	serve(s, m, mine, "PUT /api/v1/people/{id}", about{id: "changeSharing", says: "Changes a name, a note or which apps are shared. An app that is not shared any more closes when it is next opened with a signal.", takes: Sharing{}, path: idOf}, s.shareChanged)
+	serve(s, m, mine, "DELETE /api/v1/people/{id}", about{id: "stopSharing", says: "Stops sharing with somebody. Their link opens nothing from now on, and their apps close when they are next opened with a signal.", path: idOf}, s.shareEnded)
+	serve(s, m, mine, "POST /api/v1/people/{id}/allow", about{id: "allowPhone", says: "Says yes or no to somebody's new iPhone, which takes the place of the one before.", takes: Allowing{}, path: idOf}, s.shareAllowed)
 	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}/iphone", about{id: "pullPhone", says: "What it makes of the repository's iPhone app: whether it can be tried, and which screens look different."}, s.pullPhone)
 	serve(s, m, mine, "GET /api/v1/standard", about{id: "standard", says: "What the owner's repositories are held to, as far as it is theirs to choose: `standard.toml` of their standards repository."}, func(_ http.ResponseWriter, r *http.Request) (Standard, error) { return s.standard(r.Context()) })
 	serve(s, m, mine, "PUT /api/v1/standard", about{id: "setStandard", says: "Changes one thing of it, as a commit there, and answers how it is then.", takes: StandardDo{}}, s.setStandard)
@@ -211,6 +216,7 @@ func (s *Server) routes() http.Handler {
 	description := openAPI(s.api)
 	m.Handle("GET /api/v1/openapi.json", s.json(func(http.ResponseWriter, *http.Request) (any, error) { return description, nil }, open))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, say{404, "there is nothing at this address", 0}) })
+	s.guestRoutes(m)
 	m.Handle("/", s.web)
 	s.itself = m
 	return protect(m)
@@ -597,7 +603,7 @@ func (s *Server) allRuns() []Run {
 
 // Need is one thing that waits for the owner.
 type Need struct {
-	Kind  string    `json:"kind" one:"merge,red,release,nightly,standards,apple,app,renew"`
+	Kind  string    `json:"kind" one:"merge,red,release,nightly,standards,apple,app,renew,person"`
 	Repo  string    `json:"repo"`
 	Title string    `json:"title"`
 	Text  string    `json:"text"`
@@ -1170,12 +1176,17 @@ func (s *Server) standards(_ http.ResponseWriter, r *http.Request) (Standing, er
 
 // ---- what the owner does --------------------------------------------------------------------------
 
-func (s *Server) done(r *http.Request, action, target string, err error) {
+// cameFrom is the address a request came from, as the proxy in front says it.
+func cameFrom(r *http.Request) string {
 	from, _, _ := net.SplitHostPort(r.RemoteAddr)
 	if f := r.Header.Get("X-Forwarded-For"); f != "" {
 		from, _, _ = strings.Cut(f, ",")
 	}
-	e := Entry{At: time.Now().UTC(), Action: action, Target: target, From: strings.TrimSpace(from)}
+	return strings.TrimSpace(from)
+}
+
+func (s *Server) done(r *http.Request, action, target string, err error) {
+	e := Entry{At: time.Now().UTC(), Action: action, Target: target, From: cameFrom(r)}
 	if who, err := s.who(r); err == nil && who.token != nil {
 		e.By = who.token.Name
 	} else if err == nil && who.agent != nil {

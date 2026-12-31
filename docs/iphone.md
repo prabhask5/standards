@@ -18,6 +18,29 @@ It asks for a name and a colour for the icon; `--name`, `--id`, `--colour` and `
 - **An earlier version comes out again** as the next `1.N.P`, from the list of its versions on the dashboard.
 - **A signature lasts a year.** 45 days before its end the same version is signed again; from 30 days before, pushes say that it can be installed.
 
+## Sharing an app
+
+You choose who gets which of your apps, and nobody else can install them. On the dashboard: *iPhone apps → Share your apps*. On a computer, with an API token of the dashboard in `STANDARDS_TOKEN` ([where it goes](#the-app-from-a-checkout)):
+
+```
+standards iphone share Sam --apps notes,lamp    # prints the link to give to Sam; --note "…" stands on Sam's page
+standards iphone share Sam --apps fern          # one more app; the link stays
+standards iphone people                         # who has what, and how many iPhones of the year are used
+standards iphone link Sam                       # the link again
+standards iphone unshare Sam --apps lamp        # one app; without --apps all of it
+```
+
+- **One link for everything.** It adds their iPhone, installs, updates and renews, for each app by itself: they take the ones they want. It never changes. Lost? Copy it again from their page on the dashboard.
+- **One iPhone.** The first that opens the link is theirs. On another one the link asks whether it is their new iPhone, and that waits until you allow it. A link that nobody opened ends after seven days.
+- **Only what you share is signed for them**, and only your own iPhones get previews.
+- **Stop sharing** and the app closes the next time they open it online, and its page opens nothing. What they have offline until then goes on; its signature ends within a year at the latest. Of two people with the same model of iPhone, standards may not know which one an app is on until they opened their page and the app in the same place, or pressed Install in it; until then theirs hears of nothing new, but does not close.
+- **Apple takes 100 iPhones a year**, yours included. One that is gone counts until Apple's year is over, so the dashboard shows how many are used. A new one can take Apple up to a few days.
+- **What you see of them**: the version they have and when they last opened it. Nothing of what is in it.
+- **What they see**: your first name, each app's name and icon, its repository's description and what is new in it, which are the titles of its pull requests. Of a private repository too. Inside the app's file, whoever knows where to look finds the numbers Apple has for the iPhones that version was signed for: that is how Apple does it for every app outside the App Store. They open nothing.
+- **What a shared app shows first is the app's own**: its demo, or a server of their own to sign in to. It never holds an address, a key or data of yours: whoever has the app can read all that is in it.
+
+The page they get can be tried in every state at `/get/demo` of your dashboard.
+
 ## The folder
 
 ```
@@ -144,10 +167,13 @@ if let newer = Updates.shared.newer {          // newer.version, newer.notes
 if let end = Updates.shared.runsOut {          // a Date, from 14 days before
   Button("Renew") { Updates.shared.install() }
 }
-Updates.shared.pretend(newer: …, runsOut: …)   // for the demo: asks nobody
+if let owner = Updates.shared.closed {         // no longer shared with whoever has this iPhone: show this and nothing else
+  Text("\(owner) no longer shares this app.")
+}
+Updates.shared.pretend(newer: …, runsOut: …, closed: …)   // for the demo: asks nobody
 ```
 
-`check()` asks at most once an hour and does nothing without a connection.
+`check()` asks at most once an hour, and at each opening where the app is shared with somebody. It does nothing without a connection. An app that `standards iphone new` made before there was `closed` needs that one view added before you [share it](#sharing-an-app).
 
 ## What its server has to do
 

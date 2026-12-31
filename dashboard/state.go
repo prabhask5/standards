@@ -369,6 +369,7 @@ type ghRepo struct {
 	Archived bool      `json:"archived"`
 	Default  string    `json:"default_branch"`
 	Pushed   time.Time `json:"pushed_at"`
+	About    string    `json:"description"`
 }
 
 func (w *Watcher) repos(ctx context.Context) ([]string, error) {
@@ -399,7 +400,7 @@ func (w *Watcher) repos(ctx context.Context) ([]string, error) {
 			have = &Repo{Name: r.Full, Issues: []Issue{}, Suites: []Suite{}}
 			w.state.Repos[r.Full] = have
 		}
-		have.Private, have.Default, have.Pushed = r.Private, r.Default, r.Pushed
+		have.Private, have.Default, have.Pushed, have.About = r.Private, r.Default, r.Pushed, inShort(r.About, 90)
 	}
 	if !post {
 		w.state.Post = ""

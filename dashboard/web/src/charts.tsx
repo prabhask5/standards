@@ -78,46 +78,6 @@ export function useGoes(drawing: RefObject<SVGSVGElement | null>, { been, here }
   }, []);
 }
 
-/** A number that counts up to what it is, and from there to what it is next. */
-export function Count({ to, as, go }: { to: number; as: (v: number) => string; go: boolean }) {
-  const at = useRef<HTMLSpanElement>(null);
-  const shown = useRef(0);
-  const begun = useRef(false);
-  // Written straight into the page: nothing else of it has to be worked out for each step.
-  useLayoutEffect(() => {
-    const say = (v: number) => {
-      shown.current = v;
-      const text = as(v);
-      if (at.current && at.current.textContent !== text) at.current.textContent = text; // (the page may be gone meanwhile)
-    };
-    if (still()) return void say(to);
-    if (!go && !begun.current) return void say(0);
-    const from = shown.current;
-    const long = begun.current ? 500 : 1100;
-    begun.current = true;
-    if (from === to) return void say(to);
-    const began = performance.now();
-    let frame = 0;
-    const step = (now: number) => {
-      const t = Math.min(1, (now - began) / long);
-      say(t < 1 ? from + (to - from) * (1 - (1 - t) ** 4) : to);
-      if (t < 1) frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [to, go]);
-  // The number itself for who cannot see it move, and room for all of it from the start.
-  return (
-    <span class="count-up">
-      <span class="sr">{as(to)}</span>
-      <span aria-hidden="true" class="ghost">
-        {as(to)}
-      </span>
-      <span aria-hidden="true" ref={at} />
-    </span>
-  );
-}
-
 export function Card({
   title,
   says,
