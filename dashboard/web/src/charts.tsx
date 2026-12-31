@@ -87,7 +87,8 @@ export function Count({ to, as, go }: { to: number; as: (v: number) => string; g
   useLayoutEffect(() => {
     const say = (v: number) => {
       shown.current = v;
-      if (at.current) at.current.textContent = as(v); // (the page may be gone meanwhile)
+      const text = as(v);
+      if (at.current && at.current.textContent !== text) at.current.textContent = text; // (the page may be gone meanwhile)
     };
     if (still()) return void say(to);
     if (!go && !begun.current) return void say(0);

@@ -2,7 +2,24 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { goes, type Prefs, type Pull, type PullPage, type PullPhone, type Said, useData } from "../api";
 import { Diff } from "../diff";
-import { Act, Asking, Dotted, Empty, Entries, Entry, More, Named, Prose, RunBody, short, Status, Tabs, Time, useSteady } from "../ui";
+import {
+  Act,
+  Asking,
+  Dotted,
+  Empty,
+  Entries,
+  Entry,
+  More,
+  Named,
+  Prose,
+  RunBody,
+  short,
+  Status,
+  Tabbed,
+  Tabs,
+  Time,
+  useSteady,
+} from "../ui";
 import { go, Link, useAsked } from "../router";
 import { Waiting } from "../loading";
 import words from "../words.json";
@@ -55,37 +72,39 @@ function Open() {
           <option value="bots">Dependency updates</option>
         </select>
       </Top>
-      {!data ? (
-        <Waiting like="pulls" error={error} again={again} />
-      ) : shown.length === 0 ? (
-        <Empty title={who === "bots" ? "No dependency update is open" : "No pull request is open"}>
-          {who !== "all" && data.length > 0
-            ? `${data.length === 1 ? "One pull request is" : `${data.length} pull requests are`} open, but not of that kind.`
-            : "One shows here as soon as it is opened in any of your repositories. Once it is merged or closed, it is in the other tab."}
-        </Empty>
-      ) : (
-        <Entries>
-          {shown.map((p) => (
-            <Entry
-              key={p.repo + p.number}
-              to={`/pulls/${p.repo}/${p.number}`}
-              title={p.title}
-              lines={[
-                <>
-                  {`${short(p.repo)} #${p.number}`}, opened <Time at={p.created} /> by {p.author}
-                </>,
-              ]}
-              state={
-                <>
-                  <Status of={p.merge} />
-                  {p.review === "due" && <Status of="due" />}
-                </>
-              }
-              act={<Merge p={p} again={again} />}
-            />
-          ))}
-        </Entries>
-      )}
+      <Tabbed>
+        {!data ? (
+          <Waiting like="pulls" error={error} again={again} />
+        ) : shown.length === 0 ? (
+          <Empty title={who === "bots" ? "No dependency update is open" : "No pull request is open"}>
+            {who !== "all" && data.length > 0
+              ? `${data.length === 1 ? "One pull request is" : `${data.length} pull requests are`} open, but not of that kind.`
+              : "One shows here as soon as it is opened in any of your repositories. Once it is merged or closed, it is in the other tab."}
+          </Empty>
+        ) : (
+          <Entries>
+            {shown.map((p) => (
+              <Entry
+                key={p.repo + p.number}
+                to={`/pulls/${p.repo}/${p.number}`}
+                title={p.title}
+                lines={[
+                  <>
+                    {`${short(p.repo)} #${p.number}`}, opened <Time at={p.created} /> by {p.author}
+                  </>,
+                ]}
+                state={
+                  <>
+                    <Status of={p.merge} />
+                    {p.review === "due" && <Status of="due" />}
+                  </>
+                }
+                act={<Merge p={p} again={again} />}
+              />
+            ))}
+          </Entries>
+        )}
+      </Tabbed>
     </>
   );
 }
@@ -107,44 +126,46 @@ function Past({ repo }: { repo: string }) {
       <Top past>
         <RepoFilter value={repo} set={(r) => go(r ? `${PAST}&repo=${r}` : PAST, true)} of={data?.repos ?? []} />
       </Top>
-      {!data ? (
-        <Waiting like="runs" error={error} again={again} />
-      ) : (
-        <Asking {...{ old, error, again }}>
-          {data.pulls.length === 0 && (
-            <Empty title={`No pull request${repo ? ` of ${short(repo)}` : ""} has been merged or closed yet`}>
-              One moves here from the open ones the moment it is merged or closed. From its page a merged one can be reverted, and a closed
-              one reopened.
-            </Empty>
-          )}
-          {days.map(([day, pulls]) => (
-            <section class="day" key={day}>
-              <h2>{day}</h2>
-              <Entries>
-                {pulls.map((p) => (
-                  <Entry
-                    key={p.repo + p.number}
-                    to={`/pulls/${p.repo}/${p.number}`}
-                    title={p.title}
-                    lines={[
-                      <>
-                        {`${short(p.repo)} #${p.number}`}, {p.state} <Time at={p.ended} />, opened by {p.author}
-                      </>,
-                    ]}
-                    state={<Status of={p.state} />}
-                  />
-                ))}
-              </Entries>
-            </section>
-          ))}
-          <More
-            shown={data.pulls.length}
-            total={data.total}
-            more={() => setMost((n) => Math.max(n, data.pulls.length + PAGE))}
-            busy={old}
-          />
-        </Asking>
-      )}
+      <Tabbed>
+        {!data ? (
+          <Waiting like="runs" error={error} again={again} />
+        ) : (
+          <Asking {...{ old, error, again }}>
+            {data.pulls.length === 0 && (
+              <Empty title={`No pull request${repo ? ` of ${short(repo)}` : ""} has been merged or closed yet`}>
+                One moves here from the open ones the moment it is merged or closed. From its page a merged one can be reverted, and a
+                closed one reopened.
+              </Empty>
+            )}
+            {days.map(([day, pulls]) => (
+              <section class="day" key={day}>
+                <h2>{day}</h2>
+                <Entries>
+                  {pulls.map((p) => (
+                    <Entry
+                      key={p.repo + p.number}
+                      to={`/pulls/${p.repo}/${p.number}`}
+                      title={p.title}
+                      lines={[
+                        <>
+                          {`${short(p.repo)} #${p.number}`}, {p.state} <Time at={p.ended} />, opened by {p.author}
+                        </>,
+                      ]}
+                      state={<Status of={p.state} />}
+                    />
+                  ))}
+                </Entries>
+              </section>
+            ))}
+            <More
+              shown={data.pulls.length}
+              total={data.total}
+              more={() => setMost((n) => Math.max(n, data.pulls.length + PAGE))}
+              busy={old}
+            />
+          </Asking>
+        )}
+      </Tabbed>
     </>
   );
 }
@@ -221,12 +242,12 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
         </div>
       </div>
       <Tabs of={tabs} now={tab} choose={setTab} />
-      <div class="tabbed" key={tab}>
+      <Tabbed key={tab}>
         {tab === "talk" && <Talk body={data.body} talk={data.talk} />}
         {tab === "ci" && (data.run ? <RunBody run={data.run} /> : <NoRun p={p} />)}
         {tab === "diff" && <Diff at={at} />}
         {tab === "iphone" && phone.data && <AppTab it={phone.data} p={p} run={data.run} again={phone.again} />}
-      </div>
+      </Tabbed>
     </>
   );
 }

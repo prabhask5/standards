@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
-import { useLayoutEffect } from "preact/hooks";
+import { useRef } from "preact/hooks";
 import "./loading.css";
+import { useMelts } from "./motion";
 import { Empty, Press } from "./ui";
 
 /* What is on the page while something is read: the page's own shape, with a train going over it. The
@@ -515,22 +516,12 @@ export function Waiting({ like, error, again, gone }: { like: Shape; error: stri
   return <Skeleton like={like} />;
 }
 
-const GLANCE = 200;
 export function Skeleton({ like }: { like: Shape }) {
-  // What was waited for comes in one row after the other. It is said on the page's own element,
-  // before anything of it is painted.
-  useLayoutEffect(() => {
-    const since = Date.now();
-    return () => {
-      const page = document.getElementById("main");
-      if (!page || Date.now() - since < GLANCE) return; // it was hardly seen: the words are simply there
-      page.dataset["arrives"] = "";
-      window.setTimeout(() => delete page.dataset["arrives"], 1200);
-    };
-  }, []);
+  const at = useRef<HTMLDivElement>(null);
+  useMelts(at);
   const Shape = SHAPES[like];
   return (
-    <div class="waiting" role="status">
+    <div class="waiting" role="status" ref={at}>
       <span class="unseen">Reading…</span>
       <Passing />
       <div class="shape" aria-hidden="true">
@@ -543,8 +534,10 @@ export function Skeleton({ like }: { like: Shape }) {
 
 /** A part of a page that is read by itself: rows of a list, or lines of a log. */
 export function Reading({ rows = 0, lines = 0 }: { rows?: number; lines?: number }) {
+  const at = useRef<HTMLDivElement>(null);
+  useMelts(at);
   return (
-    <div class="waiting" role="status">
+    <div class="waiting" role="status" ref={at}>
       <span class="unseen">Reading…</span>
       <div class="shape" aria-hidden="true">
         {rows > 0 && <Rows n={rows} />}
@@ -566,11 +559,13 @@ export interface FirstRead {
 /** The whole screen: a train under way, and what of GitHub has been read. For the first time all of it
  *  is read, which takes a minute or two, and while the page itself starts. */
 export function UnderWay({ first }: { first?: FirstRead | undefined }) {
+  const at = useRef<HTMLDivElement>(null);
+  useMelts(at);
   const all = first?.repos ?? [];
   const read = all.filter((r) => r.read).length;
   const now = all.find((r) => !r.read);
   return (
-    <div class="under-way" role="status">
+    <div class="under-way" role="status" ref={at}>
       <Scene />
       {first ? (
         <>

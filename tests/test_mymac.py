@@ -75,6 +75,84 @@ def binary(kind=2, room=200, linker=True, more=b""):
     return struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, kind, 2 + bool(load) + bool(more), len(commands), 0, 0) + commands + b"\0" * room + b"CODE"
 
 
+class TheIPhoneThatSaysNothing(unittest.TestCase):
+    """It is on, and what is on its screen cannot be asked. No Mac: `axe` and `simctl` are played."""
+
+    BLIND = "Error: No translation object returned for simulator. This means you have likely specified a point onscreen that is invalid"
+
+    def setUp(self):
+        self.did, self.blind, self.clock = [], True, 0.0
+        at = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, at)
+
+        def sim(*args, **_):
+            self.did.append(" ".join(args[:2]))
+            if args[0] == "bootstatus" and self.did.count("bootstatus one") >= self.sees_after:
+                self.blind = False
+            return ""
+
+        def run(args, **_):
+            fails = self.blind and args[1] != "displays"
+            return subprocess.CompletedProcess(args, 1 if fails else 0, "" if fails else "[]", self.BLIND if fails else "")
+
+        def sleep(s):
+            self.clock += s
+        for of, name, by in ((bridge, "sim", sim), (bridge, "axe", lambda: "axe"), (bridge, "log", lambda *_: None), (bridge.subprocess, "run", run),
+                             (bridge.time, "sleep", sleep), (bridge.time, "time", lambda: self.clock), (bridge, "AT", at)):
+            p = mock.patch.object(of, name, by)
+            p.start()
+            self.addCleanup(p.stop)
+        self.one = bridge.Session(mock.Mock(phones={}), "0123456789")
+        self.one.udid, self.one.name = "one", "iPhone 18 Pro"
+        self.sees_after = 99
+
+    def test_it_is_started_again_until_it_says_what_is_on_its_screen(self):
+        self.sees_after = 1
+        self.assertTrue(self.one.wakes())
+        self.assertEqual(self.did, ["shutdown one", "bootstatus one"])
+        self.assertLess(self.clock, 120)
+        self.assertTrue(self.one.wakes())
+        self.assertEqual(len(self.did), 2, "one that says it is left alone")
+
+    def test_one_that_never_does_is_said_in_words_with_what_helps(self):
+        self.assertFalse(self.one.wakes())
+        self.assertEqual(self.did.count("shutdown one"), 2)
+        with self.assertRaises(bridge.Blind) as e:
+            self.one.screen()
+        self.assertIn("`iphone off`, then `iphone on`", str(e.exception))
+        self.assertNotIn("translation", str(e.exception))
+
+    def tried(self, *outcomes):
+        """The trial's phone, each turn of which ends as told. The rows it adds."""
+        rows, turns = [], iter(outcomes)
+
+        def taps(_, __):
+            now = next(turns)
+            if isinstance(now, Exception):
+                raise now
+            return now
+        mac = mock.Mock(phones={}, **{"apps_on.return_value": False})
+        mac.forgets = lambda: bridge.Bridge.forgets(mac)
+        bridge.write("base.json", {"udid": "old", "is": ["kind", "ios"]})
+        with mock.patch.object(bridge.Session, "taps", taps), mock.patch.object(bridge.Session, "finish", lambda s: None), \
+                mock.patch.object(bridge, "newest", lambda: ({"identifier": "kind"}, {"identifier": "ios"})):
+            bridge.Bridge.tries_phone(mac, lambda name, ok, says="": rows.append((name, ok, says)))
+        return rows
+
+    def test_the_trial_makes_a_new_one_where_a_copy_says_nothing(self):
+        rows = self.tried(bridge.Blind("nothing"), 41.0)
+        self.assertEqual([r[:2] for r in rows], [("An iPhone", True), ("Safari, and a tap", True)])
+        self.assertIn("delete old", self.did)
+
+    def test_the_trial_says_so_where_a_new_one_says_nothing_either(self):
+        rows = self.tried(bridge.Blind("nothing"), bridge.Blind("nothing at all"))
+        self.assertEqual(rows, [("An iPhone that is tapped", False, "nothing at all")])
+
+    def test_another_trouble_does_not_take_the_kept_one_away(self):
+        self.assertEqual(self.tried(bridge.Bad("a tap did nothing"))[0][1:], (False, "a tap did nothing"))
+        self.assertNotIn("delete old", self.did)
+
+
 class TheIPhone(unittest.TestCase):
     def test_the_newest_on_the_newest_ios_that_has_one(self):
         kind = lambda name: {"identifier": name.replace(" ", "-"), "name": name}

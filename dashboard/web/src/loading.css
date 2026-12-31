@@ -329,13 +329,10 @@ main {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* An answer that comes at once is not announced. */
-  .waiting,
+  /* The shape of a page is there with the page: one that came a moment later left it empty for as long, also while
+     it slid in. Only the whole screen waits: a start that is quick shows nothing. */
   .starts .under-way {
-    animation: appear 0.2s 0.12s backwards;
-  }
-  .starts .under-way {
-    animation-delay: 0.35s;
+    animation: appear 0.2s 0.35s backwards;
   }
   @keyframes appear {
     from {
@@ -346,9 +343,6 @@ main {
      and every piece that moves is one more thing to put together for each frame. Only the metrics page's
      charts move while they are waited for, as they do once they are there, and of those only the ones
      that are on the screen. */
-  .waiting .tile {
-    animation: none;
-  }
   .chart:nth-child(-n + 3) .grows svg {
     animation: breathes 1.7s calc(var(--n) * -1.13s) ease-in-out infinite alternate;
   }
@@ -510,17 +504,6 @@ main {
     from {
       scale: 0;
     }
-  }
-
-  /* What was waited for arrives in its few large parts, not row by row. */
-  main[data-arrives] > :not(.waiting) {
-    animation: arrive 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-  }
-  main[data-arrives] > :nth-child(2) {
-    animation-delay: 40ms;
-  }
-  main[data-arrives] > :nth-child(n + 3) {
-    animation-delay: 80ms;
   }
 }
 @media (prefers-reduced-motion: reduce) {
