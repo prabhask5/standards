@@ -80,7 +80,7 @@ export class MacWorld {
     const done = n >= CHECKS.length;
     s.checks = CHECKS.slice(0, n).map((c) => (bad?.name === c.name ? { ...c, ok: false, says: bad.says } : c));
     s.checking = !done;
-    if (n > 3 && !bad) s.tried = { at: ago(0), ways: 16, worked: [] };
+    if (n > 3 && !bad) s.tried = { at: ago(0), ways: 17, worked: [] };
     this.tell();
   }
   says(more: Partial<Mac["says"]>, how: Partial<Pick<Mac, "state" | "when">> = {}): void {
