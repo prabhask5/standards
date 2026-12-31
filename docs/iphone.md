@@ -61,7 +61,7 @@ standards iphone send          # ring your iPhones: a press there installs it. W
 standards iphone back 1.4.0    # an earlier version comes out again, as the next one
 ```
 
-The dashboard does what its buttons do. Nobody signs in for it: whoever may write to the repository shows that with a name pushed there, which the dashboard takes away again. A merge or a release cannot be asked for this way, and `back` needs an API token of the dashboard in `STANDARDS_TOKEN`: it lasts.
+The dashboard does what its buttons do. Nobody signs in for it: whoever may write to the repository shows that with a name pushed there, which the dashboard takes away again. A merge or a release cannot be asked for this way, and `back` needs an API token of the dashboard in `STANDARDS_TOKEN`: it lasts. The token goes to the dashboard `standards setup` wrote down on that computer, or to the one in `STANDARDS_DASHBOARD`, never to one that only a checkout names, and not over GitHub.
 
 ## `[iphone]` in `tests/ci.toml`
 

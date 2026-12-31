@@ -418,7 +418,7 @@ What waits for the owner and what is worth a push is worked out from the same (`
 
 **Release** is a run of the default branch, for what a red one left without a version.
 
-**From a checkout** (`ci/standards_ci/desk.py`, `dashboard/desk.go`): `standards join`, `standards iphone apps|try|send|back`. The command shows that it may as it does for a machine, by a name pushed to that very repository, and the dashboard does the connector's action for it. *Whoever may push there can already do as much; so an agent needs no token.* `fromCheckout` names all of it, and nothing in it merges, releases or takes back: `back` needs an API token. It is shown anew each time, whatever machine of the same name there is. For `join` the dashboard looks for a repository made a moment ago, for whoever has shown that they may write there, and says where the App has to be let in.
+**From a checkout** (`ci/standards_ci/desk.py`, `dashboard/desk.go`): `standards join`, `standards iphone apps|try|send|back`. The command shows that it may as it does for a machine, by a name pushed to that very repository, and the dashboard does the connector's action for it. *Whoever may push there can already do as much; so an agent needs no token.* `fromCheckout` names all of it, and nothing in it merges, releases or takes back: `back` needs an API token. *A checkout can be anybody's, and names its own standards: so that token goes only where this computer was told (`desk.ours`), and never into the repository that carries questions over GitHub.* It is shown anew each time, whatever machine of the same name there is. For `join` the dashboard looks for a repository made a moment ago, for whoever has shown that they may write there, and says where the App has to be let in.
 
 ### Setting it up
 

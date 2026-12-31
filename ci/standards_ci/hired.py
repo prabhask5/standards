@@ -94,9 +94,11 @@ def _over_github(url: str, reason) -> None:
     print(f"{host} cannot be reached from here, so GitHub carries it, over {over.repo}. Everything takes some seconds longer", file=sys.stderr, flush=True)
 
 
-def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60, to: Path | None = None, tries: int = 6):
+def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60, to: Path | None = None, tries: int = 6, carried: bool = True):
+    """One question to the dashboard. With `carried` false it never goes over GitHub: what is said there stays in a
+    repository, which is no place for a secret that lasts."""
     for n in range(1, tries + 1):
-        if over:
+        if over and carried:
             try:
                 return _posted(method, url, secret, data, timeout, to)
             except post.Away as e:
@@ -124,6 +126,8 @@ def ask(method: str, url: str, secret: str = "", data=None, timeout: float = 60,
                 raise (No if e.code < 500 else Refused)(f"the dashboard answered {e.code}: {said}") from None
         except (OSError, ValueError) as e:
             reason = str(getattr(e, "reason", e))
+            if post.unreachable(reason) and not carried:
+                raise Refused(f"{urllib.parse.urlsplit(url).netloc} cannot be reached from here ({reason}), and an API token is not sent over GitHub") from None
             if post.unreachable(reason):
                 _over_github(url, reason)
                 continue
