@@ -10,6 +10,7 @@ is in agents/review/: a kind of mistake that got past them becomes a line there,
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import subprocess
@@ -83,12 +84,17 @@ def ours(root: Path, base: str | None, head: str, commit: str) -> bool:
         return False
     if base and (_within(root, full, base) or _merged(root, full, base)):
         return False
+    return _here(root, head, full)
+
+
+def _here(root: Path, head: str, full: str) -> bool:
     if _within(root, full, head):
         return True
     branch = changes.git(root, "symbolic-ref", "--quiet", "--short", "HEAD").strip()
     return bool(branch) and full in changes.git(root, "log", "--walk-reflogs", "--format=%H", f"refs/heads/{branch}", "--").split()
 
 
+@functools.lru_cache(maxsize=None)
 def _merged(root: Path, commit: str, base: str) -> bool:
     """Whether the change up to that commit is in the base already, squashed into one that is not its descendant. The
     few lines that were mended after the review may differ."""
@@ -116,7 +122,11 @@ def load(root: Path, base: str | None = None, head: str = "HEAD") -> dict | None
     """The review of this change, or None when there is none. Each part is said by whoever read the newest commit: one
     agent that looked at all of it, or the one for that part. What others found before stays. It is of the commit the
     first of them read: whoever read an older one has not seen the rest."""
-    there = {p: d for p in (None, *PARTS) if (d := _one(root / (file_of(p) if p else FILE))) and ours(root, base, head, d["commit"])}
+    all_ = {p: d for p in (None, *PARTS) if (d := _one(root / (file_of(p) if p else FILE)))}
+    there = {p: d for p, d in all_.items() if ours(root, base, head, d["commit"])}
+    # What was merged was reviewed in rounds: whatever is older than one of them is of that change, too.
+    over = [_age(root, c) for d in all_.values() if base and (c := _full(root, d["commit"])) and _here(root, head, c) and _merged(root, c, base)]
+    there = {p: d for p, d in there.items() if not over or _age(root, d["commit"]) > max(over)}
     each = {}
     for p in needs(root, base, head) if base else PARTS:
         if told := [there[x] for x in (p, None) if x in there]:
@@ -193,7 +203,7 @@ def _count(numstat: str) -> int:
 def _lines(root: Path, since: str, to: str) -> Counter:
     """The lines of code a change adds and removes, each with its file."""
     out, at = Counter(), ""
-    for row in changes.git(root, "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", since, to).splitlines():
+    for row in changes.git(root, "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", since, to).splitlines():
         if row.startswith("diff --git "):
             at = row.rpartition(" b/")[2]
             at = at if CODE.search(at) and not MADE.search(at) else ""
@@ -205,9 +215,9 @@ def _lines(root: Path, since: str, to: str) -> Counter:
 def _mended(root: Path, commit: str, parents: list[str]) -> int:
     """How many lines of a merge are somebody's own: what it holds against what git makes of the two sides by itself. A
     side that was thrown away counts too."""
-    own = subprocess.run(["git", "merge-tree", "--write-tree", *parents[:2]], cwd=root, capture_output=True, text=True, errors="replace")
+    own = subprocess.run(["git", "-c", "merge.conflictStyle=merge", "merge-tree", "--write-tree", *parents[:2]], cwd=root, capture_output=True, text=True, errors="replace")
     if own.returncode in (0, 1) and re.fullmatch(r"[0-9a-f]{40,64}", tree := own.stdout.split("\n")[0]):
-        return code_lines(root, tree, commit)
+        return sum(n for (_, row), n in _lines(root, tree, commit).items() if not re.match(r"-(<{7} |={7}$|>{7} )", row))  # (git's own marks of a conflict are nobody's)
     return len(re.findall(r"^(?:\+\+|--)(?!\+ |- )", changes.git(root, "show", "--format=", "--cc", commit), re.M))  # a git before 2.38
 
 

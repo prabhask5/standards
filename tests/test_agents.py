@@ -18,7 +18,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
-from standards_ci import agents, github, hired, pictures, review, standard, tidy, wait  # noqa: E402
+from standards_ci import agents, changes, github, hired, pictures, review, standard, tidy, wait  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("standards_cli", ROOT / "ci/standards.py")
 cli = importlib.util.module_from_spec(spec)
@@ -255,6 +255,53 @@ class Review(Checkout):
                         git(self.root, *how)
                 self.assertIsNone(review.load(self.root, base, self.commit(1, f"{what[:3]}.py")))
 
+    def test_the_rounds_before_the_last_go_with_it(self):
+        git(self.root, "switch", "-qc", "f")
+        self.write(self.commit(80), {"text": "of the first round", "state": "open"})
+        head = self.commit(210)
+        self.part("code", head)
+        self.part("use", head, tried=["it"])
+        git(self.root, "switch", "-q", "main")
+        git(self.root, "merge", "-q", "--squash", "f")
+        base = self.commit()
+        git(self.root, "checkout", "-qB", "f", "main")
+        git(self.root, "config", "diff.noprefix", "true")
+        time.sleep(1.1)  # (git tells the newer of two by the second)
+        head = self.commit(12, "a b.py")
+        self.assertIsNone(review.load(self.root, base, head))
+        self.assertEqual(changes.lines(self.root, base), {"a b.py": set(range(1, 13))})
+        self.part("code", head)
+        self.assertEqual(review.load(self.root, base, head)["findings"], [])
+
+    def test_a_conflict_that_keeps_both_sides_is_no_change(self):
+        lines = [f"x{i} = {i}\n" for i in range(80)]
+        def write(who, more=""):
+            (self.root / "c.py").write_text("".join(x + (f"{who} = {i}\n" if who and i % 16 == 0 else "") for i, x in enumerate(lines)) + more)
+            return self.commit()
+        base = write("")
+        git(self.root, "switch", "-qc", "change")
+        self.commit(40)
+        self.write(write("mine"))
+        git(self.root, "switch", "-q", "main")
+        main = write("theirs")
+        git(self.root, "update-ref", "refs/remotes/origin/main", main)
+        git(self.root, "switch", "-q", "change")
+        subprocess.run(["git", "merge", "-q", "main"], cwd=self.root, capture_output=True)
+        text = (self.root / "c.py").read_text()
+        self.assertIn("<<<<<<<", text)
+        (self.root / "c.py").write_text("".join(x for x in text.splitlines(True) if x[:7] not in ("<<<<<<<", "=======", ">>>>>>>")))
+        self.assertIsNone(review.due(self.root, main, self.commit()))
+        self.assertNotEqual(base, main)
+
+    def test_a_small_change_is_not_taken_for_another_small_one(self):
+        git(self.root, "switch", "-qc", "f")
+        self.write(self.commit(8), {"text": "mine", "state": "open"})
+        git(self.root, "switch", "-q", "main")
+        (self.root / "b.py").write_text("z = 1\n")
+        base = self.commit()
+        git(self.root, "switch", "-q", "f")
+        self.assertIsNotNone(review.load(self.root, base, git(self.root, "rev-parse", "HEAD")))
+
     def test_another_branchs_review_is_not_this_ones(self):
         git(self.root, "switch", "-qc", "one")
         self.write(self.commit(60), {"text": "old", "state": "open"})
@@ -365,6 +412,8 @@ class Review(Checkout):
         self.assertEqual(due, [], "a small fix")
         self.assertIn("loses a row", sent[0][2]["body"])
         self.assertIn("ran it", sent[0][2]["body"], "what can be read there stays whole")
+        gone = {**there, "body": there["body"].replace(head, "9" * 40)}
+        self.assertIn("does not have that commit any more", self.posts(self.commit(43), gone)[0][0])
         due, sent = self.posts(self.commit(120), there)
         self.assertIn("more than 10 lines changed since", due[0])
         self.assertIn("loses a row", sent[0][2]["body"])

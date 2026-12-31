@@ -39,9 +39,9 @@ def lines(root: Path, since: str) -> dict[str, set[int]]:
     """The lines a change added or altered, by file."""
     out: dict[str, set[int]] = {}
     file = None
-    for line in git(root, "diff", "-U0", "--no-color", since).split("\n"):
+    for line in git(root, "diff", "-U0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", since).split("\n"):
         if line.startswith("+++ "):
-            file = line[6:] if line.startswith("+++ b/") else None
+            file = line[6:].rstrip("\t") if line.startswith("+++ b/") else None
         m = HUNK.match(line)
         if m and file:
             start, n = int(m.group(1)), int(m.group(2) or 1)
