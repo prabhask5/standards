@@ -278,6 +278,21 @@ class Follow(Folder):
         self.assertEqual(self.follow(run={"conclusion": "cancelled"})[0], wait.STANDARDS)
 
 
+class Records(unittest.TestCase):
+    def test_what_many_jobs_left_is_read_at_once_and_said(self):
+        whole, now, said, seen = threading.Barrier(8, timeout=10), [], [], {3}
+
+        def artifact(_repo, ident):
+            whole.wait()  # (one after the other never gets past this)
+            return {"record.json": json.dumps({"id": ident, "tests": [], "steps": []}).encode(), "log.txt": b"x", "plan.json": b"{}"}
+
+        every = [{"id": n, "name": f"standards-job-{n}", "expired": n == 9} for n in range(1, 11)] + [{"id": 11, "name": "pictures", "expired": False}]
+        with mock.patch.object(github, "every", lambda *_a: every), mock.patch.object(github, "artifact", artifact):
+            now = wait.records("alex/atlas", 7, seen, said.append)
+        self.assertEqual([r["id"] for r in now], [1, 2, 4, 5, 6, 7, 8, 10])
+        self.assertEqual((seen, said), ({1, 2, 3, 4, 5, 6, 7, 8, 10}, ["Reading what 8 jobs left at GitHub …"]))
+
+
 class OnCi(Folder):
     """`standards run SUITE --on ci`, with a real repository and a GitHub that only listens."""
 

@@ -1,8 +1,10 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
   call,
+  type Agent,
   type Device,
+  type Entry as Done,
   type Hooks,
   type Notify,
   type Passkey,
@@ -17,13 +19,14 @@ import { ICONS } from "../icons";
 import { Reading, Waiting } from "../loading";
 import { dropLock, keepLock, lockState, soonness, useLock } from "../lock";
 import { enterDemo } from "../mode";
-import { showIt } from "../motion";
+import { glide, showIt } from "../motion";
 import { addPasskey, keys, waved } from "../passkey";
 import { bell, hushHere, ringHere, type Way } from "../push";
 import { back, go, Link } from "../router";
-import { Act, Empty, Entries, Entry as Line, Press, refused, Rows, Status, Time, toast, useOff } from "../ui";
+import { Act, Empty, Entries, Entry as Line, Late, Press, refused, Room, Rows, Status, Time, toast, useOff, useSaid } from "../ui";
 import { Choose, Connect, useTries } from "./gate";
 import { Keypad } from "../keypad";
+import { AgentPage, Agents } from "./agents";
 import { MacSettingsPage, useMac } from "./mac";
 import { StandardPage, useStandard } from "./standard";
 import { SourcePage, SourcesPage, useSources } from "./sources";
@@ -42,17 +45,6 @@ const RULES: [string, string, string][] = [
   ["ci", "A pull request failed", "Agents see this by themselves"],
   ["system", "standards or GitHub has a problem", "Runs are held up, the reconciler failed, or GitHub cannot be read"],
 ];
-
-/** One line of what was done here. */
-interface Done {
-  at: string;
-  action: string;
-  target: string;
-  from?: string;
-  /** The token it was done with; nothing for this page. */
-  by?: string;
-  error?: string;
-}
 
 const several = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const AFTER: [number, string][] = [
@@ -106,6 +98,15 @@ export function Row({
   // It turns at the press, moves until the server has it, and turns back where that fails.
   const [wish, setWish] = useState<boolean>();
   const waits = wish !== undefined || !!busy;
+  // What it says can be a line longer when it is on.
+  const at = useRef<HTMLLIElement>(null);
+  const tall = useRef({ on, high: 0 });
+  useLayoutEffect(() => {
+    const el = at.current!;
+    const { on: was, high } = tall.current;
+    if (was !== on && high) glide(el, high);
+    tall.current = { on, high: el.offsetHeight };
+  });
   const turn = () => {
     const work = flip!();
     if (!(work instanceof Promise)) return;
@@ -122,7 +123,7 @@ export function Row({
     </>
   );
   return (
-    <li>
+    <li ref={at}>
       {to ? (
         <Link to={to} class="setting plain">
           {inside}
@@ -154,6 +155,7 @@ function List({ github }: { github: boolean }) {
   const prefs = useData<Prefs>("settings", (w) => w === "settings");
   const devices = useData<Device[]>("devices", (w) => w === "devices").data;
   const tokens = useData<Token[]>("tokens", (w) => w === "tokens").data;
+  const agents = useData<Agent[]>("agents", (w) => w === "agents").data;
   const version = useData<{ version: string }>("instance", () => false).data?.version;
   const sources = useSources().data;
   const standard = useStandard().data;
@@ -200,6 +202,11 @@ function List({ github }: { github: boolean }) {
           name="Devices"
           says={!devices ? SOON : others > 0 ? `This one and ${several(others, "other")}` : "Only this one"}
           to="/settings/devices"
+        />
+        <Row
+          name="Connected agents"
+          says={!agents ? SOON : agents.length ? agents.map((a) => a.name).join(", ") : "Claude or ChatGPT can read and do things here"}
+          to="/settings/agents"
         />
         <Row name="API tokens" says={!tokens ? SOON : tokens.length ? `${tokens.length} in use` : "None yet"} to="/settings/tokens" />
         <Row
@@ -443,7 +450,7 @@ function Devices() {
 }
 
 /** Something to type elsewhere, with a button that copies it. */
-function Copied({ name, text }: { name: string; text: string }) {
+export function Copied({ name, text }: { name: string; text: string }) {
   return (
     <div class="field copies">
       {name}
@@ -662,13 +669,13 @@ function Notifications() {
       ) : (
         <InTheWay way={way} />
       )}
-      {here && (
+      <Room when={here}>
         <div class="acts after-list">
           <Act path="push/test" doing="Sending…" done="The push service took it. It is here in a moment.">
             Send a test
           </Act>
         </div>
-      )}
+      </Room>
       {now.devices.length > 0 && (
         <section>
           <h2>Other devices that ring</h2>
@@ -701,6 +708,7 @@ function Notifications() {
 /** For every device: what is told, how soon, and when not. */
 function WhatRings() {
   const { prefs, busy, change, save } = usePrefs();
+  const said = useSaid(busy);
   const off = useOff();
   if (!prefs) return null;
   const n = prefs.notify;
@@ -737,7 +745,7 @@ function WhatRings() {
             <input type="checkbox" checked={n.quiet} onChange={(e) => set({ quiet: e.currentTarget.checked })} />
             Hold them at night, and send them together in the morning
           </label>
-          {n.quiet && (
+          <Room when={n.quiet}>
             <div class="pair">
               <label class="field">
                 From
@@ -748,11 +756,11 @@ function WhatRings() {
                 <input type="time" value={n.to} onInput={(e) => set({ to: e.currentTarget.value })} />
               </label>
             </div>
-          )}
+          </Room>
         </div>
         <div class="acts" style={{ marginTop: "1.5rem" }}>
-          <button class={`button main ${busy ? "busy" : ""}`} disabled={busy || !!off} title={off} aria-busy={busy}>
-            {busy ? "Saving…" : "Save"}
+          <button class={`button main ${said ? "busy" : ""}`} disabled={busy || said || !!off} title={off} aria-busy={busy || said}>
+            {said ? "Saving…" : "Save"}
           </button>
         </div>
       </form>
@@ -870,6 +878,7 @@ function About() {
 }
 
 export function SettingsPage({ at, github }: { at: URL; github: boolean }) {
+  if (at.pathname.startsWith("/settings/agents/")) return <AgentPage />;
   switch (at.pathname.replace("/settings", "")) {
     case "/notifications":
       return <Notifications />;
@@ -881,6 +890,8 @@ export function SettingsPage({ at, github }: { at: URL; github: boolean }) {
       return <LockPage at={at} />;
     case "/devices":
       return <Devices />;
+    case "/agents":
+      return <Agents />;
     case "/tokens":
       return <Tokens />;
     case "/github":
@@ -948,9 +959,8 @@ function Webhooks({ app }: { app: string }) {
 /** What the owner can allow the dashboard's App, so that nobody waits for a machine that only adds up what the others did. */
 function LastJob({ app }: { app: string }) {
   const { data } = useData<Hooks>("settings/hooks", (w) => w === "github");
-  if (!data?.app || data.checks) return null;
   return (
-    <div class="deck">
+    <Late there={!!data?.app && !data.checks} class="deck">
       <div>
         <Status of="queued" text="Green pull requests wait for one more machine" />
         <p class="under">
@@ -962,7 +972,7 @@ function LastJob({ app }: { app: string }) {
       <a class="button" href={`https://github.com/settings/apps/${app}/permissions`}>
         Open the App's permissions
       </a>
-    </div>
+    </Late>
   );
 }
 

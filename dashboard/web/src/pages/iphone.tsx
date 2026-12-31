@@ -25,7 +25,7 @@ export const AppIcon = ({ of, size = 44, pull }: { of: PhoneApp; size?: number; 
 );
 
 /** The part of a repository's page that is about its app: what is on the iPhones, its versions, what can be tried. */
-export function AppSections({ repo, all, again }: { repo: Repo; all: Phones; again: () => void }) {
+export function AppSections({ repo, all, again }: { repo: Repo; all: Phones; again: () => unknown }) {
   const app = all.apps.find((a) => a.repo === repo.name);
   if (!app) return null;
   const v = app.newest;
@@ -161,7 +161,7 @@ const TroubleRow = ({ of }: { of: NonNullable<PhoneApp["trouble"]> }) => (
   </div>
 );
 
-const Withdraw = ({ app, v, again }: { app: PhoneApp; v: string; again: () => void }) => (
+const Withdraw = ({ app, v, again }: { app: PhoneApp; v: string; again: () => unknown }) => (
   <Act
     path={`iphone/${app.id}/withdraw`}
     body={{ version: v }}
@@ -180,7 +180,7 @@ const Withdraw = ({ app, v, again }: { app: PhoneApp; v: string; again: () => vo
   </Act>
 );
 
-function GoBack({ app, to, v, again, main }: { app: PhoneApp; to: string; v: string; again: () => void; main: string }) {
+function GoBack({ app, to, v, again, main }: { app: PhoneApp; to: string; v: string; again: () => unknown; main: string }) {
   const next = v.replace(/\d+$/, (n) => String(+n + 1));
   return (
     <Act
@@ -205,7 +205,7 @@ function GoBack({ app, to, v, again, main }: { app: PhoneApp; to: string; v: str
 }
 
 /** A version comes by itself with every merge; this asks for one now. */
-function NextVersion({ app, v, again, main }: { app: PhoneApp; v: string; again: () => void; main: string }) {
+function NextVersion({ app, v, again, main }: { app: PhoneApp; v: string; again: () => unknown; main: string }) {
   const [kind, setKind] = useState("minor");
   return (
     <div class="row">
@@ -238,14 +238,14 @@ function NextVersion({ app, v, again, main }: { app: PhoneApp; v: string; again:
   );
 }
 
-function Pushes({ app, again }: { app: PhoneApp; again: () => void }) {
+function Pushes({ app, again }: { app: PhoneApp; again: () => unknown }) {
   const [now, setNow] = useState<boolean>();
   const on = now ?? app.pushes;
   const turn = async () => {
     setNow(!on);
     try {
       await call("POST", `iphone/${app.id}/pushes`, { on: !on });
-      again();
+      await again(); // (else it would fall back to what it was, and turn again)
     } catch (e) {
       refused(e, () => void turn());
     }
@@ -270,7 +270,7 @@ function Pushes({ app, again }: { app: PhoneApp; again: () => void }) {
 
 // ---- On a pull request -------------------------------------------------------------------------------
 
-export function AppTab({ it, p, run, again }: { it: PullPhone; p: Pull; run: Detail | undefined; again: () => void }) {
+export function AppTab({ it, p, run, again }: { it: PullPhone; p: Pull; run: Detail | undefined; again: () => unknown }) {
   return (
     <>
       <section class="first">
@@ -282,7 +282,7 @@ export function AppTab({ it, p, run, again }: { it: PullPhone; p: Pull; run: Det
   );
 }
 
-function Try({ it, p, again }: { it: PullPhone; p: Pull; again: () => void }) {
+function Try({ it, p, again }: { it: PullPhone; p: Pull; again: () => unknown }) {
   const app = it.app;
   const mine = app?.previews.find((x) => x.pull === p.number);
   if (!app || it.state === "none")

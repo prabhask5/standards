@@ -2076,6 +2076,70 @@ export const journeys = (): Journey[] => [
     ],
   },
   {
+    id: "agents",
+    name: "Your agents",
+    says: "Claude reads any link of this dashboard, and acts on it.",
+    to: "/settings/agents",
+    first: (w) => w.hold(API),
+    steps: [
+      arrives("Connected agents, before they are read.", { part: "Connecting one" }),
+      {
+        says: "None yet. This address goes into Claude or ChatGPT.",
+        do: [{ tap: "Copy the address" }, visit("/oauth/authorize?client_id=claude&state=1")],
+      },
+      { says: "It sends you here. You say what it may do.", do: inSwitch("Actions that last") },
+      { says: "It may read, and do everyday things. Or everything.", do: [inSwitch("Actions that last"), { tap: "Connect" }] },
+      {
+        says: "Connected.",
+        do: {
+          then: (w) => {
+            w.agents = [
+              ...w.agents,
+              {
+                id: "chatgpt",
+                name: "ChatGPT",
+                host: "chatgpt.com",
+                made: ago(9 * 24 * HOUR),
+                seen: ago(74 * HOUR),
+                daily: false,
+                lasting: false,
+              },
+              {
+                id: "codex",
+                name: "Codex",
+                host: "localhost",
+                made: ago(5 * 24 * HOUR),
+                seen: ago(26 * HOUR),
+                daily: true,
+                lasting: false,
+              },
+              {
+                id: "cursor",
+                name: "Cursor",
+                host: "cursor.com",
+                made: ago(2 * 24 * HOUR),
+                seen: ago(3 * HOUR),
+                daily: false,
+                lasting: true,
+              },
+            ];
+            w.agentDid("rerun-failed", "alex/atlas run 7682");
+            w.agentDid("merge", "alex/harbor#41");
+            w.agentDid("release", "alex/recipes minor", "This repository does not say how it is released.");
+          },
+        },
+      },
+      { part: "What they do", says: "Four of them. The log says who did what, and what was refused.", do: setting("Claude") },
+      { says: "One of them: what it may do, and what it did.", do: inSwitch("Everyday actions") },
+      { part: "What one may", says: "From now on it reads, and does what lasts.", do: inSwitch("Actions that last") },
+      { says: "Now it only reads. It is told so when it tries more.", do: [inSwitch("Everyday actions"), { tap: "Disconnect" }] },
+      { part: "The end of it", says: "It asks first.", do: { tap: "Disconnect" } },
+      { says: "It is out at once.", do: visit("/oauth/authorize") },
+      { says: "A link that is too old connects nothing.", do: { tap: "Go to the start" } },
+      { says: "That is all of it." },
+    ],
+  },
+  {
     id: "own",
     name: "What your repositories are held to",
     says: "New versions, which ones, and an App from a terminal.",

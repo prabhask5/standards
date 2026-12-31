@@ -131,7 +131,7 @@ export class Hand {
         (how.pace === "never" ||
           !!how.busy ||
           !document.querySelector(
-            "#app .starts, #app .waiting, #app .asking, #app .button.busy, #app .keypad[aria-busy='true'], dialog[data-leaves]",
+            "#app .starts, #app .waiting, #app .asking, #app .button[aria-busy='true'], #app .keypad[aria-busy='true'], dialog[data-leaves]",
           )),
       this.fast ? 500 : 6000,
     );

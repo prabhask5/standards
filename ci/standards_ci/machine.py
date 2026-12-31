@@ -34,6 +34,7 @@ from .adapters import scenario as scenario_suites
 VERSION = 1
 SYSTEMS = {"linux": "ubuntu-24.04", "macos": apple.LABEL}
 IDLE = 10 * 60          # seconds without a command
+FIRST = 15 * 60         # … and so much longer before the first one on a Mac: whoever asked went on with other work
 LONGEST = 350 * 60      # GitHub ends a job after six hours: before that it ends by itself
 STAYS = 30 * 24 * 3600  # one of another service: until the dashboard has no use for it
 GRACE = 20              # seconds the worker has to end when it is told to
@@ -202,6 +203,9 @@ def needs(root: Path, system: str) -> dict:
                "builds": [], "release": s.release.get("packages", []) if s.release and system == "linux" else None, "limit_s": 60, "runs_on": SYSTEMS[system], "shard": [1, 1]}
         jobs.append((s, runner.entry(root, one)))
     first = lambda key: next((e[key] for _, e in jobs if e[key]), "")
+    if system == "macos":  # (for Xcode and an iPhone: what else a command there needs, it fetches itself, and is not waited for)
+        return {"id": "machine", "machine": True, "tier": 1, "runs_on": SYSTEMS[system], "node": first("node"), "go": first("go"), "tools": "", "machines": False, "docker": False,
+                "cache": "", "cache_of": "", "cache_paths": "", "jobs": ""}
     weight = {"nextest": 5, "playwright": 4, "package-scripts": 3, "go": 2}
     heavy = max((x for x in jobs if x[1]["cache"]), key=lambda x: weight.get(x[0].runner, 1), default=None)
     return {"id": "machine", "machine": True, "tier": 1, "runs_on": SYSTEMS[system], "node": first("node"), "go": first("go"),
@@ -243,6 +247,7 @@ def prepare(root: Path, system: str, out: Path, away: bool = False) -> tuple[dic
             env["PATH"] = os.pathsep.join([f"{android}/emulator", f"{android}/platform-tools", f"{android}/cmdline-tools/latest/bin", env["PATH"]])
     if system == "macos":
         apple.prepare(whole, bench)
+        return env, bench
     for s in suites(root):
         ctx, r = base(s), s.runner or ""
         here = lambda f: (ctx.dir / f).is_file()
@@ -341,10 +346,12 @@ def has(root: Path) -> list[str]:
 NOT_ITS = re.compile(r"^(ACTIONS_|GITHUB_TOKEN$|GH_TOKEN$|STANDARDS_|INPUT_|MACHINE_)")
 
 
-def watch(command: list[str], root: Path, env: dict[str, str], ends: float, out: Path, now=time.time, every: float = 2, idle: float = IDLE) -> tuple[str, str]:
-    """Runs the worker until it ends or its time is over. (why it ended, its last words, which only the host hears)"""
+def watch(command: list[str], root: Path, env: dict[str, str], ends: float, out: Path, now=time.time, every: float = 2, idle: float = IDLE, first: float = 0) -> tuple[str, str]:
+    """Runs the worker until it ends or its time is over. (why it ended, its last words, which only the host hears)
+    `first` is how much longer it may be without a command before the first one."""
     alive = Path(env["MACHINE_ALIVE"])
     alive.touch()
+    os.utime(alive, (time.time() + first,) * 2)
     stopped: list[int] = []
     before = {s: signal.signal(s, lambda n, _f: stopped.append(n)) for s in (signal.SIGTERM, signal.SIGINT)}
     try:
@@ -390,7 +397,7 @@ def run(root: Path) -> str:
         env, bench = prepare(root, k["system"], here / "prepare", bool(k.get("away")))
         tell("preparing", doing="the worker")
         command = program(k.get("program"), here / "bin")
-        (here / "alive").touch()
+        first = FIRST if k["system"] == "macos" and not k.get("away") else 0
         whole = {**{n: v for n, v in os.environ.items() if not NOT_ITS.match(n)}, **env, "MACHINE_ADDRESS": k["address"], "MACHINE_KEY": k["key"], "MACHINE_FOLDER": str(root.resolve()),
                  "MACHINE_SYSTEM": k["system"], "MACHINE_ENDS": str(k["ends"]), "MACHINE_ALIVE": str(here / "alive"),
                  **({"MACHINE_AWAY": "1"} if k.get("away") else {})}
@@ -399,7 +406,7 @@ def run(root: Path) -> str:
         return over("cancelled")
     except (Refused, OSError, subprocess.SubprocessError) as e:
         return over("failed", str(e))
-    return over(*watch(command, root, whole, k["ends"], here / "worker.log", idle=float("inf") if k.get("away") else IDLE))
+    return over(*watch(command, root, whole, k["ends"], here / "worker.log", idle=float("inf") if k.get("away") else IDLE, first=first))
 
 
 def over(why: str, says: str = "") -> str:

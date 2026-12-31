@@ -1,6 +1,8 @@
 // How things move: from page to page, sheets that rise, parts that fold, lists that close a gap. All of it is quick,
 // can be interrupted by the next thing, and is left out for whoever asked the device for less motion.
 
+import { useLayoutEffect } from "preact/hooks";
+
 let hurried = false;
 /** Nothing moves for a while: the demo goes to one of its steps. */
 export const hurry = (on: boolean) => void (hurried = on);
@@ -34,6 +36,102 @@ export function moving(goes: Goes, change: () => void): void {
   t.finished.then(over, over);
 }
 let now: ViewTransition | undefined;
+
+const MELTS = 240;
+let turns = false;
+/** The next page takes the whole place: nothing of the last one is to melt into it. */
+export function turning(): void {
+  turns = true;
+  window.setTimeout(() => (turns = false), 0);
+}
+
+/** A part of the page gives its place to another: what was there goes while what comes is drawn under it, so that no
+ *  moment is empty and nothing beside it moves. It is called while `was` is still on the page and is to be taken off,
+ *  and takes what is in it: a copy of a long page would cost more than the movement. */
+export function melts(was: HTMLElement | null): void {
+  const page = was?.closest("main");
+  if (!was || !page || turns || still() || document.hidden || was.closest(".melts")) return;
+  const at = was.getBoundingClientRect();
+  const seen = Number(getComputedStyle(was).opacity);
+  if (at.bottom < 0 || at.top > window.innerHeight || seen < 0.05) return;
+  const parent = was.parentElement!;
+  const there = new Set(parent.children);
+  // Whatever moves in it goes on from where it is: a browser begins again with what is put somewhere else.
+  const moves = new Map<string, CSSNumberish | null>();
+  const names = new Map<Element, number>();
+  const name = (a: Animation) => {
+    const { target, pseudoElement } = a.effect as KeyframeEffect;
+    if (!names.has(target!)) names.set(target!, names.size);
+    return `${names.get(target!)} ${pseudoElement} ${(a as CSSAnimation).animationName}`;
+  };
+  for (const a of was.getAnimations({ subtree: true })) moves.set(name(a), a.currentTime);
+
+  const of = page.getBoundingClientRect();
+  const goes = document.createElement("div");
+  goes.className = `melts ${page.className}`;
+  goes.ariaHidden = "true";
+  goes.inert = true;
+  const inner = was.cloneNode(false) as HTMLElement;
+  inner.removeAttribute("role");
+  inner.append(...was.childNodes);
+  const { paddingTop, paddingLeft } = getComputedStyle(page);
+  goes.style.padding = `${paddingTop} 0 0 ${paddingLeft}`;
+  Object.assign(goes.style, { top: `${of.top}px`, left: `${of.left}px`, width: `${of.width}px`, height: `${of.height}px` });
+  Object.assign(inner.style, {
+    margin: `${at.top - of.top - parseFloat(paddingTop)}px 0 0 ${at.left - of.left - parseFloat(paddingLeft)}px`,
+    width: `${at.width}px`,
+  });
+  goes.append(inner);
+  document.body.append(goes);
+  for (const a of inner.getAnimations({ subtree: true })) {
+    if (!(a instanceof CSSAnimation)) continue;
+    const then = moves.get(name(a));
+    if (then != null) a.currentTime = then;
+    else if (a.effect!.getComputedTiming().endTime !== Infinity) a.finish();
+  }
+  // What comes is there sooner than the other is gone: half and half would be a dip that one sees.
+  const end = () => goes.remove();
+  goes.animate({ opacity: [seen, 0] }, { duration: MELTS, easing: "ease-in-out", fill: "forwards" }).finished.then(end, end);
+  // (the next part is on the page once this turn of the browser is over, and nothing was painted until then)
+  queueMicrotask(() => {
+    for (const el of parent.children) {
+      if (there.has(el)) continue;
+      const { top, bottom } = el.getBoundingClientRect();
+      if (top >= at.top - 2 && bottom > top) el.animate({ opacity: [0, 1] }, { duration: MELTS / 2, easing: "ease-out" });
+    }
+  });
+}
+
+/** The same for a part that is an element of a component: when it goes. */
+export function useMelts(at: { current: HTMLElement | null }): void {
+  useLayoutEffect(() => () => melts(at.current), []);
+}
+
+let letGo: (() => void) | undefined;
+/** The page stays where it is while something shorter is shown of it: it keeps the room for that until somebody scrolls up. */
+export function stays(): void {
+  letGo?.();
+  const page = document.getElementById("main");
+  const all = document.documentElement;
+  if (!page || window.scrollY <= 0) return;
+  const beside = all.scrollHeight - page.offsetHeight;
+  const needs = () => Math.max(0, window.scrollY + all.clientHeight - beside);
+  let room = Math.min(needs(), page.offsetHeight);
+  page.style.minHeight = `${room}px`;
+  const on = () => {
+    const now = needs();
+    if (now < room) page.style.minHeight = `${(room = now)}px`;
+    if (window.scrollY <= 0) letGo?.();
+  };
+  letGo = () => {
+    window.removeEventListener("scroll", on);
+    page.style.minHeight = "";
+    letGo = undefined;
+  };
+  window.addEventListener("scroll", on, { passive: true });
+}
+/** Another page needs no room of the last one. */
+export const letsGo = () => letGo?.();
 
 /** An element goes from one height to the one it has now, and what is under it moves along. */
 export function glide(el: HTMLElement, from: number, to = el.offsetHeight): Animation | undefined {

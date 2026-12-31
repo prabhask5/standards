@@ -568,6 +568,33 @@ export interface Device {
   seen: string;
   this: boolean;
 }
+/** One that is connected over the Model Context Protocol, and what it may do beside reading. */
+export interface Agent {
+  id: string;
+  name: string;
+  /** Where it is, as its address says. */
+  host: string;
+  made: string;
+  seen: string;
+  daily: boolean;
+  lasting: boolean;
+}
+/** One that wants to be. */
+export interface AgentAsking {
+  id: string;
+  name: string;
+  host: string;
+}
+/** One line of what was done here. */
+export interface Entry {
+  at: string;
+  action: string;
+  target: string;
+  from?: string;
+  /** The token or the agent it was done with; nothing for this page. */
+  by?: string;
+  error?: string;
+}
 /** Lets a program in. What it is itself is only said when it is made. */
 export interface Token {
   id: string;

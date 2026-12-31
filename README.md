@@ -82,6 +82,7 @@ curl -fsSL https://get.prabhas.io/standards/install.sh | sh
 |---|---|
 | `standards check` | Before a push: format, lint and the tests your change can affect. `--all` runs every quick suite, `--cover` lists the lines you added that no test runs |
 | `standards wait` | After a push: every failure as soon as it is known. Ends with 0 green, 1 failures, 3 when standards or GitHub could not finish, 4 when only an agent's [review](#for-coding-agents) is missing |
+| `standards join` | Hold a new repository to the standard, from a checkout of it: its CI, its settings, its LICENSE |
 | `standards why <run>` | The failures of any run, by its number or address |
 | `standards run <suite> [<test>]` | One suite, or one test of it, with the services it needs |
 | `standards run <suite> --on ci` | The same on GitHub's machines, from what is in your checkout now, committed or not: for what your computer cannot run |
@@ -154,7 +155,7 @@ The [dashboard](docs/dashboard.md) sends notifications to your phone and your co
 An agent reads the same comment and the same `standards wait` as you. What makes it use them well is the **agent kit** ([`agent-kit.toml`](agent-kit.toml), [`agents/`](agents/)):
 
 - **The rules** ([`agents/RULES.md`](agents/RULES.md)): the loop from the first test to a green pull request, and what never to add to a repository.
-- **Skills**: [`write-tests`](agents/skills/write-tests/SKILL.md) (which tests a change needs, how to prove that a test works, where it goes) and [`repo-standards`](agents/skills/repo-standards/SKILL.md) (bring a repository to the standard).
+- **Skills**: [`write-tests`](agents/skills/write-tests/SKILL.md) (which tests a change needs, how to prove that a test works, where it goes) [`repo-standards`](agents/skills/repo-standards/SKILL.md) (bring a repository to the standard) and [`standards-repository`](agents/skills/standards-repository/SKILL.md) (make a new one, or have any ship an iPhone app or a package).
 - **A hook** for Claude Code, Codex and OpenCode that refuses whole test suites on the agent's machine, since `standards check` runs what matters and CI runs the rest.
 - **A review by a fresh agent.** `standards review` says what to give an agent that did not write the change; `standards wait` puts what it found on the pull request and says when it is missing.
 
@@ -167,7 +168,7 @@ With [devbox](https://github.com/prabhask5/devbox), it is one line of your dotfi
 
 ## The dashboard
 
-An optional page of your own: what waits for you, every pull request with its conversation, changes and CI, live runs, flaky tests and quarantine, how fast CI answers, releases, and pushes to your phone. One small container, on a server of yours: `standards setup dashboard`, or [docs/dashboard.md](docs/dashboard.md). CI never depends on it.
+An optional page of your own: what waits for you, every pull request with its conversation, changes and CI, live runs, flaky tests and quarantine, how fast CI answers, releases, and pushes to your phone. One small container, on a server of yours: `standards setup dashboard`, or [docs/dashboard.md](docs/dashboard.md). CI never depends on it. Claude and other chat apps can be [connected to it](docs/connector.md): they read its links and do what you let them.
 
 It is one of a kind: self-hosted, for one person, with a demo and an iPhone app. What apps of that kind have in common is written down in [docs/one-person-apps.md](docs/one-person-apps.md), and a repository follows it by saying so in its `CLAUDE.md`. It is no part of the standard.
 
