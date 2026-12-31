@@ -2,9 +2,12 @@ import Foundation
 
 /// Sends what waits on the shelf, in order, for as long as there is something.
 ///
-/// Without signal or an answer everything waits as it is. Where answers come that take nothing, one change may be what
-/// cannot go through: it is found by sending fewer at once, steps aside, and the others go on. It is never dropped:
-/// `state` names it, and it is tried again and again.
+/// Without signal everything waits as it is. Where the server is there and takes nothing, one change may be what cannot
+/// go through: it is found by sending fewer at once, steps aside, and the others go on. It is never dropped: `state`
+/// names it, and it is tried again and again. While nothing at all is taken there is one pause for all of them, that
+/// grows.
+///
+/// `Shelf.outbox` makes one, for who is signed in then. `stop()` it before `Shelf.clear()`, which ends it for good.
 public actor Outbox {
   public enum Answer: Equatable, Sendable {
     case taken
@@ -18,6 +21,8 @@ public actor Outbox {
     case pausing(Trouble, Duration)
     /// The token is no good any more. Everything is kept.
     case signedOut
+    /// The shelf was cleared: this one sends nothing any more.
+    case ended
   }
   /// A change that is kept and not taken yet, though the server is there.
   public struct Held: Equatable, Sendable, Identifiable {
@@ -45,6 +50,7 @@ public actor Outbox {
   }
 
   private let shelf: Shelf
+  private let life: UUID
   private let most: Int
   private let first: Duration
   private let longest: Duration
@@ -65,6 +71,7 @@ public actor Outbox {
   /// Something was put on the shelf while the last look at it was already over.
   private var again = false
   private var isStopped = false
+  private var isEnded = false
   /// The server said how long to wait: nothing shortens that, also not a new beginning.
   private var told: (why: Trouble, until: ContinuousClock.Instant)?
   /// What became of some, that could not be written down yet. They are not sent again for that.
@@ -74,24 +81,26 @@ public actor Outbox {
 
   /// How many go at once now: fewer while it is looked for which one cannot.
   private var size: Int
-  /// In a row, whatever they were: how long the next pause is.
+  /// More than this did not go through, until nothing waits.
+  private var fits: Int
+  /// In a row, whoever they were for: how long the next pause is.
   private var failures = 0
-  /// In a row, of the same changes, with an answer.
-  private var answered = 0
+  /// How much speaks for it that one of these cannot go through: 2 for an answer that takes nothing, 1 for none.
+  private var doubt = 0
+  private var tries = 0
   private var aside: [String: Hard] = [:]
   /// The last request was for one that is aside: now it is the turn of the others, or it would hold them up after all.
   private var wasAside = false
 
-  /// `most` go at once: 100 for Feed and Cascade, 1 for a server that takes each by itself. `drained` is called when
-  /// something was taken and nothing more can be sent now: it is time to pull. Sending goes on while it runs, and it is
-  /// called once more after it where there was more.
-  public init(
-    _ shelf: Shelf, most: Int, first: Duration = .seconds(1), longest: Duration = .seconds(30),
-    send: @escaping Send, drained: @escaping @Sendable () async -> Void = {}
+  init(
+    _ shelf: Shelf, _ life: UUID, _ most: Int, _ first: Duration, _ longest: Duration,
+    _ send: @escaping Send, _ drained: @escaping @Sendable () async -> Void
   ) {
     self.shelf = shelf
+    self.life = life
     self.most = max(most, 1)
     self.size = max(most, 1)
+    self.fits = max(most, 1)
     self.first = first
     self.longest = longest
     self.send = send
@@ -113,7 +122,7 @@ public actor Outbox {
   /// Something was done, the signal is back, or the app was opened: send now, without waiting for the pause to end, but
   /// where the server itself said how long. What is aside keeps its own time.
   public func now() {
-    guard state.doing != .signedOut else { return }
+    guard !isEnded, state.doing != .signedOut else { return }
     isStopped = false
     again = true
     pausing?.cancel()
@@ -133,6 +142,15 @@ public actor Outbox {
     pausing?.cancel()
   }
 
+  /// The shelf was cleared.
+  func ends() {
+    isEnded = true
+    stop()
+    state = State(doing: .ended)
+    unwritten = []
+    aside = [:]
+  }
+
   /// For a test: once nothing of it runs any more.
   func ended() async {
     while let running { await running.value }
@@ -143,9 +161,11 @@ public actor Outbox {
   private func goOn() async {
     while !Task.isCancelled, await step() {}
     running = nil
-    if state.doing != .signedOut { state.doing = .resting }
+    if isEnded { state = State(doing: .ended) }
+    if isEnded || state.doing == .signedOut { return }
+    state.doing = .resting
     // (stopped, and asked to go on before this one had ended)
-    if again, !isStopped, state.doing != .signedOut { running = Task { await self.goOn() } }
+    if again, !isStopped { running = Task { await self.goOn() } }
   }
 
   /// One request at most, and the pause after it where it failed. False when there is nothing left to do.
@@ -158,9 +178,12 @@ public actor Outbox {
       }
       took = true
     }
-    let (some, wakes) = await next()
+    guard let (some, wakes) = await next() else {
+      ends()
+      return false
+    }
     if some.isEmpty {
-      size = most
+      (size, fits, doubt) = (most, most, 0)
       if again { return true }
       if took { pull() }
       guard let wakes else { return false }
@@ -177,25 +200,22 @@ public actor Outbox {
       told = nil
     }
     state.doing = .sending
+    wasAside = aside[some[0].id] != nil
     let why: Trouble
     do {
       let answers = try await send(some)
       // Up to the first it says nothing of: the order of what follows would be lost.
       unwritten = some.prefix { answers[$0.id] != nil }.map { ($0.id, answers[$0.id] ?? .taken) }
       if !unwritten.isEmpty {
-        for (id, answer) in unwritten {
-          if case .refused = answer { size = most }
-          aside[id] = nil
-        }
-        failures = 0
-        if !wasAside { answered = 0 }
+        if isEnded { return false }
+        went(unwritten)
         return true
       }
       why = .notUnderstood
     } catch {
       why = error as? Trouble ?? .unanswered
     }
-    if Task.isCancelled { return false }
+    if Task.isCancelled || isEnded { return false }
     if why == .signedOut {
       state.doing = .signedOut
       return false
@@ -205,40 +225,60 @@ public actor Outbox {
         size = 1  // one of them is not to be, and which one shows when each goes by itself
       } else {
         unwritten = [(some[0].id, .refused(no))]
-        aside[some[0].id] = nil
-        size = most
+        went(unwritten)
       }
       return true
     }
-    if why.isAnswered { failed(some, why) } else { answered = 0 }
-    // (how often one that is aside did not go through says nothing of how long the others wait)
-    if wasAside { failures = 0 }
+    failed(some, why)
     await pause(why)
     return true
   }
 
-  /// An answer that takes nothing: the second time in a row half of them go, then one by one; one that goes on like this
-  /// alone steps aside.
+  /// Something got its answer: all is well again.
+  private func went(_ these: [(id: String, answer: Answer)]) {
+    failures = 0
+    if !wasAside {
+      (doubt, tries) = (0, 0)
+      size = min(size * 2, fits)
+    }
+    for (id, answer) in these {
+      // (it was the one: the others can go as before)
+      if case .refused = answer { (size, fits) = (most, most) }
+      if aside.removeValue(forKey: id) != nil {
+        // What it could not take, it takes now: so it may be with the others that are aside.
+        for other in aside.keys { aside[other]?.next = clock.now }
+      }
+    }
+  }
+
+  /// Nothing was taken. When enough speaks for it that it is one of these, half of them go, then one by one; one that
+  /// goes on like this alone steps aside.
   private func failed(_ some: [Change], _ why: Trouble) {
+    let speaks =
+      switch why {
+      case .noSignal, .notAnswering, .notKept, .signedOut: 0  // it says nothing of any change
+      case .wait(_, let no): no.status == 429 ? 0 : 1
+      case .unanswered: 1  // it may be what the server falls over, or takes too long for
+      case .gate, .notUnderstood, .refused: 2
+      }
+    guard speaks > 0 else { return }
     if wasAside {  // and nothing of the others, among whom another one may be looked for
       stepsAside(some[0].id, why, tries: 1)
       return
     }
-    answered += 1
+    doubt += speaks
+    tries += 1
     if some.count > 1 {
-      if size < most {
-        size = 1
-        answered = 0
-      } else if answered >= 2 {
-        size = max(some.count / 2, 1)
-        answered = 0
+      if size < most, doubt >= 2 {
+        (size, fits, doubt, tries) = (1, max(some.count / 2, 1), 0, 0)
+      } else if doubt >= 4 {
+        (size, doubt, tries) = (max(some.count / 2, 1), 0, 0)
       }
       return
     }
-    guard answered >= 2 else { return }
-    stepsAside(some[0].id, why, tries: answered)
-    answered = 0
-    size = most
+    guard doubt >= 4 else { return }
+    stepsAside(some[0].id, why, tries: tries)
+    (size, fits, doubt, tries) = (most, most, 0, 0)
   }
 
   private func stepsAside(_ id: String, _ why: Trouble, tries: Int) {
@@ -250,9 +290,9 @@ public actor Outbox {
   }
 
   /// What can go now, in order, and when to look again. A change behind one that is aside waits for it where both are
-  /// about the same row.
-  private func next() async -> ([Change], ContinuousClock.Instant?) {
-    let waiting = await shelf.now.waiting
+  /// about the same row. Nil once the shelf is another's.
+  private func next() async -> ([Change], ContinuousClock.Instant?)? {
+    guard let waiting = await shelf.waiting(in: life), !isEnded else { return nil }
     aside = aside.filter { id, _ in waiting.contains { $0.id == id } }
     var some: [Change] = []
     var held: [Held] = []
@@ -276,10 +316,8 @@ public actor Outbox {
     state.held = held
     // One that is aside goes alone, and after it others.
     if let due, some.isEmpty || !wasAside {
-      wasAside = true
       return ([due], nil)
     }
-    wasAside = false
     return (some, some.isEmpty ? aside.values.map(\.next).min() : nil)
   }
 
@@ -304,14 +342,11 @@ public actor Outbox {
   private func write() async -> Bool {
     while let (id, answer) = unwritten.first {
       do {
-        switch answer {
-        case .taken: try await shelf.taken(id)
-        case .refused(let no): try await shelf.refused(id, no)
-        }
+        try await shelf.settle(id, answer, in: life)
       } catch {
         return false
       }
-      unwritten.removeFirst()
+      if !unwritten.isEmpty { unwritten.removeFirst() }
     }
     return true
   }

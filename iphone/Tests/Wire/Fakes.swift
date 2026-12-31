@@ -100,9 +100,17 @@ func eventually(
   return false
 }
 
-func folder() -> URL {
-  FileManager.default.temporaryDirectory.appendingPathComponent("wire-\(UUID().uuidString)")
+/// Everything the tests write is in one folder, which goes with the program.
+enum Scratch {
+  private static let whole: URL = {
+    let at = FileManager.default.temporaryDirectory.appendingPathComponent("wire-\(UUID())")
+    atexit { try? FileManager.default.removeItem(at: Scratch.whole) }
+    return at
+  }()
+  @TaskLocal static var at: URL?
+  static var folder: URL { (at ?? whole).appendingPathComponent(UUID().uuidString) }
 }
+func folder() -> URL { Scratch.folder }
 
 final class MemoryVault: Vault {
   private let all = Mutex<[String: Data]>([:])

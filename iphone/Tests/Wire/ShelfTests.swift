@@ -13,6 +13,10 @@ extension Shelf {
         asked: asked, anew: page.anew, isFirst: page.isFirst, isLast: page.isLast, rows: page.rows,
         gone: page.gone, marks: page.marks))
   }
+  func taken(_ id: String) throws { try settle(id, .taken, in: #require(asks().life)) }
+  func refused(_ id: String, _ no: Trouble.Refusal) throws {
+    try settle(id, .refused(no), in: #require(asks().life))
+  }
 }
 
 /// What the app finds the next time it is started: everything that lies in the folder now, somewhere else.
@@ -323,6 +327,8 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
   {
     let shelf = try Shelf.open(at: file)
     try await shelf.did(Self.edit("1", "a", ["n": 1]))
+    try await shelf.did(Self.edit("0", "b", ["n": 1]))
+    try await shelf.refused("0", .init(status: 409, code: "no", message: "No."))
     let at = try restarted(file)
     let mine = try Data(contentsOf: at)
     var data = mine
@@ -332,7 +338,9 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
       data += Shelf.framed(Data(#"{"new":{}}"#.utf8))
     }
     try data.write(to: at)
-    let wrong = Shelf.Wrong.newer(waiting: [Self.edit("1", "a", ["n": 1])])
+    let wrong = Shelf.Wrong.newer(
+      waiting: [Self.edit("1", "a", ["n": 1])],
+      refused: [.init(change: Self.edit("0", "b", ["n": 1]), code: "no", message: "No.")])
     for _ in 1...2 { #expect(throws: wrong) { try Shelf.open(at: at) } }
     #expect(try Data(contentsOf: at) == data)
     // The owner goes on without it. It is still named, with what waits in it, each time.
@@ -340,12 +348,21 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
     for at in [at, try restarted(at)] {
       let aside = try await Shelf.open(at: at).aside
       #expect(aside.map(\.why) == [.newer] && aside.first?.waiting.map(\.id) == ["1"])
+      #expect(aside.first?.refused.map(\.change.id) == ["0"])
     }
+    // It cannot be read for once: it stays, and is named.
+    let blocked = try restarted(at)
+    let aside = blocked.appendingPathExtension("newer")
+    try FileManager.default.removeItem(at: aside)
+    try FileManager.default.createSymbolicLink(at: aside, withDestinationURL: aside)
+    #expect(try await Shelf.open(at: blocked).aside.map(\.why) == [.newer])
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: aside.path) == aside.path)
     // Then the app is newer: here, the file is one that it can read.
     let later = try restarted(at)
     try mine.write(to: later.appendingPathExtension("newer"))
     let found = try Shelf.open(at: later)
     #expect(await found.now.waiting.map(\.id) == ["1"])
+    #expect(await found.now.refused.map(\.change.id) == ["0"])
     #expect(await found.aside.isEmpty)
     #expect(try await Shelf.open(at: restarted(later)).now.waiting.map(\.id) == ["1"])
   }
@@ -441,7 +458,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
 
   @Test(.timeLimit(.minutes(1))) func allGoesInOrderAndThenItIsTimeToPull() async throws {
     let (shelf, sent) = (try await Self.filled(5), Sent())
-    let box = Outbox(shelf, most: 2) { some in
+    let box = await shelf.outbox(most: 2) { some in
       _ = await sent.add(some)
       return Dictionary(uniqueKeysWithValues: some.map { ($0.id, Outbox.Answer.taken) })
     } drained: {
@@ -456,7 +473,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
 
   @Test(.timeLimit(.minutes(1))) func noAnswerSendsTheSameAgainAndNowIsNow() async throws {
     let (shelf, sent) = (try await Self.filled(1), Sent())
-    let box = Outbox(shelf, most: 100, first: .seconds(600), longest: .seconds(600)) { some in
+    let box = await shelf.outbox(most: 100, first: .seconds(600), longest: .seconds(600)) { some in
       if await sent.add(some) == 1 { throw Trouble.unanswered }
       return [some[0].id: Outbox.Answer.taken]
     }
@@ -471,7 +488,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
   @Test(.timeLimit(.minutes(1))) func oneThatIsNotToBeHoldsUpNoOther() async throws {
     let (shelf, sent) = (try await Self.filled(3), Sent())
     let no = Trouble.Refusal(status: 400, code: "bad", message: "No.")
-    let box = Outbox(shelf, most: 100) { some in
+    let box = await shelf.outbox(most: 100) { some in
       _ = await sent.add(some)
       if some.contains(where: { $0.id == "2" }) { throw Trouble.refused(no) }
       return Dictionary(uniqueKeysWithValues: some.map { ($0.id, Outbox.Answer.taken) })
@@ -484,7 +501,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
 
   @Test(.timeLimit(.minutes(1))) func aStoppedTokenKeepsEverythingForTheNextOne() async throws {
     let (shelf, sent) = (try await Self.filled(2), Sent())
-    let box = Outbox(shelf, most: 100) { some in
+    let box = await shelf.outbox(most: 100) { some in
       if await sent.add(some) == 1 { throw Trouble.signedOut }
       return Dictionary(uniqueKeysWithValues: some.map { ($0.id, Outbox.Answer.taken) })
     }
@@ -501,7 +518,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
   @Test(.timeLimit(.minutes(1))) func whatCannotBeWrittenDownIsNotSentAgainAndAgain() async throws {
     let (shelf, sent) = (try await Self.filled(2), Sent())
     await shelf.breaks(true)
-    let box = Outbox(shelf, most: 100, first: .milliseconds(20), longest: .milliseconds(20)) {
+    let box = await shelf.outbox(most: 100, first: .milliseconds(20), longest: .milliseconds(20)) {
       some in
       _ = await sent.add(some)
       return Dictionary(uniqueKeysWithValues: some.map { ($0.id, Outbox.Answer.taken) })
@@ -519,7 +536,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
   @Test(.timeLimit(.minutes(1))) func stoppedAndAskedToGoOnItGoesOn() async throws {
     let (shelf, sent) = (try await Self.filled(1), Sent())
     let (gate, open) = AsyncStream<Void>.makeStream()
-    let box = Outbox(shelf, most: 100, first: .seconds(600), longest: .seconds(600)) { some in
+    let box = await shelf.outbox(most: 100, first: .seconds(600), longest: .seconds(600)) { some in
       if await sent.add(some) == 1 {
         for await _ in gate { break }
         throw Trouble.unanswered
@@ -537,7 +554,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
 
   @Test(.timeLimit(.minutes(1))) func aServerThatSaidHowLongIsNotHurried() async throws {
     let (shelf, sent) = (try await Self.filled(1), Sent())
-    let box = Outbox(shelf, most: 100, first: .milliseconds(1)) { some in
+    let box = await shelf.outbox(most: 100, first: .milliseconds(1)) { some in
       _ = await sent.add(some)
       throw Trouble.wait(seconds: 600, .init(status: 429, code: "", message: ""))
     }
@@ -557,7 +574,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
     let one = try connection(
       FakeServer { _, _ in .says(reply(404, "404 page not found", ["Content-Type": "text/plain"])) }
     )
-    let box = Outbox(shelf, most: 100, first: .seconds(600), longest: .seconds(600)) { _ in
+    let box = await shelf.outbox(most: 100, first: .seconds(600), longest: .seconds(600)) { _ in
       try await one.act("POST", "notes")
       return [:]
     }
@@ -580,7 +597,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
       try await shelf.did(ShelfTests.edit(id, row, ["n": 1]))
     }
     let heals = Mutex(false)
-    let box = Outbox(shelf, most: 100, first: .milliseconds(5), longest: .milliseconds(40)) {
+    let box = await shelf.outbox(most: 100, first: .milliseconds(5), longest: .milliseconds(40)) {
       some in
       _ = await sent.add(some)
       if some.contains(where: { $0.id == "2" }), !heals.withLock({ $0 }) {
@@ -611,7 +628,8 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
 
   @Test(.timeLimit(.minutes(1))) func tooMuchAtOnceGoesInSmallerParts() async throws {
     let (shelf, sent) = (try await Self.filled(4), Sent())
-    let box = Outbox(shelf, most: 100, first: .milliseconds(5), longest: .milliseconds(5)) { some in
+    let box = await shelf.outbox(most: 100, first: .milliseconds(5), longest: .milliseconds(5)) {
+      some in
       _ = await sent.add(some)
       if some.count > 1 { throw Trouble.gate }
       return Self.all(some)
@@ -625,7 +643,8 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
   @Test(.timeLimit(.minutes(1))) func oneThatIsAsideHoldsUpNoOther() async throws {
     let (shelf, sent) = (try await Self.filled(4), Sent())
     // Its time has always come again when the pause is over, and among the others there is one more.
-    let box = Outbox(shelf, most: 2, first: .milliseconds(5), longest: .milliseconds(5)) { some in
+    let box = await shelf.outbox(most: 2, first: .milliseconds(5), longest: .milliseconds(5)) {
+      some in
       _ = await sent.add(some)
       if some.contains(where: { ["1", "3"].contains($0.id) }) { throw Trouble.gate }
       return Self.all(some)
@@ -637,16 +656,127 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
     await box.stop()
   }
 
-  @Test(.timeLimit(.minutes(1))) func withoutAnAnswerAllOfItWaits() async throws {
+  @Test(.timeLimit(.minutes(1))) func withoutSignalAllOfItWaits() async throws {
     let (shelf, sent) = (try await Self.filled(4), Sent())
-    let box = Outbox(shelf, most: 100, first: .milliseconds(2), longest: .milliseconds(2)) { some in
-      throw await sent.add(some) % 2 == 0 ? Trouble.noSignal : Trouble.unanswered
+    let box = await shelf.outbox(most: 100, first: .milliseconds(2), longest: .milliseconds(2)) {
+      some in
+      throw await sent.add(some) % 2 == 0 ? Trouble.noSignal : Trouble.notAnswering
     }
     await box.now()
-    #expect(await eventually { await sent.all.count > 8 })
+    #expect(await eventually { await sent.all.count > 12 })
     #expect(await sent.all.allSatisfy { $0.count == 4 })
     #expect(await box.state.held.isEmpty)
     await box.stop()
+  }
+
+  /// A server that falls over one change says so, or nothing at all, or there is no signal in between.
+  @Test(
+    .timeLimit(.minutes(1)),
+    arguments: [
+      [Trouble.refused(no), .noSignal], [.unanswered], [.unanswered, .notAnswering],
+      [.wait(seconds: 0, .init(status: 503, code: "", message: ""))],
+    ]) func whateverItSaysOfTheOneTheOthersGo(says: [Trouble]) async throws
+  {
+    let (shelf, sent) = (try await Self.filled(3), Sent())
+    let box = await shelf.outbox(most: 100, first: .milliseconds(2), longest: .milliseconds(2)) {
+      some in
+      let time = await sent.add(some)
+      let why = says[time % says.count]
+      // (without signal nobody gets through)
+      if some.contains(where: { $0.id == "2" }) || why == .noSignal || why == .notAnswering {
+        throw why
+      }
+      return Self.all(some)
+    }
+    await box.now()
+    #expect(await eventually { await shelf.now.waiting.map(\.id) == ["2"] })
+    #expect(await eventually { await box.state.held.map(\.id) == ["2"] })
+    await box.stop()
+  }
+
+  /// Nothing at all is taken: one request for each pause, which grows, however many are aside.
+  @Test(.timeLimit(.minutes(1)), arguments: [Trouble.gate, .noSignal, .unanswered])
+  func whileNothingIsTakenThePauseGrows(says: Trouble) async throws {
+    let (shelf, sent) = (try await Self.filled(12), Sent())
+    let isOneAlone = Mutex(true)
+    let box = await shelf.outbox(most: 4, first: .milliseconds(4), longest: .milliseconds(128)) {
+      some in
+      _ = await sent.add(some)
+      if isOneAlone.withLock({ $0 }), !some.contains(where: { $0.id == "1" }) {
+        return Self.all(some)
+      }
+      throw isOneAlone.withLock { $0 } ? Trouble.gate : says
+    }
+    await box.now()
+    #expect(await eventually { await shelf.now.waiting.map(\.id) == ["1"] })
+    isOneAlone.withLock { $0 = false }
+    for n in 20..<40 { try await shelf.did(ShelfTests.edit("\(n)", "\(n)", ["n": 1])) }
+    let before = await sent.all.count
+    await box.now()
+    try await Task.sleep(for: .milliseconds(1200))
+    // 4, 8, 16, 32, 64, 128, 128 …: 14 in that time.
+    let count = await sent.all.count - before
+    #expect(count <= 16, "\(count)")
+    await box.stop()
+  }
+
+  @Test(.timeLimit(.minutes(1))) func onceAllIsWellManyGoAtOnceAgain() async throws {
+    let (shelf, sent) = (try await Self.filled(40), Sent())
+    let box = await shelf.outbox(most: 100, first: .milliseconds(1), longest: .milliseconds(1)) {
+      some in
+      if await sent.add(some) <= 3 { throw Trouble.gate }
+      return Self.all(some)
+    }
+    await box.now()
+    #expect(await eventually { await shelf.now.waiting.isEmpty })
+    #expect(await sent.all.map(\.count) == [40, 40, 20, 1, 2, 4, 8, 10, 10, 5])
+  }
+
+  @Test(.timeLimit(.minutes(1))) func anOutboxEndsWithWhoWasSignedIn() async throws {
+    let (shelf, sent, new) = (try await Self.filled(1), Sent(), Sent())
+    let isAway = Mutex(true)
+    let old = await shelf.outbox(most: 100, first: .milliseconds(1), longest: .milliseconds(1)) {
+      some in
+      _ = await sent.add(some)
+      if isAway.withLock({ $0 }) { throw Trouble.noSignal }
+      return Self.all(some)
+    }
+    await old.now()
+    #expect(await eventually { await !sent.all.isEmpty })
+    try await shelf.clear()  // and nobody thought of stopping it
+    isAway.withLock { $0 = false }
+    try await shelf.did(ShelfTests.edit("2", "a", ["n": 1]))
+    await old.now()
+    await old.signedIn()
+    #expect(await eventually { await old.state.doing == .ended })
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(await sent.all.allSatisfy { $0 == ["1"] })
+    #expect(await shelf.now.waiting.map(\.id) == ["2"])
+    await shelf.outbox(most: 100) { some in
+      _ = await new.add(some)
+      return Self.all(some)
+    }.now()
+    #expect(await eventually { await shelf.now.waiting.isEmpty })
+    #expect(await new.all == [["2"]])
+  }
+
+  /// Its answer comes after somebody else signed in, who wrote a change under the same id.
+  @Test(.timeLimit(.minutes(1))) func anAnswerThatComesTooLateIsNobodys() async throws {
+    let shelf = try await Self.filled(1)
+    let (gate, open) = AsyncStream<Void>.makeStream()
+    let began = Mutex(false)
+    let old = await shelf.outbox(most: 100) { some in
+      began.withLock { $0 = true }
+      for await _ in gate { break }
+      return Self.all(some)
+    }
+    await old.now()
+    #expect(await eventually { began.withLock { $0 } })
+    try await shelf.clear()
+    try await shelf.did(ShelfTests.edit("1", "a", ["n": 2]))
+    open.yield()
+    await old.ended()
+    #expect(await shelf.now.waiting.map(\.id) == ["1"])
   }
 
   @Test(.timeLimit(.minutes(1))) func whatFollowsOneThatWasLeftOutIsSentAgainAfterIt() async throws
@@ -654,7 +784,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
     let (shelf, sent) = (try Shelf.open(at: folder().appendingPathComponent("s")), Sent())
     try await shelf.did(ShelfTests.edit("1", "a", ["n": "first"]))
     try await shelf.did(ShelfTests.edit("2", "a", ["n": "last"]))
-    let box = Outbox(shelf, most: 100, first: .milliseconds(2)) { some in
+    let box = await shelf.outbox(most: 100, first: .milliseconds(2)) { some in
       await sent.add(some) == 1 ? ["2": .taken] : Self.all(some)
     }
     await box.now()
@@ -666,7 +796,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
   @Test(.timeLimit(.minutes(1))) func aLongPullHoldsUpNoWrite() async throws {
     let (shelf, sent) = (try await Self.filled(1), Sent())
     let (gate, open) = AsyncStream<Void>.makeStream()
-    let box = Outbox(shelf, most: 100) { some in
+    let box = await shelf.outbox(most: 100) { some in
       _ = await sent.add(some)
       return Self.all(some)
     } drained: {

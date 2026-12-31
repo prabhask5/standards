@@ -225,8 +225,10 @@ public struct Aside: Equatable, Sendable {
   }
   public let why: Why
   public let file: URL
-  /// What was never sent and is on this file alone, as far as it can be read.
+  /// What was never sent and is in this file alone, as far as it can be read.
   public let waiting: [Change]
+  /// What was not taken, and nobody looked at yet.
+  public let refused: [Holding.Refused]
 }
 
 /// Keeps a `Holding` in a file: each change is one record at its end, written before it is shown, so that whatever ends
@@ -238,8 +240,9 @@ public struct Aside: Equatable, Sendable {
 public actor Shelf {
   public enum Wrong: Error, Equatable, Sendable {
     /// A newer version of the app wrote the file. It is as it was, and every opening says so, until this app is newer
-    /// or the owner wants to go on without it (`putAside(at:)`). `waiting` was never sent, as far as it can be read.
-    case newer(waiting: [Change])
+    /// or the owner wants to go on without it (`putAside(at:)`). `waiting` was never sent and `refused` not looked at,
+    /// as far as they can be read.
+    case newer(waiting: [Change], refused: [Holding.Refused])
     /// Another process has it open.
     case inUse
     /// Another change has this id already.
@@ -263,10 +266,21 @@ public actor Shelf {
   private var holding: Holding
   /// The size of the file when it was last written anew.
   private var fresh: UInt64
+  /// Another one for each who is signed in.
   private var life = UUID()
   private var listeners: [Int: AsyncStream<Set<String>>.Continuation] = [:]
   private var count = 0
   private var isBroken = false
+  /// It is written anew once it is this large, and three times what counts.
+  private let large: Int
+  /// How often it was, since it was opened.
+  private(set) var timesAnew = 0
+  /// Up to here it is one record, or nothing at all.
+  var sizeAnew: Int { Int(fresh) }
+  private struct Box {
+    weak var outbox: Outbox?
+  }
+  private var boxes: [Box] = []
 
   /// Everything that is in memory now. A value: it stays as it was while the shelf goes on.
   public var now: Holding { holding }
@@ -279,14 +293,16 @@ public actor Shelf {
   private static let open = Mutex<[String: Weak]>([:])
 
   /// The shelf of this file: the one that is open, or a new one.
-  public static func open(at file: URL) throws -> Shelf {
+  public static func open(at file: URL) throws -> Shelf { try open(at: file, large: 1_000_000) }
+
+  static func open(at file: URL, large: Int) throws -> Shelf {
     let folder = file.deletingLastPathComponent()
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let file = folder.resolvingSymlinksInPath().appendingPathComponent(file.lastPathComponent)
     return try open.withLock { all in
       if let there = all[file.path]?.shelf { return there }
       all = all.filter { $0.value.shelf != nil }
-      let new = try Shelf(file, Lock(file))
+      let new = try Shelf(file, Lock(file), large)
       all[file.path] = Weak(shelf: new)
       return new
     }
@@ -315,14 +331,15 @@ public actor Shelf {
         if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { return }
         if time < 39 { usleep(5000) }
       }
-      close(descriptor)
+      // (`deinit` closes it: twice would close what somebody else has opened since)
       throw Wrong.inUse
     }
     deinit { close(descriptor) }
   }
 
-  private init(_ file: URL, _ lock: Lock) throws {
+  private init(_ file: URL, _ lock: Lock, _ large: Int) throws {
     self.file = file
+    self.large = large
     self.lock = lock
     let data: Data
     do {
@@ -331,7 +348,9 @@ public actor Shelf {
       data = Data()  // and only then it is a new one: what cannot be read now may be read later
     }
     let read = Read(data)
-    if read.isNewer { throw Wrong.newer(waiting: read.holding.waiting) }
+    if read.isNewer {
+      throw Wrong.newer(waiting: read.holding.waiting, refused: read.holding.refused)
+    }
     var found = read.holding
     var good = read.end
     if data.isEmpty {
@@ -345,9 +364,14 @@ public actor Shelf {
       good = (try? Self.replace(file, found, keeps: true)) ?? data.count
     }
     // Those a newer version wrote and this app can read by now: what waited there waits here, before what was done since.
-    for one in Self.around(file) where one.why == .newer {
-      let there = Read((try? Data(contentsOf: one.file)) ?? Data())
+    // (the oldest comes first in the end)
+    for one in Self.around(file).reversed() where one.why == .newer {
+      // it stays, and is named
+      guard let data = try? Data(contentsOf: one.file), !data.isEmpty else { continue }
+      let there = Read(data)
       var all = found
+      all.refused.insert(
+        contentsOf: there.holding.refused.filter { all.knows($0.change.id) == nil }, at: 0)
       all.waiting.insert(
         contentsOf: there.holding.waiting.filter { all.knows($0.id) == nil }, at: 0)
       guard !there.isNewer, let end = try? Self.replace(file, all) else { continue }
@@ -374,6 +398,9 @@ public actor Shelf {
     do {
       try whole.write(to: new)
       protect(new)
+      let written = try FileHandle(forUpdating: new)
+      try written.synchronize()
+      try written.close()
       if keeps, link(file.path, beside(file, .damaged).path) != 0 {
         throw CocoaError(.fileWriteUnknown)
       }
@@ -381,6 +408,12 @@ public actor Shelf {
     } catch {
       try? FileManager.default.removeItem(at: new)
       throw error
+    }
+    // The new name counts before anything it stands for is removed.
+    let folder = systemOpen(file.deletingLastPathComponent().path, O_RDONLY, 0)
+    if folder >= 0 {
+      fsync(folder)
+      close(folder)
     }
     return whole.count
   }
@@ -401,12 +434,35 @@ public actor Shelf {
     try keep(.did(change))
   }
   public func seen(refused id: String) throws { try keep(.seen(id)) }
-  func taken(_ id: String) throws {
-    if holding.waiting.contains(where: { $0.id == id }) { try keep(.taken(id)) }
+
+  // MARK: Its outbox
+
+  /// What sends what waits here. It belongs to who is signed in now: `clear()` ends it for good, and it never sees a
+  /// change of whoever comes after.
+  ///
+  /// `most` go at once: 100 for Feed and Cascade, 1 for a server that takes each by itself. `drained` is called when
+  /// something was taken and nothing more can be sent now: it is time to pull. Sending goes on while it runs, and it is
+  /// called once more after it where there was more.
+  public func outbox(
+    most: Int, first: Duration = .seconds(1), longest: Duration = .seconds(30),
+    send: @escaping Outbox.Send, drained: @escaping @Sendable () async -> Void = {}
+  ) -> Outbox {
+    let new = Outbox(self, life, most, first, longest, send, drained)
+    boxes.removeAll { $0.outbox == nil }
+    boxes.append(Box(outbox: new))
+    return new
   }
-  func refused(_ id: String, _ no: Trouble.Refusal) throws {
-    guard holding.waiting.contains(where: { $0.id == id }) else { return }
-    try keep(.refused(id, code: no.code, message: no.message))
+
+  /// Nil where that life is over.
+  func waiting(in life: UUID) -> [Change]? { life == self.life ? holding.waiting : nil }
+
+  /// What became of a change of that life; of another life's nothing is written down.
+  func settle(_ id: String, _ answer: Outbox.Answer, in life: UUID) throws {
+    guard life == self.life, holding.waiting.contains(where: { $0.id == id }) else { return }
+    switch answer {
+    case .taken: try keep(.taken(id))
+    case .refused(let no): try keep(.refused(id, code: no.code, message: no.message))
+    }
   }
 
   /// The tables that look different, each time some do; the empty set when only the queue changed.
@@ -421,13 +477,15 @@ public actor Shelf {
   private func leaves(_ one: Int) { listeners[one] = nil }
 
   /// Signed out: nothing of it stays, also not what lies aside. A pull that began before comes too late, and an
-  /// `Outbox` of before is not used again.
+  /// outbox of before ends: ask for a new one.
   public func clear() throws {
     let tables = Set(holding.base.rows.keys)
       .union((holding.waiting + holding.landed.map(\.change)).flatMap { $0.touches.map(\.table) })
     try rewrite(Holding())
     holding = Holding()
     life = UUID()
+    for outbox in boxes.compactMap(\.outbox) { Task { await outbox.ends() } }
+    boxes = []
     tell(tables)
     for one in aside {
       try FileManager.default.removeItem(at: one.file)
@@ -456,7 +514,7 @@ public actor Shelf {
     }
     end += UInt64(record.count)
     let tables = holding.take(entry)
-    if end > max(fresh * 3, 1_000_000), (try? rewrite(holding)) == nil {
+    if end > max(fresh * 3, UInt64(large)), (try? rewrite(holding)) == nil {
       fresh = end  // no room for a second one now: the file goes on as it is
     }
     tell(tables)
@@ -489,6 +547,7 @@ public actor Shelf {
     handle = new
     end = UInt64(whole.count)
     fresh = end
+    timesAnew += 1
   }
 
   /// All that can be read of a file.
@@ -540,14 +599,16 @@ public actor Shelf {
   private static func around(_ file: URL) -> [Aside] {
     let folder = file.deletingLastPathComponent()
     let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-    return names.sorted().compactMap { name in
+    let inOrder = names.sorted { $0.compare($1, options: .numeric) == .orderedAscending }
+    return inOrder.compactMap { name in
       for why in [Aside.Why.newer, .damaged]
       where name == "\(file.lastPathComponent).\(why.rawValue)"
         || name.hasPrefix("\(file.lastPathComponent).\(why.rawValue)-")
       {
         let at = folder.appendingPathComponent(name)
-        let there = why == .newer ? Read((try? Data(contentsOf: at)) ?? Data()).holding.waiting : []
-        return Aside(why: why, file: at, waiting: there)
+        // (all that could be read of a damaged one is on the shelf)
+        let there = why == .newer ? Read((try? Data(contentsOf: at)) ?? Data()).holding : Holding()
+        return Aside(why: why, file: at, waiting: there.waiting, refused: there.refused)
       }
       return nil
     }

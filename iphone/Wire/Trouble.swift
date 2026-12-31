@@ -44,16 +44,6 @@ public enum Trouble: Error, Equatable, Sendable {
     }
   }
 
-  /// An answer came, and it is neither the server's last word nor a time to wait: something in this very request may be
-  /// what it cannot take.
-  var isAnswered: Bool {
-    switch self {
-    case .gate, .notUnderstood: true
-    case .refused: isPassing
-    default: false
-    }
-  }
-
   /// The error of an answer that is none of 2xx or 304. **Only the server's own word is final**, in the one shape its
   /// errors have: whatever a proxy in front of it says instead may be over in a moment.
   static func of(status: Int, headers: [String: String], body: Data, now: Date) -> Trouble {

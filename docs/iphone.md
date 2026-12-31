@@ -204,11 +204,12 @@ try await server.read("notes", as: [Note].self)       // 30 seconds at most; `ac
 
 | | |
 |---|---|
-| `Wrong.newer(waiting:)` | A newer version of the app wrote the file, and this one was put back. The file is as it was, and every opening says so: tell the owner, with what waits in it. `Shelf.putAside(at:)` goes on without it, and what waited comes back once the app can read it |
+| `Wrong.newer(waiting:refused:)` | A newer version of the app wrote the file, and this one was put back. The file is as it was, and every opening says so: tell the owner, with what waits in it and what was refused. `Shelf.putAside(at:)` goes on without it, and what waited comes back once the app can read it |
 | `shelf.aside` | Files that lie beside it, at every opening: a `newer` one that was put aside, with what waits in it, or one that was `damaged`, of which everything that could be read is on the shelf. After damage there are no marks: pull anew |
 | `Wrong.sameID` | Another change has that id. Each change gets its own, for ever |
 | `outbox.state`, `states()` | `held` has each change the server cannot take now, though it answers: since when, how often, its last answer, and what waits behind it. It is kept and tried again for ever: show it as *kept, not taken yet* |
-| `shelf.clear()` | Signed out: nothing stays, also not what lies aside. Begin with a new `Outbox` |
+| `shelf.outbox(most:send:drained:)` | What sends, for who is signed in now. It ends with `clear()`, and never sees a change of whoever comes after |
+| `shelf.clear()` | Signed out: nothing stays, also not what lies aside. `stop()` the outbox before it, and ask for a new one after |
 
 Changes to one row go in their order. A change that needs a row it does not change (the place of a thought) names it in its touches, with no fields.
 
