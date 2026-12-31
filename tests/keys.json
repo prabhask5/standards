@@ -1,0 +1,83 @@
+{
+ "tests/ci.toml": [
+  "build",
+  "container",
+  "generated",
+  "hygiene",
+  "iphone",
+  "release",
+  "suite",
+  "version"
+ ],
+ "suite": [
+  "budgets",
+  "container",
+  "devices",
+  "dir",
+  "machines",
+  "needs",
+  "never-quarantine",
+  "nightly",
+  "preset",
+  "projects",
+  "run",
+  "runner",
+  "script",
+  "services",
+  "tests"
+ ],
+ "suite.nightly": [
+  "first",
+  "systems"
+ ],
+ "suite.nightly.first": [
+  "main",
+  "night",
+  "pr"
+ ],
+ "build": [
+  "fetch",
+  "files",
+  "script"
+ ],
+ "release": [
+  "binaries",
+  "crates",
+  "files",
+  "images",
+  "include",
+  "installer",
+  "mac",
+  "packages",
+  "run",
+  "version",
+  "when",
+  "without"
+ ],
+ "release.when": [
+  "asked",
+  "merge"
+ ],
+ "release.packages": [
+  "deb",
+  "rpm"
+ ],
+ "hygiene": [
+  "allow",
+  "forbid",
+  "not-tests"
+ ],
+ "hygiene.forbid": [
+  "in",
+  "match",
+  "not-in",
+  "unless",
+  "why"
+ ],
+ "suite.services": [
+  "mongo",
+  "mysql",
+  "postgres",
+  "redis"
+ ]
+}

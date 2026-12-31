@@ -577,6 +577,30 @@ func TestARunThatPassedWhenItWasStartedAgainIsGreen(t *testing.T) {
 	look()
 }
 
+// A mistake in tests/ci.toml, or a version of standards that no longer knows a key: nothing runs, and why is only in
+// what the plan said of itself.
+func TestARunThatCouldNotBePlannedSaysWhy(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	why := "release.without: unknown key (allowed: binaries, crates)"
+	w.ci(431, 83001, M{"status": "completed", "conclusion": "failure", "updated_at": time.Now().UTC()}, "plan=failure", "required=failure")
+	w.fake.Set(func() {
+		for _, j := range w.fake.Jobs(83001) {
+			w.fake.Notes(j["id"].(int64), M{"annotation_level": "failure", "message": "Process completed with exit code 2."},
+				M{"annotation_level": "warning", "message": "a warning"}, M{"annotation_level": "failure", "path": "tests/ci.toml", "message": why + "\n"})
+		}
+	})
+	var is Detail
+	if w.ask("GET", "runs/alex/atlas/83001", nil, &is); !slices.Equal(is.Unplanned, []string{why}) {
+		t.Errorf("it says %q", is.Unplanned)
+	}
+	w.ci(432, 83002, M{"status": "completed", "conclusion": "failure", "updated_at": time.Now().UTC()}, "plan=success", "unit=failure", "required=failure")
+	var other Detail
+	if w.ask("GET", "runs/alex/atlas/83002", nil, &other); other.ID != 83002 || len(other.Unplanned) != 0 {
+		t.Errorf("one whose tests failed says %q", other.Unplanned)
+	}
+}
+
 func TestTheJobsOfARunThatIsOverAreAskedForOnce(t *testing.T) {
 	w := signedIn(t)
 	w.connected()

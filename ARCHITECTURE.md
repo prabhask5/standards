@@ -61,7 +61,7 @@ Everything that decides something is Python in `ci/` (3.11 or newer, the standar
 
 | Module of `ci/standards_ci/` | What it does |
 |---|---|
-| `config.py` | Reads [`tests/ci.toml`](docs/ci-toml.md) and refuses what a repository may not say, all mistakes at once |
+| `config.py` | Reads [`tests/ci.toml`](docs/ci-toml.md) and refuses what a repository may not say, all mistakes at once. A key stays for good: `tests/keys.json` has every one there ever was, and a test holds `config.py` to it |
 | `discover.py` | Finds the suites |
 | `plan.py`, `optimize.py`, `backends.py` | Which suites run, in how many jobs, for how long, where |
 | `runner.py` | Which jobs share a machine, and what each machine is prepared with |
@@ -179,7 +179,7 @@ Building an image downloads as well as compiles, and from outside the two look t
 
 A number measured on a hosted machine says as much about the machine as about the program. So a number over its budget (`adapters/bench.py`) starts a comparison: the commit the change starts from is checked out beside it, and both are measured again on the same machine, the best of each counting. Only a change that is more than a tenth worse than its base fails, and only when its best is not as good as the base's worst: while the two overlap they are measured again, five times at most, and a number that still comes and goes is the machine's. Where the base is over its budget too, the machine cannot hold that budget and its numbers jump: then only twice as bad is worse, and the test says that this machine could not tell. Outside a pull request the base is the commit before. Where nothing but workflows differs from the base, nothing is compared: it is the same program. *When a new version of standards was tried, a slow machine made one repository measure itself against itself for 57 minutes instead of ten, and the tag waited for it.* The program that measures is the change's for both, so a new one can be compared too. With nothing to compare, a time never fails and a size or a count does.
 
-What fails after all that is measured [on a new machine](#whose-failure-it-is) before it is red, on a pull request too. *A budget failed on `main` with 12,829 µs where the same code had held it on the pull request: the machine they shared was the slow one, all the time.* Budgets are never quarantined: one that did not decide would be none. An iPhone app's are not measured again, because GitHub has few Macs.
+What fails after all that is measured [on a new machine](#whose-failure-it-is) before it is red, on a pull request too. *A budget failed on `main` with 12,829 µs where the same code had held it on the pull request: the machine they shared was the slow one, all the time.* Budgets are never quarantined: one that did not decide would be none. **At night and for a release the base is the last night that was green** (`night.last_green`), not the commit before: *a suite that runs only then would let pass whatever an earlier merge of the same day made slower.* An iPhone app's are not measured again, because GitHub has few Macs.
 
 ## Whose failure it is
 

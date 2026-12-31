@@ -16,12 +16,15 @@ from . import iphone, scenario
 
 VERSION = 2
 
+# A key a repository may have written stays for as long as VERSION does: tests/keys.json has every one there ever was.
 SUITE_KEYS = {"tests", "services", "machines", "devices", "needs", "nightly", "budgets", "run", "never-quarantine", "runner", "script", "projects", "dir", "preset", "container"}
 BUILD_KEYS = {"script", "fetch", "files"}
 TOP_KEYS = {"version", "suite", "build", "release", "hygiene", "generated", "container", "iphone"}
 HYGIENE_KEYS = {"forbid", "allow", "not-tests"}
 FORBID_KEYS = {"match", "why", "in", "not-in", "unless"}
-RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include", "mac", "images", "run", "version"}
+RELEASE_KEYS = {"when", "crates", "binaries", "packages", "installer", "files", "include", "mac", "images", "run", "version", "without"}
+NIGHTLY_KEYS = {"systems", "first"}
+NIGHTLY_FIRST = ("pr", "main", "night")
 RELEASE_WHEN = ("asked", "merge")
 IMAGE_NAME = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")  # as registries take them
 PACKAGES = ("deb", "rpm")
@@ -156,7 +159,7 @@ def _release(table: dict, problems: list[str], root: Path | None) -> dict:
     out = {**table, "when": table.get("when", "asked")}
     if out["when"] not in RELEASE_WHEN:
         problems.append(f"release.when: {out['when']!r} is not one of {', '.join(RELEASE_WHEN)}")
-    for key in ("crates", "binaries", "packages", "include", "mac"):
+    for key in ("crates", "binaries", "packages", "include", "mac", "without"):
         if key in table:
             out[key] = _strings(table[key], f"release.{key}", problems)
     for kind in out.get("packages", []):
@@ -272,9 +275,9 @@ def parse(text: str, root: Path | None = None) -> Config:
                 problems.append(f"{where}.needs: {need!r} names no build (write build:<name> of a [build.<name>], or release for the files of [release])")
         nightly = s.get("nightly", False)
         if isinstance(nightly, dict):
-            _unknown(nightly, {"systems", "first"}, f"{where}.nightly", problems)
-            if nightly.get("first", "pr") not in ("pr", "main"):
-                problems.append(f"{where}.nightly.first: \"pr\" or \"main\", where the first system runs besides at night")
+            _unknown(nightly, NIGHTLY_KEYS, f"{where}.nightly", problems)
+            if nightly.get("first", "pr") not in NIGHTLY_FIRST:
+                problems.append(f"{where}.nightly.first: \"pr\" or \"main\", where the first system runs besides at night, or \"night\", nowhere else")
             for system in nightly.get("systems", []):
                 if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", str(system)):
                     problems.append(f"{where}.nightly.systems: {system!r} is not a system")

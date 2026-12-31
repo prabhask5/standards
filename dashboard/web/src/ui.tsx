@@ -967,7 +967,7 @@ export function RunBody({ run }: { run: Detail }) {
   const early = live ? now.flatMap((g) => g.broken.map((b) => ({ ...b, suite: g.suite }))).filter((b) => !known.has(b.name)) : [];
   if (!run.jobs.length) return <NoJobs run={run} />;
   const before = run.jobs.filter(kept).length;
-  const why = run.failures.length || run.broken.length || run.state !== "failed";
+  const why = run.failures.length || run.broken.length || run.unplanned?.length || run.state !== "failed";
   return (
     <>
       <div class="plate pad">
@@ -986,6 +986,15 @@ export function RunBody({ run }: { run: Detail }) {
               ? "Something around the tests failed. Open the job below that is marked Failed: the end of its log says what."
               : "What its suites found has not been read yet, or they never got to write it down. Open the job below that is marked Failed: the end of its log says what happened."}
           </Empty>
+        </section>
+      )}
+      {!!run.unplanned?.length && (
+        <section>
+          <h2>Why nothing was tested</h2>
+          <div class="plate pad">
+            <p class="title">What has to run could not be worked out</p>
+            <pre class="quiet">{run.unplanned.join("\n")}</pre>
+          </div>
         </section>
       )}
       {early.length > 0 && (

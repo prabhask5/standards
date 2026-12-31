@@ -22,6 +22,24 @@ SHOWN = 3  # of a suite's failed tests, in the issue
 SOON_S = 20 * 60  # what may lie between a run that asks for a check and that check
 
 
+def green(name: str, before: str) -> dict | None:
+    """The last night that passed, of those that began before this moment."""
+    runs = [r for event in ("schedule", "workflow_dispatch") for r in github.get(f"repos/{name}/actions/workflows/ci.yml/runs", event=event, status="success", per_page=100)["workflow_runs"]
+            if (event == "schedule" or r.get("display_title") == "Nightly") and r["created_at"] < before]
+    return max(runs, key=lambda r: r["created_at"], default=None)
+
+
+def last_green(name: str) -> str | None:
+    """The commit of the last night that passed: what a night's numbers are compared with. The commit before would let
+    pass what an earlier merge of the same day made slower."""
+    try:
+        last = green(name, history.now()) if name else None
+    except github.Error as e:
+        print(f"The last green night is not known, so numbers are compared with the commit before: {e}")
+        return None
+    return last["head_sha"] if last else None
+
+
 def unit(job_id: str) -> str:
     """A suite on a system, as `--suite` takes it, by the id of one of its jobs."""
     return merged.PART.sub("", job_id)

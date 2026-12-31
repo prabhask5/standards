@@ -118,6 +118,8 @@ export interface Detail extends Run {
   failures: Failure[];
   flakes: Failure[];
   broken: Step[];
+  /** Why nothing of it ran: what is wrong in tests/ci.toml. */
+  unplanned?: string[];
 }
 export interface Pull {
   repo: string;

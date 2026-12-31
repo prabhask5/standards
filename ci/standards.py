@@ -444,6 +444,8 @@ def cmd_plan(args) -> int:
     p["tree"] = merged.tree(root)
     if args.night:
         p["night"] = args.night
+    if args.out and (args.night or args.mode in ("nightly", "release")) and any(j["runner"] == "bench" for j in p["jobs"]):
+        p["since"] = night.last_green(os.environ.get("GITHUB_REPOSITORY", ""))
     if args.out:
         p["quarantined"] = sorted(history.quarantined(past, p["never_quarantine"], history.hold(os.environ.get("STANDARDS_QUARANTINE"))))
         if args.mode == "main" and os.environ.get("GITHUB_REPOSITORY"):
@@ -514,7 +516,7 @@ def cmd_job(args) -> int:
             print(f"::group::{id_}", flush=True)
         only = (second or {}).get(id_)
         with uses.Job() as used:
-            r = job.run(root, j, suite, Path(args.out), only=only or j.get("only"), history=own, changed=lines, files=plan.get("changed"), plan_file=Path(args.plan))
+            r = job.run(root, j, suite, Path(args.out), only=only or j.get("only"), history=own, changed=lines, files=plan.get("changed"), plan_file=Path(args.plan), base=plan.get("since"))
         r["uses"], r["standards"] = sorted(used.names), uses.version()
         unsure = [] if second is not None else job.doubt(r, suite.runner or "", set((plan.get("merged") or {}).get("passed", [])))
         if only or unsure:

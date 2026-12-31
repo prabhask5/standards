@@ -28,7 +28,7 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 - **Whose failure it is follows from where it happened**, never from the words of a log.
 - **A repository declares, it never sets up.** A key that would let one install, retry, time or split something is the wrong answer; the pipeline does it for everybody. A key nothing implements is refused, not ignored.
 - **Standard library only** in `ci/`: it runs on every machine before any setup. Python 3.11 or newer.
-- **`tests/ci.toml`, the workflow's inputs and the run record are interfaces** of repositories that are not here. Add; never rename or change a meaning. A new key goes into `docs/ci-toml.md` in the same pull request.
+- **`tests/ci.toml`, the workflow's inputs and the run record are interfaces** of repositories that are not here. Add; never rename or change a meaning. A key that was merged once stays, also when it was there for an hour (`tests/keys.json`). A new key goes into `docs/ci-toml.md` in the same pull request.
 - **What the canary leaves out is known, not listed.** Which suites a change can matter to follows from what their runs used and what leads to it (`ci/affects.py`). Never name a suite, a runner or a file there to make it run less.
 - **Every adapter is tested against its real tool**, in a repository of a few lines made by the test.
 - **On the owner's Mac nothing happens that `LIST` in `mac/bridge.py` does not have.** Whatever runs an app's code there goes through the lock the trial tries, and a new way out that somebody thinks of becomes one of the trial's. It runs with macOS' own Python, 3.9.

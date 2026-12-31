@@ -40,13 +40,6 @@ def called(run: dict, here: str) -> str:
     return next((w["sha"] for w in run.get("referenced_workflows") or [] if w["path"].startswith(f"{here}/.github/workflows/standards.yml@")), "")
 
 
-def green(name: str, before: str) -> dict | None:
-    """The last night that passed, of those that began before this moment."""
-    runs = [r for event in ("schedule", "workflow_dispatch") for r in github.get(f"repos/{name}/actions/workflows/ci.yml/runs", event=event, status="success", per_page=100)["workflow_runs"]
-            if (event == "schedule" or r.get("display_title") == "Nightly") and r["created_at"] < before]
-    return max(runs, key=lambda r: r["created_at"], default=None)
-
-
 def failed(record: dict | None, suite: str) -> set[str]:
     return {t["name"] for t in night._bad(night.units(record or {"jobs": []}).get(suite, []))}
 
@@ -99,7 +92,7 @@ def judge(root: Path, here: str, repo: dict, sleep=time.sleep) -> tuple[dict, st
     new = state.get("standards") or called(the, here)
     if state.get("judged") == f"{state['run']} {new}":
         return {n: w for n, w in state.get("ours", {}).items() if n in state["left"]}, "said before"
-    last = green(name, the["created_at"])
+    last = night.green(name, the["created_at"])
     old = called(last, here) if last else ""
     if not old or not new:
         return {}, "no green night to compare with"
