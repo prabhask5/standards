@@ -1611,13 +1611,18 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
           }
         },
         "required": [
           "page",
           "pages",
           "entries",
-          "repos"
+          "repos",
+          "until"
         ],
         "type": "object"
       },

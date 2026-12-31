@@ -541,6 +541,8 @@ export interface MacLog {
   next?: number;
   entries: MacLogged[];
   repos: string[];
+  /** What the pages after it are asked with: nothing later is in them. */
+  until: string;
 }
 export interface Week {
   start: string;

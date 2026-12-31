@@ -11,6 +11,7 @@ Chromium at a phone's size is not an iPhone: the keyboard, the safe areas, scrol
 standards machine run mymac -- pnpm install
 standards machine run mymac --serve 3000 -- pnpm dev                 # ends once it answers, and stays up there
 standards machine run mymac -- iphone open http://localhost:3000
+standards machine run mymac -- iphone open http://localhost:3000 --home-screen   # as an app from the Home Screen
 standards machine run mymac -- iphone screen                         # what is on it, in words: labels to tap
 standards machine run mymac -- iphone tap "Add"
 standards machine run mymac -- iphone type "Water the fern"

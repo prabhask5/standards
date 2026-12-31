@@ -1943,7 +1943,10 @@ export const journeys = (): Journey[] => [
         says: "Everything is kept for a week, ten to a page, with what it did by itself.",
         do: [{ choose: "Repository", to: "Every repository" }, { tap: "Older" }],
       },
-      { says: "An older page stands still while more happens.", do: [{ tap: "Older" }, { tap: "Newer" }, { tap: "Newest" }] },
+      {
+        says: "An older page stands still while more happens.",
+        do: [see(having(".pages", "Page 2")), { tap: "Older" }, see(having(".pages", "Page 3")), { tap: "Newer" }, { tap: "Newest" }],
+      },
       { says: "What a command printed is on its own page.", do: [TOP, { tap: "Settings", among: "main" }] },
       {
         part: "Its settings",

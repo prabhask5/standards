@@ -222,6 +222,7 @@ export class MacWorld {
       pages: page + Math.ceil(Math.max(past.length - to, 0) / 10),
       next: to < past.length ? to : undefined,
       entries: [...(from ? [] : first), ...past.slice(from, to)],
+      until: until || ago(0),
       repos: [...new Set([...works, ...done, ...this.waits, ...this.events].flatMap((x) => x.repo ?? []))].sort(),
     };
   }

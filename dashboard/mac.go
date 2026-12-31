@@ -937,16 +937,21 @@ type MacLog struct {
 	Next    int         `json:"next,omitempty"` // `from` of the page after it, where there is one
 	Entries []MacLogged `json:"entries"`
 	Repos   []string    `json:"repos"` // that are in it
+	Until   time.Time   `json:"until"` // `until` of the pages after it
 }
 
-// macLog answers with one page. With `until` nothing later is in it, so that a page stands still while more happens.
+// macLog answers with one page. With `until` nothing that came or ended later is in it, so that a page stands still
+// while more happens. The first page says it: a browser's clock is not this one.
 func (s *Server) macLog(_ http.ResponseWriter, r *http.Request) (MacLog, error) {
 	q, most, now := r.URL.Query(), 10, time.Now()
 	if n, err := strconv.Atoi(q.Get("most")); err == nil {
 		most = min(max(n, 1), 200)
 	}
 	from, _ := strconv.Atoi(q.Get("from"))
-	until, _ := time.Parse(time.RFC3339Nano, q.Get("until"))
+	until, err := time.Parse(time.RFC3339Nano, q.Get("until"))
+	if err != nil {
+		until = now
+	}
 	repo, repos := q.Get("repo"), map[string]bool{}
 	first, past := []MacLogged{}, []MacLogged{}
 	its := func(of string) bool {
@@ -970,7 +975,7 @@ func (s *Server) macLog(_ http.ResponseWriter, r *http.Request) (MacLog, error) 
 			one := MacLogged{At: x.left, Command: &MacCommand{x.shown(l), l.repo, l.branch, run}}
 			if x.came == nil {
 				first = append(first, one)
-			} else {
+			} else if !x.ended.After(until) {
 				past = append(past, one)
 			}
 		}
@@ -984,20 +989,17 @@ func (s *Server) macLog(_ http.ResponseWriter, r *http.Request) (MacLog, error) 
 			}
 		}
 		for _, e := range s.mac.is.Log {
-			if now.Sub(e.At) <= leftFor && its(e.Repo) {
+			if now.Sub(e.At) <= leftFor && its(e.Repo) && !e.At.After(until) {
 				past = append(past, MacLogged{At: e.At, Event: &e})
 			}
 		}
 	}
 	s.mac.mu.Unlock()
 	s.lines.mu.Unlock()
-	if !until.IsZero() {
-		past = slices.DeleteFunc(past, func(e MacLogged) bool { return e.At.After(until) })
-	}
 	slices.SortStableFunc(past, byTime)
 	// (what runs and who waits come and go: they take room on the first page alone, and move no other)
 	from = min(max(from, 0), len(past))
-	out := MacLog{Page: 1, Entries: first, Repos: slices.AppendSeq([]string{}, slices.Values(slices.Sorted(maps.Keys(repos))))}
+	out := MacLog{Page: 1, Until: until, Entries: first, Repos: slices.AppendSeq([]string{}, slices.Values(slices.Sorted(maps.Keys(repos))))}
 	room := max(most-len(first), 1)
 	if from > 0 {
 		out.Page, out.Entries, room = 1+(from+most-1)/most, []MacLogged{}, most

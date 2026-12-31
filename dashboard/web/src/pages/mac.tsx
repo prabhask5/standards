@@ -200,9 +200,15 @@ function Log({ week, after }: { week: Mac["week"]; after: () => void }) {
   const { data, error, again } = useData<MacLog>(`mac/log${ask && `?${ask}`}`, (w) => w === "mac", { keep: true });
   const changed = () => (void again(), after());
   const repos = data?.repos ?? [];
-  const older = () => setAt({ from: [...at.from, data!.next!], until: at.until || new Date().toISOString() });
-  const newest = () => setAt({ from: [], until: "" });
-  const newer = () => (at.from.length > 1 ? setAt({ ...at, from: at.from.slice(0, -1) }) : newest());
+  // (pressed again before the page came, it would go by what the one before said)
+  const turned = useRef<MacLog | null>(null);
+  const older = () => {
+    if (turned.current === data) return;
+    turned.current = data ?? null;
+    setAt({ from: [...at.from, data!.next!], until: at.until || data!.until });
+  };
+  const newest = () => ((turned.current = null), setAt({ from: [], until: "" }));
+  const newer = () => ((turned.current = null), at.from.length > 1 ? setAt({ ...at, from: at.from.slice(0, -1) }) : newest());
   return (
     <section>
       <div class="with-filter">

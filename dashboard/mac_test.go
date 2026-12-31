@@ -243,13 +243,18 @@ func TestTheLogOfTheMac(t *testing.T) {
 		}
 		return e.Command.Command.Run
 	}
+	w.wants(id, secret, "npm", "slow")
+	slow := b.next().Work
 	one := page("")
-	if one.Page != 1 || one.Pages != 3 || one.Next != 10 || len(one.Entries) != 10 || says(one.Entries[0]) != "npm test 22" {
+	if one.Page != 1 || one.Pages != 3 || one.Next != 9 || len(one.Entries) != 10 || says(one.Entries[0]) != "npm slow" || says(one.Entries[1]) != "npm test 22" {
 		t.Fatalf("%+v", one)
 	}
-	until := "until=" + url.QueryEscape(one.Entries[0].At.Format(time.RFC3339Nano))
-	two := page("?from=10&" + until)
-	if last := page("?from=20"); last.Page != 3 || last.Pages != 3 || last.Next != 0 || len(last.Entries) != 3 {
+	until := "until=" + url.QueryEscape(one.Until.Format(time.RFC3339Nano))
+	two := page("?from=9&" + until)
+	for _, x := range slow {
+		b.came(x, 0) // (it ran while the first page was read, and is in no page after it)
+	}
+	if last := page("?from=19&" + until); last.Page != 3 || last.Pages != 3 || last.Next != 0 || len(last.Entries) != 4 {
 		t.Errorf("%+v", last)
 	}
 	w.wants(id, secret, "npm", "more")
@@ -267,7 +272,7 @@ func TestTheLogOfTheMac(t *testing.T) {
 	if want := []string{"npm more", "waits npm last", "Paused", "alex/atlas Its iPhone was turned off", "Updated itself to version 2", "alex/atlas Its iPhone is on"}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
-	if again := page("?from=10&" + until); again.Page != 2 || again.Pages != 3 || says(again.Entries[0]) != says(two.Entries[0]) || says(again.Entries[9]) != says(two.Entries[9]) {
+	if again := page("?from=9&" + until); again.Page != 2 || again.Pages != 3 || says(again.Entries[0]) != says(two.Entries[0]) || says(again.Entries[9]) != says(two.Entries[9]) {
 		t.Errorf("the page moved: %+v", again)
 	}
 	if past := page("?from=500"); len(past.Entries) != 0 || past.Next != 0 {
