@@ -28,6 +28,7 @@ from pathlib import Path
 from . import agents, config, door, github, machine, machines, post, remote, worker
 
 COMES = 25 * 60     # seconds a machine may take to be there: GitHub gives up on a Mac after 15 minutes
+SETS = 20 * 60      # and to get ready once it is there: a Mac turns an iPhone on
 WAIT = 20
 WORDS = {"asked": "waits for GitHub"}
 
@@ -345,7 +346,7 @@ def _begin(one: One, say, on: str = "", long: bool = False) -> bool:
 
 
 def _ready(one: One, now: dict, say) -> dict:
-    began, looked, said = time.monotonic(), time.monotonic(), 0.0
+    began, looked, said, there = time.monotonic(), time.monotonic(), 0.0, False
     inline = now["stands"]["state"] == "queued"
     while now["stands"]["state"] != "ready":
         state = now["stands"]["state"]
@@ -368,6 +369,8 @@ def _ready(one: One, now: dict, say) -> dict:
                 say(f"  {new['stands']['doing']}")
             if is_ == "queued":  # (GitHub's time begins with one's turn)
                 began, inline = time.monotonic(), True
+            elif is_ != "asked" and not there:  # (it came: how long that took is not to be held against it, or it is thrown away)
+                began, there = time.monotonic(), True
             now = new
         except Lost:  # it has not called yet
             if one.is_.get("on") or not one.is_.get("run"):
@@ -377,7 +380,11 @@ def _ready(one: One, now: dict, say) -> dict:
                 if one.is_["run"] and not one.comes():
                     raise Dropped from None
             time.sleep(3)
-        if time.monotonic() - began > COMES:
+        if now["stands"]["state"] == "ready":
+            break
+        if there and time.monotonic() - began > SETS:
+            raise Refused("GitHub gave a machine, and it was not ready after 20 minutes")
+        if not there and time.monotonic() - began > COMES:
             raise Refused("GitHub gave no machine within 25 minutes")
     if not one.is_.get("run") and not one.is_.get("title"):  # (the dashboard asked for it, and says where it is)
         one.keep(**({"on": now["on"], "title": now["title"]} if now.get("on") else {"run": int(now["run"]), "on": ""}))

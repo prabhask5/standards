@@ -73,6 +73,24 @@ class Asked(unittest.TestCase):
         hired.start(self.one(), lambda _t: None)
         self.assertEqual((self.asked, self.one().is_["run"]), (1, 8))
 
+    def test_one_that_came_late_is_let_get_ready(self):
+        clock = [0.0]
+        is_ = lambda n, state: {"is": str(n), "going": [], "stands": {"state": state, "tools": {}}}
+        late = [is_(0, "asked"), is_(1, "asked"), is_(2, "starting"), is_(3, "starting")]
+
+        def dashboard(*_a, **_kw):
+            clock[0] += 12 * 60  # (it came after 24 minutes, and has an iPhone to turn on)
+            return self.answers.pop(0)
+        with mock.patch.object(hired.time, "monotonic", lambda: clock[0]), mock.patch.object(hired, "ask", dashboard):
+            self.answers = [*late[1:], self.ready]
+            self.assertEqual(hired._ready(self.one(), late[0], lambda _t: None)["stands"]["state"], "ready")
+            self.answers = [*late[1:], is_(4, "starting"), is_(5, "starting")]
+            with self.assertRaisesRegex(hired.Refused, "not ready after 20 minutes"):
+                hired._ready(self.one(), late[0], lambda _t: None)
+            self.answers = [is_(n, "asked") for n in range(1, 5)]
+            with self.assertRaisesRegex(hired.Refused, "gave no machine"):
+                hired._ready(self.one(), late[0], lambda _t: None)
+
     def test_one_that_was_there_and_is_gone_is_not_waited_for(self):
         self.answers = [self.ready, hired.Lost("gone")]
         self.assertTrue(self.one().stands())
