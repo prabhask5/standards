@@ -3014,6 +3014,31 @@
         ],
         "type": "object"
       },
+      "PrefsDo": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          },
+          "app_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "auto_patch": {
+            "type": "boolean"
+          },
+          "merge_anyway": {
+            "type": "boolean"
+          },
+          "notify": {
+            "$ref": "#/components/schemas/Notify"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
       "Printed": {
         "properties": {
           "lost": {
@@ -7739,7 +7764,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Prefs"
+                "$ref": "#/components/schemas/PrefsDo"
               }
             }
           },
@@ -7767,7 +7792,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`)."
+        "summary": "Changes `notify` and `auto_patch`, each only where it is sent: send what was changed, because another device may have changed the other. The rest is taken and left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`)."
       }
     },
     "/api/v1/settings/hooks": {

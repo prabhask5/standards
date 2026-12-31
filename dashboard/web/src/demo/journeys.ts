@@ -1093,10 +1093,19 @@ export const journeys = (): Journey[] => [
       },
       {
         says: "Back online, and everything is read again by itself.",
-        do: [see(having(".state", "Live")), { then: (w) => (w.how = { ...w.how, gone: true }) }, { tap: "Merge" }],
+        do: [see(having(".state", "Live")), { then: (w) => (w.how = { ...w.how, late: true }) }, { tap: "Merge" }],
       },
       {
-        says: "What was pressed just then did not happen, and it says so.",
+        says: "This was sent, and no answer comes. It may be done all the same.",
+        do: [
+          { see: having(".toast", "No answer yet."), soon: true },
+          { tap: "Put it away" },
+          { then: (w) => (w.how = { ...w.how, late: false, loses: true }) },
+          { tap: "Merge" },
+        ],
+      },
+      {
+        says: "This one did not get there, so it did not happen, and it says so.",
         do: [{ tap: "Put it away", soon: true }, { then: (w) => w.be({ gone: true }) }],
       },
       {
@@ -1981,7 +1990,12 @@ export const journeys = (): Journey[] => [
       { says: "A computer that is not yours.", do: { tap: inRow("Firefox on Windows", "Sign out") } },
       { says: "It would have to know the passcode to come back.", do: { tap: "Sign out" } },
       { says: "Out. Everybody at once can go, too.", do: { tap: "Sign out everywhere" } },
-      { says: "Not today.", do: [{ tap: "Stay" }, ...more("Settings"), setting("Passcode")] },
+      { says: "Or one after the other.", do: [{ tap: "Stay" }, { tap: inRow("Last seen", "Sign out") }] },
+      { says: "It asks for each of them.", do: { tap: "Sign out" } },
+      {
+        says: "Only this one is left.",
+        do: [...more("Settings"), setting("Passcode"), { then: (w) => w.bells({ devices: [{ id: "4", name: "Safari on iPad" }] }) }],
+      },
       { part: "The passcode", says: "The passcode: change it, how soon it asks, and passkeys.", do: { tap: "Add a passkey" } },
       { says: "Face ID or Touch ID opens it here from now on.", do: { tap: inRow("Added", "Remove") } },
       { says: "It asks before it goes.", do: [{ tap: "Remove" }, setting("Change it")] },

@@ -253,7 +253,15 @@ function Pushes({ app, again }: { app: PhoneApp; again: () => void }) {
   };
   const off = useOff();
   return (
-    <button type="button" class="row" role="switch" aria-checked={on} disabled={!!off} onClick={() => void turn()}>
+    <button
+      type="button"
+      class="row"
+      role="switch"
+      aria-checked={on}
+      aria-busy={now !== undefined}
+      disabled={!!off || now !== undefined}
+      onClick={() => void turn()}
+    >
       <span class="title">Notifications about this app</span>
       <span class="switch" aria-hidden="true" />
     </button>

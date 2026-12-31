@@ -39,7 +39,7 @@ All the demo has of its own (the sign, the list, the bar) lies over the page and
 
 - **The dot** is 20 px, 2 px from the right edge, its middle 42 % down the screen: in the page's own margin, with nothing under it. What takes a finger is 24 px wide, which is the margin, and 72 px high. Where the app's margin is narrower than 24 px both are as wide as that allows; the page is not moved for it.
 - **The sign**, 44 px high and 8 px from the right edge at the dot's height, says *Demo · Journeys · Exit* and has a key that folds it. It grows out of the dot in 260 ms as the demo opens, and goes back into it at the first tap or letter on the page, which does what it was meant to do, or with Escape. From then on it is a dot on every page of that tab, until the dot is tapped.
-- Where the demo asks for a passcode, the sign says it, at the top of the screen, until it was entered. A server that has only the demo has no *Exit*.
+- Where the demo asks for a passcode, the sign says it, at the top of the screen on the right, until it was entered: beside the way back, and over nothing. A server that has only the demo has no *Exit*.
 - **The list** covers the page like a page of the app's own, has its own *Close*, and closes to the dot.
 - Nothing of it is behind the clock, or in the first 34 px below that in an app from the Home Screen (iOS 27 blurs them). With Reduce Motion it changes at once.
 
@@ -160,6 +160,7 @@ data: {"names": ["run:alex/atlas/123"]}
 | The signal is back | *Back online.* How many were sent, or *Everything is new again.* | |
 | There is signal, and the server does not answer | *Your server isn’t answering.* *Nothing is lost. It keeps trying.* | *Try now* |
 | The server refuses something | It keeps things: what was not taken, *It is kept here.* It runs things: *That was not done.* *Nothing was changed.* | *Look*, or *Try again* |
+| It has not answered whether something was done | *No answer yet.* *It may be done all the same. Look before you try again.* | *Try again* |
 | The session ended | *You are signed out.* | *Sign in* |
 | More from another device, while one reads or writes | What, and how much | *Show* |
 | The same words changed on two devices | *Changed on two devices.* *Both are kept.* | *Look* |
@@ -182,6 +183,16 @@ For both:
 - **A change from another device** happens in its place, with a short glow. What one reads or writes never moves: then a message says that there is more.
 - **Signing out with no signal** clears the device at once, and the server is told when there is signal.
 - **A new version** says so and never loads by itself while the app is open.
+
+## Whatever is pressed
+
+- **Nothing waits in silence.** What takes a moment says so where it was pressed, from the press on: a button changes its word (*Stopping…*) and something moves in it; so does the button of a message (*Undoing…*, *Loading it…*). A switch turns at the press, moves until the server has it, and turns back where the server says no. A part of a page that is read by itself shows its shape. What refreshes something that is there already says nothing.
+- **What leaves a list** fades while it is being taken away, and then the others close the gap. The last one, too.
+- **Twice is once.** A thumb that presses twice does a thing once. For 350 ms a second press at the same place does nothing where another element has come under it: a question that has just opened, the row that took the place of the one that went. A label and the field it presses are one thing: the browser presses the field in the same moment, and a guard that takes that for a second press leaves the choice as it was. Keys of a passcode are as fast as somebody likes.
+- **An answer has a limit**: 30 seconds to read something, 90 to do something. After that the server isn't answering, and of something that was to be done it says *No answer yet.* *It may be done all the same. Look before you try again.*
+- **What is sent is what was changed**, not everything the page has: another device may have changed the rest since.
+- **Nothing lies over what can be pressed.** A message waits behind a menu that is open. Whatever one types in has letters of 16 px or more, or Safari on an iPhone zooms the page to it.
+- **Tests use the app like that**, and in Safari's own engine: twice, too early, on two devices, with a server that is slow, refuses, or never answers.
 
 ## Opening, loading, and when a page isn't there
 

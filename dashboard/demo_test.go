@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -296,6 +297,34 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		}
 		if i < 9 && !strings.HasPrefix(m.URL, "https://github.com/alex/") {
 			t.Errorf("notification %d does not lead to GitHub: %q", i, m.URL)
+		}
+	}
+}
+
+// At home nothing stands in front of the dashboard that would make its files smaller.
+func TestTheFilesArePacked(t *testing.T) {
+	long := strings.Repeat("the same line again\n", 500)
+	h := page(http.FS(fstest.MapFS{"index.html": {Data: []byte("<html><head></head>" + long)}, "assets/a.js": {Data: []byte(long)}, "assets/f.woff2": {Data: []byte(long)}, "sw.js": {Data: []byte("__VERSION__" + long)}}))
+	for path, packs := range map[string]bool{"/": true, "/runs": true, "/assets/a.js": true, "/demo/assets/a.js": true, "/sw.js": true, "/assets/f.woff2": false} {
+		for _, takes := range []string{"gzip, br", ""} {
+			for range 2 { // (the second time from what was kept)
+				w, r := httptest.NewRecorder(), httptest.NewRequest("GET", path, nil)
+				r.Header.Set("Accept-Encoding", takes)
+				h.ServeHTTP(w, r)
+				var body io.Reader = w.Body
+				size := w.Body.Len()
+				if got := w.Header().Get("Content-Encoding") == "gzip"; got != (packs && takes != "") {
+					t.Fatalf("%s for %q is packed: %v", path, takes, got)
+				} else if got {
+					body = must(gzip.NewReader(body))
+					if size > len(long)/10 {
+						t.Errorf("%s is still %d bytes", path, size)
+					}
+				}
+				if text := string(must(io.ReadAll(body))); w.Code != 200 || !strings.Contains(text, long) || packs && w.Header().Get("Content-Type") == "" {
+					t.Errorf("%s for %q: %d, %d bytes", path, takes, w.Code, len(text))
+				}
+			}
 		}
 	}
 }

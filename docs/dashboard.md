@@ -154,6 +154,8 @@ python3 dashboard/qa.py https://ci.example.com --minutes 10          # and liste
 python3 dashboard/qa.py https://ci.example.com --press owner/name    # and tries the buttons
 ```
 
+How the pages look over real data, which is longer and odder than the demo's, is seen with `python3 dashboard/look.py https://ci.example.com`: this checkout's interface on your computer, reading from there and changing nothing. With `--walk DIR` it goes through every page as an iPhone and as a computer, leaves pictures, and says what is cut off, broken or slow.
+
 It compares every answer with [the description](../dashboard/openapi.json) and, with a `GITHUB_TOKEN`, with GitHub. Stop the token afterwards. With `--press` it makes a branch and a pull request of its own in that repository, uses the buttons on them, and takes them away. It never merges, releases, or touches anything that was there.
 
 ## What each page is for

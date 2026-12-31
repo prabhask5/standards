@@ -616,6 +616,8 @@ export interface Hears {
 /** How the server is asked, and how it says what changed. The demo puts itself in its place. */
 export const wire = {
   ask: (path: string, how: RequestInit): Promise<Response> => fetch(path, how),
+  /** How long an answer is waited for. */
+  limit: (ms: number) => ms,
   /** Whether the device has any signal at all. */
   signal: () => navigator.onLine,
   /** Listens until what it gives back is called. (Read by hand: an EventSource keeps to itself that the server still
@@ -692,17 +694,23 @@ export function useReach(on?: (now: Reach) => void): Reach {
   return now;
 }
 
+/** How long an answer may take, in seconds. A log is large, and GitHub is asked before something is said to be done. */
+const patience = (method: string, path: string) => (path === "instance" ? 10 : method !== "GET" || path.endsWith("/log") ? 90 : 30);
+
 /** Asks the server. `path` is under /api/v1. */
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
+  const late = AbortSignal.timeout(wire.limit(patience(method, path) * 1000));
   try {
     res = await wire.ask(`/api/v1/${path}`, {
       method,
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: late,
     });
   } catch {
     missed();
+    if (late.aborted && method !== "GET") throw new Refused(0, "There is no answer yet.", "late");
     throw new Refused(0, wire.signal() ? "Your server isn’t answering." : "There is no signal.");
   }
   const said = (await res.json().catch(() => undefined)) as (T & { error?: { code: string; message: string } }) | undefined;

@@ -4,7 +4,7 @@ import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { call, type Room, type Source, type SourceState, useData } from "../api";
 import { Waiting } from "../loading";
-import { Act, Press, Status, toast } from "../ui";
+import { Act, Press, Rows, Status, toast } from "../ui";
 import { dayOf } from "./iphone";
 import { hoursLeft } from "./machines";
 import { Part, Row } from "./settings";
@@ -96,7 +96,7 @@ export function SourcesPage() {
   if (!data) return <Waiting like="settings" error={error} again={again} />;
   return (
     <Part name="Free machines" says="Where machines for big jobs come from. GitHub's are used first, and none of them costs anything.">
-      <ul class="plate settings">
+      <Rows>
         <Row name="GitHub" says="Linux and Mac, for up to 5 h 50 min each">
           <Status of="passed" text="Connected" />
         </Row>
@@ -117,7 +117,7 @@ export function SourcesPage() {
             />
           );
         })}
-      </ul>
+      </Rows>
       <Chats />
     </Part>
   );
@@ -136,7 +136,7 @@ function Chats() {
         A chat on claude.ai goes only where you let it. Let it come here: on claude.ai under Settings, Capabilities, Allow network egress,
         add <b>{location.host}</b> to the allowed domains, and begin a new chat.
       </p>
-      <ul class="plate settings">
+      <Rows>
         <Row
           name="Until then, over GitHub"
           says={
@@ -165,7 +165,7 @@ function Chats() {
             </a>
           )}
         </Row>
-      </ul>
+      </Rows>
     </section>
   );
 }
@@ -278,7 +278,7 @@ export function SourcePage({ name }: { name: Source["name"] }) {
           <Checks of={x} />
           <section>
             <h2>What may go there</h2>
-            <ul class="plate settings">
+            <Rows>
               <Row
                 name="Private repositories too"
                 says={
@@ -289,13 +289,13 @@ export function SourcePage({ name }: { name: Source["name"] }) {
                 on={x.private}
                 flip={() => {
                   now(data.map((s) => (s === x ? { ...x, private: !x.private } : s))); // (it is turned at once, and back where that fails)
-                  call<Source[]>("POST", `sources/${name}`, { private: !x.private }).then(now, (e: Error) => {
+                  return call<Source[]>("POST", `sources/${name}`, { private: !x.private }).then(now, (e: Error) => {
                     toast(e.message);
                     void again();
                   });
                 }}
               />
-            </ul>
+            </Rows>
           </section>
           <div class="acts last">
             <Act path={`sources/${name}/check`} doing="Checking…" done="" after={now} off={x.trying ? "It is being checked" : undefined}>

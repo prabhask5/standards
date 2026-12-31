@@ -100,6 +100,35 @@ test("every page of the demo is the page of the app, to the pixel", async ({ pag
   }
 });
 
+test("what says the demo's passcode covers nothing", async ({ page }) => {
+  if (phone(page)) await fromHome(page);
+  for (const wide of phone(page) ? [402, 375] : [1280, 768]) {
+    await page.setViewportSize({ width: wide, height: 812 });
+    for (const at of ["lock", "change"]) {
+      await page.goto(`/demo/settings/passcode/${at}`);
+      await expect(sign(page)).toContainText("Passcode 123456");
+      await expect(page.locator("#app h1").first()).toBeVisible();
+      const under = await page.evaluate(() => {
+        const s = document.querySelector(".demo-sign")!.getBoundingClientRect();
+        const words = document.createTreeWalker(document.getElementById("app")!, NodeFilter.SHOW_TEXT);
+        const out: string[] = [];
+        for (let n = words.nextNode(); n; n = words.nextNode()) {
+          if (!n.textContent!.trim() || !n.parentElement!.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          for (const r of range.getClientRects())
+            if (r.width > 1 && r.right > s.left && r.left < s.right && r.bottom > s.top && r.top < s.bottom)
+              out.push(
+                `${n.textContent} ${[r.left, r.top, r.right, r.bottom].map(Math.round).join(" ")}, the sign ${[s.left, s.top, s.right, s.bottom].map(Math.round).join(" ")}`,
+              );
+        }
+        return out;
+      });
+      expect(under, `${at}, ${wide} px`).toEqual([]);
+    }
+  }
+});
+
 test("nothing is under the dot, on any page", async ({ page }) => {
   test.setTimeout(300_000);
   await page.emulateMedia({ reducedMotion: "reduce" });
