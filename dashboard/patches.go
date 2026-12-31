@@ -20,7 +20,8 @@ var (
 	updated       = regexp.MustCompile(`(?m)^\s*- dependency-name: *(.+?)\s*$`)
 	updatedTo     = regexp.MustCompile(`(?m)^\s*dependency-version: *(.+?)\s*$`)
 	updateType    = regexp.MustCompile(`(?m)^\s*update-type: version-update:semver-(\w+)\s*$`)
-	fromTo        = regexp.MustCompile("(?m)^(?:Bumps|Updates) [\\[`]?([^\\s\\]`]+)[\\]`]?(?:\\([^)\\s]*\\))? from (\\S+) to (\\S+?)\\.?\\s*$")
+	bumps         = regexp.MustCompile(`(?i)\bbump (\S+) from (\S+) to (\S+)(?: in .*)?$`)
+	fromTo        = regexp.MustCompile("(?m)^Updates `([^`\\s]+)` from (\\S+) to (\\S+?)\\.?\\s*$")
 	threeNumbers  = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)$`)
 	belowOne      = regexp.MustCompile(`^v?0(\.|$)`)
 	startsANumber = regexp.MustCompile(`^v?\d`)
@@ -42,8 +43,11 @@ func far(from, to string) string {
 		return ""
 	}
 	for i, kind := range []string{"major", "minor", "patch"} {
-		x, _ := strconv.Atoi(a[i+1])
-		y, _ := strconv.Atoi(b[i+1])
+		x, err := strconv.Atoi(a[i+1])
+		y, bad := strconv.Atoi(b[i+1])
+		if err != nil || bad != nil {
+			return ""
+		}
 		if x < y {
 			return kind
 		}
@@ -58,10 +62,19 @@ func far(from, to string) string {
 // does not say it for a group. For what a repository uses only through something else (`dependency-type: indirect`)
 // Dependabot leaves the kind out, and the two versions in the text say it. Below 1.0 a minor version may break what
 // uses it, as a major one does later: it counts as `breaking`. What cannot be told is nothing.
+//
+// The versions of a single update are its first line's, and only without them there those of the lines that each member of
+// a group has. The sentence "Bumps [name](address) from …" is never read: the address can be the package's own to choose,
+// and a line break in it would put other versions there.
 func updates(message string) []string {
 	_, list, _ := strings.Cut(message, "\nupdated-dependencies:")
 	at := updated.FindAllStringSubmatchIndex(list, -1)
 	kinds := []string{}
+	title, _, _ := strings.Cut(message, "\n")
+	versions := fromTo.FindAllStringSubmatch(message, -1)
+	if one := bumps.FindStringSubmatch(strings.TrimSpace(title)); one != nil {
+		versions = [][]string{one}
+	}
 	for i, x := range at {
 		end := len(list)
 		if i+1 < len(at) {
@@ -70,7 +83,7 @@ func updates(message string) []string {
 		name, about := strings.Trim(list[x[2]:x[3]], `"'`), list[x[1]:end]
 		kind, from := "", []string{}
 		if to := updatedTo.FindStringSubmatch(about); to != nil {
-			for _, m := range fromTo.FindAllStringSubmatch(message, -1) {
+			for _, m := range versions {
 				if m[1] == name && strings.TrimPrefix(m[3], "v") == strings.TrimPrefix(strings.Trim(to[1], `"'`), "v") {
 					from = append(from, m[2])
 					kind = further(kind, far(m[2], m[3]), len(from) == 1)
@@ -173,6 +186,9 @@ func (w *Watcher) mergeSmall(p *Pull) bool {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	if v, err = w.store.Settings(); err != nil { // (again: from here on a change of them is heard of, by `again`)
+		v = Settings{}
+	}
 	kind, err := w.smallUpdate(ctx, p, v)
 	if err != nil {
 		slog.Warn("what Dependabot updates could not be read", "pull", key, "error", err)

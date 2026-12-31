@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -21,10 +22,15 @@ func bumped(kinds ...string) string {
 	return text + "\n---\nupdated-dependencies:\n" + list + "...\n\nSigned-off-by: dependabot[bot] <support@github.com>"
 }
 
-// oneBump is one as it is written for a single dependency, word for word as in a real commit.
-func oneBump(name, line, version, more string) string {
-	return "Bump " + name + "\n\n" + line + "\n- [Commits](https://github.com/x/y/compare/8.23.0...8.23.4)\n\n---\nupdated-dependencies:\n- dependency-name: " + name +
-		"\n  dependency-version: " + version + "\n  dependency-type: " + more + "\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>"
+// oneBump is one as it is written for a single dependency, as in a real commit.
+func oneBump(name, from, to, more string) string {
+	plain := strings.Trim(name, `"`)
+	return "Bump " + plain + " from " + from + " to " + to + " in /web\n\nBumps [" + plain + "](https://github.com/x/y) from " + from + " to " + to +
+		".\n- [Commits](https://github.com/x/y/compare/v" + from + "...v" + to + ")\n" + below(name, to, more)
+}
+
+func below(name, to, more string) string {
+	return "\n---\nupdated-dependencies:\n- dependency-name: " + name + "\n  dependency-version: " + to + "\n  dependency-type: " + more + "\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>"
 }
 
 func TestWhatDependabotUpdates(t *testing.T) {
@@ -33,25 +39,30 @@ func TestWhatDependabotUpdates(t *testing.T) {
 		message string
 		kinds   []string
 	}{
-		"a patch":                {bumped("patch"), []string{"patch"}},
-		"a group":                {bumped("patch", "minor", "major"), []string{"patch", "minor", "major"}},
-		"one it says nothing of": {bumped("patch", ""), []string{"patch", ""}},
-		"no list":                {"Bump serde from 1.0.219 to 1.0.221", []string{}},
-		"an indirect patch":      {oneBump("ws", "Bumps [ws](https://github.com/websockets/ws) from 8.23.0 to 8.23.4.", "8.23.4", "indirect"), []string{"patch"}},
-		"an indirect minor":      {oneBump("cross-spawn", "Bumps [cross-spawn](https://github.com/moxystudio/node-cross-spawn) from 7.0.6 to 7.1.2.", "7.1.2", "indirect"), []string{"minor"}},
-		"an indirect major":      {oneBump("ws", "Bumps [ws](https://github.com/websockets/ws) from 7.5.0 to 8.23.4.", "8.23.4", "indirect"), []string{"major"}},
-		"a name in quotes":       {oneBump(`"@types/node"`, "Bumps [@types/node](https://github.com/x/y/tree/HEAD/types/node) from 24.19.4 to 24.19.5.", "24.19.5", "indirect"), []string{"patch"}},
-		"two versions of one":    {oneBump("ws", "Updates `ws` from 8.23.0 to 8.23.4\nUpdates `ws` from 7.5.0 to 8.23.4", "8.23.4", "indirect"), []string{"major"}},
-		"one version unknown":    {oneBump("ws", "Updates `ws` from 8.23.0 to 8.23.4\nUpdates `ws` from next to 8.23.4", "8.23.4", "indirect"), []string{""}},
-		"another's versions":     {oneBump("ws", "Bumps [wss](https://github.com/x/y) from 8.23.0 to 8.23.4.", "8.23.4", "indirect"), []string{""}},
-		"another version":        {oneBump("ws", "Bumps [ws](https://github.com/x/y) from 8.23.0 to 8.23.4.", "9.0.0", "indirect"), []string{""}},
-		"one that goes back":     {oneBump("ws", "Bumps [ws](https://github.com/x/y) from 8.23.4 to 8.23.0.", "8.23.0", "indirect"), []string{""}},
-		"before a release":       {oneBump("ws", "Bumps [ws](https://github.com/x/y) from 8.23.0 to 8.23.1-rc.1.", "8.23.1-rc.1", "indirect"), []string{""}},
-		"an image's digest":      {oneBump("debian", "Bumps debian from `8aa5a7b` to `faa19aa`.", "trixie-slim", "direct:production"), []string{""}},
-		"a minor below 1.0":      {oneBump("rusqlite", "Bumps [rusqlite](https://github.com/rusqlite/rusqlite) from 0.43.0 to 0.44.0.", "0.44.0", minor), []string{"breaking"}},
-		"a patch below 1.0":      {oneBump("rustls", "Bumps [rustls](https://github.com/rustls/rustls) from 0.23.46 to 0.23.49.", "0.23.49", patch), []string{"patch"}},
-		"a minor from nowhere":   {oneBump("x", "Updates the requirements on [x](https://github.com/x/y) to permit the latest version.", "1.4.0", minor), []string{"breaking"}},
-		"a minor of an action":   {oneBump("actions/setup-node", "Bumps [actions/setup-node](https://github.com/actions/setup-node) from 7.1 to 7.2.", "7.2", minor), []string{"minor"}},
+		"a patch":                              {bumped("patch"), []string{"patch"}},
+		"a group":                              {bumped("patch", "minor", "major"), []string{"patch", "minor", "major"}},
+		"one it says nothing of":               {bumped("patch", ""), []string{"patch", ""}},
+		"no list":                              {"Bump serde from 1.0.219 to 1.0.221", []string{}},
+		"an indirect patch":                    {oneBump("ws", "8.23.0", "8.23.4", "indirect"), []string{"patch"}},
+		"an indirect minor":                    {oneBump("cross-spawn", "7.0.6", "7.1.2", "indirect"), []string{"minor"}},
+		"an indirect major":                    {oneBump("ws", "7.5.0", "8.23.4", "indirect"), []string{"major"}},
+		"a name in quotes":                     {oneBump(`"@types/node"`, "24.19.4", "24.19.5", "indirect"), []string{"patch"}},
+		"a title with more before it":          {"build(deps): " + oneBump("ws", "8.23.0", "8.23.4", "indirect"), []string{"patch"}},
+		"several together":                     {"Bump ws and x in /web\n\nUpdates `ws` from 8.23.0 to 8.23.4\n" + below("ws", "8.23.4", "indirect"), []string{"patch"}},
+		"two versions of one":                  {"Bump ws\n\nUpdates `ws` from 8.23.0 to 8.23.4\nUpdates `ws` from 7.5.0 to 8.23.4\n" + below("ws", "8.23.4", "indirect"), []string{"major"}},
+		"one version unknown":                  {"Bump ws\n\nUpdates `ws` from 8.23.0 to 8.23.4\nUpdates `ws` from next to 8.23.4\n" + below("ws", "8.23.4", "indirect"), []string{""}},
+		"an address with other versions in it": {"Bump ws from 7.5.0 to 8.23.4\n\nBumps [ws](https://x.example\nUpdates `ws` from 8.23.3 to 8.23.4\n) from 7.5.0 to 8.23.4.\n" + below("ws", "8.23.4", "indirect"), []string{"major"}},
+		"the same without them in the title":   {"Bump ws\n\nBumps [ws](https://x.example) from 8.23.3 to 8.23.4.\n" + below("ws", "8.23.4", "indirect"), []string{""}},
+		"another's versions":                   {"Bump wss from 8.23.0 to 8.23.4\n" + below("ws", "8.23.4", "indirect"), []string{""}},
+		"another version":                      {"Bump ws from 8.23.0 to 8.23.4\n" + below("ws", "9.0.0", "indirect"), []string{""}},
+		"one that goes back":                   {oneBump("ws", "8.23.4", "8.23.0", "indirect"), []string{""}},
+		"before a release":                     {oneBump("ws", "8.23.0", "8.23.1-rc.1", "indirect"), []string{""}},
+		"a number without end":                 {oneBump("ws", "99999999999999999999.0.0", "99999999999999999999.0.1", "indirect"), []string{""}},
+		"an image's digest":                    {"Bump debian from `8aa5a7b` to `faa19aa` in /deploy\n" + below("debian", "trixie-slim", "direct:production"), []string{""}},
+		"a minor below 1.0":                    {oneBump("rusqlite", "0.43.0", "0.44.0", minor), []string{"breaking"}},
+		"a patch below 1.0":                    {oneBump("rustls", "0.23.46", "0.23.49", patch), []string{"patch"}},
+		"a minor from nowhere":                 {"Update x requirement\n\nUpdates the requirements on [x](https://github.com/x/y) to permit the latest version.\n" + below("x", "1.4.0", minor), []string{"breaking"}},
+		"a minor of an action":                 {oneBump("actions/setup-node", "7.1", "7.2", minor), []string{"minor"}},
 	} {
 		if got := updates(x.message); !slices.Equal(got, x.kinds) {
 			t.Errorf("%s: %q, not %q", what, got, x.kinds)
@@ -127,7 +138,7 @@ func TestAPatchUpdateMergesByItself(t *testing.T) {
 }
 
 func TestWhatMergesFollowsBothSwitches(t *testing.T) {
-	indirect := oneBump("ws", "Bumps [ws](https://github.com/websockets/ws) from 8.23.0 to 8.23.4.", "8.23.4", "indirect")
+	indirect := oneBump("ws", "8.23.0", "8.23.4", "indirect")
 	for name, x := range map[string]struct {
 		message      string
 		patch, minor bool
@@ -184,6 +195,39 @@ func TestAMinorUpdateMergesOnceTheOwnerSaysSo(t *testing.T) {
 			return e.Action == "merge (minor update, by itself)" && e.Target == "alex/atlas#900"
 		})
 	})
+}
+
+// The owner switches minor updates on while one is being looked at by what held before.
+func TestASwitchThatTurnsMeanwhileIsNotMissed(t *testing.T) {
+	w := signedIn(t)
+	w.merges(true, false)
+	w.aBump("alex/atlas", 900, bumped("minor"), "passed", nil)
+	w.s.watch.one(t.Context(), "alex/atlas#900")
+	w.s.watch.state.mu.RLock()
+	p := w.s.watch.state.Pulls["alex/atlas#900"]
+	w.s.watch.state.mu.RUnlock()
+	w.s.watch.lookAgain()
+	reading, on := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	w.fake.Set(func() {
+		w.fake.Before = func(path string) {
+			if strings.HasSuffix(path, "atlas/pulls/900/commits") {
+				first.Do(func() { close(reading); <-on })
+			}
+		}
+	})
+	done := make(chan bool)
+	go func() { done <- w.s.watch.mergeSmall(p) }()
+	<-reading
+	w.merges(true, true)
+	w.s.watch.lookAgain()
+	close(on)
+	if <-done {
+		t.Fatal("it merged by what held before")
+	}
+	if !w.s.watch.mergeSmall(p) {
+		t.Error("it is not looked at again")
+	}
 }
 
 // Settings from before there was the kind say nothing about it.
