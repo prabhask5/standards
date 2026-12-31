@@ -268,7 +268,19 @@ class Canary(unittest.TestCase):
         self.assertIn("not compared", log)
         code, log = go("success")
         self.assertEqual(code, 1)
-        self.assertIn("GitHub started no run in 20 minutes", log)
+        self.assertIn("GitHub started no run in 20 minutes, 3 times", log)
+
+    def test_a_run_github_never_started_is_asked_for_again(self):
+        """On a bad day it loses a push. That held a version back which nothing was wrong with."""
+        class Loses(GitHub):
+            def get(self, path, **q):
+                return {"workflow_runs": []} if path.endswith("/actions/runs") and self.tries() < 2 else super().get(path, **q)
+
+        gh, minutes = Loses(said("canary"), said("main"), "success"), itertools.count(time.monotonic(), 60)
+        with mock.patch.object(canary.time, "monotonic", lambda: next(minutes)), mock.patch("sys.stdout", new=io.StringIO()) as log:
+            self.assertEqual(self.go(gh), 0, log.getvalue())
+        self.assertEqual(gh.tries(), 2)
+        self.assertIn("a private repository: GitHub started no run in 20 minutes; it is asked again", log.getvalue())
 
     def test_what_was_fixed_meanwhile_failed_at_the_commit_that_was_tried(self):
         class Fixed(GitHub):

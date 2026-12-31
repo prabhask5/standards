@@ -39,6 +39,7 @@ from standards_ci import github, machine, uses  # noqa: E402
 
 BRANCH = "standards/run-canary-"
 NIGHT = "-night"  # what the branch of a failed night ends with (blame.py)
+ASKS = 3  # a run that GitHub never started is asked for this often
 LIMIT = 330 * 60  # a day with many pull requests leaves it few machines, and waiting is nobody's fault
 RUNS = 20  # of a repository's default branch that are looked at for a green one
 NOTHING = "the run left no record"
@@ -83,6 +84,7 @@ class Try:
     since: float = field(default_factory=time.monotonic)
     first: dict[str, str] | None = None
     waits: bool = True  # a job of it waits for a machine, or it is too new to tell
+    asked: int = 1  # how often GitHub was asked for it
 
 
 @dataclass
@@ -467,7 +469,11 @@ def main(argv: list[str], sleep=time.sleep) -> int:
                     runs = github.get(f"repos/{name}/actions/runs", head_sha=t.commit)["workflow_runs"]
                     none = not runs and time.monotonic() - t.since > 1200
                     if none and before(name, base, t.head, {}) is not None:
-                        raise github.Error(404, "GitHub started no run in 20 minutes")
+                        if t.asked < ASKS:  # (on a bad day GitHub loses a push, which says nothing of this version)
+                            print(f"{called}: GitHub started no run in 20 minutes; it is asked again", flush=True)
+                            waiting[name] = Try(t.repo, *start(name, base, here, args.sha, (suites(t.first) if t.first else "") or choices[name].suites, part if choices[name].all else ""), first=t.first, asked=t.asked + 1)
+                            continue
+                        raise github.Error(404, f"GitHub started no run in 20 minutes, {ASKS} times")
                     if not none and (not runs or runs[0]["status"] != "completed"):
                         t.waits = not runs or waits(name, runs[0])
                         continue
