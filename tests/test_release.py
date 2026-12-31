@@ -294,6 +294,18 @@ class Mac(unittest.TestCase):
                 config.parse(f'version = 2\n[release]\nbinaries = ["qa", "tool"]\n{bad}\n', root)
 
 
+class Asking(Repo):
+    def test_it_is_asked_for_over_rest_alone(self):
+        """A session on claude.ai has no GraphQL, which `gh workflow run` wants."""
+        (self.root / "tests").mkdir(exist_ok=True)
+        (self.root / "tests/ci.toml").write_text('version = 2\n[release]\nbinaries = ["lantern"]\n')
+        with mock.patch.object(standards.github, "here", return_value="alex/lantern"), mock.patch.object(standards.github, "get", return_value={"default_branch": "trunk"}), \
+                mock.patch.object(standards.github, "call") as call, mock.patch.object(release, "_gh") as gh, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(standards.main(["--root", str(self.root), "release", "minor"]), 0)
+        call.assert_called_once_with("POST", "repos/alex/lantern/actions/workflows/ci.yml/dispatches", {"ref": "trunk", "inputs": {"mode": "release", "release": "minor"}})
+        gh.assert_not_called()
+
+
 class Publishing(unittest.TestCase):
     ABOUT = {"version": "1.1.0", "tag": "v1.1.0", "last": "1.0.0", "pre": False, "commit": "abc"}
 
