@@ -15,9 +15,10 @@ import (
 
 // Notify is which notifications come, and when. The kinds: `needs`, something waits for the owner (a pull
 // request ready to merge, a red main, a failed release) or is theirs to look at now (a new sign-in); `ci`, a run of a pull request failed;
-// `system`, standards itself had trouble; `iphone`, an app can be installed, runs out or cannot be signed.
+// `system`, standards itself had trouble; `iphone`, an app can be installed, runs out or cannot be signed; `merged`, an
+// update of Dependabot's merged by itself.
 type Notify struct {
-	Rules  map[string]string `json:"rules"` // needs, ci, system, iphone → instant, batched, off
+	Rules  map[string]string `json:"rules"` // needs, ci, system, iphone, merged → instant, batched, off
 	Quiet  bool              `json:"quiet"`
 	From   string            `json:"from"` // 22:30
 	To     string            `json:"to"`
@@ -26,12 +27,12 @@ type Notify struct {
 }
 
 func defaultNotify() Notify {
-	return Notify{Rules: map[string]string{"needs": "instant", "ci": "batched", "system": "batched", "iphone": "instant"}, From: "22:00", To: "08:00", Zone: "UTC", Minute: 15}
+	return Notify{Rules: map[string]string{"needs": "instant", "ci": "batched", "system": "batched", "iphone": "instant", "merged": "batched"}, From: "22:00", To: "08:00", Zone: "UTC", Minute: 15}
 }
 
 func (n Notify) check() error {
 	for kind, rule := range n.Rules {
-		if kind != "needs" && kind != "ci" && kind != "system" && kind != "iphone" || rule != "instant" && rule != "batched" && rule != "off" {
+		if !slices.Contains([]string{"needs", "ci", "system", "iphone", "merged"}, kind) || rule != "instant" && rule != "batched" && rule != "off" {
 			return fmt.Errorf("%s: %s is not a rule", kind, rule)
 		}
 	}
@@ -51,10 +52,10 @@ func (n Notify) check() error {
 
 // rule of a kind of push. Settings from before there was the kind say nothing about it.
 func (n Notify) rule(kind string) string {
-	if r := n.Rules[kind]; r != "" || kind != "iphone" {
+	if r := n.Rules[kind]; r != "" || kind != "iphone" && kind != "merged" {
 		return r
 	}
-	return "instant"
+	return defaultNotify().Rules[kind]
 }
 
 // quietAt says whether the quiet hours hold at a moment. They may pass midnight.
@@ -104,6 +105,12 @@ func newNotifier(store *Store, address string) *Notifier {
 
 func (n *Notifier) ready(p *Pull) {
 	n.say("ready "+pullKey(p.Repo, p.Number)+p.Commit, Notice{Kind: "needs", What: "ready", Mood: "good", Title: fmt.Sprintf("%s #%d is ready", short(p.Repo), p.Number), Text: p.Title,
+		Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), URL: p.URL, Repo: p.Repo, Pull: p.Number, Commit: p.Commit, Thing: "pull " + pullKey(p.Repo, p.Number)})
+}
+
+// merged says that an update of Dependabot's merged by itself.
+func (n *Notifier) merged(p *Pull) {
+	n.say("merged "+pullKey(p.Repo, p.Number), Notice{Kind: "merged", What: "merged", Mood: "good", Title: fmt.Sprintf("%s #%d merged by itself", short(p.Repo), p.Number), Text: p.Title,
 		Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), URL: p.URL, Repo: p.Repo, Pull: p.Number, Commit: p.Commit, Thing: "pull " + pullKey(p.Repo, p.Number)})
 }
 

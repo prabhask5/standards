@@ -22515,6 +22515,7 @@
         "rules": {
           "ci": "batched",
           "iphone": "instant",
+          "merged": "batched",
           "needs": "instant",
           "system": "batched"
         },
@@ -22525,6 +22526,7 @@
         "minutes": 15
       },
       "auto_patch": false,
+      "auto_minor": false,
       "merge_anyway": false,
       "app": "",
       "app_id": 0,
@@ -28669,6 +28671,15 @@
       "text": "Firefox on Windows signed in to standards. If that was not you, sign it out in Settings.",
       "link": "/settings/devices",
       "tag": "signin two",
+      "badge": 3
+    },
+    {
+      "title": "✅ harbor #39 merged by itself",
+      "text": "Bump rustls from 0.23.31 to 0.23.32",
+      "link": "/pulls/alex/harbor/39",
+      "url": "https://github.com/alex/harbor/pull/39",
+      "tag": "pull alex/harbor#39",
+      "silent": true,
       "badge": 3
     },
     {

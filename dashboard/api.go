@@ -193,7 +193,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "POST /api/v1/sources/{source}/check", about{id: "checkSource", says: "Tries everything again.", path: of}, s.sourceCheck)
 	serve(s, m, mine, "DELETE /api/v1/sources/{source}", about{id: "dropSource", says: "Forgets its key, and ends the machines there.", path: of}, s.sourceDrop)
 	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows."}, s.settings)
-	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`, each only where it is sent: send what was changed, because another device may have changed the other. The rest is taken and left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`).", takes: PrefsDo{}}, s.changeSettings)
+	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify`, `auto_patch` and `auto_minor`, each only where it is sent: send what was changed, because another device may have changed the other. The rest is taken and left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`).", takes: PrefsDo{}}, s.changeSettings)
 	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })
 	serve(s, m, pages, "GET /api/v1/push", about{id: "ringing", says: "Which devices notifications come to, and the key a browser makes its address with."}, s.ringing)
 	serve(s, m, pages, "PUT /api/v1/push", about{id: "ring", says: "Has notifications come to this browser, at the address its push service gave it. Another address takes the place of the one before.", takes: Subscription{}}, s.ring)
@@ -1362,6 +1362,7 @@ func (s *Server) channelDo(_ http.ResponseWriter, r *http.Request) (*Channel, er
 type Prefs struct {
 	Notify    Notify `json:"notify"`
 	AutoPatch bool   `json:"auto_patch"`
+	AutoMinor bool   `json:"auto_minor"`
 	// Whether the owner has "Merge anyway" on. It is changed on the dashboard's own page only.
 	MergeAnyway bool   `json:"merge_anyway"`
 	App         string `json:"app"`
@@ -1373,6 +1374,7 @@ type Prefs struct {
 type PrefsDo struct {
 	Notify      *Notify `json:"notify,omitempty"`
 	AutoPatch   *bool   `json:"auto_patch,omitempty"`
+	AutoMinor   *bool   `json:"auto_minor,omitempty"`
 	MergeAnyway *bool   `json:"merge_anyway,omitempty"`
 	App         *string `json:"app,omitempty"`
 	AppID       *int64  `json:"app_id,omitempty"`
@@ -1384,7 +1386,7 @@ func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (Prefs, error)
 	if err != nil {
 		return Prefs{}, err
 	}
-	p := Prefs{Notify: v.Notify, AutoPatch: v.AutoPatch, Address: s.address}
+	p := Prefs{Notify: v.Notify, AutoPatch: v.AutoPatch, AutoMinor: v.AutoMinor, Address: s.address}
 	if v.App != nil {
 		p.App, p.AppID = v.App.Slug, v.App.ID
 		p.MergeAnyway = v.MergeAnyway != nil && v.MergeAnyway.On
@@ -1409,12 +1411,18 @@ func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (Prefs, 
 		if in.AutoPatch != nil {
 			v.AutoPatch = *in.AutoPatch
 		}
+		if in.AutoMinor != nil {
+			v.AutoMinor = *in.AutoMinor
+		}
 		return nil
 	})
 	s.done(r, "change settings", "the dashboard", err)
 	s.hub.tell("settings", "machines")
 	if err != nil {
 		return Prefs{}, err
+	}
+	if in.AutoPatch != nil || in.AutoMinor != nil {
+		s.watch.lookAgain()
 	}
 	s.watch.patches() // those that waited for the owner to say so
 	return s.settings(w, r)

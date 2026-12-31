@@ -40,8 +40,18 @@ const RULES: [string, string, string][] = [
     "A pull request is ready to merge, main turned red or green again, a release is out or failed, a command you ran has ended, or a new device signed in",
   ],
   ["ci", "A pull request failed", "Agents see this by themselves"],
+  ["merged", "An update merged by itself", "Dependabot’s, where you let them"],
   ["system", "standards or GitHub has a problem", "Runs are held up, the reconciler failed, or GitHub cannot be read"],
 ];
+
+/** What holds for a kind that settings from before it say nothing about. */
+const UNSAID: Record<string, "instant" | "batched"> = { iphone: "instant", merged: "batched" };
+
+/** "Dependabot’s patch and minor updates" */
+const byThemselves = (p: Prefs) => {
+  const kinds = [p.auto_patch && "patch", p.auto_minor && "minor"].filter(Boolean).join(" and ");
+  return kinds ? `Dependabot’s ${kinds} updates` : "Nothing";
+};
 
 /** One line of what was done here. */
 interface Done {
@@ -224,7 +234,7 @@ function List({ github }: { github: boolean }) {
         <Row name="Your Mac" says={mac?.connected ? `${mac.name}, connected` : "Agents can try things on its iPhones"} to="/settings/mac" />
         <Row
           name="Merging by itself"
-          says={`${p.auto_patch ? "Only patch updates" : "Nothing"}${p.merge_anyway ? ", and Merge anyway is on" : ""}`}
+          says={`${byThemselves(p)}${p.merge_anyway ? ", and Merge anyway is on" : ""}`}
           to="/settings/merging"
         />
         <Row name="What was done here" says="Every merge, rerun, release and change of a setting" to="/settings/log" />
@@ -563,7 +573,7 @@ function usePrefs() {
     keepPrefs(now);
   };
   /** Only what was changed here: the rest may be another by now, from another device. */
-  const save = async (now: Partial<Pick<Prefs, "notify" | "auto_patch">>) => {
+  const save = async (now: Partial<Pick<Prefs, "notify" | "auto_patch" | "auto_minor">>) => {
     setBusy(true);
     try {
       const zone = now.notify?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -719,7 +729,7 @@ function WhatRings() {
             <label class="field" key={id}>
               {name}
               <select
-                value={n.rules[id] ?? (id === "iphone" ? "instant" : "off")}
+                value={n.rules[id] ?? UNSAID[id] ?? "off"}
                 onChange={(e) => set({ rules: { ...n.rules, [id]: e.currentTarget.value as "instant" } })}
               >
                 <option value="instant">At once</option>
@@ -798,9 +808,15 @@ function Merging() {
       <Rows>
         <Row
           name="Patch updates"
-          says="Dependabot's, once everything passed. A larger one always waits for you."
+          says="Dependabot’s, from 1.4.2 to 1.4.3, once everything passed."
           on={prefs.auto_patch}
           flip={() => save({ auto_patch: !prefs.auto_patch })}
+        />
+        <Row
+          name="Minor updates"
+          says="From 1.4.2 to 1.5.0. One below 1.0 or a major one always waits for you."
+          on={prefs.auto_minor}
+          flip={() => save({ auto_minor: !prefs.auto_minor })}
         />
       </Rows>
       {prefs.app && <Anyway prefs={prefs} put={(now) => keepPrefs((p) => ({ ...p!, merge_anyway: now.merge_anyway }))} />}

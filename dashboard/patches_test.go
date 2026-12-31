@@ -7,29 +7,55 @@ import (
 	"time"
 )
 
-// updates is what Dependabot writes into the message of a commit.
-func updates(kinds ...string) string {
-	out := "Bump something\n\nBumps it.\n\n---\nupdated-dependencies:\n"
+// bumped is what Dependabot writes into the message of a commit, for each of what it updates.
+func bumped(kinds ...string) string {
+	text, list := "Bump something\n\n", ""
 	for i, k := range kinds {
-		out += "- dependency-name: a" + itoa(int64(i)) + "\n  dependency-version: 1.0.1\n  dependency-type: direct:production\n"
+		name, to := "a"+itoa(int64(i)), map[string]string{"patch": "1.0.1", "minor": "1.1.0", "major": "2.0.0"}[k]
+		list += "- dependency-name: " + name + "\n  dependency-version: " + to + "\n  dependency-type: direct:production\n"
 		if k != "" {
-			out += "  update-type: version-update:semver-" + k + "\n"
+			text += "Updates `" + name + "` from 1.0.0 to " + to + "\n"
+			list += "  update-type: version-update:semver-" + k + "\n"
 		}
 	}
-	return out + "...\n\nSigned-off-by: dependabot[bot] <support@github.com>"
+	return text + "\n---\nupdated-dependencies:\n" + list + "...\n\nSigned-off-by: dependabot[bot] <support@github.com>"
+}
+
+// oneBump is one as it is written for a single dependency, word for word as in a real commit.
+func oneBump(name, line, version, more string) string {
+	return "Bump " + name + "\n\n" + line + "\n- [Commits](https://github.com/x/y/compare/8.23.0...8.23.4)\n\n---\nupdated-dependencies:\n- dependency-name: " + name +
+		"\n  dependency-version: " + version + "\n  dependency-type: " + more + "\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>"
 }
 
 func TestWhatDependabotUpdates(t *testing.T) {
-	for _, x := range []struct {
-		is    bool
-		kinds []string
-	}{{true, []string{"patch"}}, {true, []string{"patch", "patch"}}, {false, []string{"minor"}}, {false, []string{"patch", "major"}}, {false, []string{"patch", ""}}, {false, nil}} {
-		if got := onlyPatches(updates(x.kinds...)); got != x.is {
-			t.Errorf("%v: %v", x.kinds, got)
+	const minor, patch = "direct:production\n  update-type: version-update:semver-minor", "direct:production\n  update-type: version-update:semver-patch"
+	for what, x := range map[string]struct {
+		message string
+		kinds   []string
+	}{
+		"a patch":                {bumped("patch"), []string{"patch"}},
+		"a group":                {bumped("patch", "minor", "major"), []string{"patch", "minor", "major"}},
+		"one it says nothing of": {bumped("patch", ""), []string{"patch", ""}},
+		"no list":                {"Bump serde from 1.0.219 to 1.0.221", []string{}},
+		"an indirect patch":      {oneBump("ws", "Bumps [ws](https://github.com/websockets/ws) from 8.23.0 to 8.23.4.", "8.23.4", "indirect"), []string{"patch"}},
+		"an indirect minor":      {oneBump("cross-spawn", "Bumps [cross-spawn](https://github.com/moxystudio/node-cross-spawn) from 7.0.6 to 7.1.2.", "7.1.2", "indirect"), []string{"minor"}},
+		"an indirect major":      {oneBump("ws", "Bumps [ws](https://github.com/websockets/ws) from 7.5.0 to 8.23.4.", "8.23.4", "indirect"), []string{"major"}},
+		"a name in quotes":       {oneBump(`"@types/node"`, "Bumps [@types/node](https://github.com/x/y/tree/HEAD/types/node) from 24.19.4 to 24.19.5.", "24.19.5", "indirect"), []string{"patch"}},
+		"two versions of one":    {oneBump("ws", "Updates `ws` from 8.23.0 to 8.23.4\nUpdates `ws` from 7.5.0 to 8.23.4", "8.23.4", "indirect"), []string{"major"}},
+		"one version unknown":    {oneBump("ws", "Updates `ws` from 8.23.0 to 8.23.4\nUpdates `ws` from next to 8.23.4", "8.23.4", "indirect"), []string{""}},
+		"another's versions":     {oneBump("ws", "Bumps [wss](https://github.com/x/y) from 8.23.0 to 8.23.4.", "8.23.4", "indirect"), []string{""}},
+		"another version":        {oneBump("ws", "Bumps [ws](https://github.com/x/y) from 8.23.0 to 8.23.4.", "9.0.0", "indirect"), []string{""}},
+		"one that goes back":     {oneBump("ws", "Bumps [ws](https://github.com/x/y) from 8.23.4 to 8.23.0.", "8.23.0", "indirect"), []string{""}},
+		"before a release":       {oneBump("ws", "Bumps [ws](https://github.com/x/y) from 8.23.0 to 8.23.1-rc.1.", "8.23.1-rc.1", "indirect"), []string{""}},
+		"an image's digest":      {oneBump("debian", "Bumps debian from `8aa5a7b` to `faa19aa`.", "trixie-slim", "direct:production"), []string{""}},
+		"a minor below 1.0":      {oneBump("rusqlite", "Bumps [rusqlite](https://github.com/rusqlite/rusqlite) from 0.43.0 to 0.44.0.", "0.44.0", minor), []string{"breaking"}},
+		"a patch below 1.0":      {oneBump("rustls", "Bumps [rustls](https://github.com/rustls/rustls) from 0.23.46 to 0.23.49.", "0.23.49", patch), []string{"patch"}},
+		"a minor from nowhere":   {oneBump("x", "Updates the requirements on [x](https://github.com/x/y) to permit the latest version.", "1.4.0", minor), []string{"breaking"}},
+		"a minor of an action":   {oneBump("actions/setup-node", "Bumps [actions/setup-node](https://github.com/actions/setup-node) from 7.1 to 7.2.", "7.2", minor), []string{"minor"}},
+	} {
+		if got := updates(x.message); !slices.Equal(got, x.kinds) {
+			t.Errorf("%s: %q, not %q", what, got, x.kinds)
 		}
-	}
-	if onlyPatches("Bump serde from 1.0.219 to 1.0.221") {
-		t.Error("a message that does not say what is updated counts as a patch")
 	}
 }
 
@@ -46,9 +72,9 @@ func (w *world) aBump(repo string, number int, message, ci string, more func(M))
 	})
 }
 
-func (w *world) merges(yes bool) {
+func (w *world) merges(patch, minor bool) {
 	w.t.Helper()
-	if err := w.s.store.Change(func(v *Settings) error { v.AutoPatch = yes; return nil }); err != nil {
+	if err := w.s.store.Change(func(v *Settings) error { v.AutoPatch, v.AutoMinor = patch, minor; return nil }); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -71,25 +97,25 @@ func TestAPatchUpdateMergesByItself(t *testing.T) {
 		more              func(M)
 		merged            bool
 	}{
-		"in a public repository":               {"alex/atlas", updates("patch"), "passed", nil, true},
-		"in a private one, which has no rules": {"alex/recipes", updates("patch"), "passed", nil, true},
-		"a group of patches":                   {"alex/atlas", updates("patch", "patch"), "passed", nil, true},
-		"in a private one while its CI runs":   {"alex/recipes", updates("patch"), "running", nil, false},
-		"in a private one before its CI began": {"alex/recipes", updates("patch"), "", nil, false},
-		"one that failed":                      {"alex/recipes", updates("patch"), "failed", nil, false},
-		"a minor one":                          {"alex/atlas", updates("minor"), "passed", nil, false},
-		"a group with a minor one":             {"alex/atlas", updates("patch", "minor"), "passed", nil, false},
-		"with a commit of somebody else": {"alex/atlas", updates("patch"), "passed", func(p M) {
+		"in a public repository":               {"alex/atlas", bumped("patch"), "passed", nil, true},
+		"in a private one, which has no rules": {"alex/recipes", bumped("patch"), "passed", nil, true},
+		"a group of patches":                   {"alex/atlas", bumped("patch", "patch"), "passed", nil, true},
+		"in a private one while its CI runs":   {"alex/recipes", bumped("patch"), "running", nil, false},
+		"in a private one before its CI began": {"alex/recipes", bumped("patch"), "", nil, false},
+		"one that failed":                      {"alex/recipes", bumped("patch"), "failed", nil, false},
+		"a minor one":                          {"alex/atlas", bumped("minor"), "passed", nil, false},
+		"a group with a minor one":             {"alex/atlas", bumped("patch", "minor"), "passed", nil, false},
+		"with a commit of somebody else": {"alex/atlas", bumped("patch"), "passed", func(p M) {
 			c := p["commits"].([]M)
-			p["commits"] = append([]M{{"sha": "x", "author": M{"login": "alex"}, "commit": M{"message": updates("patch"), "verification": M{"verified": true}}}}, c...)
+			p["commits"] = append([]M{{"sha": "x", "author": M{"login": "alex"}, "commit": M{"message": bumped("patch"), "verification": M{"verified": true}}}}, c...)
 		}, false},
-		"with a commit that GitHub did not sign":       {"alex/atlas", updates("patch"), "passed", func(p M) { p["commits"].([]M)[0]["commit"].(M)["verification"] = M{"verified": false} }, false},
-		"somebody else's that looks like Dependabot's": {"alex/atlas", updates("patch"), "passed", func(p M) { p["user"] = M{"login": "mallory", "type": "User"} }, false},
+		"with a commit that GitHub did not sign":       {"alex/atlas", bumped("patch"), "passed", func(p M) { p["commits"].([]M)[0]["commit"].(M)["verification"] = M{"verified": false} }, false},
+		"somebody else's that looks like Dependabot's": {"alex/atlas", bumped("patch"), "passed", func(p M) { p["user"] = M{"login": "mallory", "type": "User"} }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := signedIn(t)
-			w.merges(true)
+			w.merges(true, false)
 			w.aBump(x.repo, 900, x.message, x.ci, x.more)
 			w.s.watch.one(t.Context(), x.repo+"#900")
 			w.s.watch.patches() // a round, for one that was ready when it was first seen
@@ -100,9 +126,81 @@ func TestAPatchUpdateMergesByItself(t *testing.T) {
 	}
 }
 
+func TestWhatMergesFollowsBothSwitches(t *testing.T) {
+	indirect := oneBump("ws", "Bumps [ws](https://github.com/websockets/ws) from 8.23.0 to 8.23.4.", "8.23.4", "indirect")
+	for name, x := range map[string]struct {
+		message      string
+		patch, minor bool
+		merged       bool
+	}{
+		"an indirect patch":             {indirect, true, false, true},
+		"an indirect patch, off":        {indirect, false, false, false},
+		"a minor one":                   {bumped("minor"), true, true, true},
+		"a minor one without the patch": {bumped("minor"), false, true, true},
+		"a patch where only minors may": {bumped("patch"), false, true, false},
+		"a group of both":               {bumped("patch", "minor"), true, true, true},
+		"a group with a major one":      {bumped("minor", "major"), true, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := signedIn(t)
+			w.merges(x.patch, x.minor)
+			w.aBump("alex/atlas", 900, x.message, "passed", nil)
+			w.s.watch.one(t.Context(), "alex/atlas#900")
+			w.s.watch.patches()
+			if got := w.merged("alex/atlas#900"); got != x.merged {
+				t.Errorf("merged: %v", got)
+			}
+		})
+	}
+}
+
+// What was looked at and left open is looked at again once more may merge, and the owner is told what did.
+func TestAMinorUpdateMergesOnceTheOwnerSaysSo(t *testing.T) {
+	w := signedIn(t)
+	w.merges(true, false)
+	w.aBump("alex/atlas", 900, bumped("minor"), "passed", nil)
+	w.s.watch.one(t.Context(), "alex/atlas#900")
+	w.s.watch.patches()
+	if w.merged("alex/atlas#900") {
+		t.Fatal("it merged, and only patches may")
+	}
+	told := func() []Notice {
+		return slices.DeleteFunc(w.s.store.notices(), func(n Notice) bool { return n.Kind != "merged" })
+	}
+	if n := told(); len(n) != 0 {
+		t.Fatalf("told: %+v", n)
+	}
+	w.must(200, "PUT", "settings", M{"auto_minor": true}, `"auto_patch":true`)
+	if !w.merged("alex/atlas#900") {
+		t.Fatal("he said so, and it is still open")
+	}
+	w.eventually("it is told", func() bool { return len(told()) == 1 })
+	if n := told()[0]; n.Title != "atlas #900 merged by itself" || n.Mood != "good" || n.loud() || n.Link != "/pulls/alex/atlas/900" {
+		t.Errorf("told: %+v", n)
+	}
+	w.eventually("it is in the log", func() bool {
+		return slices.ContainsFunc(w.s.store.Audit(50), func(e Entry) bool {
+			return e.Action == "merge (minor update, by itself)" && e.Target == "alex/atlas#900"
+		})
+	})
+}
+
+// Settings from before there was the kind say nothing about it.
+func TestWhatMergedByItselfIsCollectedUnlessTheOwnerSaysOtherwise(t *testing.T) {
+	n := Notify{Rules: map[string]string{"needs": "instant"}}
+	if n.rule("merged") != "batched" || n.rule("iphone") != "instant" || n.rule("ci") != "" {
+		t.Errorf("%q, %q, %q", n.rule("merged"), n.rule("iphone"), n.rule("ci"))
+	}
+	n.Rules["merged"] = "off"
+	if n.rule("merged") != "off" {
+		t.Error("it is told, and he switched it off")
+	}
+}
+
 func TestAPatchUpdateWaitsForTheOwnerWhereHeDidNotSaySo(t *testing.T) {
 	w := signedIn(t)
-	w.aBump("alex/atlas", 900, updates("patch"), "passed", nil)
+	w.aBump("alex/atlas", 900, bumped("patch"), "passed", nil)
 	w.s.watch.one(t.Context(), "alex/atlas#900")
 	w.s.watch.patches()
 	if w.merged("alex/atlas#900") {
@@ -134,10 +232,10 @@ func TestWhatIsNotSentStaysAsAnotherDeviceMadeIt(t *testing.T) {
 
 func TestAMergeThatIsRefusedForTheMomentIsTriedAgain(t *testing.T) {
 	w := signedIn(t)
-	w.merges(true)
+	w.merges(true, false)
 	w.s.watch.pause = time.Millisecond
 	w.fake.Set(func() { w.fake.Refuse = 2 })
-	w.aBump("alex/atlas", 900, updates("patch"), "passed", nil)
+	w.aBump("alex/atlas", 900, bumped("patch"), "passed", nil)
 	w.s.watch.one(t.Context(), "alex/atlas#900")
 	w.s.watch.patches()
 	for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && !w.fake.Merged("alex/atlas", 900); time.Sleep(10 * time.Millisecond) {

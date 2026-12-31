@@ -89,7 +89,7 @@ func everyPush(t *testing.T) []Pushed {
 	store := must(openStore(t.TempDir()))
 	n, phone := ringer(t, store)
 	rules(t, store, func(n *Notify) {
-		n.Rules = map[string]string{"needs": "instant", "ci": "instant", "system": "instant", "iphone": "instant"}
+		n.Rules = map[string]string{"needs": "instant", "ci": "instant", "system": "instant", "iphone": "instant", "merged": "instant"}
 	})
 	n.waits = func() int { return 3 }
 	next := func(say func()) {
@@ -179,6 +179,9 @@ func everyPush(t *testing.T) []Pushed {
 	})
 	next(func() { n.send(*macNotice(MacSays{Wants: []string{"iphone turn"}})) })
 	next(func() { n.signedIn(Browser{ID: "two", Name: "Firefox on Windows"}) })
+	next(func() {
+		n.merged(&Pull{Repo: "alex/harbor", Number: 39, Commit: "def", Title: "Bump rustls from 0.23.31 to 0.23.32", URL: "https://github.com/alex/harbor/pull/39"})
+	})
 	all := store.notices()
 	next(func() { n.send(inOne([]Notice{all[7], all[4], all[3]})) })
 	return phone.got("iphone")
@@ -281,6 +284,7 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		{"❌", "Your Mac does nothing", "The lock does not hold", false},
 		{"⚠️", "A new version may do more on your Mac", "It waits for your yes.", false},
 		{"⚠️", "New sign-in", "Firefox on Windows signed in to standards. If that was not you, sign it out in Settings.", false},
+		{"✅", "harbor #39 merged by itself", "Bump rustls from 0.23.31 to 0.23.32", true},
 		{"❌", "3 things from CI", "❌ atlas #212 failed\n⚠️ atlas #211 is held up\n✅ atlas v1.5.0 is out", false},
 	}
 	got := everyPush(t)

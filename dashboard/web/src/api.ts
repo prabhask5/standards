@@ -546,6 +546,7 @@ export interface Notify {
 export interface Prefs {
   notify: Notify;
   auto_patch: boolean;
+  auto_minor: boolean;
   /** One machine of the agents comes also while CI waits. */
   merge_anyway: boolean;
   app: string;
