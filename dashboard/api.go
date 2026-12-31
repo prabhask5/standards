@@ -664,7 +664,7 @@ func (s *Server) home(_ http.ResponseWriter, _ *http.Request) (Home, error) {
 	needs, repos, runs := s.needs(), s.repoList(), s.allRuns()
 	going := []Run{}
 	for _, r := range runs {
-		if r.Ended.IsZero() && r.State != "cancelled" {
+		if r.Ended.IsZero() && r.State != "cancelled" && !r.Adding {
 			going = append(going, r)
 		}
 	}

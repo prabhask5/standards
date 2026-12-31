@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -150,6 +151,67 @@ func TestAnotherAppSaysAgainWhatTheOneBeforeSaid(t *testing.T) {
 	}
 	if p := w.known("alex/atlas#305"); p.CI != "passed" {
 		t.Errorf("the pull request is %s", p.CI)
+	}
+}
+
+// All that is left of such a run is a job that adds up. It is no run that is waited for, merged or not, and it has begun
+// long ago, whatever GitHub calls it.
+func TestARunThatHasPassedButForItsReport(t *testing.T) {
+	w := signedIn(t)
+	w.asApp("write")
+	run := func() (r Run) {
+		for _, x := range w.s.watch.runsOf("alex/atlas") {
+			if x.ID == 81006 {
+				r = x
+			}
+		}
+		return r
+	}
+	shown := func() bool {
+		var home Home
+		w.ask("GET", "home", nil, &home)
+		return slices.ContainsFunc(home.Going, func(r Run) bool { return r.ID == 81006 })
+	}
+	w.ci(306, 81006, M{"status": "queued"}, "plan=success", "unit=queued")
+	if r := run(); r.State != "queued" || r.Adding || !shown() {
+		t.Fatalf("before its first machine: %+v", r)
+	}
+	unit := M{}
+	w.fake.Set(func() {
+		maps.Copy(unit, w.fake.LastJob(81006))
+		unit["status"], unit["started_at"] = "in_progress", time.Now().UTC()
+	})
+	w.webhook("workflow_job", M{"action": "in_progress", "workflow_job": unit})
+	if err := w.s.watch.repo(context.Background(), "alex/atlas"); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(); r.State != "running" || !shown() {
+		t.Errorf("it has begun, and is %s", r.State)
+	}
+	last := aJob(81006, "required", "queued")
+	w.fake.Set(func() {
+		for _, j := range w.fake.Jobs(81006) {
+			j["status"], j["conclusion"], j["completed_at"] = "completed", "success", time.Now().UTC()
+		}
+		w.fake.Job(81006, last)
+	})
+	w.webhook("workflow_job", M{"action": "queued", "workflow_job": last})
+	waitFor(t, "that only its report is to come", func() bool { return run().Adding })
+	if err := w.s.watch.repo(context.Background(), "alex/atlas"); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(); !r.Adding || r.State != "running" || shown() {
+		t.Errorf("read again it is %+v, on Home: %v", r, shown())
+	}
+	w.fake.Set(func() {
+		r := w.fake.Run("alex/atlas", 81006)
+		r["status"], r["conclusion"], r["updated_at"] = "completed", "success", time.Now().UTC()
+	})
+	if err := w.s.watch.repo(context.Background(), "alex/atlas"); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(); r.Adding || r.State != "passed" {
+		t.Errorf("when it has ended it is %+v", r)
 	}
 }
 

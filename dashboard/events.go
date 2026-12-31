@@ -394,9 +394,7 @@ func (w *Watcher) putRun(r Run) bool {
 			w.state.mu.Unlock()
 			return false
 		}
-		if was.Attempt == r.Attempt && r.Ended.IsZero() {
-			r.Stopping = r.Stopping || was.Stopping
-		}
+		r = stillIs(r, was)
 		if was.Attempt == r.Attempt && was.Recorded && !r.Recorded {
 			r = withRecord(r, was)
 		}

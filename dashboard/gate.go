@@ -86,7 +86,7 @@ func (w *Watcher) ofPull(p *Pull) (Run, bool) {
 
 // gate says on a commit how its run stands, where that is known and was not said yet.
 func (w *Watcher) gate(ctx context.Context, repo string, r Run, said string) {
-	if !w.gh.may(ctx, "checks") || r.Event != "pull_request" {
+	if r.Mode != "pr" && r.Mode != "main" { // (after the last job of a release there is more)
 		return
 	}
 	w.gating.Lock() // a webhook and a round may come upon the same one
@@ -97,6 +97,12 @@ func (w *Watcher) gate(ctx context.Context, repo string, r Run, said string) {
 		return
 	}
 	now, key := verdict(jobs), runKey(repo, r.ID)+" "+itoa(w.ownApp())
+	if now == "success" && !slices.ContainsFunc(jobs, func(j Job) bool { return strings.HasSuffix(j.Name, gateJob) && j.State == "passed" }) {
+		w.adds(repo, r.ID)
+	}
+	if !w.gh.may(ctx, "checks") || r.Event != "pull_request" {
+		return
+	}
 	if now == "" || now == said || w.gated[key] == now {
 		return
 	}
@@ -129,6 +135,16 @@ func (w *Watcher) gate(ctx context.Context, repo string, r Run, said string) {
 		clear(w.gated)
 	}
 	w.gated[key] = now
+}
+
+// adds has a run whose suites have all passed say so, while its last job still waits for a machine.
+func (w *Watcher) adds(repo string, id int64) {
+	for _, r := range w.runsOf(repo) {
+		if r.ID == id && r.Ended.IsZero() && !r.Adding {
+			r.State, r.Adding = "running", true
+			w.putRun(r)
+		}
+	}
 }
 
 // tend does all three, for what no webhook told of and for what needs some time to pass.

@@ -645,8 +645,8 @@ func (w *Watcher) runs(ctx context.Context, repo string) error {
 		}
 		r := runOf(repo, branch, g)
 		was, known := before[r.ID]
-		if known && was.Attempt == r.Attempt {
-			r.Stopping = was.Stopping && r.Ended.IsZero()
+		if known {
+			r = stillIs(r, was)
 		}
 		if r.Pull == 0 {
 			r.Pull = was.Pull
@@ -772,6 +772,19 @@ func (w *Watcher) suites(name string, all []Run) []Suite {
 		}
 	}
 	return out
+}
+
+// stillIs has a run that goes on keep what GitHub does not say of it. And one that has begun does not wait to begin:
+// GitHub calls it queued again whenever none of its jobs has a machine at the moment.
+func stillIs(r, was Run) Run {
+	if was.Attempt != r.Attempt || !r.Ended.IsZero() {
+		return r
+	}
+	r.Stopping, r.Adding = r.Stopping || was.Stopping, r.Adding || was.Adding
+	if r.State == "queued" && was.State == "running" {
+		r.State = "running"
+	}
+	return r
 }
 
 func runOf(repo, branch string, g ghRun) Run {
