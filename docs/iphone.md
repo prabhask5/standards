@@ -64,7 +64,7 @@ Only `App/` has to be there. A part exists when its folder has a Swift file. No 
 - **Swift 6** with strict concurrency, warnings are errors. In `App`, `Widgets`, `Share` and `Notifications` everything is on the main actor unless it says otherwise; in `Core` and in the tests nothing is, so a test that touches the app says `@MainActor`. A class that iOS calls from elsewhere, as it does a notification service, begins with `nonisolated`.
 - **iPhone only, iOS 27 or newer.**
 - `Core` is a module: `import Core`, and what the app uses of it is `public`. It has no SwiftUI and no UIKit.
-- `Shared` is no module: the app and each of its parts build it, so what is in it is written once and imported nowhere. Files other than Swift (a font) are in each of them too.
+- `Shared` is no module: the app and each of its parts build it, so what is in it is written once and imported nowhere. Files other than Swift (a font) are in each of them too. What iOS reads from elsewhere, as it does the attributes of a Live Activity, begins with `nonisolated`.
 - **Shaders** are `.metal` files in `App/`.
 - `Share/` has a class `Share`, `Notifications/` a class `Notifications`: iOS starts them by that name.
 - **The format** is `swift format`'s own, or your `ios/.swift-format`.
@@ -196,9 +196,21 @@ try await server.read("notes", as: [Note].self)       // 30 seconds at most; `ac
 | `Address`, `Account`, `Vault` | What was typed becomes one address: https, or http for this computer alone. Both together, in the shared keychain; the token is in no print and no crash report |
 | `Connection`, `Trouble`, `Network` | Every request with the token, and what went wrong by what the app does about it: no signal, no answer, *it may be done all the same*, stopped token, wait so long, refused. No redirect is followed, and nothing is cached |
 | `Live`, `Reach` | The one stream: back after 1 to 30 seconds, dead after 45 of silence, let go after 30 out of sight; and what to say of it, not at the first failure |
-| `Shelf`, `Outbox` | For an app that keeps things: rows as the server has them, over them what was done here, field by field, in a file that loses nothing when the app ends; and what sends it in order. After damage to the file (`damaged` says where it was put) there are no marks: pull anew |
+| `Shelf`, `Outbox` | For an app that keeps things: rows as the server has them, over them what was done here, field by field, in a file that loses nothing when the app ends; and what sends it in order |
 | `LastState` | For an app that runs things: the last answers, in no backup, gone with the token |
 | `Presses`, `JustCame`, `Messages` | Twice is once; a wait shows from 120 ms on; one message at a time, 4 seconds, 6 with *Undo* |
+
+**The shelf's file has one shelf.** `Shelf.open(at:)` gives the one there is, wherever in the app it is asked for, and refuses a second process (`Wrong.inUse`). Widgets, share sheets and intents use `Standards.shared` or ask the server, never the shelf. What the app has to answer for:
+
+| | |
+|---|---|
+| `Wrong.newer(waiting:)` | A newer version of the app wrote the file, and this one was put back. The file is as it was, and every opening says so: tell the owner, with what waits in it. `Shelf.putAside(at:)` goes on without it, and what waited comes back once the app can read it |
+| `shelf.aside` | Files that lie beside it, at every opening: a `newer` one that was put aside, with what waits in it, or one that was `damaged`, of which everything that could be read is on the shelf. After damage there are no marks: pull anew |
+| `Wrong.sameID` | Another change has that id. Each change gets its own, for ever |
+| `outbox.state`, `states()` | `held` has each change the server cannot take now, though it answers: since when, how often, its last answer, and what waits behind it. It is kept and tried again for ever: show it as *kept, not taken yet* |
+| `shelf.clear()` | Signed out: nothing stays, also not what lies aside. Begin with a new `Outbox` |
+
+Changes to one row go in their order. A change that needs a row it does not change (the place of a thought) names it in its touches, with no fields.
 
 A server on this computer (`http://localhost:3000`) can be asked by what is built for the simulator, and not by what you install.
 

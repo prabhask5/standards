@@ -28,6 +28,17 @@ extension JSON {
     return Data(out)
   }
 
+  /// No deeper than what is read again.
+  static let deepest = 256
+  func isDeeper(than most: Int) -> Bool {
+    guard most > 0 else { return true }
+    return switch self {
+    case .list(let all): all.contains { $0.isDeeper(than: most - 1) }
+    case .object(let all): all.values.contains { $0.isDeeper(than: most - 1) }
+    default: false
+    }
+  }
+
   private func write(to out: inout [UInt8]) {
     switch self {
     case .null: out += "null".utf8
@@ -94,7 +105,7 @@ extension JSON {
     }
 
     mutating func value(depth: Int) -> JSON? {
-      guard depth < 256 else { return nil }
+      guard depth < JSON.deepest else { return nil }
       space()
       switch next {
       case 0x7B:

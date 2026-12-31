@@ -65,8 +65,9 @@ public actor Live {
   private var lastID: String?
   private var round = 0
   private var listener = 0
-  /// The server said to wait: nobody hurries it, and the app is not told to look.
-  private var isTold = false
+  /// The server said to wait, and until when: nobody hurries it, also not by a new beginning, and the app is not told
+  /// to look.
+  private var told: (why: Trouble, until: ContinuousClock.Instant)?
   private var isOver = false
 
   public init(
@@ -94,7 +95,7 @@ public actor Live {
 
   /// The signal is back, the app was opened, or somebody pressed *Try now*. It does not hurry one that is connecting,
   /// nor a server that said how long to wait.
-  public func now() { if !isTold { pausing?.cancel() } }
+  public func now() { pausing?.cancel() }
 
   /// Whether the app is in front. Out of sight the stream is kept for a moment; back, it goes on or begins anew.
   public func sight(_ inFront: Bool) {
@@ -140,7 +141,6 @@ public actor Live {
     running = nil
     looking = nil
     isOpen = false
-    isTold = false
   }
 
   private func rest() {
@@ -152,6 +152,15 @@ public actor Live {
   private func goOn(_ mine: Int) async {
     var failures = 0
     while round == mine {
+      if let (why, until) = told {
+        let left = until - clock.now
+        if left > .zero {
+          say(.lost(why, again: left))
+          while round == mine, clock.now < until { try? await clock.sleep(until: until) }
+          continue
+        }
+        told = nil
+      }
       say(.connecting)
       let began = clock.now
       let why: Trouble
@@ -169,19 +178,16 @@ public actor Live {
         return say(.signedOut)
       }
       failures = was && clock.now - began >= rules.steady ? 1 : failures + 1
-      var pause = rules.pause(after: failures)
+      let pause = rules.pause(after: failures)
       if case .wait(let seconds, _) = why {
-        pause = max(pause, .seconds(seconds))
-        isTold = true
+        told = (why, clock.now + max(pause, .seconds(seconds)))
+        continue
       }
       let nap = Self.nap(pause)
       pausing = nap
       say(.lost(why, again: pause))
       _ = await nap.result
-      if round == mine {
-        pausing = nil
-        isTold = false
-      }
+      if round == mine { pausing = nil }
     }
   }
 
@@ -256,7 +262,7 @@ public actor Live {
       guard !Task.isCancelled, round == mine else { return }
       guard clock.now - last >= (isOpen ? rules.lookAnyway : rules.lookWithout) else { continue }
       last = clock.now
-      if !isTold { say(.look) }
+      if told == nil { say(.look) }
     }
   }
 }

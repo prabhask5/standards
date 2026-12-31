@@ -62,7 +62,9 @@ import Testing
     (reply(302, "", ["Location": "https://login.example.com"]), .gate),
     (reply(200, "<html>", ["Content-Type": "text/html"]), .gate),
     (reply(403, "<html>", ["Content-Type": "text/html"]), .gate),
-    (reply(404, "{}"), .nothing), (reply(401, "who?"), .nothing),
+    (reply(404, "{}"), .nothing),
+    (reply(401, "Unauthorized", ["Content-Type": "text/plain"]), .gate),
+    (reply(403, "no"), .gate),
     (reply(200, #"{"hello":1}"#), .nothing),
   ]) func aWrongAddressSaysWhatIsWrong(gets: Reply, expected: NotThisOne) async throws {
     let one = try connection(FakeServer { _, _ in .says(gets) })

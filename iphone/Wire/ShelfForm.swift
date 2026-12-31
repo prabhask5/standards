@@ -100,7 +100,8 @@ extension Holding.Entry {
     case .arrived(let page):
       [
         "arrived": [
-          "asked": .int(Int64(page.asked)), "anew": .bool(page.anew), "last": .bool(page.isLast),
+          "asked": .int(Int64(page.asked.step)), "anew": .bool(page.anew),
+          "last": .bool(page.isLast),
           "first": .bool(page.isFirst),
           "rows": Holding.Base.json(page.rows), "marks": .object(page.marks),
           "gone": .object(page.gone.mapValues { .list($0.map(JSON.text)) }),
@@ -128,7 +129,8 @@ extension Holding.Entry {
       else { return nil }
       self = .arrived(
         Arrival(
-          asked: Int(asked), anew: anew, isFirst: first, isLast: last, rows: rows,
+          asked: .init(step: Int(asked), life: nil), anew: anew, isFirst: first, isLast: last,
+          rows: rows,
           gone: gone.mapValues { ($0.list ?? []).compactMap(\.text) }, marks: marks))
     case "did":
       guard let change = Change(json: it) else { return nil }

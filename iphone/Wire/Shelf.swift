@@ -1,8 +1,16 @@
 import Foundation
+import Synchronization
 
 #if canImport(Glibc)
   import Glibc
+#else
+  import Darwin
 #endif
+
+/// (In a type that has an `open` of its own the system's has no name.)
+private func systemOpen(_ path: String, _ how: Int32, _ mode: mode_t) -> Int32 {
+  open(path, how, mode)
+}
 
 public typealias Row = [String: JSON]
 
@@ -14,7 +22,8 @@ public struct Change: Equatable, Sendable, Identifiable {
   public let kind: String
   /// What is sent.
   public let body: JSON
-  /// What it does to the rows, only the fields it changed.
+  /// What it does to the rows, only the fields it changed. Changes to one row go in their order, and wait for each
+  /// other: a row this one needs and does not change (the place of a thought) is touched with no fields.
   public let touches: [Touch]
   public let at: Date
 
@@ -42,8 +51,15 @@ public struct Change: Equatable, Sendable, Identifiable {
 
 /// A page of what the server has, as the app read it out of the answer.
 public struct Arrival: Equatable, Sendable {
+  /// The moment a pull began. It is good until the shelf is cleared: what belongs to who was signed in before comes
+  /// too late then.
+  public struct Asked: Equatable, Sendable {
+    let step: Int
+    let life: UUID?
+  }
+
   /// What `Shelf.asks()` gave before the first page was asked for.
-  public let asked: Int
+  public let asked: Asked
   /// The first page of its pull. One before it that was cut off is forgotten then.
   public let isFirst: Bool
   /// Its pull begins anew: whatever is not in it is gone. Said of each of its pages. Its marks count from the last page
@@ -57,7 +73,7 @@ public struct Arrival: Equatable, Sendable {
   public let marks: Row
 
   public init(
-    asked: Int, anew: Bool = false, isFirst: Bool = true, isLast: Bool = true,
+    asked: Asked, anew: Bool = false, isFirst: Bool, isLast: Bool,
     rows: [String: [String: Row]] = [:],
     gone: [String: [String]] = [:], marks: Row = [:]
   ) {
@@ -116,11 +132,17 @@ public struct Holding: Equatable, Sendable {
 
   public var marks: Row { base.marks }
 
+  /// The change with this id, wherever it is by now.
+  func knows(_ id: String) -> Change? {
+    (waiting + landed.map(\.change) + refused.map(\.change)).first { $0.id == id }
+  }
+
   /// The rows as they are shown.
   public func rows(_ table: String) -> [String: Row] {
     var all = base.rows[table] ?? [:]
     for change in landed.map(\.change) + waiting {
       for touch in change.touches where touch.table == table {
+        if touch.fields?.isEmpty == true { continue }
         all[touch.row] = touch.fields.map { (all[touch.row] ?? [:]).merging($0) { $1 } }
       }
     }
@@ -184,34 +206,64 @@ public struct Holding: Equatable, Sendable {
       base.marks.merge(page.marks) { $1 }
     }
     if page.isLast {
-      let there = landed.filter { $0.step <= page.asked }
+      let there = landed.filter { $0.step <= page.asked.step }
       touched.formUnion(there.flatMap { $0.change.touches.map(\.table) })
-      landed.removeAll { $0.step <= page.asked }
+      landed.removeAll { $0.step <= page.asked.step }
     }
     return touched
   }
 }
 
+/// A file of the shelf's that is not used and was not thrown away. It stays, and is named at every opening, until it can
+/// be read or the shelf is cleared.
+public struct Aside: Equatable, Sendable {
+  public enum Why: String, Equatable, Sendable {
+    /// A newer version of the app wrote it, and `Shelf.putAside(at:)` was asked for.
+    case newer
+    /// A part of it cannot be read. Everything else of it is on the shelf.
+    case damaged
+  }
+  public let why: Why
+  public let file: URL
+  /// What was never sent and is on this file alone, as far as it can be read.
+  public let waiting: [Change]
+}
+
 /// Keeps a `Holding` in a file: each change is one record at its end, written before it is shown, so that whatever ends
-/// the app, what was typed is there. A record that was cut off at the end is dropped with nothing else.
+/// the app, what was typed is there. A record that was cut off at the end is dropped with nothing else: nobody was told
+/// that it is kept.
+///
+/// **A file has one shelf.** `open` gives the one there is, wherever in the app it is asked for; another process is
+/// refused. Widgets, share sheets and intents that run by themselves use `Standards.shared` or ask the server.
 public actor Shelf {
   public enum Wrong: Error, Equatable, Sendable {
-    /// A newer version of the app wrote it. It was put aside and is not written over.
-    case newer(putAside: URL)
+    /// A newer version of the app wrote the file. It is as it was, and every opening says so, until this app is newer
+    /// or the owner wants to go on without it (`putAside(at:)`). `waiting` was never sent, as far as it can be read.
+    case newer(waiting: [Change])
+    /// Another process has it open.
+    case inUse
+    /// Another change has this id already.
+    case sameID(String)
+    /// It is nested deeper than what is read again.
+    case tooDeep
+    /// The shelf was cleared since that pull began.
+    case tooLate
   }
 
   static let mark = Data("shelf\u{1}".utf8)
 
-  /// The file as it was, where a part of it could not be read: what else was in it is here. The next pull has no marks
-  /// to go on from, and begins anew.
-  public nonisolated let damaged: URL?
+  /// What lies beside the file, of now and of before. After damage the next pull has no marks to go on from, and begins
+  /// anew.
+  public private(set) var aside: [Aside]
 
   private let file: URL
+  private let lock: Lock
   private var handle: FileHandle
   private var end: UInt64
   private var holding: Holding
   /// The size of the file when it was last written anew.
   private var fresh: UInt64
+  private var life = UUID()
   private var listeners: [Int: AsyncStream<Set<String>>.Continuation] = [:]
   private var count = 0
   private var isBroken = false
@@ -219,41 +271,92 @@ public actor Shelf {
   /// Everything that is in memory now. A value: it stays as it was while the shelf goes on.
   public var now: Holding { holding }
 
-  public init(at file: URL) throws {
-    let files = FileManager.default
-    try files.createDirectory(
-      at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+  // MARK: One file, one shelf
+
+  private struct Weak {
+    weak var shelf: Shelf?
+  }
+  private static let open = Mutex<[String: Weak]>([:])
+
+  /// The shelf of this file: the one that is open, or a new one.
+  public static func open(at file: URL) throws -> Shelf {
+    let folder = file.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = folder.resolvingSymlinksInPath().appendingPathComponent(file.lastPathComponent)
+    return try open.withLock { all in
+      if let there = all[file.path]?.shelf { return there }
+      all = all.filter { $0.value.shelf != nil }
+      let new = try Shelf(file, Lock(file))
+      all[file.path] = Weak(shelf: new)
+      return new
+    }
+  }
+
+  /// Goes on without a file that a newer version of the app wrote: it is kept beside, named in `aside` at every opening,
+  /// and what waits in it comes back as soon as it can be read.
+  public static func putAside(at file: URL) throws {
+    guard FileManager.default.fileExists(atPath: file.path) else { return }
+    let lock = try Lock(file)
+    try withExtendedLifetime(lock) {
+      try FileManager.default.moveItem(at: file, to: beside(file, .newer))
+    }
+  }
+
+  /// Held for as long as somebody has it; the system lets it go when the process ends, however it ends.
+  private final class Lock: Sendable {
+    private let descriptor: Int32
+
+    init(_ file: URL) throws {
+      let at = file.appendingPathExtension("lock").path
+      descriptor = systemOpen(at, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+      guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+      // (One of this process that is just going away may still have it for a moment.)
+      for time in 0..<40 {
+        if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { return }
+        if time < 39 { usleep(5000) }
+      }
+      close(descriptor)
+      throw Wrong.inUse
+    }
+    deinit { close(descriptor) }
+  }
+
+  private init(_ file: URL, _ lock: Lock) throws {
     self.file = file
-    var found = Holding()
-    var good = 0
-    var copy: URL?
+    self.lock = lock
     let data: Data
     do {
       data = try Data(contentsOf: file)
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
       data = Data()  // and only then it is a new one: what cannot be read now may be read later
     }
-    if !data.isEmpty {
-      guard data.starts(with: Self.mark) else { throw try Self.putAside(file) }
-      let (entries, end, isWhole) =
-        try Self.entries(in: data) ?? { throw try Self.putAside(file) }()
-      for entry in entries { _ = found.take(entry) }
-      good = end
-      if !isWhole {
-        let to = Self.beside(file, "damaged")
-        try files.copyItem(at: file, to: to)
-        copy = to
-        found.next = nil
-        found.base.marks = [:]
-        try Self.whole(found).write(to: file, options: .atomic)
-        good = try Data(contentsOf: file).count
-      }
-    }
-    damaged = copy
-    if good == 0 {
+    let read = Read(data)
+    if read.isNewer { throw Wrong.newer(waiting: read.holding.waiting) }
+    var found = read.holding
+    var good = read.end
+    if data.isEmpty {
       try Self.mark.write(to: file, options: .atomic)
       good = Self.mark.count
       Self.protect(file)
+    } else if !read.isWhole {
+      found.next = nil
+      found.base.marks = [:]
+      // Without room for a new file the old one goes on behind its damage, and is read like this again.
+      good = (try? Self.replace(file, found, keeps: true)) ?? data.count
+    }
+    // Those a newer version wrote and this app can read by now: what waited there waits here, before what was done since.
+    for one in Self.around(file) where one.why == .newer {
+      let there = Read((try? Data(contentsOf: one.file)) ?? Data())
+      var all = found
+      all.waiting.insert(
+        contentsOf: there.holding.waiting.filter { all.knows($0.id) == nil }, at: 0)
+      guard !there.isNewer, let end = try? Self.replace(file, all) else { continue }
+      (found, good) = (all, end)
+      if there.isWhole {
+        try? FileManager.default.removeItem(at: one.file)
+      } else {
+        try? FileManager.default.moveItem(at: one.file, to: Self.beside(file, .damaged))
+      }
     }
     handle = try FileHandle(forUpdating: file)
     try handle.truncate(atOffset: UInt64(good))
@@ -261,16 +364,48 @@ public actor Shelf {
     holding = found
     end = UInt64(good)
     fresh = UInt64(good)
+    aside = Self.around(file)
+  }
+
+  /// A file with what counts alone takes the place of this one at a stroke, which keeps another name where it is damaged.
+  private static func replace(_ file: URL, _ holding: Holding, keeps: Bool = false) throws -> Int {
+    let whole = whole(holding)
+    let new = file.appendingPathExtension("new")
+    do {
+      try whole.write(to: new)
+      protect(new)
+      if keeps, link(file.path, beside(file, .damaged).path) != 0 {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      if rename(new.path, file.path) != 0 { throw CocoaError(.fileWriteUnknown) }
+    } catch {
+      try? FileManager.default.removeItem(at: new)
+      throw error
+    }
+    return whole.count
   }
 
   /// Before a pull: what is taken from now on may not be in it.
-  public func asks() -> Int { holding.step }
+  public func asks() -> Arrival.Asked { .init(step: holding.step, life: life) }
 
-  public func arrived(_ page: Arrival) throws { try keep(.arrived(page)) }
-  public func did(_ change: Change) throws { try keep(.did(change)) }
+  public func arrived(_ page: Arrival) throws {
+    guard page.asked.life == life else { throw Wrong.tooLate }
+    try keep(.arrived(page))
+  }
+  /// Doing the same change twice does it once. Another one under an id that was used is refused.
+  public func did(_ change: Change) throws {
+    if let known = holding.knows(change.id) {
+      guard known == change else { throw Wrong.sameID(change.id) }
+      return
+    }
+    try keep(.did(change))
+  }
   public func seen(refused id: String) throws { try keep(.seen(id)) }
-  func taken(_ id: String) throws { try keep(.taken(id)) }
+  func taken(_ id: String) throws {
+    if holding.waiting.contains(where: { $0.id == id }) { try keep(.taken(id)) }
+  }
   func refused(_ id: String, _ no: Trouble.Refusal) throws {
+    guard holding.waiting.contains(where: { $0.id == id }) else { return }
     try keep(.refused(id, code: no.code, message: no.message))
   }
 
@@ -285,12 +420,19 @@ public actor Shelf {
   }
   private func leaves(_ one: Int) { listeners[one] = nil }
 
-  /// Signed out: nothing of it stays.
+  /// Signed out: nothing of it stays, also not what lies aside. A pull that began before comes too late, and an
+  /// `Outbox` of before is not used again.
   public func clear() throws {
     let tables = Set(holding.base.rows.keys)
+      .union((holding.waiting + holding.landed.map(\.change)).flatMap { $0.touches.map(\.table) })
     try rewrite(Holding())
     holding = Holding()
+    life = UUID()
     tell(tables)
+    for one in aside {
+      try FileManager.default.removeItem(at: one.file)
+      aside.removeAll { $0 == one }
+    }
   }
 
   // MARK: The file
@@ -299,7 +441,10 @@ public actor Shelf {
   func breaks(_ now: Bool) { isBroken = now }
 
   private func keep(_ entry: Holding.Entry) throws {
-    let record = Self.framed(entry.json.data)
+    let json = entry.json
+    // (`whole` nests it deeper)
+    guard !json.isDeeper(than: JSON.deepest - 8) else { throw Wrong.tooDeep }
+    let record = Self.framed(json.data)
     if isBroken { throw CocoaError(.fileWriteOutOfSpace) }
     do {
       try handle.write(contentsOf: record)
@@ -346,39 +491,66 @@ public actor Shelf {
     fresh = end
   }
 
-  /// Every record there is, where the last one ends, and whether nothing between them was lost. One that is cut off at
-  /// the end was being written as the app ended. Nil: only a newer version writes what is whole and not understood.
-  private static func entries(in data: Data) throws -> ([Holding.Entry], Int, Bool)? {
-    var (out, at, end, isWhole) = ([Holding.Entry](), mark.count, mark.count, true)
-    while at < data.count {
-      if let (body, next) = record(in: data, at: at), !body.isEmpty {
-        guard let entry = JSON(parsing: body).flatMap(Holding.Entry.init(json:)) else { return nil }
-        if at != end { isWhole = false }
-        out.append(entry)
-        at = next
-        end = next
-      } else {
-        if at == end, isComplete(in: data, at: at) { isWhole = false }
-        at += 1  // the next one begins somewhere after it
+  /// All that can be read of a file.
+  private struct Read {
+    var holding = Holding()
+    /// Where the last record ends that can be read.
+    var end = mark.count
+    /// Nothing between them is lost. (One that is cut off at the end was being written as the app ended.)
+    var isWhole = true
+    /// A newer version wrote it: another number at its beginning, or something whole that is not understood.
+    var isNewer = false
+
+    init(_ data: Data) {
+      guard !data.isEmpty else { return }
+      if !data.starts(with: mark) {
+        isWhole = false
+        isNewer = data.count >= mark.count && data.starts(with: mark.dropLast())
+      }
+      var at = mark.count
+      while at < data.count {
+        if let (body, next) = Shelf.record(in: data, at: at), !body.isEmpty {
+          if at != end { isWhole = false }
+          if let entry = JSON(parsing: body).flatMap(Holding.Entry.init(json:)) {
+            _ = holding.take(entry)
+          } else {
+            isNewer = true
+          }
+          at = next
+          end = next
+        } else {
+          if at == end, Shelf.isComplete(in: data, at: at) { isWhole = false }
+          at += 1  // the next one begins somewhere after it
+        }
       }
     }
-    return (out, end, isWhole)
   }
 
-  private static func beside(_ file: URL, _ word: String) -> URL {
-    var to = file.appendingPathExtension(word)
+  private static func beside(_ file: URL, _ why: Aside.Why) -> URL {
+    var to = file.appendingPathExtension(why.rawValue)
     var n = 1
     while FileManager.default.fileExists(atPath: to.path) {
       n += 1
-      to = file.appendingPathExtension("\(word)-\(n)")
+      to = file.appendingPathExtension("\(why.rawValue)-\(n)")
     }
     return to
   }
 
-  private static func putAside(_ file: URL) throws -> Wrong {
-    let to = beside(file, "newer")
-    try FileManager.default.moveItem(at: file, to: to)
-    return .newer(putAside: to)
+  /// Everything that `beside` ever named.
+  private static func around(_ file: URL) -> [Aside] {
+    let folder = file.deletingLastPathComponent()
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+    return names.sorted().compactMap { name in
+      for why in [Aside.Why.newer, .damaged]
+      where name == "\(file.lastPathComponent).\(why.rawValue)"
+        || name.hasPrefix("\(file.lastPathComponent).\(why.rawValue)-")
+      {
+        let at = folder.appendingPathComponent(name)
+        let there = why == .newer ? Read((try? Data(contentsOf: at)) ?? Data()).holding.waiting : []
+        return Aside(why: why, file: at, waiting: there)
+      }
+      return nil
+    }
   }
 
   /// Readable while the iPhone is locked, once it was unlocked after a start: the app syncs in the background.
@@ -402,7 +574,7 @@ public actor Shelf {
     (0..<4).reduce(0) { $0 | UInt32(data[data.startIndex + at + $1]) << (8 * UInt32($1)) }
   }
   /// As many bytes as it says are there, whatever they are.
-  private static func isComplete(in data: Data, at start: Int) -> Bool {
+  fileprivate static func isComplete(in data: Data, at start: Int) -> Bool {
     start + 8 <= data.count && Int(number(in: data, at: start)) <= data.count - start - 8
   }
   static func record(in data: Data, at start: Int) -> (Data, Int)? {

@@ -209,6 +209,10 @@ class Made(unittest.TestCase):
         app = self.app()
         (app.ios / "App/Demo/pictures/old").mkdir(parents=True)
         (app.ios / "App/Demo/pictures/old/fern.png").write_bytes(b"")
+        for part, there in self.settings(app).items():  # one file of Shared is the same in all of them
+            if part in ("App", "Widgets", "Share", "Notifications"):
+                self.assertEqual([("STEPS" in there[c]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"]) for c in ("Debug", "Release")], [True, False], part)
+                self.assertIn("STEPS", self.settings(app, preview=True)[part]["Release"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"])
         built = self.settings(app)["App"]
         self.assertIn("STEPS", built["Debug"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"])
         self.assertNotIn("EXCLUDED_SOURCE_FILE_NAMES", built["Debug"])

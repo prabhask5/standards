@@ -121,16 +121,27 @@ import Testing
     var words = await live.words().makeAsyncIterator()
     #expect(await words.next() == .connecting)
     let began = ContinuousClock.now
-    guard case .lost(.wait(1, _), again: .seconds(1)) = await words.next() else {
+    var word = await words.next()
+    while word == .look { word = await words.next() }  // (on a busy machine, before the answer)
+    guard case .lost(.wait(1, _), again: let left) = word, left > .milliseconds(900) else {
       Issue.record("it did not take the server's word")
       return
     }
     await live.now()
     await live.sight(true)
+    // Also not by an end and a new beginning.
+    await live.stop()
+    words = await live.words().makeAsyncIterator()
+    guard case .lost(.wait(1, _), again: _) = await words.next() else {
+      Issue.record("it forgot what the server said")
+      return
+    }
     // And the app is not told to look meanwhile: that would ask the same server.
     #expect(await words.next() == .connecting)
     #expect(ContinuousClock.now - began >= .milliseconds(900))
-    #expect(await words.next() == .ready(Data("{}".utf8)))
+    word = await words.next()
+    while word == .look { word = await words.next() }
+    #expect(word == .ready(Data("{}".utf8)))
     await live.stop()
   }
 
@@ -196,8 +207,7 @@ import Testing
     let live = Live(
       try connection(server), rules: Self.rules { $0.lookWithout = .milliseconds(50) }
     ) { last in last.map { ["after": $0] } ?? [:] }
-    for await word in await live.words() where word == .look { break }
-    #expect(await eventually { server.asked.count > 1 })
+    for await word in await live.words() where word == .look && server.asked.count > 1 { break }
     #expect(server.asked[0].url?.query == nil)
     #expect(server.asked[1].url?.query == "after=9")
     await live.stop()

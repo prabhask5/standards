@@ -305,11 +305,12 @@ def project(app: App, at: Path, budgets: bool = True, preview: bool = False) -> 
     of = lambda part: {"INFOPLIST_FILE": f"{part or 'App'}.plist", "GENERATE_INFOPLIST_FILE": "YES", "PRODUCT_BUNDLE_IDENTIFIER": app.bundle(part), "PRODUCT_NAME": "$(TARGET_NAME)", "CODE_SIGN_ENTITLEMENTS": f"{part or 'App'}.entitlements",
                        "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor", "SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES", "SWIFT_EMIT_LOC_STRINGS": "NO"}
     folder = lambda part: [app.ios / part, *shared]
+    installed = None if preview else released(app)
     for part in app.parts:
-        target(part, "app-extension", folder(part), {**of(part), "SKIP_INSTALL": "YES", "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"}, [], True)
+        target(part, "app-extension", folder(part), {**of(part), **STEPS, "SKIP_INSTALL": "YES", "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"}, [], True, (), installed)
     icon = Path(app.icon)
     beside = [] if (app.root / icon).is_relative_to(app.ios / "App") else [(app.root / icon).parent]
-    target("App", "application", ([at / "App", *shared] if (at / "App").is_dir() else folder("App")) + beside, {**of(""), **STEPS, "ASSETCATALOG_COMPILER_APPICON_NAME": icon.stem, "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks"}, app.parts, True, app.parts, None if preview else released(app))
+    target("App", "application", ([at / "App", *shared] if (at / "App").is_dir() else folder("App")) + beside, {**of(""), **STEPS, "ASSETCATALOG_COMPILER_APPICON_NAME": icon.stem, "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks"}, app.parts, True, app.parts, installed)
     tests = {"SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES", "GENERATE_INFOPLIST_FILE": "YES", "PRODUCT_NAME": "$(TARGET_NAME)"}
     if any((app.ios / "Tests/App").rglob("*.swift")):
         target("AppTests", "bundle.unit-test", [app.ios / "Tests/App"], {**tests, "PRODUCT_BUNDLE_IDENTIFIER": app.bundle() + ".tests", "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/App.app/App", "BUNDLE_LOADER": "$(TEST_HOST)"}, ["App"], True)
