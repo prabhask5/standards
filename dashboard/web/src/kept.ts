@@ -5,7 +5,7 @@ import { BASE } from "./mode";
 const NAME = "standards-kept";
 const HEARD = "standards-heard";
 /** What is large, changes by itself or opens something is not kept. */
-const NOT = /\/log$|\/files$|\/live$|\/pictures\/|^(push|instance|tokens|passkeys|openapi)/;
+const NOT = /\/log$|\/files$|\/live$|\/pictures\/|^(push|instance|tokens|agents|passkeys|openapi)/;
 const LONGEST = 14 * 24 * 3600_000;
 
 /** The demo keeps nothing: it is made up anew each time. */

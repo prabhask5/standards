@@ -10,6 +10,7 @@ import { MetricsPage } from "./pages/metrics";
 import { PullPageView, PullsPage } from "./pages/pulls";
 import { RepoPage, ReposPage } from "./pages/repos";
 import { RunPage, RunsPage } from "./pages/runs";
+import { Authorize } from "./pages/agents";
 import { SettingsPage } from "./pages/settings";
 import { GivenPage } from "./pages/standard";
 import { StandardsPage } from "./pages/standards";
@@ -290,6 +291,7 @@ function App() {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
   const [locked, open] = useLocked();
+  const where = usePlace();
   const ask = useCallback(() => {
     const asked = (owes.is() ? owes.pay() : Promise.resolve()).then(() => call<Session>("GET", "session"));
     asked.then(
@@ -362,7 +364,14 @@ function App() {
       </main>
     );
   if (!session.passcode || session.choose) return <SetUp session={session} done={ask} />;
-  return session.signed_in ? (
+  return session.signed_in && where.pathname === "/oauth/authorize" ? (
+    <>
+      <Authorize at={where} />
+      <div class="foot above">
+        <Toast />
+      </div>
+    </>
+  ) : session.signed_in ? (
     <Frame session={session} />
   ) : (
     <>

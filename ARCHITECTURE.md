@@ -253,7 +253,7 @@ A run's report comes when a job ends. Until then a job tells the dashboard, and 
 
 ### Waiting for a run
 
-`standards wait` prints each failure as soon as its job ends, from the jobs' own records, so that a first failure can be worked on while the slow suites still run. Where artifacts cannot be reached it reads the annotations. It ends as soon as [the dashboard](#the-gate-without-a-machine) says that everything passed. Its exit code says whose turn it is: 0 nobody's, 1 yours, 3 standards', 4 a reviewer's.
+`standards wait` prints each failure as soon as its job ends, from the jobs' own records, so that a first failure can be worked on while the slow suites still run. Where artifacts cannot be reached it reads the annotations. It ends as soon as [the dashboard](#the-gate-without-a-machine) says that everything passed. Its exit code says whose turn it is: 0 nobody's, 1 yours, 3 standards', 4 a reviewer's. `standards why` reads the same records of one run, eight at a time, and says on standard error what it reads: *a run of a hundred jobs took minutes without a word.*
 
 ### The review
 
@@ -290,6 +290,7 @@ A computer can be too small for a build, an app with its services or an emulator
 - **It uses the providers of CI** (`machine.py prepare`): every toolchain, package and browser any suite of the repository needs, and the build cache of the heaviest. What fails is told and the machine comes anyway, because somebody may want it to mend just that.
 - **It ends** when the worker does, after ten minutes without a command (the time of a file that the worker touches, so that one that hangs ends too), after 5 hours 50, or when the run is cancelled; `on-machine close` tells the host in every case.
 - **It is no CI.** Its run is called `Machine (linux)`, and by that name `wait`, the canary and the dashboard leave it out. In the caller it is a job of its own beside `ci`, so that no check named `ci / required` comes of it, not even a skipped one, which GitHub would take for a pass.
+- **A Mac is asked for, not waited for** (`hired.py`, `PATIENCE`). After 3 minutes the command ends with 3 and the request stays: the dashboard keeps its place for 35 minutes, and the Mac waits 25 for its first command. *GitHub has five Macs for an account at once; agents sat before a silent command for half an hour, or gave up and lost their place.* There only Xcode, an iPhone and AXe are got ready, because every other toolchain of the repository was minutes more before the first command.
 - **A pull request comes first.** GitHub cannot put one job before another, so the dashboard is asked before one is started: there is no room while a job of CI waits for a runner, or with 10 machines of Linux or 3 Macs there. One that has had no work for a minute is sent away when CI waits, or for as long as it took to get ready, or as its longest command, ten minutes at most (`patience`): *a test server that was ten minutes in the making was taken from somebody who thought for two.*
 - **Where none is free there is a line** (`waiting.go`). A place is a machine's line from the beginning, in the state `queued`, so a command lies there already, a new version of the dashboard keeps it, and whoever was cut off goes on with it by the secret they have. The dashboard asks for the machine itself when it is somebody's turn (`givesOne`), and not whoever waits, who may be cut off at that moment; that they may write to the repository was shown once, as for another service. *An agent that was refused tried again every minute or gave up, and whoever asked at the right moment got the machine that another had waited for.* The order is CI, then who the owner put to the front, then one turn for each repository after the other. A place nobody asked for in ten minutes goes (`placeKept`); the owner's own stays, because his commands need nobody there. What GitHub gives up on before the machine said a word has its place again (`dropped`), five times at most.
 - **Why there is none is said in parts** (`places`, `notNow`): each of those that have machines says its own, and whether waiting changes anything about it. Only where that is true of none of them does nobody wait.
@@ -416,6 +417,8 @@ The dashboard keeps the apps, their files and the iPhones (`dashboard/shelf.go`)
 What waits for the owner and what is worth a push is worked out from the same (`dashboard/iphone.go`): a version that is new, an iPhone that is ready, 30, 14, 7, 3 and 1 days left, trouble, Apple's membership (`APPLE_MEMBERSHIP`, a variable, because Apple's API does not say when it ends).
 
 **Release** is a run of the default branch, for what a red one left without a version.
+
+**From a checkout** (`ci/standards_ci/desk.py`, `dashboard/desk.go`): `standards join`, `standards iphone apps|try|send|back`. The command shows that it may as it does for a machine, by a name pushed to that very repository, and the dashboard does the connector's action for it. *Whoever may push there can already do as much; so an agent needs no token.* `fromCheckout` names all of it, and nothing in it merges, releases or takes back: `back` needs an API token. *A checkout can be anybody's, and names its own standards: so that token goes only where this computer was told (`desk.ours`), and never into the repository that carries questions over GitHub.* It is shown anew each time, whatever machine of the same name there is. For `join` the dashboard looks for a repository made a moment ago, for whoever has shown that they may write there, and says where the App has to be let in.
 
 ### Setting it up
 
@@ -592,6 +595,7 @@ A computer without a loader gets the command from [`install.sh`](install.sh): th
 
 - **The rules** are the loop: read, write the test, use what was built and photograph it, `standards check --cover`, a review by a fresh agent, push, `standards wait`. The agent does all the checking; a person judges the design from the pictures and is asked only for decisions.
 - **`write-tests`** says which tests a change needs, how to prove that a test works, and how to declare what it needs.
+- **`standards-repository`** makes a repository and has standards take it in, and has any repository ship an iPhone app or a package: two parts that need nothing of each other. *A new repository does not join by itself: whoever makes one says so, because some are nobody's business.*
 - **`repo-standards`** audits a repository and brings it to the standard. Its links are relative, so an agent reads the standard of the kit it loaded, and it names no account: owner and license holder come from `standard.toml`.
 - **The hook** `agents/hooks/tests-stay-in-ci.py` runs before a shell command of Claude Code and Codex (`PreToolUse`) and of OpenCode (a plugin on `tool.execute.before`, since it has no hooks). It splits the command as a shell would (quotes, here-documents, redirections, `&&`, `bash -c`, wrappers such as `timeout`) and refuses one that runs a whole suite: `cargo test` without `--exact`, `go test` without `-run`, `pytest` without `::` or `-k`, a script a suite of the repository's `tests/ci.toml` runs. `OWNER_ASKED=1` in front lets a command through. Exit 2 refuses, with the form that runs one test. *Anything it cannot parse it lets through: it is a guard against a habit, not a sandbox.*
 
@@ -621,6 +625,8 @@ A computer without a loader gets the command from [`install.sh`](install.sh): th
 | `names.go`, `hub.go` | What changed, by name, and one stream (`/api/v1/live`) for each open page or app. It carries names ("this pull request changed"), not data: whoever listens reads again what it shows. A run that goes on is looked at while somebody listens (`follow`): what a job wrote down, or a webhook that was lost, is said by no webhook |
 | `describe.go`, `openapi.json` | Every route is made with the type it answers (`serve`), and the description of the API is read from those types; a test holds the committed file to it |
 | `access.go`, `passkey.go`, `passkeys.go` | Who may come in ([below](#who-may-come-in)) |
+| `agents.go`, `mcp.go`, `mcp_pages.go`, `mcp_deeds.go` | Connected agents: how one gets in, the protocol, what a link says, what can be done with it ([below](#connected-agents)) |
+| `desk.go` | What the command has done from a checkout ([Onto an iPhone](#onto-an-iphone)) |
 | `notices.go` | What is worth telling the owner, kept for other programs |
 | `shelf.go` | The owner's iPhone apps, their files and the iPhones, and everything that fetches or brings one ([Onto an iPhone](#onto-an-iphone)) |
 | `iphone.go` | What of them the page shows, what waits for the owner, what is pressed, and a pull request's pictures |
@@ -660,6 +666,18 @@ The page and an app have the same API, `/api/v1`, and it may be open to the inte
 - *Notices are kept whatever the rules in Settings say* (`notices.go`): an app that rings by itself has rules of its own. They are added to a file, line by line, because two containers share the directory during a deployment.
 - *An answer nothing changed in is the same to the byte*, so its `ETag` holds; times that only say "now" are to the minute.
 - *A merge can name the commit that was shown.* Between a push on a phone and the thumb on it there may be another commit.
+
+#### Connected agents
+
+The dashboard is an MCP server at `/mcp` ([docs/connector.md](docs/connector.md)), so that a chat app opens the owner's links and acts on them. It is a client of the API like the others:
+
+- **Every tool goes through the API itself** (`itself`, `puts` in `mcp.go`), as requests inside the program, with the agent as whoever asks. *So a rule holds for the page, an app and an agent, or for none of them, and the log says which agent it was.*
+- **Six tools, whatever there is to do.** A tool for each action would be sixty, all read by the model in every conversation. `standards_open` says what can be done with that very link now, and `deeds` (`mcp_deeds.go`) is the one table of it: a name, on which links, whether it lasts, and which request it is. `agents_test.go` holds each against the API.
+- **What lasts has a tool of its own**, because chat apps ask before a tool, not before what it is given. The owner's switches are looked at again when it is used: an app that did not notice cannot get past them.
+- **What only a browser may do, no agent may** (the door `pages`), and what GitHub's and other services' keys are for is in no list.
+- **Getting in is OAuth 2.1 with PKCE**, as claude.ai does it: a program registers itself or names a document that describes it, the owner says yes on a page of the dashboard that names the program and where the answer goes, and the program gets a word that is good for an hour and one that brings the next. Of both only the hash is kept (`agents.json`). A code that comes twice ends what it gave, and so does an old word after its two minutes' grace. Within them it brings the same next one again, however often an answer was lost. Anybody may register, so when there are too many, the oldest that was never let in goes, after ten minutes at the earliest: its owner may be reading the page that asks. *A program can call itself anything, so the page shows the address the answer goes to, which it cannot make up.* An API token opens `/mcp` too, for programs that have no page to open.
+- **A wait is 50 seconds at the most** (`standards_wait`) and says what it waits for: *a chat app gives a tool a minute or less, and a silent one looks broken.*
+- **The rules, skills and documents** an agent reads come from the owner's standards at the commit the repositories call, so a chat without a checkout works by the same ones.
 
 #### Who may come in
 
@@ -794,6 +812,7 @@ The job `required` takes seconds, but it is a job: while all of the account's ma
 - **Pinned.** Every third-party action is pinned by commit. The Python has no dependencies.
 - **Releases** have checksums and build provenance attestations.
 - **The owner's App** is the most powerful credential involved: administration of every repository. Its key lies in the secrets of the standards repository, in the dashboard's data and on the computer that set it up. Each part asks GitHub for a token with [only its own rights](#setting-it-up), for an hour. A run of a repository's never sees the key.
+- **A connected agent** may do what the owner's two switches let it, never what needs a browser. It reads what others wrote, and could be talked into something there: so what lasts can be switched off, asks in the chat app, and a merge is refused by the same rules as the page's.
 - **The way into `main`** is a pull request and CI, for a stolen session too. With "Merge anyway" on, whoever holds the dashboard's session or its App's key can merge a pull request that has not passed; the dashboard itself refuses one in which something of the change failed. Whoever has a token can turn it on, as the page can. Where the rules ask for [the dashboard's check](#the-gate-without-a-machine), whoever holds the App's key can write that check too, so the key is worth as much as "Merge anyway" there. A session cannot: nothing in the interface or the API writes one.
 
 ## Testing and CI

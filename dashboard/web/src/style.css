@@ -3263,3 +3263,25 @@ button.row[aria-pressed="true"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* A program asks to be connected: a page of its own, as the way in is. */
+.asks {
+  place-content: center stretch;
+  justify-items: stretch;
+}
+.asks > .column {
+  width: 100%;
+  max-width: 28rem;
+  margin-inline: auto;
+}
+.asks .column > :is(p, .acts, .button) {
+  margin-top: 1rem;
+}
+.asks .acts > .main {
+  flex: 1;
+}
+/* What is taken away stands apart from what can be switched. */
+.column > .button.danger {
+  width: 100%;
+  margin-top: 1.75rem;
+}

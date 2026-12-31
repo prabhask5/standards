@@ -2,7 +2,9 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
   call,
+  type Agent,
   type Device,
+  type Entry as Done,
   type Hooks,
   type Notify,
   type Passkey,
@@ -24,6 +26,7 @@ import { back, go, Link } from "../router";
 import { Act, Empty, Entries, Entry as Line, Late, Press, refused, Room, Rows, Status, Time, toast, useOff, useSaid } from "../ui";
 import { Choose, Connect, useTries } from "./gate";
 import { Keypad } from "../keypad";
+import { AgentPage, Agents } from "./agents";
 import { MacSettingsPage, useMac } from "./mac";
 import { StandardPage, useStandard } from "./standard";
 import { SourcePage, SourcesPage, useSources } from "./sources";
@@ -42,17 +45,6 @@ const RULES: [string, string, string][] = [
   ["ci", "A pull request failed", "Agents see this by themselves"],
   ["system", "standards or GitHub has a problem", "Runs are held up, the reconciler failed, or GitHub cannot be read"],
 ];
-
-/** One line of what was done here. */
-interface Done {
-  at: string;
-  action: string;
-  target: string;
-  from?: string;
-  /** The token it was done with; nothing for this page. */
-  by?: string;
-  error?: string;
-}
 
 const several = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const AFTER: [number, string][] = [
@@ -163,6 +155,7 @@ function List({ github }: { github: boolean }) {
   const prefs = useData<Prefs>("settings", (w) => w === "settings");
   const devices = useData<Device[]>("devices", (w) => w === "devices").data;
   const tokens = useData<Token[]>("tokens", (w) => w === "tokens").data;
+  const agents = useData<Agent[]>("agents", (w) => w === "agents").data;
   const version = useData<{ version: string }>("instance", () => false).data?.version;
   const sources = useSources().data;
   const standard = useStandard().data;
@@ -209,6 +202,11 @@ function List({ github }: { github: boolean }) {
           name="Devices"
           says={!devices ? SOON : others > 0 ? `This one and ${several(others, "other")}` : "Only this one"}
           to="/settings/devices"
+        />
+        <Row
+          name="Connected agents"
+          says={!agents ? SOON : agents.length ? agents.map((a) => a.name).join(", ") : "Claude or ChatGPT can read and do things here"}
+          to="/settings/agents"
         />
         <Row name="API tokens" says={!tokens ? SOON : tokens.length ? `${tokens.length} in use` : "None yet"} to="/settings/tokens" />
         <Row
@@ -452,7 +450,7 @@ function Devices() {
 }
 
 /** Something to type elsewhere, with a button that copies it. */
-function Copied({ name, text }: { name: string; text: string }) {
+export function Copied({ name, text }: { name: string; text: string }) {
   return (
     <div class="field copies">
       {name}
@@ -880,6 +878,7 @@ function About() {
 }
 
 export function SettingsPage({ at, github }: { at: URL; github: boolean }) {
+  if (at.pathname.startsWith("/settings/agents/")) return <AgentPage />;
   switch (at.pathname.replace("/settings", "")) {
     case "/notifications":
       return <Notifications />;
@@ -891,6 +890,8 @@ export function SettingsPage({ at, github }: { at: URL; github: boolean }) {
       return <LockPage at={at} />;
     case "/devices":
       return <Devices />;
+    case "/agents":
+      return <Agents />;
     case "/tokens":
       return <Tokens />;
     case "/github":
