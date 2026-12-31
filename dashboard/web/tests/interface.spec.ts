@@ -1003,6 +1003,9 @@ test("an iPhone app is shown as it stands, and what is pressed reaches standards
       key: "FAKE-key-of-a-preview",
     };
     await signs("signed", app, "FAKE-signed-app");
+    // (It was signed in no time here. What stands where one has just pressed takes no second press: motion.ts.)
+    await expect(again).toBeVisible();
+    await page.waitForTimeout(700);
   }
   await again.click();
   await expect(page.getByText("No iPhone takes this dashboard's notifications yet.")).toBeVisible();
