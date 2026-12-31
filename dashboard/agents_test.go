@@ -285,6 +285,16 @@ func TestNobodyKeepsAProgramOutByRegisteringOthers(t *testing.T) {
 	if status, _ := c.form(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {c.next}, "client_id": {is}}); c.id == is || c.id == "" || status != 200 {
 		t.Errorf("%q is registered, and the one that is connected gets %d", c.id, status)
 	}
+	_ = c.s.store.ChangeAgents(func(a *Agents) error {
+		for i := range a.Programs {
+			a.Programs[i].Made = time.Now()
+		}
+		return nil
+	})
+	body := strings.NewReader(`{"redirect_uris": ["https://x.example/back"]}`)
+	if res, err := http.Post(c.web.URL+"/oauth/register", "application/json", body); err != nil || res.StatusCode != 429 {
+		t.Errorf("one whose owner reads the page that asks was pushed out: %v", err)
+	}
 }
 
 func TestACodeIsGoodOnceAndTwiceEndsIt(t *testing.T) {
