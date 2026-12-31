@@ -571,6 +571,8 @@ Before `v2` moves, the repositories that call it run their own tests with the ne
 
 **What it would have run** for each merge since a day is said by the workflow *Replay* (`canary.py --replay`), which starts nothing. A change of what a trial leaves out is judged by it: beside the failures real trials found, it shows whether one would have been missed.
 
+**A run GitHub never starts** within 20 minutes is asked for twice more before it counts against the version. *On 31 December 2026 GitHub lost one push of a trial, and a version with nothing wrong was held back from every repository for hours.*
+
 **One runs, one waits** (`canary.yml`, `concurrency: canary`). The job `canary` of this repository's CI starts a trial for each commit of `main` that passed, and once more at night. GitHub lets the one that runs finish, keeps one waiting, and puts a newer one in its place. When the waiting one begins it asks for the newest commit of `main` that passed here (`newest`), so it has every merge since `v2` in it. Its `channel` job moves the tag to exactly the commit it tried. *A trial that runs is never ended for a newer version, so however often something is merged, the tag moves as often as a trial takes. (A rule before this one ended it when it was not half through; on a busy day trials were thrown away for hours.) `main`'s own run does not wait for it, and so neither does the next merge's.* *At night too: what held a version back may have been mended where it was, and nothing was merged here since.*
 
 **What it runs** is worked out from everything that changed between `v2` and the commit (`ci/affects.py`), and from what each suite really used:
