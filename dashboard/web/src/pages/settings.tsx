@@ -16,12 +16,12 @@ import {
 import { ICONS } from "../icons";
 import { Reading, Waiting } from "../loading";
 import { dropLock, keepLock, lockState, soonness, useLock } from "../lock";
-import { enterDemo } from "../mode";
+import { BASE, enterDemo } from "../mode";
 import { showIt } from "../motion";
 import { addPasskey, keys, waved } from "../passkey";
 import { bell, hushHere, ringHere, type Way } from "../push";
 import { back, go, Link } from "../router";
-import { Act, Empty, Entries, Entry as Line, Press, refused, Status, Time, toast, useOff } from "../ui";
+import { Act, Empty, Entries, Entry as Line, Press, refused, Rows, Status, Time, toast, useOff } from "../ui";
 import { Choose, Connect, useTries } from "./gate";
 import { Keypad } from "../keypad";
 import { MacSettingsPage, useMac } from "./mac";
@@ -96,13 +96,22 @@ export function Row({
   to?: string;
   /** It is a switch. */
   on?: boolean;
-  flip?: () => void;
+  flip?: () => unknown;
   busy?: boolean;
   /** It is a switch of this device alone. */
   local?: boolean;
   children?: ComponentChildren;
 }) {
   const off = useOff();
+  // It turns at the press, moves until the server has it, and turns back where that fails.
+  const [wish, setWish] = useState<boolean>();
+  const waits = wish !== undefined || !!busy;
+  const turn = () => {
+    const work = flip!();
+    if (!(work instanceof Promise)) return;
+    setWish(!on);
+    void work.catch(() => undefined).then(() => setWish(undefined));
+  };
   const inside = (
     <>
       <span class="what">
@@ -123,11 +132,11 @@ export function Row({
           type="button"
           class="setting"
           role="switch"
-          aria-checked={!!on}
-          aria-busy={busy}
-          disabled={busy || (!local && !!off)}
+          aria-checked={wish ?? !!on}
+          aria-busy={waits}
+          disabled={waits || (!local && !!off)}
           title={local ? undefined : off}
-          onClick={flip}
+          onClick={turn}
         >
           {inside}
         </button>
@@ -137,6 +146,14 @@ export function Row({
     </li>
   );
 }
+
+/** The demo is another page, which takes a moment to come. */
+const demo = async () => {
+  enterDemo();
+  if (!BASE) await new Promise((left) => window.setTimeout(left, 8000));
+};
+/** The second line of a row, before it is known: it keeps its room. */
+const SOON = <span class="bone soon" />;
 
 function List({ github }: { github: boolean }) {
   const prefs = useData<Prefs>("settings", (w) => w === "settings");
@@ -156,12 +173,12 @@ function List({ github }: { github: boolean }) {
       <header class="head">
         <h1>Settings</h1>
       </header>
-      <ul class="plate settings">
+      <Rows>
         <Row
           name="Notifications"
           says={
             !bells
-              ? undefined
+              ? SOON
               : bells.on
                 ? bells.devices.length
                   ? `On this device and ${several(bells.devices.length, "other")}`
@@ -184,8 +201,12 @@ function List({ github }: { github: boolean }) {
           }}
         />
         <Row name="Passcode" says="Change it, passkeys, and how soon it asks" to="/settings/passcode" />
-        <Row name="Devices" says={others > 0 ? `This one and ${several(others, "other")}` : "Only this one"} to="/settings/devices" />
-        <Row name="API tokens" says={tokens?.length ? `${tokens.length} in use` : "None yet"} to="/settings/tokens" />
+        <Row
+          name="Devices"
+          says={!devices ? SOON : others > 0 ? `This one and ${several(others, "other")}` : "Only this one"}
+          to="/settings/devices"
+        />
+        <Row name="API tokens" says={!tokens ? SOON : tokens.length ? `${tokens.length} in use` : "None yet"} to="/settings/tokens" />
         <Row
           name="GitHub"
           says={p.app ? `Connected as ${p.app}` : github ? "Connected with a token of the server" : undefined}
@@ -195,7 +216,7 @@ function List({ github }: { github: boolean }) {
           name="Your repositories"
           says={
             !standard
-              ? undefined
+              ? SOON
               : `${standard.repos.filter((r) => r.held).length} are held to the standard${standard.newer && standard.updates !== "by itself" ? ". A new version is out" : ""}`
           }
           to="/settings/repositories"
@@ -213,12 +234,12 @@ function List({ github }: { github: boolean }) {
         />
         <Row name="What was done here" says="Every merge, rerun, release and change of a setting" to="/settings/log" />
         <Row name="Demo mode" says="Invented things, to show somebody.">
-          <button type="button" class="button small" onClick={enterDemo}>
+          <Press kind="small" doing="Opening…" go={demo}>
             Open
-          </button>
+          </Press>
         </Row>
-        <Row name="About" says={version ? `Version ${version}, API` : "…"} to="/settings/about" />
-      </ul>
+        <Row name="About" says={version ? `Version ${version}, API` : SOON} to="/settings/about" />
+      </Rows>
     </div>
   );
 }
@@ -230,7 +251,7 @@ function PasscodePage() {
   const { data, error, put } = useData<Passkey[]>("passkeys", (w) => w === "passkeys");
   return (
     <Part name="Passcode" says="It opens standards on every device.">
-      <ul class="plate settings">
+      <Rows>
         <Row name="Change it" says="6 to 12 digits. It asks for the one you have first." to="/settings/passcode/change" />
         <Row name="Ask for it" says="When you come back after">
           <select
@@ -252,47 +273,47 @@ function PasscodePage() {
             ))}
           </select>
         </Row>
-      </ul>
+      </Rows>
       <section>
         <h2>Passkeys</h2>
         {error && !data ? (
           <Empty title="The passkeys cannot be read">{error}</Empty>
+        ) : !data ? (
+          <Reading rows={1} />
         ) : (
-          !!data?.length && (
-            <ul class="plate settings">
-              {data.map((k) => (
-                <Row
-                  key={k.id}
-                  name={k.name}
-                  says={
-                    <>
-                      Added <Time at={k.made} />,{" "}
-                      {k.seen ? (
-                        <>
-                          used <Time at={k.seen} />
-                        </>
-                      ) : (
-                        "never used"
-                      )}
-                    </>
-                  }
+          <Rows>
+            {data.map((k) => (
+              <Row
+                key={k.id}
+                name={k.name}
+                says={
+                  <>
+                    Added <Time at={k.made} />,{" "}
+                    {k.seen ? (
+                      <>
+                        used <Time at={k.seen} />
+                      </>
+                    ) : (
+                      "never used"
+                    )}
+                  </>
+                }
+              >
+                <Act
+                  path={`passkeys/${k.id}`}
+                  method="DELETE"
+                  doing="Removing…"
+                  done={`The passkey of ${k.name} is removed.`}
+                  after={(now: Passkey[]) => put(() => now)}
+                  title={`Remove the passkey of ${k.name}?`}
+                  ask="It opens standards no more. Your passcode goes on working."
+                  small
                 >
-                  <Act
-                    path={`passkeys/${k.id}`}
-                    method="DELETE"
-                    doing="Removing…"
-                    done={`The passkey of ${k.name} is removed.`}
-                    after={(now: Passkey[]) => put(() => now)}
-                    title={`Remove the passkey of ${k.name}?`}
-                    ask="It opens standards no more. Your passcode goes on working."
-                    small
-                  >
-                    Remove
-                  </Act>
-                </Row>
-              ))}
-            </ul>
-          )
+                  Remove
+                </Act>
+              </Row>
+            ))}
+          </Rows>
         )}
         {keys.can() && (
           <Press
@@ -371,7 +392,7 @@ function Devices() {
   const out = () => void window.dispatchEvent(new Event("left"));
   return (
     <Part name="Devices">
-      <ul class="plate settings">
+      <Rows>
         {data.map((d) => (
           <Row
             key={d.id}
@@ -404,7 +425,7 @@ function Devices() {
             )}
           </Row>
         ))}
-      </ul>
+      </Rows>
       <div class="two">
         <Act path="session" by={signOut} doing="Signing out…" done="" after={out}>
           Sign out here
@@ -465,44 +486,42 @@ function Tokens() {
           <Copied name="Token" text={made.token} />
         </div>
       )}
-      {data.length > 0 && (
-        <ul class="plate settings">
-          {data.map((t) => (
-            <Row
-              key={t.id}
-              name={t.name}
-              says={
-                <>
-                  {t.begin}…,{" "}
-                  {t.seen ? (
-                    <>
-                      used <Time at={t.seen} />
-                    </>
-                  ) : (
-                    "never used"
-                  )}
-                </>
-              }
+      <Rows>
+        {data.map((t) => (
+          <Row
+            key={t.id}
+            name={t.name}
+            says={
+              <>
+                {t.begin}…,{" "}
+                {t.seen ? (
+                  <>
+                    used <Time at={t.seen} />
+                  </>
+                ) : (
+                  "never used"
+                )}
+              </>
+            }
+          >
+            <Act
+              path={`tokens/${t.id}`}
+              method="DELETE"
+              doing="Stopping…"
+              done={`${t.name} is stopped.`}
+              after={(now: Token[]) => {
+                put(() => now);
+                setMade((m) => (m?.token.startsWith(t.begin) ? undefined : m));
+              }}
+              title={`Stop “${t.name}”?`}
+              ask="Whatever uses it is signed out at once. It cannot be started again; you can make another."
+              small
             >
-              <Act
-                path={`tokens/${t.id}`}
-                method="DELETE"
-                doing="Stopping…"
-                done={`${t.name} is stopped.`}
-                after={(now: Token[]) => {
-                  put(() => now);
-                  setMade((m) => (m?.token.startsWith(t.begin) ? undefined : m));
-                }}
-                title={`Stop “${t.name}”?`}
-                ask="Whatever uses it is signed out at once. It cannot be started again; you can make another."
-                small
-              >
-                Stop it
-              </Act>
-            </Row>
-          ))}
-        </ul>
-      )}
+              Stop it
+            </Act>
+          </Row>
+        ))}
+      </Rows>
       <form
         class="stack"
         onSubmit={(e) => {
@@ -548,11 +567,12 @@ function usePrefs() {
     typing.current = true;
     keepPrefs(now);
   };
-  const save = async (now: Prefs) => {
+  /** Only what was changed here: the rest may be another by now, from another device. */
+  const save = async (now: Partial<Pick<Prefs, "notify" | "auto_patch">>) => {
     setBusy(true);
     try {
-      const zone = now.notify.zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-      keepPrefs(await call<Prefs>("PUT", "settings", { ...now, notify: { ...now.notify, zone } }));
+      const zone = now.notify?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+      keepPrefs(await call<Prefs>("PUT", "settings", now.notify ? { ...now, notify: { ...now.notify, zone } } : now));
       typing.current = false;
       toast("Saved.");
     } catch (x) {
@@ -631,7 +651,7 @@ function Notifications() {
   return (
     <Part name="Notifications">
       {way === "ready" ? (
-        <ul class="plate settings">
+        <Rows>
           <Row
             name="On this device"
             says={
@@ -641,9 +661,9 @@ function Notifications() {
             }
             on={here}
             busy={turning}
-            flip={() => void turn()}
+            flip={turn}
           />
-        </ul>
+        </Rows>
       ) : (
         <InTheWay way={way} />
       )}
@@ -657,7 +677,7 @@ function Notifications() {
       {now.devices.length > 0 && (
         <section>
           <h2>Other devices that ring</h2>
-          <ul class="plate settings">
+          <Rows>
             {now.devices.map((d) => (
               <Row key={d.id} name={d.name}>
                 <Act
@@ -675,7 +695,7 @@ function Notifications() {
                 </Act>
               </Row>
             ))}
-          </ul>
+          </Rows>
         </section>
       )}
       <WhatRings />
@@ -696,7 +716,7 @@ function WhatRings() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void save(prefs);
+          void save({ notify: prefs.notify });
         }}
       >
         <div class="plate pad stack">
@@ -776,18 +796,18 @@ function GitHubPage({ github }: { github: boolean }) {
 }
 
 function Merging() {
-  const { prefs, error, again, busy, save, keepPrefs } = usePrefs();
+  const { prefs, error, again, save, keepPrefs } = usePrefs();
   if (!prefs) return <Waiting like="settings" error={error} again={again} />;
   return (
     <Part name="Merging by itself">
-      <ul class="plate settings">
+      <Rows>
         <Row
           name="Patch updates"
           says="Dependabot's, once everything passed. A larger one always waits for you."
           on={prefs.auto_patch}
-          flip={() => !busy && void save({ ...prefs, auto_patch: !prefs.auto_patch })}
+          flip={() => save({ auto_patch: !prefs.auto_patch })}
         />
-      </ul>
+      </Rows>
       {prefs.app && <Anyway prefs={prefs} put={(now) => keepPrefs((p) => ({ ...p!, merge_anyway: now.merge_anyway }))} />}
     </Part>
   );
@@ -827,7 +847,7 @@ function About() {
   const source = useData<{ repository: string }>("standards", (w) => w === "standards").data?.repository;
   return (
     <Part name="About">
-      <ul class="plate settings">
+      <Rows>
         <Row name="Version" says={version ?? "…"} />
         <li>
           <a class="setting plain" href="/api/v1/openapi.json" target="_blank" rel="noreferrer">
@@ -849,7 +869,7 @@ function About() {
             </a>
           </li>
         )}
-      </ul>
+      </Rows>
     </Part>
   );
 }

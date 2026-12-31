@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -191,7 +193,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "POST /api/v1/sources/{source}/check", about{id: "checkSource", says: "Tries everything again.", path: of}, s.sourceCheck)
 	serve(s, m, mine, "DELETE /api/v1/sources/{source}", about{id: "dropSource", says: "Forgets its key, and ends the machines there.", path: of}, s.sourceDrop)
 	serve(s, m, mine, "GET /api/v1/settings", about{id: "settings", says: "What Settings shows."}, s.settings)
-	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`; the rest is left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`).", takes: Prefs{}}, s.changeSettings)
+	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify` and `auto_patch`, each only where it is sent: send what was changed, because another device may have changed the other. The rest is taken and left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`).", takes: PrefsDo{}}, s.changeSettings)
 	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })
 	serve(s, m, pages, "GET /api/v1/push", about{id: "ringing", says: "Which devices notifications come to, and the key a browser makes its address with."}, s.ringing)
 	serve(s, m, pages, "PUT /api/v1/push", about{id: "ring", says: "Has notifications come to this browser, at the address its push service gave it. Another address takes the place of the one before.", takes: Subscription{}}, s.ring)
@@ -726,7 +728,9 @@ func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (PullPage, error) 
 	}
 	ctx := r.Context()
 	p, err := s.watch.pull(ctx, repo.Name, number)
-	if err != nil {
+	if missing(err) {
+		return PullPage{}, errNotThere
+	} else if err != nil {
 		return PullPage{}, err
 	}
 	var body struct {
@@ -1355,6 +1359,16 @@ type Prefs struct {
 	Address     string `json:"address"`
 }
 
+// PrefsDo is what of them somebody changes. Whoever sends all of them, as they were read, may.
+type PrefsDo struct {
+	Notify      *Notify `json:"notify,omitempty"`
+	AutoPatch   *bool   `json:"auto_patch,omitempty"`
+	MergeAnyway *bool   `json:"merge_anyway,omitempty"`
+	App         *string `json:"app,omitempty"`
+	AppID       *int64  `json:"app_id,omitempty"`
+	Address     *string `json:"address,omitempty"`
+}
+
 func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (Prefs, error) {
 	v, err := s.store.Settings()
 	if err != nil {
@@ -1369,15 +1383,22 @@ func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (Prefs, error)
 }
 
 func (s *Server) changeSettings(w http.ResponseWriter, r *http.Request) (Prefs, error) {
-	var in Prefs
+	var in PrefsDo
 	if err := read(r, &in); err != nil {
 		return Prefs{}, err
 	}
-	if err := in.Notify.check(); err != nil {
-		return Prefs{}, say{400, err.Error(), 0}
+	if in.Notify != nil {
+		if err := in.Notify.check(); err != nil {
+			return Prefs{}, say{400, err.Error(), 0}
+		}
 	}
 	err := s.store.Change(func(v *Settings) error {
-		v.Notify, v.AutoPatch = in.Notify, in.AutoPatch
+		if in.Notify != nil {
+			v.Notify = *in.Notify
+		}
+		if in.AutoPatch != nil {
+			v.AutoPatch = *in.AutoPatch
+		}
 		return nil
 	})
 	s.done(r, "change settings", "the dashboard", err)
@@ -1419,7 +1440,7 @@ const asked = "private, no-cache"
 // page serves the built interface; every address the page itself routes gets index.html. What it is made of is
 // there twice, under / and under /demo, because the one may be behind a sign-in that the other is not.
 func page(files http.FileSystem) http.Handler {
-	static := http.FileServer(files)
+	static, small := http.FileServer(files), smaller{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path, root := r.URL.Path, "/"
 		if path == demo || strings.HasPrefix(path, demo+"/") {
@@ -1430,7 +1451,7 @@ func page(files http.FileSystem) http.Handler {
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 				w.Header().Set("Cache-Control", asked)
 				w.Header().Set("Service-Worker-Allowed", strings.TrimSuffix(root, "/")+map[bool]string{true: "/"}[root == "/"])
-				_, _ = w.Write(bytes.Replace(data, []byte("__VERSION__"), []byte(version()), 1))
+				small.write(w, r, "sw", bytes.Replace(data, []byte("__VERSION__"), []byte(version()), 1))
 				return
 			}
 		}
@@ -1440,6 +1461,13 @@ func page(files http.FileSystem) http.Handler {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else { // its name says nothing of what is in it: what stands in front of the dashboard would hand out an old one
 				w.Header().Set("Cache-Control", asked)
+			}
+			if kind := kinds[filepath.Ext(path)]; kind != "" && r.Header.Get("Range") == "" {
+				if data, err := wholePage(files, path); err == nil {
+					w.Header().Set("Content-Type", kind)
+					small.write(w, r, path, data)
+					return
+				}
 			}
 			http.StripPrefix(strings.TrimSuffix(root, "/"), static).ServeHTTP(w, r)
 			return
@@ -1455,8 +1483,39 @@ func page(files http.FileSystem) http.Handler {
 			data = bytes.Replace(data, []byte("manifest.webmanifest"), []byte("demo.webmanifest"), 1)
 		}
 		w.Header().Set("Cache-Control", asked)
-		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(data))
+		w.Header().Set("Content-Type", kinds[".html"])
+		small.write(w, r, "index of "+root, data)
 	})
+}
+
+// kinds are the files that gzip makes a third as large. What stands in front of the dashboard may do it too; at home
+// nothing does.
+var kinds = map[string]string{
+	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+	".svg": "image/svg+xml", ".json": "application/json", ".webmanifest": "application/manifest+json",
+}
+
+// smaller keeps each file as it goes over the wire: they are part of the program, so once is enough.
+type smaller struct{ all sync.Map }
+
+func (p *smaller) write(w http.ResponseWriter, r *http.Request, name string, data []byte) {
+	w.Header().Set("Vary", "Accept-Encoding")
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		had, ok := p.all.Load(name)
+		if !ok {
+			b := bytes.Buffer{}
+			z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
+			_, _ = z.Write(data)
+			_ = z.Close()
+			had, _ = p.all.LoadOrStore(name, b.Bytes())
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		data = had.([]byte)
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
 }
 
 func wholePage(files http.FileSystem, name string) ([]byte, error) {

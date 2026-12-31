@@ -117,6 +117,21 @@ func TestAPatchUpdateWaitsForTheOwnerWhereHeDidNotSaySo(t *testing.T) {
 	}
 }
 
+// A page of notifications that stood open on a computer put back what had been switched off on the phone.
+func TestWhatIsNotSentStaysAsAnotherDeviceMadeIt(t *testing.T) {
+	w := signedIn(t)
+	var p Prefs
+	w.ask("GET", "settings", nil, &p)
+	w.must(200, "PUT", "settings", M{"auto_patch": true}, `"auto_patch":true`)
+	p.Notify.Minute = 42
+	w.must(200, "PUT", "settings", M{"notify": p.Notify}, `"auto_patch":true`)
+	w.must(200, "PUT", "settings", M{"auto_patch": false}, `"minutes":42`)
+	p.Notify.Minute = 0
+	if code, text := w.ask("PUT", "settings", M{"notify": p.Notify}, nil); code != 400 {
+		t.Errorf("%d %s", code, text)
+	}
+}
+
 func TestAMergeThatIsRefusedForTheMomentIsTriedAgain(t *testing.T) {
 	w := signedIn(t)
 	w.merges(true)

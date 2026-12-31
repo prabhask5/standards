@@ -19,7 +19,7 @@ import { kept, tidyKept } from "./kept";
 import { dropLock, lockKnows, useLocked } from "./lock";
 import { Locked } from "./pages/locked";
 import { BASE, turnedOn } from "./mode";
-import { folds, sinks } from "./motion";
+import { folds, once, sinks } from "./motion";
 import { opens } from "./opening";
 import { PLACES } from "./places";
 import { inSafari, sameBell } from "./push";
@@ -32,8 +32,17 @@ import { UnderWay, Waiting } from "./loading";
 // On a phone four places are always there, and the others are one tap further.
 const CLOSE = ["/", "/pulls", "/runs", "/tests"];
 
+/** A part of an address. One that somebody broke is read as it stands. */
+const plain = (part: string) => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
 function Page({ at, github }: { at: URL; github: boolean }) {
-  const [kind = "", owner = "", name = "", id = ""] = at.pathname.split("/").slice(1).map(decodeURIComponent);
+  const [kind = "", owner = "", name = "", id = ""] = at.pathname.split("/").slice(1).map(plain);
   const repo = `${owner}/${name}`;
   if (kind === "let") return <GivenPage key={owner} code={owner} />;
   if (!github && kind !== "settings")
@@ -369,6 +378,7 @@ const OUT: Session = { passcode: true, digits: 0, signed_in: false, choose: fals
 
 wasRenewed();
 if (turnedOn() && !BASE) location.replace(`/demo${location.pathname === "/" ? "" : location.pathname}${location.search}`);
+once();
 folds();
 opens();
 startWorker((to) => go(to, false, "over"));

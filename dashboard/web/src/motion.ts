@@ -89,6 +89,30 @@ export function folds(): void {
   });
 }
 
+// A thumb that presses twice means it once. What came where the first press was is not what the second was for: a
+// question that opened under it was gone again before anybody read it.
+const TWICE = 350; // ms
+const NEAR = 24; // px
+let pressed = { at: -TWICE, x: 0, y: 0, on: undefined as Element | undefined };
+export function once(): void {
+  document.addEventListener(
+    "click",
+    (e) => {
+      const it = e.target as Element;
+      if (!e.isTrusted || !e.detail || it.closest(".keypad")) return; // (keys, and a passcode, are as fast as somebody likes)
+      const on = it.closest("button, a, summary, label, select, input") ?? it;
+      const soon = e.timeStamp - pressed.at < TWICE && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < NEAR;
+      if (soon && on !== pressed.on) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      pressed = { at: e.timeStamp, x: e.clientX, y: e.clientY, on };
+    },
+    true,
+  );
+}
+
 // Whether somebody goes by the keyboard: only they need to see where they are after a question.
 let keys = false;
 window.addEventListener("keydown", () => (keys = true), true);

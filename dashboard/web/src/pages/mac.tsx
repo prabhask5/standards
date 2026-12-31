@@ -6,7 +6,7 @@ import { call, type Mac, type MacCommand, type MacSettings, shot, useData } from
 import { Waiting } from "../loading";
 import { lower, raise } from "../motion";
 import { Link } from "../router";
-import { Act, Command, Empty, Entries, Entry, lasted, More, Press, Sheet, Status, Time, toast, untell } from "../ui";
+import { Act, Command, Empty, Entries, Entry, lasted, More, Press, Rows, Sheet, Status, Time, toast, untell } from "../ui";
 import { clock, place, PlaceEntry, WENT } from "./machines";
 import { Part, Row } from "./settings";
 
@@ -421,7 +421,7 @@ function Connects({ again }: { again: () => void }) {
       </div>
       <section>
         <h2>What it is for</h2>
-        <ul class="plate settings">
+        <Rows>
           <Row
             name="What agents can do there"
             says="Use a simulated iPhone, and build and serve an app with pnpm, npm and node. There is no way to run another command"
@@ -431,7 +431,7 @@ function Connects({ again }: { again: () => void }) {
             says="Read your files or your Keychain, write outside its own folder, start a program of yours, or reach anything but npm. macOS locks it in, and your Mac tries every way out each time it starts"
           />
           <Row name="How it goes away again" says="Disconnect it here, or paste the same line with remove. All of it is in one folder" />
-        </ul>
+        </Rows>
       </section>
     </>
   );
@@ -467,7 +467,7 @@ export function MacSettingsPage() {
   const set = (more: Partial<MacSettings>) => {
     const to = { ...m.set, ...more };
     put((x) => ({ ...x!, set: to }));
-    call<Mac>("PUT", "mac/settings", to).then(now, (e: Error) => {
+    return call<Mac>("PUT", "mac/settings", to).then(now, (e: Error) => {
       toast(e.message);
       again();
     });
@@ -482,7 +482,7 @@ export function MacSettingsPage() {
         </>
       }
     >
-      <ul class="plate settings">
+      <Rows>
         <Row name="What happens on it" says={<MacStands of={m} />} to="/machines/mac" />
         <Row name="iPhones at once" says={`Suggested: ${m.suggested}, for ${gb(s.memory)} of memory`}>
           <span class="count">
@@ -520,7 +520,7 @@ export function MacSettingsPage() {
             How
           </button>
         </Row>
-      </ul>
+      </Rows>
       <Sheet at={how} title="iPhone apps">
         <p>
           {s.apps
@@ -537,17 +537,17 @@ export function MacSettingsPage() {
       <section>
         <h2>Repositories</h2>
         <p class="quiet">All of yours may use it. A fork, or somebody else's, never can.</p>
-        <ul class="plate settings">
+        <Rows>
           {m.repos.map((r) => {
             const off = m.set.off.includes(r);
             return <Row key={r} name={r} on={!off} flip={() => set({ off: off ? m.set.off.filter((x) => x !== r) : [...m.set.off, r] })} />;
           })}
-        </ul>
+        </Rows>
       </section>
       <section>
         <h2>What may happen on it</h2>
         <p class="quiet">The Mac has this list itself. A longer one comes only with a new version, and waits for your yes.</p>
-        <ul class="plate settings">
+        <Rows>
           {Object.entries(MAY)
             .filter(([w]) => s.list.includes(w))
             .map(([w, says]) => (
@@ -556,7 +556,7 @@ export function MacSettingsPage() {
           {other.map((w) => (
             <Row key={w} name={w} />
           ))}
-        </ul>
+        </Rows>
       </section>
       <section>
         <h2>What was checked</h2>

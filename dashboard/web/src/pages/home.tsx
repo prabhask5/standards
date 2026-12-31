@@ -105,6 +105,7 @@ export function HomePage() {
                 ) : n.kind === "merge" && n.pull ? (
                   <Act
                     path={`pulls/${n.repo}/${n.pull.number}/merge`}
+                    body={{ commit: n.pull.commit }}
                     doing="Merging…"
                     off={n.pull.merge === "checking" ? "GitHub is working out whether it can be merged" : undefined}
                     done={`Merged ${short(n.repo)} #${n.pull.number}.`}

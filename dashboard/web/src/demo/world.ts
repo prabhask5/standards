@@ -1098,11 +1098,11 @@ export class World {
       }
       case "settings":
         if (method === "PUT") {
-          const now = body as unknown as Prefs;
+          const now = body as Partial<Prefs>;
           this.settings = {
             ...this.settings,
-            auto_patch: now.auto_patch,
-            notify: now.notify,
+            auto_patch: now.auto_patch ?? this.settings.auto_patch,
+            notify: now.notify ?? this.settings.notify,
           };
           write("settings", "changed");
           return this.settings;

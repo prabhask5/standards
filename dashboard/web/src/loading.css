@@ -18,6 +18,10 @@ main {
   background: color-mix(in srgb, var(--rule) 80%, var(--plate));
   vertical-align: middle;
 }
+.bone.soon {
+  width: 9em;
+  height: 0.75em;
+}
 .bone.pressed {
   height: 2.25rem;
   border-radius: 6px;

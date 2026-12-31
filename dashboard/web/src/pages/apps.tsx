@@ -7,7 +7,7 @@ import { Waiting } from "../loading";
 import { lower, raise } from "../motion";
 import { fromHome, iPhone } from "../push";
 import { go, Link } from "../router";
-import { Act, Command, Empty, Entries, Entry, Press, Sheet, Status, Time, toast } from "../ui";
+import { Act, Command, Empty, Entries, Entry, Press, Rows, Sheet, Status, Time, toast } from "../ui";
 import { AppIcon, dayOf, daysLeft, Signs } from "./iphone";
 import { Row } from "./settings";
 
@@ -270,7 +270,7 @@ export function AppsPage() {
       )}
       <section>
         <h2>Your iPhones</h2>
-        <ul class="plate settings">
+        <Rows>
           {all.phones.map((p) => (
             <li key={p.id}>
               <button type="button" class="setting" onClick={() => show(p)}>
@@ -294,7 +294,7 @@ export function AppsPage() {
             </li>
           ))}
           <Row name="Add an iPhone" says={phone ? "Three steps, here on it" : "Three steps, on the iPhone itself"} to="/apps/add" />
-        </ul>
+        </Rows>
         {all.membership && until(all.membership) <= 30 && (
           <p class="quiet below">Apple’s membership ends on {dayOf(all.membership)}. Without it nothing new can be signed.</p>
         )}

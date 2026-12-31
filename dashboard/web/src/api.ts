@@ -692,6 +692,9 @@ export function useReach(on?: (now: Reach) => void): Reach {
   return now;
 }
 
+/** How long an answer may take, in seconds. A log is large, and GitHub is asked before something is said to be done. */
+const patience = (method: string, path: string) => (path === "instance" ? 10 : method !== "GET" || path.endsWith("/log") ? 90 : 30);
+
 /** Asks the server. `path` is under /api/v1. */
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -700,9 +703,11 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
       method,
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(patience(method, path) * 1000),
     });
-  } catch {
+  } catch (e) {
     missed();
+    if ((e as Error).name === "TimeoutError" && method !== "GET") throw new Refused(0, "There is no answer yet.", "late");
     throw new Refused(0, wire.signal() ? "Your server isn’t answering." : "There is no signal.");
   }
   const said = (await res.json().catch(() => undefined)) as (T & { error?: { code: string; message: string } }) | undefined;

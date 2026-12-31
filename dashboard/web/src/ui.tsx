@@ -38,21 +38,22 @@ export function Status({ of, text }: { of: State | string; text?: string }) {
 }
 
 const units = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+const UNITS: [Intl.RelativeTimeFormatUnit, number, number][] = [
+  ["minute", 60, 60],
+  ["hour", 3600, 24],
+  ["day", 86400, 30],
+  ["month", 86400 * 30, 12],
+];
 export function ago(when: string | undefined): string {
   if (!when || when.startsWith("0001")) return "never";
   const s = (new Date(when).getTime() - Date.now()) / 1000;
-  const steps: [number, Intl.RelativeTimeFormatUnit][] = [
-    [60, "second"],
-    [3600, "minute"],
-    [86400, "hour"],
-    [86400 * 30, "day"],
-    [86400 * 365, "month"],
-  ];
-  const sizes = [1, 60, 3600, 86400, 86400 * 30, 86400 * 365];
-  const i = steps.findIndex(([most]) => Math.abs(s) < most);
-  const at = i < 0 ? 5 : i;
-  if (at === 0) return "just now";
-  return units.format(Math.round(s / sizes[at]!), i < 0 ? "year" : steps[at]![1]);
+  if (Math.abs(s) < 60) return "just now";
+  // (by what is said, and not by what it was made of: 59 minutes and a half are an hour and not 60 minutes)
+  for (const [unit, size, most] of UNITS) {
+    const n = Math.round(s / size);
+    if (Math.abs(n) < most) return units.format(n, unit);
+  }
+  return units.format(Math.round(s / (86400 * 365)), "year");
 }
 
 export function lasted(seconds: number): string {
@@ -79,6 +80,8 @@ export interface Says {
   /** What can be done about it. */
   a?: string;
   act?: () => unknown;
+  /** What the button says meanwhile, where that takes a moment. */
+  doing?: string;
   /** How long it stays; without it, until something is done or it is put away. */
   ms?: number;
   /** A line shows how long that is. */
@@ -113,8 +116,9 @@ export const toast = (t: string) => tell({ t, ms: 4000 });
 /** Something was refused, and is as it was. */
 export const refused = (e: unknown, again?: () => unknown) =>
   tell({
-    t: "That was not done.",
-    s: (e as Refused).status ? (e as Error).message : "Nothing was changed.",
+    ...((e as Refused).code === "late"
+      ? { t: "No answer yet.", s: "It may be done all the same. Look before you try again." }
+      : { t: "That was not done.", s: (e as Refused).status ? (e as Error).message : "Nothing was changed." }),
     lamp: "bad",
     x: true,
     key: "refused",
@@ -125,6 +129,7 @@ export const refused = (e: unknown, again?: () => unknown) =>
 export function Toast() {
   const [all, setAll] = useState(waiting);
   const [leaves, setLeaves] = useState(0);
+  const [works, setWorks] = useState(0);
   const newer = useNewer();
   useEffect(() => {
     draw = setAll;
@@ -132,20 +137,22 @@ export function Toast() {
     return () => void (draw = () => undefined);
   }, []);
   useEffect(() => {
-    if (newer) tell({ t: "A new version is ready.", a: "Reload", act: app.renew, x: true, key: "version" });
+    if (newer) tell({ t: "A new version is ready.", a: "Reload", doing: "Loading it…", act: app.renew, x: true, key: "version" });
     else untell("version");
   }, [newer]);
   const now = all.find((m) => m.ms) ?? all.at(-1);
   const gone = (m: Said) => hear((now) => now.filter((x) => x.n !== m.n));
+  const left = useRef(0);
   const leave = (m: Said) => {
+    left.current = m.n;
     setLeaves(m.n);
     window.setTimeout(() => gone(m), still() ? 0 : 180);
   };
   useEffect(() => {
-    if (!now?.ms) return;
+    if (!now?.ms || works === now.n) return;
     const t = window.setTimeout(() => leave(now), now.ms);
     return () => window.clearTimeout(t);
-  }, [now?.n]);
+  }, [now?.n, works]);
   return (
     <div class="messages" role="status" aria-live="polite">
       {now && (
@@ -157,21 +164,26 @@ export function Toast() {
           {now.a && (
             <button
               type="button"
-              class="act"
+              class={`act ${works === now.n ? "busy" : ""}`}
+              aria-busy={works === now.n}
               onClick={() => {
-                leave(now);
-                void now.act?.();
+                if (left.current === now.n) return; // (it was pressed)
+                left.current = now.n;
+                const work = now.act?.();
+                if (!(work instanceof Promise)) return leave(now);
+                setWorks(now.n);
+                void work.catch(() => undefined).then(() => leave(now));
               }}
             >
-              {now.a}
+              {works === now.n ? (now.doing ?? now.a) : now.a}
             </button>
           )}
-          {now.x && (
+          {now.x && works !== now.n && (
             <button type="button" class="off" aria-label="Put it away" onClick={() => leave(now)}>
               {ICONS["close"]}
             </button>
           )}
-          {now.line && <i class="runs-out" style={{ animationDuration: `${now.ms}ms` }} />}
+          {now.line && works !== now.n && <i class="runs-out" style={{ animationDuration: `${now.ms}ms` }} />}
         </div>
       )}
     </div>
@@ -253,10 +265,11 @@ export function Away() {
         s: `Nothing is lost. It keeps trying. This is from ${at()}.`,
         lamp: "lost",
         a: "Try now",
+        doing: "Trying…",
         act: () => {
           hurryUp();
           said.current = "asked"; // (still nothing: it is said again)
-          void call("GET", "instance").catch(() => say("away"));
+          return call("GET", "instance").catch(() => say("away"));
         },
         key: "server",
         last: true,
@@ -327,7 +340,7 @@ export function Press({
 }: {
   go: () => Promise<unknown>;
   doing: string;
-  kind?: "main" | "danger" | "wide" | "";
+  kind?: "main" | "danger" | "wide" | "small" | "";
   children: ComponentChildren;
 }) {
   const [busy, setBusy] = useState(false);
@@ -406,9 +419,12 @@ export function Act<T>({
   const off = not ?? (by ? undefined : none);
   const dialog = useRef<HTMLDialogElement>(null);
   // What was asked stays as it was while its sheet goes: the page may know the answer before that.
+  const doingIt = useRef(false); // (at once, and not with the next drawing: a second press can come before that)
   const [asked, setAsked] = useState<{ ask: ComponentChildren; yes: ComponentChildren; title: ComponentChildren }>();
   const it = asked ?? { ask, yes: yes ?? children, title: title ?? <>{children}?</> };
   const go = async () => {
+    if (doingIt.current) return;
+    doingIt.current = true;
     untell("refused");
     setAsked(it);
     lower(dialog.current);
@@ -420,6 +436,7 @@ export function Act<T>({
         tell({
           t: done,
           a: "Undo",
+          doing: "Undoing…",
           ms: 6000,
           line: true,
           act: () =>
@@ -436,6 +453,7 @@ export function Act<T>({
     } catch (e) {
       refused(e, () => void go());
     } finally {
+      doingIt.current = false;
       setBusy(false);
     }
   };
@@ -459,7 +477,7 @@ export function Act<T>({
         <Sheet at={dialog} title={it.title}>
           {it.ask}
           <div class="acts">
-            <button type="button" class="button sure" onClick={() => void go()}>
+            <button type="button" class="button sure" onClick={() => dialog.current?.dataset["leaves"] === undefined && void go()}>
               {it.yes}
             </button>
             <button type="button" class="button" onClick={() => lower(dialog.current)}>
@@ -706,6 +724,24 @@ const MANY = 60;
 /** A list of them. When one goes, the others close the gap; what is new comes in. */
 export function Entries({ children, hidden }: { children: ComponentChildren; hidden?: boolean }) {
   const at = useRef<HTMLUListElement>(null);
+  useGaps(at);
+  return (
+    <ul class="plate entries" ref={at} hidden={hidden}>
+      {children}
+    </ul>
+  );
+}
+/** A list of settings, which moves the same way. It stays when its last row goes, so that this is seen, too. */
+export function Rows({ children }: { children: ComponentChildren }) {
+  const at = useRef<HTMLUListElement>(null);
+  useGaps(at, true);
+  return (
+    <ul class="plate settings" ref={at}>
+      {children}
+    </ul>
+  );
+}
+function useGaps(at: { current: HTMLUListElement | null }, empties = false): void {
   const was = useRef<{ tall: number; tops: Map<Element, number> } | undefined>(undefined);
   useLayoutEffect(() => {
     const list = at.current!;
@@ -714,11 +750,11 @@ export function Entries({ children, hidden }: { children: ComponentChildren; hid
     const tops = new Map<Element, number>(all.map((e) => [e, e.offsetTop]));
     const tall = list.offsetHeight;
     was.current = { tall, tops };
-    if (!before?.tall || !tall || still() || all.length > MANY || document.hidden) return;
+    if (!before?.tall || (!tall && !empties) || still() || all.length > MANY || document.hidden) return;
     const same = all.length === before.tops.size && all.every((e) => before.tops.has(e));
     if (same) return;
     const kept = all.filter((e) => before.tops.has(e));
-    if (!kept.length) return; // another question was asked: it is another list
+    if (!kept.length && !(empties && !all.length)) return; // another question was asked: it is another list
     if (Math.abs(tall - before.tall) < 900) glide(list, before.tall, tall);
     for (const e of all) {
       const from = before.tops.get(e);
@@ -728,11 +764,6 @@ export function Entries({ children, hidden }: { children: ComponentChildren; hid
       else if (by) e.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], { duration: 300, easing: EASE });
     }
   });
-  return (
-    <ul class="plate entries" ref={at} hidden={hidden}>
-      {children}
-    </ul>
-  );
 }
 
 /** The end of a list that has more: it is asked for before the reader gets there. */

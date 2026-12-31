@@ -4,7 +4,7 @@ import { ICONS } from "../icons";
 import { Waiting } from "../loading";
 import { useTries } from "./gate";
 import { go } from "../router";
-import { Act, Press, refused, Status } from "../ui";
+import { Act, Press, refused, Rows, Status } from "../ui";
 import { Part, Row } from "./settings";
 
 export interface HeldTo {
@@ -30,17 +30,13 @@ const short = (name: string) => name.split("/")[1]!;
 /** What the owner chose for all their repositories: the same as `standards settings` in a terminal. */
 export function StandardPage() {
   const { data, error, again, put } = useStandard();
-  const [busy, setBusy] = useState("");
   if (!data) return <Waiting like="settings" error={error} again={again} />;
-  const change = async (what: string, body: object) => {
-    setBusy(what);
+  const change = async (body: object) => {
     try {
       const now = await call<Standard>("PUT", "standard", body);
       put(() => now);
     } catch (e) {
       refused(e);
-    } finally {
-      setBusy("");
     }
   };
   const itself = data.updates === "by itself";
@@ -58,7 +54,7 @@ export function StandardPage() {
         </>
       }
     >
-      <ul class="plate settings">
+      <Rows>
         <Row
           name="New versions come by themselves"
           says={
@@ -67,8 +63,7 @@ export function StandardPage() {
               : "One that is out waits until you say so. It is then tried on all of these first."
           }
           on={itself}
-          busy={busy === "updates"}
-          flip={() => void change("updates", { updates: itself ? "when I say so" : "by itself" })}
+          flip={() => change({ updates: itself ? "when I say so" : "by itself" })}
         />
         {data.version && (
           <Row
@@ -97,25 +92,24 @@ export function StandardPage() {
             )}
           </Row>
         )}
-      </ul>
+      </Rows>
       <section>
         <h2>Which ones</h2>
         <p class="quiet">
           One that is off keeps its code and its tests. The CI, the branch rule and the checklist it had from standards go, and its runs
           leave these pages.
         </p>
-        <ul class="plate settings">
+        <Rows>
           {data.repos.map((r) => (
             <Row
               key={r.name}
               name={short(r.name)}
               says={r.skips.length ? `Without ${r.skips.join(", ")}` : r.private ? "Private" : undefined}
               on={r.held}
-              busy={busy === r.name}
-              flip={() => void change(r.name, { repo: r.name, held: !r.held })}
+              flip={() => change({ repo: r.name, held: !r.held })}
             />
           ))}
-        </ul>
+        </Rows>
       </section>
       {held.length > 0 && (
         <section>
@@ -123,18 +117,17 @@ export function StandardPage() {
           <p class="quiet">
             All of its tests run, the long ones too, on every system. In a private one that takes some of your free minutes.
           </p>
-          <ul class="plate settings">
+          <Rows>
             {held.map((r) => (
               <Row
                 key={r.name}
                 name={short(r.name)}
                 says={r.private ? "Private" : undefined}
                 on={r.nightly}
-                busy={busy === `night ${r.name}`}
-                flip={() => void change(`night ${r.name}`, { repo: r.name, nightly: !r.nightly })}
+                flip={() => change({ repo: r.name, nightly: !r.nightly })}
               />
             ))}
-          </ul>
+          </Rows>
         </section>
       )}
       <Others
