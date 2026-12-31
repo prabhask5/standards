@@ -392,8 +392,9 @@ def _does(root: Path, args) -> int:
         return run(root, words, args.serve, not args.no_files, not args.no_wait, args.detach)
     if args.what == "start":
         one = session(root)
-        hinders = one.ask("GET").get("hinders")
-        print((f"connected, and does nothing now: {hinders}. What is asked for waits" if hinders else f"ready: {one.title}") + "\n" + ", ".join(w for w in one.is_.get("list", []) if not w.startswith("reach ")) + ("" if one.is_.get("apps") else "\niPhone apps are off there: its owner turns them on at the Mac"))
+        now = {**one.is_, **one.ask("GET")}  # (a dashboard of before says only how it stood when this session began)
+        hinders = now.get("hinders")
+        print((f"connected, and does nothing now: {hinders}. What is asked for waits" if hinders else f"ready: {one.title}") + "\n" + ", ".join(w for w in now.get("list") or [] if not w.startswith("reach ")) + ("" if now.get("apps") else "\niPhone apps are off there: its owner turns them on at the Mac"))
     elif args.what == "get":
         one = had(root)
         got = does(one, ["get", *args.paths])

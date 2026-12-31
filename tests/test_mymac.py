@@ -351,6 +351,16 @@ class WhatAPageShows(unittest.TestCase):
         self.assertEqual(self.read(), [])
 
 
+class Start(unittest.TestCase):
+    def test_it_says_how_the_mac_stands_now_and_not_how_it_did_when_the_session_began(self):
+        one = mock.Mock(title="A Mac", is_={"list": ["node"], "apps": False})
+        for answer, off in (({"hinders": "", "apps": True, "list": ["node", "iphone app"]}, False), ({"hinders": "", "apps": False}, True), ({"hinders": ""}, True)):
+            one.ask.return_value, said = answer, io.StringIO()
+            with mock.patch.object(mymac, "session", return_value=one), contextlib.redirect_stdout(said):
+                mymac._does(HERE, mock.Mock(what="start"))
+            self.assertEqual("iPhone apps are off there" in said.getvalue(), off, answer)
+
+
 class NoCI(unittest.TestCase):
     def test_a_run_of_ci_is_refused_before_anything_is_asked(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), \
