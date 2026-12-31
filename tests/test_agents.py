@@ -65,7 +65,11 @@ class Checkout(Folder):
 class Review(Checkout):
     def write(self, commit, *findings, **more):
         (self.root / ".qa").mkdir(exist_ok=True)
-        (self.root / review.FILE).write_text(json.dumps({"commit": commit, "agent": "claude", "summary": "Fine.", "findings": list(findings), **more}))
+        (self.root / review.FILE).write_text(json.dumps({"commit": commit, "agent": "claude", "summary": "Fine.", "tried": ["ran it"], "looked": 1, "findings": list(findings), **more}))
+
+    def part(self, part, commit, *findings, **more):
+        (self.root / ".qa").mkdir(exist_ok=True)
+        (self.root / review.file_of(part)).write_text(json.dumps({"commit": commit, "agent": f"the one for {part}", "summary": f"{part}.", "findings": list(findings), **more}))
 
     def due(self, head):
         return review.due(self.root, self.base, head)
@@ -73,12 +77,85 @@ class Review(Checkout):
     def test_a_small_change_and_prose_need_none(self):
         self.assertIsNone(self.due(self.commit(10)))
         self.assertIsNone(self.due(self.commit(500, "notes.md")))
+        self.assertIsNone(self.due(self.commit(500, "Cargo.lock")))
+        self.assertIsNotNone(self.due(self.commit(11, "style.css")), "a design is somebody's to look at")
+
+    def test_what_nobody_should_meet_is_not_the_agents_to_leave(self):
+        head = self.commit(40)
+        self.write(head, {"text": "loses a row", "severity": "must", "state": "left", "why": "rare"})
+        self.assertIn("marked `must` was left", self.due(head))
+        said = review.record(self.root, self.base, head, False)
+        self.assertEqual((said["is"], said["findings"][0]["state"], said["findings"][0]["why"]), ("open", "open", "rare"))
+        self.write(head, {"text": "loses a row", "severity": "should", "state": "left", "why": "rare"})
+        self.assertIsNone(self.due(head))
+
+    def test_each_part_is_somebodys_and_the_design_only_where_a_screen_changed(self):
+        head = self.commit(150)
+        self.part("code", head)
+        self.assertIn("its use", self.due(head))
+        self.part("use", head)
+        self.assertIn("what was tried", self.due(head))
+        self.part("use", head, tried=[], untried="nothing here can be run")
+        self.assertIsNone(self.due(head))
+        self.assertEqual(review.record(self.root, self.base, head, False)["agents"], 2)
+        head = self.commit(30, "a.css")
+        self.assertIn("its design", self.due(head))
+        self.part("design", head, {"text": "cut off", "how": "home, on a phone", "state": "fixed"}, looked=8)
+        said = review.record(self.root, self.base, head, False)
+        self.assertEqual(said["did"], "read the code, looked at 8 pictures")
+        self.assertEqual(self.due(head), f"the review read {said['read'][:7]}, and more than 10 lines changed since", "the others did not see the last commit")
+
+    def test_what_a_merge_brings_in_was_reviewed_where_it_was_made(self):
+        git(self.root, "switch", "-qc", "change")
+        head = self.commit(40)
+        self.write(head)
+        git(self.root, "switch", "-q", "main")
+        main = self.commit(90, "theirs.py")
+        git(self.root, "update-ref", "refs/remotes/origin/main", main)
+        git(self.root, "switch", "-q", "change")
+        git(self.root, "merge", "-q", "--no-edit", "main")
+        merged = git(self.root, "rev-parse", "HEAD")
+        self.assertIsNone(review.due(self.root, main, merged))
+        self.assertIn("lines changed since", review.due(self.root, main, self.commit(30, "more.py")))
+
+    def test_a_large_change_has_an_agent_for_each_part(self):
+        git(self.root, "update-ref", "refs/remotes/origin/main", self.base)
+        self.commit(40)
+        self.assertIn("Start one fresh agent", command("--root", self.root, "review")[1])
+        self.commit(150)
+        code, said = command("--root", self.root, "review")
+        self.assertIn("Start two fresh agents at once", said)
+        self.commit(30, "a.css")
+        said = command("--root", self.root, "review")[1]
+        self.assertIn("standards review design", said)
+        for part in review.PARTS:
+            given = command("--root", self.root, "review", part)[1]
+            self.assertIn(review.file_of(part), given)
+            self.assertIn((review.BRIEFS / f"{part}.md").read_text().splitlines()[0], given)
+
+    def test_what_the_dashboard_reads_ends_where_it_ends(self):
+        head = self.commit(40)
+        self.write(head, {"text": "a --> b ---- <!-- c", "state": "open", "how": "x\u2028y"}, *({"text": "z" * 500, "how": "y" * 500, "state": "fixed"} for _ in range(60)))
+        text = review.comment(review.load(self.root), [], head, False, review.record(self.root, self.base, head, False))
+        self.assertLess(len(text), 65_000)
+        line = text.splitlines()[1]
+        self.assertTrue(line.startswith(review.SAID) and line.endswith(" -->"))
+        inside = line.removeprefix(review.SAID).removesuffix(" -->")
+        self.assertNotIn("--", inside)
+        said = json.loads(inside)
+        self.assertEqual((said["head"], said["findings"][0]["text"]), (head, "a --> b ---- <!-- c"))
+        self.assertGreater(said["more"], 0)
+
+    def test_the_dashboard_counts_the_same_lines(self):
+        there = (Path(__file__).parents[1] / "dashboard/review.go").read_text()
+        for pattern in (review.CODE.pattern, review.MADE.pattern, review.SAID, review.MARK):
+            self.assertIn(pattern, there)
 
     def test_a_change_is_held_until_its_review_is_done_and_dealt_with(self):
         head = self.commit(40)
         self.assertIn("no fresh agent", self.due(head))
         self.write(head, {"text": "wrong", "state": "open"})
-        self.assertIn("1 findings of the review are open", self.due(head))
+        self.assertIn("1 finding of the review is open", self.due(head))
         self.write(head, {"text": "wrong", "state": "left"})
         self.assertIn("without a `why`", self.due(head))
         self.write(head, {"text": "wrong", "state": "left", "why": "it is not"}, {"text": "b", "state": "fixed"})
@@ -94,14 +171,14 @@ class Review(Checkout):
 
     def test_what_is_posted(self):
         head = self.commit(40)
-        self.write(head, {"text": "loses the last row", "file": "b.py", "line": 3, "severity": "must", "state": "fixed"})
+        self.write(head, {"text": "loses the last row", "file": "b.py", "line": 3, "severity": "must", "state": "fixed", "how": "with one row"})
         sent = []
         with mock.patch.object(review.github, "get", return_value=[{"number": 7, "state": "open"}]), \
                 mock.patch.object(review.github, "upsert_comment", side_effect=lambda *a: sent.append(a)), \
                 mock.patch.object(review.github, "call", side_effect=lambda *a: sent.append(a)):
             self.assertEqual(review.post(self.root, "o/r", self.base, head), [])
         self.assertEqual(sent[0][:3], ("o/r", 7, review.MARK))
-        self.assertIn("✅ fixed · must · `b.py:3` loses the last row", sent[0][3])
+        self.assertIn("✅ fixed · must · `b.py:3` loses the last row with one row", sent[0][3])
         self.assertEqual((sent[1][1], sent[1][2]["context"], sent[1][2]["state"]), (f"repos/o/r/statuses/{head}", "standards/review", "success"))
 
     def test_wait_does_not_post_another_commits_review(self):
@@ -240,7 +317,7 @@ class Follow(Folder):
         self.assertEqual(self.follow()[0], wait.GREEN)
         code, said = self.follow(due=["no fresh agent has reviewed this change"])
         self.assertEqual(code, wait.REVIEW)
-        self.assertIn("`standards review` says what to give a fresh agent", said)
+        self.assertIn("`standards review` says how to have it reviewed", said)
 
     def test_the_dashboards_word_is_enough_while_the_last_job_waits_for_a_machine(self):
         waits = {"status": "in_progress", "conclusion": None}

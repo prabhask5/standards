@@ -144,7 +144,9 @@ export interface Pull {
   url: string;
   merge: string;
   ci: State;
-  review: "reviewed" | "due" | "none";
+  review: "reviewed" | "due" | "open" | "none";
+  /** Findings of that review are open. */
+  findings?: number;
 }
 export interface File {
   filename: string;
@@ -165,6 +167,33 @@ export interface Said {
   at: string;
   url: string;
 }
+/** One thing fresh agents found, and what became of it. */
+export interface Finding {
+  kind?: string;
+  severity?: string;
+  state: "open" | "left" | "fixed";
+  text: string;
+  how?: string;
+  why?: string;
+  file?: string;
+  line?: number;
+  picture?: string;
+}
+/** What agents that did not write a change said of it. */
+export interface Review {
+  is: "done" | "open" | "due";
+  commit: string;
+  current: boolean;
+  agents: number;
+  agent: string;
+  did: string;
+  summary: string;
+  findings: Finding[];
+  /** For which there was no room. */
+  more?: number;
+  at: string;
+  url: string;
+}
 export interface PullPage {
   pull: Pull;
   /** Those its title names that are here too. */
@@ -172,6 +201,7 @@ export interface PullPage {
   /** As GitHub renders it. */
   body: string;
   talk: Said[];
+  review?: Review;
   run?: Detail;
 }
 export interface Release {
@@ -205,7 +235,7 @@ export interface Repo {
   open_pulls: number;
 }
 export interface Need {
-  kind: "merge" | "red" | "release" | "nightly" | "standards" | "apple" | "app" | "renew" | "person";
+  kind: "merge" | "red" | "release" | "nightly" | "standards" | "apple" | "app" | "renew" | "person" | "review";
   repo: string;
   title: string;
   text: string;
@@ -579,6 +609,8 @@ export interface Prefs {
   auto_minor: boolean;
   /** One machine of the agents comes also while CI waits. */
   merge_anyway: boolean;
+  /** Fresh agents review a change before it is merged. */
+  review: boolean;
   app: string;
   app_id: number;
   address: string;

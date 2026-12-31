@@ -344,6 +344,9 @@ section > h2 {
 section.first {
   margin-top: 0;
 }
+section + section.first {
+  margin-top: 2.25rem;
+}
 .lead {
   max-width: 46rem;
   margin: -0.25rem 0 1rem;
@@ -578,6 +581,10 @@ main > .plate + .plate {
   gap: 0.25rem 1.25rem;
   align-items: center;
 }
+/* (room for the longest that can stand there, whether it does or not: the page keeps its shape) */
+.wide-acts {
+  --act: 12.75rem;
+}
 .entry.has-act {
   grid-template-columns: minmax(0, 1fr) var(--how) var(--act);
 }
@@ -802,7 +809,8 @@ main > .plate + .plate {
 .is-passed,
 .is-open,
 .is-ready,
-.is-reviewed {
+.is-reviewed,
+.is-fixed {
   --c: var(--clear);
 }
 .is-failed,
@@ -816,6 +824,8 @@ main > .plate + .plate {
 .is-behind,
 .is-flaky,
 .is-due,
+.is-review,
+.is-finding,
 .is-quarantined {
   --c: var(--caution);
 }
@@ -1261,6 +1271,44 @@ details[open]:not([data-folds]) > summary.suite::before {
   font-variant-numeric: tabular-nums;
 }
 
+/* What agents found: how it stands and of what kind it is, beside what it is. */
+.plate > .finding {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 0.25rem 1.25rem;
+}
+.finding .under {
+  color: var(--soft);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.with-picture {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  justify-content: space-between;
+}
+.with-picture > div {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.with-picture img {
+  display: block;
+  max-width: 11rem;
+  max-height: 13rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+@media (max-width: 40rem) {
+  .plate > .finding {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .finding > :first-child {
+    display: flex;
+    gap: 0.25rem 0.875rem;
+    align-items: baseline;
+  }
+}
 .said {
   padding: 1.125rem;
   display: grid;

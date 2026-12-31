@@ -45,8 +45,9 @@ type GitHub struct {
 	issues      map[string][]M
 	talk        map[string][]M // "owner/name#7/comments", …/reviews, …/line
 	diffs       map[string][]M
-	checks      map[string][]M // commit → its check runs
-	review      map[string]string
+	checks      map[string][]M  // commit → its check runs
+	Merges      map[string]M    // commits that are merges, whole
+	Unmerged    map[string]bool // commits the default branch does not have
 	release     map[string]M
 	variables   map[string]string
 	Going       int64 // the run that is going on
@@ -496,14 +497,15 @@ func (g *GitHub) routes() {
 		g.checks[sha] = append(g.checks[sha], in)
 		answer(w, 201, in)
 	})
-	m.HandleFunc("GET "+base+"commits/{sha}/status", func(w http.ResponseWriter, r *http.Request) {
-		out := []M{}
-		if s := g.review[r.PathValue("sha")]; s != "" {
-			out = append(out, M{"context": "standards/review", "state": s})
-		}
-		answer(w, 200, M{"statuses": out})
+	m.HandleFunc("GET "+base+"compare/{ends...}", func(w http.ResponseWriter, r *http.Request) {
+		_, head, _ := strings.Cut(r.PathValue("ends"), "...")
+		answer(w, 200, M{"status": map[bool]string{true: "ahead", false: "behind"}[g.Unmerged[head]]})
 	})
 	m.HandleFunc("GET "+base+"commits/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		if c := g.Merges[r.PathValue("sha")]; c != nil {
+			answer(w, 200, c)
+			return
+		}
 		answer(w, 200, M{"sha": r.PathValue("sha"), "commit": M{"committer": M{"date": "2026-11-01T10:00:00Z"}}})
 	})
 	m.HandleFunc("GET "+base+"commits", func(w http.ResponseWriter, r *http.Request) {
@@ -776,3 +778,21 @@ func (g *GitHub) Merged(repo string, number int) (is bool) {
 
 // Repository adds one that has nothing in it.
 func (g *GitHub) Repository(r M) { g.Set(func() { g.repos = append(g.repos, r) }) }
+
+// Changes says what a pull request changes.
+func (g *GitHub) Changes(repo string, number int, files ...M) {
+	g.diffs[fmt.Sprintf("%s/%s#%d", Owner, repo, number)] = files
+}
+
+// Forget takes away what was written under a pull request.
+func (g *GitHub) Forget(repo string, number int) {
+	delete(g.talk, fmt.Sprintf("%s/%s#%d/comments", Owner, repo, number))
+}
+
+// ChecksOf are all checks of a commit, the oldest first.
+func (g *GitHub) ChecksOf(commit string) []M { return g.checks[commit] }
+
+// Pass has a commit's CI have passed a moment ago.
+func (g *GitHub) Pass(commit string) {
+	g.checks[commit] = append(g.checks[commit], M{"id": g.id() + 99000, "name": "ci / required", "status": "completed", "conclusion": "success", "completed_at": time.Now().UTC(), "html_url": "https://github.com/", "app": M{"slug": "github-actions"}})
+}

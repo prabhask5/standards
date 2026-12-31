@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 )
@@ -201,12 +202,24 @@ const description = `<p dir="auto">Rows are cleaned on every core, so an import 
 <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled=""> the export reads the new order</li>
 </ul>`
 
+// Said leaves the comment `standards wait` writes: what fresh agents found in a pull request, at a commit of it.
+func (g *GitHub) Said(repo string, number int, commit, is, by string, findings ...M) {
+	said, err := json.Marshal(M{"v": 1, "head": commit, "read": commit, "is": is, "agents": 2, "agent": "Claude Code", "did": "read the code, used it in 9 ways", "summary": "Retries wait longer each time. I would merge it.", "findings": append([]M{}, findings...)})
+	if err != nil {
+		panic(err)
+	}
+	at := fmt.Sprintf("%s/%s#%d/comments", Owner, repo, number)
+	g.talk[at] = slices.DeleteFunc(g.talk[at], func(c M) bool { return strings.HasPrefix(c["body"].(string), "<!-- standards:review -->") })
+	g.talk[at] = append(g.talk[at], M{"user": user("alex"), "author_association": by, "body": "<!-- standards:review -->\n<!-- standards:reviewed " + strings.ReplaceAll(string(said), "--", "-\\u002d") + " -->\n### Review", "body_html": "<h3>Review</h3>",
+		"created_at": g.Now.Add(-15 * time.Minute), "updated_at": g.Now.Add(-15 * time.Minute), "html_url": fmt.Sprintf("https://github.com/%s/%s/pull/%d#issuecomment-9", Owner, repo, number)})
+}
+
 func user(name string) M { return M{"login": name, "avatar_url": ""} }
 
 // New is the fake with its story: twelve weeks of runs, and one of each thing the dashboard shows.
 func New(now time.Time) *GitHub {
 	g := &GitHub{Now: now.UTC().Truncate(time.Second), files: map[string]string{}, runs: map[string][]M{}, jobs: map[int64][]M{}, notes: map[int64][]M{}, artifacts: map[int64]map[string][]byte{}, pulls: map[string][]M{}, issues: map[string][]M{},
-		talk: map[string][]M{}, diffs: map[string][]M{}, checks: map[string][]M{}, review: map[string]string{}, release: map[string]M{}, variables: map[string]string{}, App: map[string][]M{}, Branches: map[string]string{}, rnd: rand.New(rand.NewPCG(4, 7))}
+		talk: map[string][]M{}, diffs: map[string][]M{}, checks: map[string][]M{}, Merges: map[string]M{}, Unmerged: map[string]bool{}, release: map[string]M{}, variables: map[string]string{}, App: map[string][]M{}, Branches: map[string]string{}, rnd: rand.New(rand.NewPCG(4, 7))}
 	g.routes()
 	ago := func(d time.Duration) time.Time { return g.Now.Add(-d) }
 	const day = 24 * time.Hour
@@ -266,7 +279,8 @@ func New(now time.Time) *GitHub {
 	moving, going := g.add(run{repo: "atlas", title: "A legend for the map", branch: "legend", event: "pull_request", mode: "pr", pull: 213, at: ago(150 * time.Second), going: true})
 	g.open("atlas", 213, "A legend for the map", "alex", "legend", going, "blocked", ago(2*time.Minute))
 	g.Going = moving
-	g.review[ready], g.review[failed] = "success", "pending"
+	g.Said("harbor", 41, ready, "done", "OWNER", M{"kind": "bug", "severity": "must", "state": "fixed", "text": "The first retry waits twice.", "how": "A registry that answers with 429 once.", "file": "src/retry.rs", "line": 31},
+		M{"kind": "use", "severity": "note", "state": "left", "text": "The wait is not shown while it lasts.", "why": "The next change brings it."})
 
 	// What ended, in another order than GitHub lists it: somebody wrote under the oldest one yesterday.
 	for _, p := range []struct {

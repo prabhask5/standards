@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { goes, type Prefs, type Pull, type PullPage, type PullPhone, type Said, useData } from "../api";
+import { goes, type Prefs, type Pull, type PullPage, type PullPhone, useData } from "../api";
 import { Diff } from "../diff";
 import {
   Act,
@@ -24,6 +24,7 @@ import { go, Link, useAsked } from "../router";
 import { Waiting } from "../loading";
 import words from "../words.json";
 import { AppTab } from "./iphone";
+import { MergeUnreviewed, ReviewPart, SeeFinding, Stands } from "./review";
 import { byDay, RepoFilter } from "./runs";
 
 const PAST = "/pulls?show=past";
@@ -82,7 +83,7 @@ function Open() {
               : "One shows here as soon as it is opened in any of your repositories. Once it is merged or closed, it is in the other tab."}
           </Empty>
         ) : (
-          <Entries>
+          <Entries wide>
             {shown.map((p) => (
               <Entry
                 key={p.repo + p.number}
@@ -93,13 +94,16 @@ function Open() {
                     {`${short(p.repo)} #${p.number}`}, opened <Time at={p.created} /> by {p.author}
                   </>,
                 ]}
-                state={
-                  <>
-                    <Status of={p.merge} />
-                    {p.review === "due" && <Status of="due" />}
-                  </>
+                state={<Stands p={p} />}
+                act={
+                  p.merge === "finding" ? (
+                    <SeeFinding p={p} />
+                  ) : p.merge === "review" ? (
+                    <MergeUnreviewed p={p} again={again} />
+                  ) : (
+                    <Merge p={p} again={again} />
+                  )
                 }
-                act={<Merge p={p} again={again} />}
               />
             ))}
           </Entries>
@@ -204,7 +208,6 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
   const phone = useData<PullPhone>(`pulls/${repo}/${number}/iphone`, (w) => w === "iphone" || w === `pull:${repo}#${number}`);
   if (!data) return <Waiting like="pull" error={error} again={again} gone={gone && "This pull request is not here"} />;
   const p = data.pull;
-  const reviewed = !!p.review && p.review !== "none";
   const acted = (now: Pull) => {
     put((d) => ({ ...d, pull: now }));
     again();
@@ -235,15 +238,14 @@ export function PullPageView({ repo, number }: { repo: string; number: string })
         <div class="deck">
           <div class="states">
             <Status of={p.state} />
-            {p.state === "open" && <Status of={p.merge} />}
-            {p.state === "open" && <Status of={reviewed ? p.review : "queued"} text={reviewed ? undefined : "No agent has reviewed it"} />}
+            {p.state === "open" && <Stands p={p} all />}
           </div>
           <PullActs p={p} at={at} acted={acted} />
         </div>
       </div>
       <Tabs of={tabs} now={tab} choose={setTab} />
       <Tabbed key={tab}>
-        {tab === "talk" && <Talk body={data.body} talk={data.talk} />}
+        {tab === "talk" && <Talk data={data} />}
         {tab === "ci" && (data.run ? <RunBody run={data.run} /> : <NoRun p={p} />)}
         {tab === "diff" && <Diff at={at} />}
         {tab === "iphone" && phone.data && <AppTab it={phone.data} p={p} run={data.run} again={phone.again} />}
@@ -314,7 +316,8 @@ function PullActs({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) =>
         </Act>
       )}
       {p.merge === "standards" && <Anyway p={p} at={at} acted={acted} />}
-      {p.merge !== "standards" && <Merge p={p} again={acted} />}
+      {(p.merge === "review" || p.merge === "finding") && <MergeUnreviewed p={p} again={acted} />}
+      {!["standards", "review", "finding"].includes(p.merge) && <Merge p={p} again={acted} />}
     </div>
   );
 }
@@ -358,9 +361,10 @@ const Drop = ({ p, at, acted }: { p: Pull; at: string; acted: (now: Pull) => voi
 const WHO: Record<string, string> = { standards: "standards", "agent-review": "The agent's review" };
 const SAID: Record<string, string> = { approved: "approved", changes_requested: "asked for changes" };
 
-function Talk({ body, talk }: { body: string; talk: Said[] }) {
+function Talk({ data: { pull, body, talk, review, run } }: { data: PullPage }) {
   return (
     <>
+      <ReviewPart p={pull} review={review} passed={run?.ended} />
       <section class="first">
         <h2>Description</h2>
         <div class="plate pad">{body ? <Prose html={body} /> : <p class="quiet">Whoever opened it wrote no description.</p>}</div>

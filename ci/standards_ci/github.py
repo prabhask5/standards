@@ -167,10 +167,13 @@ def close_issue(repo: str, number: int, why: str) -> None:
     call("PATCH", f"repos/{repo}/issues/{number}", {"state": "closed"})
 
 
+OURS = ("OWNER", "MEMBER", "COLLABORATOR")  # (a stranger may write what looks like one of ours)
+
+
 def upsert_comment(repo: str, number: int, mark: str, body: str) -> None:
     """The one comment with this mark on a pull request: changed in place, made when there is none."""
     for c in every(f"repos/{repo}/issues/{number}/comments"):
-        if c["body"].startswith(mark):
+        if c["body"].startswith(mark) and (c.get("author_association", "OWNER") in OURS or c.get("user", {}).get("type") == "Bot"):
             if c["body"] != body:
                 call("PATCH", f"repos/{repo}/issues/comments/{c['id']}", {"body": body})
             return

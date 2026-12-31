@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import { ReviewSwitch } from "./review";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
   call,
@@ -830,6 +831,7 @@ function Merging() {
           flip={() => save({ auto_minor: !prefs.auto_minor })}
         />
       </Rows>
+      <ReviewSwitch prefs={prefs} put={(now) => keepPrefs((p) => ({ ...p!, review: now.review }))} />
       {prefs.app && <Anyway prefs={prefs} put={(now) => keepPrefs((p) => ({ ...p!, merge_anyway: now.merge_anyway }))} />}
     </Part>
   );

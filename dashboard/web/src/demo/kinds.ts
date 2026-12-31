@@ -1,6 +1,7 @@
 // What the demo has beyond the recording: a run and a pull request for each way one can stand, and everything
 // that can need somebody. No list has them unless a journey says so.
 import { type Detail, type Failure, type File, type Job, type Pull, type PullPage, type State } from "../api";
+import { said as review, undecided } from "./reviews";
 import { type How, moved, type World } from "./world";
 
 const HOUR = 3600_000;
@@ -245,32 +246,62 @@ export function pulls(w: World): Record<string, number> {
     w.kind.pull(made, files);
   };
   const said = talked.talk.map((s) => (s.kind === "comment" ? { ...s, avatar: face } : s));
-  add("ready", { title: "Ready, and reviewed by an agent", merge: "ready", ci: "passed", review: "reviewed" });
-  add("due", { title: "Ready, and its review is due", merge: "ready", ci: "passed", review: "due" });
-  add("waiting", { title: "Its CI is running", merge: "waiting", ci: "running", review: "none" });
+  add("ready", { title: "Ready, and reviewed by agents", merge: "ready", ci: "passed", review: "reviewed" });
+  add("due", { title: "Nobody has reviewed it yet", merge: "review", ci: "passed", review: "due" }, { talk: [], review: undefined });
+  add(
+    "late",
+    { title: "Reviewed, and changed since", merge: "review", ci: "passed", review: "due" },
+    { review: { ...ready.review!, current: false } },
+  );
+  add(
+    "finding",
+    { title: "Something was found that is yours to decide", merge: "finding", ci: "passed", review: "open", findings: 1 },
+    { talk: [], review: review(ready.pull, { summary: "Exports carry the shop’s own time zone. I would not merge it yet." }, undecided()) },
+  );
+  add(
+    "findings",
+    { title: "Two findings are open", merge: "finding", ci: "passed", review: "open", findings: 2 },
+    {
+      talk: [],
+      review: review(
+        ready.pull,
+        { agents: 1, summary: "Exports can be scheduled. Two things are open." },
+        [...undecided(), ...undecided()].filter((f) => f.state === "open"),
+      ),
+    },
+  );
+  add("waiting", { title: "Its CI is running", merge: "waiting", ci: "running", review: "due" }, { review: undefined });
   add("failing", { title: "Its CI failed", merge: "failing", ci: "failed", review: "reviewed" }, { ...talked, talk: said });
   add(
     "standards",
     { title: "standards could not finish its CI", merge: "standards", ci: "standards", review: "none" },
-    { run: w.likePull(`${REPO}/211`).run! },
+    { review: undefined, run: w.likePull(`${REPO}/211`).run! },
   );
   add("behind", { title: "Behind its base", merge: "behind", ci: "passed", review: "reviewed" });
-  add("conflicts", { title: "Conflicts with its base, so no CI began", merge: "conflicts", ci: "none", review: "none" }, { without: true });
+  add(
+    "conflicts",
+    { title: "Conflicts with its base, so no CI began", merge: "conflicts", ci: "none", review: "none" },
+    { review: undefined, without: true },
+  );
   add("checking", { title: "GitHub is still working out whether it can be merged", merge: "checking", ci: "passed", review: "reviewed" });
-  add("draft", { title: "A draft", merge: "draft", ci: "passed", review: "none", draft: true });
-  add("bot", {
-    title: "Bump tokio from 1.40.0 to 1.41.0",
-    merge: "ready",
-    ci: "passed",
-    review: "none",
-    bot: true,
-    author: "dependabot[bot]",
-    branch: "dependabot/cargo/tokio-1.41.0",
-  });
+  add("draft", { title: "A draft", merge: "draft", ci: "passed", review: "none", draft: true }, { review: undefined });
+  add(
+    "bot",
+    {
+      title: "Bump tokio from 1.40.0 to 1.41.0",
+      merge: "ready",
+      ci: "passed",
+      review: "none",
+      bot: true,
+      author: "dependabot[bot]",
+      branch: "dependabot/cargo/tokio-1.41.0",
+    },
+    { review: undefined },
+  );
   add(
     "bare",
     { files: 0, title: "Without a word, without a comment", merge: "ready", ci: "passed", review: "none" },
-    { body: "", talk: [] },
+    { body: "", talk: [], review: undefined },
     [],
   );
   add(
@@ -279,7 +310,8 @@ export function pulls(w: World): Record<string, number> {
       title: TOO_LONG,
       merge: "waiting",
       ci: "running",
-      review: "due",
+      review: "open",
+      findings: 1,
       files: 41,
       added: 2874,
       removed: 1209,

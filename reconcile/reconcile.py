@@ -64,7 +64,7 @@ class GitHub:
     def __init__(self, token: str, apply: bool):
         self.token, self.apply, self.changes = token, apply, 0
         self.app = False  # it speaks as the owner's App, which sees the repositories it is installed on
-        self.gate: tuple[int, set[str]] | None = None  # whose check the rules ask for (dashboard_gate); None: the job's
+        self.gate: tuple[int, set[str], bool] | None = None  # whose check the rules ask for (dashboard_gate); None: the job's
         self.anyway: list[int] | None = None  # the Apps "Merge anyway" lets through (merge_anyway); None: as it is
         self.held = lambda: []  # every repository that is held to the standard, asked for only where one moves
         self.said: list[dict] = []  # what of the repository at hand is as the standard has it, and what is not
@@ -203,9 +203,10 @@ def merge_anyway(gh: GitHub) -> list[int] | None:
     return [app] if on else []
 
 
-def dashboard_gate(gh: GitHub, address: str | None = None, sleep=time.sleep) -> tuple[int, set[str]] | None:
+def dashboard_gate(gh: GitHub, address: str | None = None, sleep=time.sleep) -> tuple[int, set[str], bool] | None:
     """The App whose check says at once what the job `ci / required` would say once it has a machine, and the repositories
-    it says it in, as the dashboard wrote them down (dashboard/gate.go). None while the dashboard does not answer: then
+    it says it in, as the dashboard wrote them down (dashboard/gate.go); and whether they ask for its word on the review as well, which
+    the owner switches in its Settings (dashboard/review.go). None while the dashboard does not answer: then
     the rule asks for the job's own check again, which needs nobody."""
     address = os.environ.get("STANDARDS_DASHBOARD", "") if address is None else address
     kept = gh.get(f"/repos/{STANDARDS_REPO}/actions/variables/{GATE}", ok404=True)
@@ -213,8 +214,8 @@ def dashboard_gate(gh: GitHub, address: str | None = None, sleep=time.sleep) -> 
         return None
     try:
         said = json.loads(kept["value"])
-        app, repos = said["app"], set(said["repos"])
-        if type(app) is not int:
+        app, repos, review = said["app"], set(said["repos"]), said.get("review", False)
+        if type(app) is not int or type(review) is not bool:
             raise ValueError
     except (ValueError, KeyError, TypeError):
         raise Trouble(f"the variable {GATE} is not as the dashboard writes it") from None
@@ -222,15 +223,19 @@ def dashboard_gate(gh: GitHub, address: str | None = None, sleep=time.sleep) -> 
         try:
             with urllib.request.urlopen(urllib.request.Request(address.rstrip("/") + "/hooks/gate", headers={"User-Agent": "repository-standards"}), timeout=10) as r:
                 if r.status == 200 and r.read(16).strip() == b"ok":  # (and not a sign-in's page)
-                    return app, repos
+                    return app, repos, review
         except (OSError, ValueError):
             pass
         sleep(5 * n)
     return None
 
 
-def desired_ruleset(std: dict, apps: list[int] = (), gate: int | None = None) -> dict:
+def desired_ruleset(std: dict, apps: list[int] = (), gate: int | None = None, review: bool = False) -> dict:
     rs = std["ruleset"]
+    # Without the dashboard nobody could say that a review was made, so nobody is asked.
+    checks = [{"context": rs["dashboard_check"], "integration_id": gate}] if gate else [{"context": rs["required_check"], "integration_id": rs["github_actions_app_id"]}]
+    if gate and review:
+        checks.append({"context": rs["review_check"], "integration_id": gate})
     return {
         "name": rs["name"], "target": "branch", "enforcement": "active",
         # The dashboard's App, for "Merge anyway": through a pull request only, never by a push.
@@ -246,8 +251,7 @@ def desired_ruleset(std: dict, apps: list[int] = (), gate: int | None = None) ->
                 "required_review_thread_resolution": False, "allowed_merge_methods": ["squash"]}},
             {"type": "required_status_checks", "parameters": {
                 "strict_required_status_checks_policy": False, "do_not_enforce_on_create": False,
-                "required_status_checks": [{"context": rs["dashboard_check"], "integration_id": gate} if gate else
-                                           {"context": rs["required_check"], "integration_id": rs["github_actions_app_id"]}]}},
+                "required_status_checks": checks}},
         ],
     }
 
@@ -345,8 +349,10 @@ def step_ruleset(gh: GitHub, repo: dict, std: dict) -> None:
 
     gate = gh.gate[0] if gh.gate and name in gh.gate[1] else None
 
+    review = gate is not None and gh.gate[2]
+
     def hold(apps: list[int], gate: int | None) -> None:
-        want = desired_ruleset(std, apps, gate)
+        want = desired_ruleset(std, apps, gate, review)
         if mine is None:
             gh.write("POST", f"/repos/{name}/rulesets", want, f"ruleset: create '{rs['name']}'")
             return

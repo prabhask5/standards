@@ -992,6 +992,54 @@
         ],
         "type": "object"
       },
+      "Finding": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "how": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "picture": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "left",
+                  "fixed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "text"
+        ],
+        "type": "object"
+      },
       "First": {
         "properties": {
           "repos": {
@@ -2287,7 +2335,8 @@
                   "apple",
                   "app",
                   "renew",
-                  "person"
+                  "person",
+                  "review"
                 ],
                 "type": "string"
               },
@@ -2431,6 +2480,7 @@
                   "app",
                   "phone",
                   "person",
+                  "review",
                   "ends",
                   "trouble",
                   "membership",
@@ -3297,6 +3347,9 @@
           },
           "notify": {
             "$ref": "#/components/schemas/Notify"
+          },
+          "review": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -3304,6 +3357,7 @@
           "auto_patch",
           "auto_minor",
           "merge_anyway",
+          "review",
           "app",
           "app_id",
           "address"
@@ -3333,6 +3387,9 @@
           },
           "notify": {
             "$ref": "#/components/schemas/Notify"
+          },
+          "review": {
+            "type": "boolean"
           }
         },
         "required": [],
@@ -3426,6 +3483,9 @@
           "files": {
             "type": "integer"
           },
+          "findings": {
+            "type": "integer"
+          },
           "how": {
             "type": "string"
           },
@@ -3440,7 +3500,9 @@
                   "waiting",
                   "failing",
                   "standards",
-                  "draft"
+                  "draft",
+                  "review",
+                  "finding"
                 ],
                 "type": "string"
               },
@@ -3464,6 +3526,7 @@
                 "enum": [
                   "reviewed",
                   "due",
+                  "open",
                   "none"
                 ],
                 "type": "string"
@@ -3551,6 +3614,9 @@
               "type": "integer"
             },
             "type": "array"
+          },
+          "review": {
+            "$ref": "#/components/schemas/Review"
           },
           "run": {
             "$ref": "#/components/schemas/Detail"
@@ -3875,6 +3941,90 @@
           }
         },
         "required": [],
+        "type": "object"
+      },
+      "Review": {
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "agents": {
+            "type": "integer"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "did": {
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array"
+          },
+          "is": {
+            "anyOf": [
+              {
+                "enum": [
+                  "done",
+                  "open",
+                  "due"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "more": {
+            "type": "integer"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "is",
+          "commit",
+          "current",
+          "agents",
+          "agent",
+          "did",
+          "summary",
+          "findings",
+          "at",
+          "url"
+        ],
+        "type": "object"
+      },
+      "ReviewDo": {
+        "properties": {
+          "on": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "on"
+        ],
         "type": "object"
       },
       "RingDevice": {
@@ -7650,6 +7800,76 @@
         "summary": "What it makes of the repository's iPhone app: whether it can be tried, and which screens look different."
       }
     },
+    "/api/v1/pulls/{owner}/{name}/{number}/merge-unreviewed": {
+      "post": {
+        "operationId": "mergeUnreviewed",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PullDo"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pull"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Merges one that passed though no agent has reviewed it, or though a finding of the review is open. It is the owner's alone."
+      }
+    },
     "/api/v1/pulls/{owner}/{name}/{number}/{action}": {
       "post": {
         "operationId": "actOnPull",
@@ -7680,7 +7900,7 @@
             }
           },
           {
-            "description": "merge-anyway: nothing of the change failed, but standards or GitHub could not finish.",
+            "description": "merge: everything passed, and where it is asked for fresh agents have reviewed it. merge-anyway: nothing of the change failed, but standards or GitHub could not finish.",
             "in": "path",
             "name": "action",
             "required": true,
@@ -8590,6 +8810,44 @@
           }
         },
         "summary": "Turns \"Merge anyway\" on or off."
+      }
+    },
+    "/api/v1/settings/review": {
+      "put": {
+        "operationId": "setReview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewDo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prefs"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Whether a pull request is merged only once fresh agents have reviewed it. A token or an agent may turn it on, and only a browser that is signed in turns it off."
       }
     },
     "/api/v1/sources": {
