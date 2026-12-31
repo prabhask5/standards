@@ -616,6 +616,8 @@ export interface Hears {
 /** How the server is asked, and how it says what changed. The demo puts itself in its place. */
 export const wire = {
   ask: (path: string, how: RequestInit): Promise<Response> => fetch(path, how),
+  /** How long an answer is waited for. */
+  limit: (ms: number) => ms,
   /** Whether the device has any signal at all. */
   signal: () => navigator.onLine,
   /** Listens until what it gives back is called. (Read by hand: an EventSource keeps to itself that the server still
@@ -698,7 +700,7 @@ const patience = (method: string, path: string) => (path === "instance" ? 10 : m
 /** Asks the server. `path` is under /api/v1. */
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
-  const late = AbortSignal.timeout(patience(method, path) * 1000);
+  const late = AbortSignal.timeout(wire.limit(patience(method, path) * 1000));
   try {
     res = await wire.ask(`/api/v1/${path}`, {
       method,

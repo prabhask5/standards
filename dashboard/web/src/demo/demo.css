@@ -101,13 +101,12 @@
 .demo-sign[data-on] {
   visibility: visible;
 }
-/* (while it tells the passcode it is above the keys) */
+/* (while it tells the passcode it is above the keys: beside the way back, and no higher than that) */
 .demo-sign.asks {
   top: var(--head);
-  right: 50%;
+  height: 36px;
   margin-top: 0;
-  padding-right: 8px;
-  translate: 50% 0;
+  padding: 0 4px 0 14px;
 }
 .demo-sign span {
   padding-right: 6px;
@@ -122,6 +121,9 @@
   font-weight: inherit;
   text-decoration: underline 1.5px;
   text-underline-offset: 4px;
+}
+.demo-sign.asks button {
+  padding: 0 8px;
 }
 .demo-sign button:has(svg) {
   display: grid;

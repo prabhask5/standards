@@ -70,7 +70,7 @@ export function HomePage() {
               : red
                 ? `Main is red in ${red} of ${watched.length} repositories.`
                 : `Main is green in all ${watched.length} repositories.`}
-            {week?.main != null && ` This week ${Math.round(week.main * 100)}% of main's runs passed.`}
+            {week?.main != null && ` Since Monday ${Math.round(week.main * 100)}% of main's runs passed.`}
           </p>
         </div>
         <Now synced={data.synced} />

@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import type { ComponentChildren } from "preact";
+import { type ComponentChildren, toChildArray } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ICONS } from "./icons";
 import { heardAt } from "./kept";
@@ -142,9 +142,8 @@ export function Toast() {
   }, [newer]);
   const now = all.find((m) => m.ms) ?? all.at(-1);
   const gone = (m: Said) => hear((now) => now.filter((x) => x.n !== m.n));
-  const left = useRef(0);
+  const did = useRef(0);
   const leave = (m: Said) => {
-    left.current = m.n;
     setLeaves(m.n);
     window.setTimeout(() => gone(m), still() ? 0 : 180);
   };
@@ -167,8 +166,8 @@ export function Toast() {
               class={`act ${works === now.n ? "busy" : ""}`}
               aria-busy={works === now.n}
               onClick={() => {
-                if (left.current === now.n) return; // (it was pressed)
-                left.current = now.n;
+                if (did.current === now.n) return; // (one that is just leaving still counts)
+                did.current = now.n;
                 const work = now.act?.();
                 if (!(work instanceof Promise)) return leave(now);
                 setWorks(now.n);
@@ -731,10 +730,13 @@ export function Entries({ children, hidden }: { children: ComponentChildren; hid
     </ul>
   );
 }
-/** A list of settings, which moves the same way. It stays when its last row goes, so that this is seen, too. */
+/** A list of settings, which moves the same way. It stays when its last row goes, so that this is seen, too; one that never had a row is not there. */
 export function Rows({ children }: { children: ComponentChildren }) {
   const at = useRef<HTMLUListElement>(null);
+  const any = useRef(false);
+  any.current ||= toChildArray(children).length > 0;
   useGaps(at, true);
+  if (!any.current) return null;
   return (
     <ul class="plate settings" ref={at}>
       {children}
@@ -744,7 +746,8 @@ export function Rows({ children }: { children: ComponentChildren }) {
 function useGaps(at: { current: HTMLUListElement | null }, empties = false): void {
   const was = useRef<{ tall: number; tops: Map<Element, number> } | undefined>(undefined);
   useLayoutEffect(() => {
-    const list = at.current!;
+    const list = at.current;
+    if (!list) return;
     const all = [...list.children] as HTMLElement[];
     const before = was.current;
     const tops = new Map<Element, number>(all.map((e) => [e, e.offsetTop]));

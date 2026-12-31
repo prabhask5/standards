@@ -105,7 +105,10 @@ for (const [name, kind, how] of [
         const out = [];
         const over = document.documentElement.scrollWidth - innerWidth;
         if (over > 0) out.push(`${over}px wider than the screen`);
-        const text = document.querySelector("main")?.innerText ?? "";
+        // (what a person or an agent wrote, and code, may say anything)
+        const page = document.querySelector("main")?.cloneNode(true);
+        page?.querySelectorAll("pre, code, table, .one-file, .written").forEach((e) => e.remove());
+        const text = page?.textContent ?? "";
         for (const odd of [/undefined|NaN|\[object|Invalid Date/, /cannot be read|This page broke|is not here|nothing like that/i])
           if (odd.test(text)) out.push(`it says "${odd.exec(text)[0]}"`);
         for (const e of document.querySelectorAll("main :is(button, a, select, .state, h1, h2, .title)")) {

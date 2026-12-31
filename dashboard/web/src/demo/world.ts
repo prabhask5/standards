@@ -96,6 +96,8 @@ export interface How {
   refuse?: string;
   /** A press is never answered. */
   busy?: boolean;
+  /** Nor is this one, and whoever pressed stops waiting for it, sooner here than for a real one. */
+  late?: boolean;
   session?: Partial<Session>;
   first?: FirstRead;
   /** Nothing has happened yet. */
@@ -488,6 +490,8 @@ export class World {
     const method = init.method ?? "GET";
     const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
     const mine = this.asked;
+    if (this.how.late && method !== "GET")
+      return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new TypeError("nobody waits any more"))));
     await this.pause(method, at.pathname);
     // (The page itself asks once who is there, as it opens, and that may be the moment somebody presses Next.)
     if (mine !== this.asked && at.pathname !== "/api/v1/session") return new Promise<Response>(() => undefined);

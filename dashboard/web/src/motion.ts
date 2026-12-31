@@ -111,6 +111,8 @@ export function once(): void {
     },
     true,
   );
+  // (somebody who chose or wrote something since then has read what is there)
+  for (const what of ["change", "keydown"]) document.addEventListener(what, () => (pressed.at = -TWICE), true);
 }
 
 // Whether somebody goes by the keyboard: only they need to see where they are after a question.

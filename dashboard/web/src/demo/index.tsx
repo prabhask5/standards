@@ -90,6 +90,7 @@ function Demo({ App }: { App: ComponentType }) {
     wire.ask = w.ask;
     wire.live = w.live;
     wire.signal = () => !w.how.lost;
+    wire.limit = (ms) => (w.how.late ? 2500 : ms);
     w.onRing = (p) => setRung((had) => p && { n: (had?.n ?? 0) + 1, p });
     setRung(undefined);
     setAsks(undefined);

@@ -39,7 +39,7 @@ All the demo has of its own (the sign, the list, the bar) lies over the page and
 
 - **The dot** is 20 px, 2 px from the right edge, its middle 42 % down the screen: in the page's own margin, with nothing under it. What takes a finger is 24 px wide, which is the margin, and 72 px high. Where the app's margin is narrower than 24 px both are as wide as that allows; the page is not moved for it.
 - **The sign**, 44 px high and 8 px from the right edge at the dot's height, says *Demo · Journeys · Exit* and has a key that folds it. It grows out of the dot in 260 ms as the demo opens, and goes back into it at the first tap or letter on the page, which does what it was meant to do, or with Escape. From then on it is a dot on every page of that tab, until the dot is tapped.
-- Where the demo asks for a passcode, the sign says it, at the top of the screen, until it was entered. A server that has only the demo has no *Exit*.
+- Where the demo asks for a passcode, the sign says it, at the top of the screen on the right, until it was entered: beside the way back, and over nothing. A server that has only the demo has no *Exit*.
 - **The list** covers the page like a page of the app's own, has its own *Close*, and closes to the dot.
 - Nothing of it is behind the clock, or in the first 34 px below that in an app from the Home Screen (iOS 27 blurs them). With Reduce Motion it changes at once.
 
