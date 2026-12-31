@@ -9,6 +9,15 @@ standards setup
 
 Three questions, about five minutes, and every repository of yours has one small file that calls your own copy of standards. Everything it can do starts from there. [What it does, step by step](docs/setup.md).
 
+<a href="https://ci.prabhas.io/demo">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/pictures/dashboard-night.png">
+    <img src=".github/pictures/dashboard-day.png" alt="The dashboard: a pull request whose test failed, with the place, what it said and the command that runs it alone; beside it, on a phone, the three things that need you">
+  </picture>
+</a>
+
+**[Try the dashboard](https://ci.prabhas.io/demo)**: everything in the demo is invented, and nothing has to be installed. The dashboard is optional, and the one part that you host.
+
 - **It finds your tests.** Rust, Go, TypeScript and JavaScript, Python, C and C++, Playwright, container images; formatters, linters, vulnerable dependencies, secrets, dead links. What it cannot see (a test needs a database, a release has a `.deb`) goes in one short file, [`tests/ci.toml`](docs/ci-toml.md).
 - **Red means your code or your test.** A download that fails, a registry that is down, a runner that dies: standards tries again, on another machine if need be, and the check waits. It never turns red for something that is not in the repository.
 - **One round, every failure.** One comment on the pull request lists each failed test with its file, line, message, output and the command that runs it alone. `standards wait` prints them in your terminal as they happen.
@@ -18,9 +27,15 @@ Three questions, about five minutes, and every repository of yours has one small
 - **iPhone apps without the App Store.** A folder `ios/` and three lines, and an app is built, tested, photographed, signed and on your iPhone, from your own page. [How](docs/iphone.md).
 - **Made for coding agents.** The rules, skills and hooks that teach an agent the loop come [with it](#for-coding-agents).
 
+**What you need**: a GitHub account, and a Mac or Linux computer with Python 3.11 or newer. No server: jobs run on GitHub's machines, or [on yours](docs/self-hosting.md) if you like. Only the dashboard wants one: a single small container, for amd64 and arm64.
+
+**What it costs**: nothing. Public repositories have GitHub's machines for free, and private ones 2,000 minutes a month; when those are used up GitHub stops, unless you gave it a budget.
+
+**Whose it is**: yours. The GitHub App, its key, the settings and the copy of the framework that your repositories call are in your own account. There is no service behind it and nothing is reported to anybody. Your copy reads new versions from this repository, tries them on your repositories first, and takes them by itself or [when you say so](docs/setup.md#the-settings). `standards remove` takes all of it away again.
+
 There is also a **reconciler**, which keeps the settings of every repository you own the same (squash merges, a protected `main`, security features, these workflow files), and an optional **[dashboard](docs/dashboard.md)** for everything after a push.
 
-These are the tools [prabhask5](https://github.com/prabhask5)'s repositories run on. `standards setup` gives you your own.
+These are the tools [prabhask5](https://github.com/prabhask5)'s repositories run on. You can see it at work here: [this repository's CI](https://github.com/prabhask5/standards/actions) is standards too.
 
 ## Contents
 
@@ -182,7 +197,7 @@ Jobs run on GitHub's runners. Your `standard.toml` can send some or all of them 
 ## Limits
 
 - GitHub Actions, on GitHub.com. Linux runners, and macOS for suites that need a Mac. Not Windows.
-- One owner's repositories: an account or an organization.
+- One owner's repositories: an account or an organization. The dashboard is for one person: whoever has its passcode can merge.
 - Static Linux programs in releases; other systems build theirs in a suite of their own.
 - What a language has no adapter for runs as a command (`run`), which passes or fails as a whole.
 
