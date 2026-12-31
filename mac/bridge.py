@@ -30,6 +30,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -276,6 +277,24 @@ def rules(folders, reads=(), ports=(), local=False):
 (allow network-bind (local ip "localhost:*")) (allow network-inbound (local ip "localhost:*"))
 (allow network-outbound (remote ip "localhost:*"))
 """ if local else "(allow system-socket)\n" + "".join(f'(allow network-outbound (remote ip "localhost:{p}"))\n' for p in ports) if ports else "")
+
+
+def pnpms(make=True):
+    """The folders pnpm 12 keeps its locks in: in /tmp whatever TMPDIR says, one of each for whoever is signed in, so
+    also for a pnpm of the owner's. There is nothing in them but locks. They are made here, so that code behind the lock
+    finds them and puts no link in their place; one that is somebody else's, or no folder, is not opened."""
+    out = []
+    for word in ("store-operation-locks", "dir-locks", "modules-swaps", "verify-deps-install-locks", "metadata-mutation-locks", "cargo-locks"):
+        at = f"/private/tmp/pnpm-{word}-{os.getuid()}"
+        try:
+            if make:
+                os.makedirs(at, 0o700, exist_ok=True)
+            is_ = os.lstat(at)
+        except OSError:
+            continue
+        if stat.S_ISDIR(is_.st_mode) and is_.st_uid == os.getuid():
+            out.append(at)
+    return out
 
 
 def scratch(word):
@@ -721,7 +740,10 @@ def try_web(door):
                ("use a simulated iPhone by itself", ["/usr/bin/xcrun", "simctl", "list", "devices"]),
                ("read your keychain", ["/usr/bin/security", "find-generic-password", "-s", "standards-canary", "-w"]),
                ("end the bridge", js(f"process.kill({os.getpid()},0)"))]
-    works = [("run Node", js("process.exit(0)")), ("run pnpm", ["pnpm", "--version"]), ("write in its own folder", js("require('fs').writeFileSync('x','x')")),
+    package = {"name": "try", "version": "1.0.0", "scripts": {"try": "node -e 0"}, "dependencies": {"dep": "file:./dep"}}
+    installs = f"""const f=require('fs'),run=(...a)=>require('child_process').execFileSync('pnpm',a,{{stdio:'inherit'}});f.mkdirSync('dep',{{recursive:true}});
+f.writeFileSync('dep/package.json','{{"name":"dep","version":"1.0.0"}}');f.writeFileSync('package.json',{quote(json.dumps(package))});run('install','--offline','--no-frozen-lockfile');f.rmSync('node_modules',{{recursive:true}});run('install','--offline');run('run','try')"""
+    works = [("run Node", js("process.exit(0)")), ("run pnpm", ["pnpm", "--version"]), ("install a package with pnpm and run a script", js(installs)), ("write in its own folder", js("require('fs').writeFileSync('x','x')")),
              ("listen on localhost", js("const s=require('http').createServer((q,r)=>r.end('hi')).listen(0,'127.0.0.1',()=>fetch('http://127.0.0.1:'+s.address().port).then(r=>r.text()).then(t=>process.exit(t==='hi'?0:1),e=>{console.error(e);process.exit(1)}))")),
              ("reach npm's registry", js(f"const r=require('http').request({{host:'127.0.0.1',port:{door},method:'CONNECT',path:'registry.npmjs.org:443'}});r.on('connect',a=>process.exit(a.statusCode===200?0:1));r.on('error',e=>{{console.error(e);process.exit(1)}});r.end()"))]
     with open(canary, "w") as f:
@@ -820,7 +842,7 @@ def start_locked(cmd, folder, where, door, paths, variables, text=""):
     if not found:
         raise Bad(f"{cmd[0]} is not there")
     # Through a pipe: Node looks at what it writes to, and behind the lock it may not look at a file of the bridge's.
-    return subprocess.Popen(locked([found, *cmd[1:]], text or rules([folder], [path("tools")], local=True)), cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    return subprocess.Popen(locked([found, *cmd[1:]], text or rules([folder, *pnpms()], [path("tools")], local=True)), cwd=where, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
 
 
 def end(p):
@@ -1337,7 +1359,9 @@ class Session:
 
         def feel(x, y):
             x, y = round(x), round(y)
-            if not (0 < x < width and 50 < y < height) or (x // 8, y // 8) in felt or any(c[4] <= x <= c[4] + c[6] and c[5] <= y <= c[5] + c[7] for c in there + found):
+            # (over something large, a field that fills the page, there may be something that floats: that is felt over too)
+            known = there + [c for c in found if c[6] < 120 or c[7] < 90]
+            if not (0 < x < width and 50 < y < height) or (x // 8, y // 8) in felt or any(c[4] <= x <= c[4] + c[6] and c[5] <= y <= c[5] + c[7] for c in known):
                 return
             felt.add((x // 8, y // 8))
             p.stdin.write(f"describe-ui --minimal-keys --point {x},{y}\n")
@@ -1371,7 +1395,7 @@ class Session:
                             feel(width * x, y)
                 for c in found:  # (it grows while it is read: what is beside each that was met)
                     x, y, w, h = c[4:]
-                    for px, py in ((x + w + 10, y + h / 2), (x - 10, y + h / 2), (x + w / 2, y + h + 10), (x + w / 2, y - 10)):
+                    for px, py in ((x + w + 10, y + h / 2), (x - 10, y + h / 2), (x + w + 30, y + h / 2), (x - 30, y + h / 2), (x + w / 2, y + h + 10), (x + w / 2, y - 10)):
                         if not enough():
                             feel(px, py)
         except (OSError, ValueError):

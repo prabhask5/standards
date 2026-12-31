@@ -43,10 +43,10 @@ The Mac itself has this list and refuses everything else, whoever asks. There is
 | `standards machine show mymac PORT` | `localhost:PORT` of this computer at the same address on the Mac and in its iPhone, until it is stopped: pages, files, streams and WebSockets. `--at` takes another port there |
 | `standards machine open mymac PORT` | The other way round: a server of this session there, here |
 | `standards machine get mymac PATH …` | Files of the copy there |
-| `standards machine start mymac`, `follow mymac [N]`, `stop mymac [N]` | Whether it is there and what it does; what a command prints; the end of one, or of everything of this checkout there |
+| `standards machine start mymac`, `follow mymac [N]`, `stop mymac [N]` | Whether it is there, and what keeps it from working now; what a command prints; the end of one, or of everything of this checkout there |
 
 - **Each checkout has its own folder and its own iPhone**, and sees nothing of another's. The iPhones you made yourself are never touched.
-- **When it cannot be now, it waits in line** and says for what: all iPhones are in use, the Mac sleeps, is paused, on battery. It begins by itself; the place is kept for ten minutes while nobody asks, and the same command goes on with it. `--no-wait` ends with 3 instead.
+- **When it cannot be now, it waits in line** and says for what: all iPhones are in use, the Mac sleeps, is paused, on battery. It begins by itself; the place is kept for ten minutes while nobody asks, and the same command goes on with it. `--no-wait` ends with 3 instead, and leaves nothing in line.
 - **An iPhone nobody used for ten minutes is turned off**, and the next command turns it on again. What a session left goes a day after its last command.
 - **Only your own repositories** can use it: a session shows that it may write to one, as for [any machine](machines.md). You can take each of them out.
 

@@ -391,6 +391,25 @@ class Setup(Folder):
                     self.assertRaises(hired.Refused, hired.dashboard)
             self.assertEqual(agents.links(), "")  # none is set up: nothing is asked
 
+    def test_a_checkout_of_the_framework_goes_by_its_owners_standards(self):
+        root = self.root / "framework"
+        root.mkdir()
+        git = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True)
+        git("init", "-q")
+        own = f"{standard.FRAMEWORK.split('/')[0]}/{standard.NAME}"
+        with mock.patch.dict(os.environ, {"STANDARDS_CONFIG": str(self.root / "none")}), mock.patch.object(standard, "KIT", self.root / "kit"), mock.patch.object(standard, "fetched", return_value="[dashboard]") as asks:
+            os.environ.pop("GITHUB_ACTIONS", None)
+            git("remote", "add", "origin", "https://github.com/alex/atlas")
+            self.assertEqual(standard.repository(root), "")
+            asks.assert_not_called()
+            git("remote", "set-url", "origin", f"git@github.com:{standard.FRAMEWORK}.git")
+            self.assertEqual(standard.repository(root), own)
+            asks.return_value = ""  # (they have none)
+            self.assertEqual(standard.repository(root), "")
+            asks.return_value = "[dashboard]"
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+                self.assertEqual(standard.repository(root), "")
+
     def test_a_dashboard_that_does_not_answer_is_not_linked_to(self):
         gone = socket.socket()
         gone.bind(("127.0.0.1", 0))  # (it takes no connection)

@@ -528,7 +528,7 @@ Everybody's repositories call a standards repository of their owner's own, `my-s
 
 The command looks for a newer release once a day, only at a terminal and beside what was asked for (`setup.hint`), and says so in one line afterwards. *It does not update itself: there is no program that runs all the time, and one that is replaced while it waits for CI would go on with half of each version.* A command from the agent kit has no `release.json` and is the kit's to update. The release `v2` keeps its file for commands installed before there were numbers: their `update` fetches it there, and is on the releases from then on.
 
-**The settings are two files.** `defaults.toml` is the framework's and says every key; `standard.toml` is laid over it, table by table (`standard.py`). The command on a computer finds the owner's by what the repository it is run in calls, and fetches it from there for ten minutes at a time. `toml.py`, and `tomlPut` in the dashboard, change one line of it and leave every other as it was written, comments too.
+**The settings are two files.** `defaults.toml` is the framework's and says every key; `standard.toml` is laid over it, table by table (`standard.py`). The command on a computer finds the owner's by what the repository it is run in calls, and fetches it from there for ten minutes at a time. A checkout of the framework itself calls nobody's, and goes by `my-standards` of its owner, where there is one. `toml.py`, and `tomlPut` in the dashboard, change one line of it and leave every other as it was written, comments too.
 
 ## Setting it up
 

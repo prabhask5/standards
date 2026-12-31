@@ -253,8 +253,10 @@ func (s *Server) commandDo(_ http.ResponseWriter, r *http.Request) (MachinePage,
 	case action == "stop" && x.came != nil:
 		return MachinePage{}, say{status: 409, text: "It has ended already."}
 	case action == "stop":
-		x.stopped = true
-		l.adds(Work{Do: "stop", Of: x.N})
+		if !l.unasks(x.N) {
+			x.stopped = true
+			l.adds(Work{Do: "stop", Of: x.N})
+		}
 	case action == "again" && (x.Run != "" || x.ofMac()):
 		again := x.Work
 		again.ID, again.Stays, again.Front = "", x.ofMac(), time.Time{}

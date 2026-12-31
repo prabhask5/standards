@@ -556,7 +556,7 @@ func (s *Server) lineState(w http.ResponseWriter, r *http.Request, l *line) {
 func (s *Server) lineNext(w http.ResponseWriter, r *http.Request, l *line) {
 	next := func() *work {
 		for _, x := range l.all {
-			if !x.taken {
+			if !x.taken && x.came == nil {
 				return x
 			}
 		}
@@ -687,7 +687,15 @@ func (s *Server) lineStands(w http.ResponseWriter, r *http.Request, l *line) {
 			}
 		}
 	}
-	sent(w, map[string]any{"stands": l.stands, "is": now(), "repository": l.repo, "system": l.system, "run": l.run, "began": l.began, "on": l.away, "title": l.title(), "asleep": l.asleep, "going": going, "commands": commands, "place": s.placeOf(l)})
+	hinders := ""
+	if l.mine {
+		s.mac.mu.Lock()
+		if hinders = "No Mac is connected any more"; s.mac.connected() {
+			hinders = s.macWhy(macWork{l, &work{Work: Work{Do: "mac", Args: []string{"iphone", "on"}}}}, time.Now())
+		}
+		s.mac.mu.Unlock()
+	}
+	sent(w, map[string]any{"hinders": hinders, "stands": l.stands, "is": now(), "repository": l.repo, "system": l.system, "run": l.run, "began": l.began, "on": l.away, "title": l.title(), "asleep": l.asleep, "going": going, "commands": commands, "place": s.placeOf(l)})
 }
 
 func (s *Server) lineEnd(w http.ResponseWriter, _ *http.Request, l *line) {
@@ -739,6 +747,15 @@ func (s *Server) lineWork(w http.ResponseWriter, r *http.Request, l *line) {
 		s.lineHold(w, l, time.Duration(x.Hold)*time.Second)
 		return
 	}
+	if x.Do == "stop" && l.unasks(x.Of) {
+		s.lines.write(l)
+		s.lineShows(l)
+		if l.mine {
+			s.hub.tell("mac", "machines")
+		}
+		sent(w, map[string]int{"n": x.Of})
+		return
+	}
 	x.For, x.From = 0, ""
 	n := l.adds(x)
 	if x.Branch != "" {
@@ -752,6 +769,19 @@ func (s *Server) lineWork(w http.ResponseWriter, r *http.Request, l *line) {
 		s.hub.tell("mac")
 	}
 	sent(w, map[string]int{"n": n})
+}
+
+// unasks ends a command nobody has begun, and says whether it did: the machine knows nothing of it yet, and would have
+// nothing to stop. It holds the lock.
+func (l *line) unasks(n int) bool {
+	x := l.all[n-1]
+	if x.taken || x.came != nil {
+		return false
+	}
+	x.stopped, x.came, x.ended = true, &Came{Code: 130, Says: "it was stopped before it began"}, time.Now()
+	l.last = x.ended
+	l.tell()
+	return true
 }
 
 // adds leaves work for the machine; its number. It holds the lock.

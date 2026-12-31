@@ -179,6 +179,41 @@ func TestOnlyTheListIsDone(t *testing.T) {
 	}
 }
 
+// A command that is stopped while it waits never begins, whoever stops it: `--no-wait` that found no room, its asker, or
+// the owner on its page.
+func TestWhatIsStoppedWhileItWaitsNeverBegins(t *testing.T) {
+	w := signedIn(t)
+	b := w.aMac()
+	id, secret := w.onMac("alex/atlas")
+	b.says.Plugged = false
+	b.next()
+	var stands struct{ Hinders string }
+	if w.line("GET", "/hooks/machines/"+id, secret, nil, &stands); !strings.Contains(stands.Hinders, "on battery") {
+		t.Errorf("whoever asks whether it is there hears %q", stands.Hinders)
+	}
+	n, _ := w.wants(id, secret, "iphone", "on")
+	other, _ := w.wants(id, secret, "iphone", "open", "http://localhost:3000")
+	w.wants(id, secret, "npm", "test")
+	if code, text := w.line("POST", "/hooks/machines/"+id+"/work", secret, Work{Do: "stop", Of: n}, nil); code != 200 {
+		t.Fatalf("%d %s", code, text)
+	}
+	if code, text := w.ask("POST", fmt.Sprintf("machines/alex/atlas/%d/commands/%d/stop", w.mac().Line[0].Run, other), nil, nil); code != 200 {
+		t.Fatalf("%d %s", code, text)
+	}
+	var said struct{ Came *Came }
+	w.line("GET", fmt.Sprintf("/hooks/machines/%s/work/%d?from=0", id, n), secret, nil, &said)
+	if said.Came == nil || said.Came.Says != "it was stopped before it began" {
+		t.Errorf("whoever asked hears %+v", said.Came)
+	}
+	if p := w.mac(); len(p.Line) != 1 {
+		t.Errorf("in line: %+v", p.Line)
+	}
+	b.says.Plugged = true
+	if g := b.next().Work; done(g) != "npm test" {
+		t.Fatalf("the Mac was given: %s", done(g))
+	}
+}
+
 func TestTheMacsOwnLine(t *testing.T) {
 	w := signedIn(t)
 	b := w.aMac()
