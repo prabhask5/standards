@@ -410,7 +410,11 @@ export const journeys = (): Journey[] => [
         says: "Its pull request was closed, which stops it: grey was cut off, hollow never began.",
         do: [back, open("Ended without running anything")],
       },
-      { says: "GitHub started nothing at all.", do: [back, open("Twelve tests failed")] },
+      { says: "GitHub started nothing at all.", do: [back, open("Could not be planned")] },
+      {
+        says: "A mistake in what the repository says of its tests: nothing ran, and here is why.",
+        do: [back, open("Twelve tests failed")],
+      },
       {
         part: "Failed",
         says: "Twelve failures, one with a name that is far too long.",

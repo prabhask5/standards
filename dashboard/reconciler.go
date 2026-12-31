@@ -69,6 +69,24 @@ func (w *Watcher) lookAtReconciler(ctx context.Context) {
 	}
 }
 
+// note is an annotation: what a job said of itself, in one line.
+type note struct {
+	Level   string `json:"annotation_level"`
+	Title   string `json:"title"`
+	Message string `json:"message"`
+}
+
+// failures are those a job left that failed. That its program ended with a number is GitHub's own, and says nothing.
+func (w *Watcher) failures(ctx context.Context, repo string, job int64) []note {
+	var all []note
+	if w.gh.Get(ctx, "repos/"+repo+"/check-runs/"+itoa(job)+"/annotations", &all) != nil {
+		return nil
+	}
+	return slices.DeleteFunc(all, func(a note) bool {
+		return a.Level != "failure" || strings.HasPrefix(a.Message, "Process completed with exit code")
+	})
+}
+
 // whyReconciler is at which repository and step it failed, in one line. It writes that as an annotation of its job.
 func (w *Watcher) whyReconciler(ctx context.Context, repo string, run int64) string {
 	otherwise := "The run says why. What it holds in order stays as it is until then."
@@ -80,17 +98,9 @@ func (w *Watcher) whyReconciler(ctx context.Context, repo string, run int64) str
 		if j.State != "failed" {
 			continue
 		}
-		var all []struct {
-			Level   string `json:"annotation_level"`
-			Title   string `json:"title"`
-			Message string `json:"message"`
-		}
-		if w.gh.Get(ctx, "repos/"+repo+"/check-runs/"+itoa(j.ID)+"/annotations", &all) != nil {
-			continue
-		}
 		where := []string{}
-		for _, a := range all {
-			if a.Level == "failure" && a.Title != "" {
+		for _, a := range w.failures(ctx, repo, j.ID) {
+			if a.Title != "" {
 				where = append(where, a.Title+": "+strings.TrimSpace(strings.SplitN(a.Message, "\n", 2)[0]))
 			}
 		}

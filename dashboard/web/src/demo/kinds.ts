@@ -94,6 +94,14 @@ export function runs(w: World): Record<string, number> {
     title: "Was cancelled halfway",
   });
   add("nothing", good, { ...clean, state: "failed", jobs: [], recorded: false, title: "Ended without running anything" });
+  add("unplanned", bad, {
+    ...clean,
+    state: "failed",
+    recorded: false,
+    title: "Could not be planned",
+    jobs: bad.jobs.slice(0, 1).map(({ suites: _, ...j }) => ({ ...j, name: "ci / plan", state: "failed" })),
+    unplanned: ["suite.unit.timeout: not a key; time limits come from each test's history"],
+  });
   add("unexplained", bad, {
     ...clean,
     state: "failed",

@@ -827,12 +827,13 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 // Detail is a run with its jobs, what each suite of theirs did, and what failed.
 type Detail struct {
 	Run
-	Pulls    []int     `json:"pulls,omitempty"` // the pull requests its title names that are here too
-	Jobs     []Job     `json:"jobs"`
-	Failures []Failure `json:"failures"`
-	Flakes   []Failure `json:"flakes"`
-	Broken   []Step    `json:"broken"`
-	After    *After    `json:"after,omitempty"` // of a nightly that failed: how it stands since
+	Pulls     []int     `json:"pulls,omitempty"` // the pull requests its title names that are here too
+	Jobs      []Job     `json:"jobs"`
+	Failures  []Failure `json:"failures"`
+	Flakes    []Failure `json:"flakes"`
+	Broken    []Step    `json:"broken"`
+	Unplanned []string  `json:"unplanned,omitempty"` // why nothing of it ran: what is wrong in tests/ci.toml, as the plan said it
+	After     *After    `json:"after,omitempty"`     // of a nightly that failed: how it stands since
 }
 
 func (s *Server) detail(ctx context.Context, run Run) (*Detail, error) {
@@ -857,6 +858,15 @@ func (s *Server) detail(ctx context.Context, run Run) (*Detail, error) {
 		d.After = r.After
 	} else if d.After = after(s.watch.runsOf(run.Repo), run, time.Now()); d.After != nil && d.After.State == "failed" {
 		d.After.Off = "A newer nightly has run since." // it says how things are
+	}
+	if run.State == "failed" {
+		for _, j := range jobs {
+			if last(j.Name) == "plan" && j.State == "failed" {
+				for _, a := range s.watch.failures(ctx, run.Repo, j.ID) {
+					d.Unplanned = append(d.Unplanned, strings.TrimSpace(a.Message))
+				}
+			}
+		}
 	}
 	ids := []string{}
 	for id := range parts {

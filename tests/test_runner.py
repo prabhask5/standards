@@ -1248,7 +1248,7 @@ class Unfinished(unittest.TestCase):
 class Bench(unittest.TestCase):
     """A budget against real commits: `speed` holds what the program 'measures', times the machine."""
 
-    def measure(self, base, head, machine="1", budgets="[[budget]]\nname = 'p99'\nmax = 100\n[[budget]]\nname = 'rate'\nmin = 50\n", pull=True):
+    def measure(self, base, head, machine="1", budgets="[[budget]]\nname = 'p99'\nmax = 100\n[[budget]]\nname = 'rate'\nmin = 50\n", pull=True, then=None, night=False):
         root = repo({"speed": base, "budgets.toml": budgets, "bench.py": """\
             import os, pathlib
             p99, rate = map(float, pathlib.Path("speed").read_text().split())
@@ -1258,9 +1258,13 @@ class Bench(unittest.TestCase):
         first = git(root, "rev-parse", "HEAD").strip()
         (root / "speed").write_text(head)
         git(root, "commit", "-qam", "second", "--allow-empty")
+        if then:
+            (root / "other").write_text(then)
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "third")
         suite = config.Suite("speed", runner="bench", run="python3 bench.py", budgets="budgets.toml")
         with mock.patch.dict(os.environ, {"MACHINE": machine, "STANDARDS_BASE": first if pull else ""}):
-            r = job.run(root, {"id": "speed", "tier": 2}, suite, Path(tempfile.mkdtemp()), install=False)
+            r = job.run(root, {"id": "speed", "tier": 2}, suite, Path(tempfile.mkdtemp()), install=False, base=first if night else None)
         self.assertEqual(git(root, "worktree", "list").strip().count("\n"), 0)
         return {t["name"].split(":")[0]: (t["verdict"], t.get("message")) for t in r["tests"]}
 
@@ -1278,6 +1282,10 @@ class Bench(unittest.TestCase):
     def test_outside_a_pull_request_the_commit_before_is_the_base(self):
         self.assertEqual(self.measure("150 60", "151 60", pull=False)["p99"][0], "passed")
         self.assertIn("the base commit has 90", self.measure("90 60", "150 60", pull=False)["p99"][1])
+
+    def test_a_night_finds_what_an_earlier_merge_of_the_day_made_slower(self):
+        self.assertEqual(self.measure("90 60", "150 60", pull=False, then="x")["p99"][0], "passed")
+        self.assertIn("the base commit has 90", self.measure("90 60", "150 60", pull=False, then="x", night=True)["p99"][1])
 
     def test_a_program_is_not_measured_against_itself(self):
         """Where only the workflow differs, as when standards tries a new version: once is enough to know."""

@@ -44,6 +44,21 @@ def problems(text: str, root: Path | None = None) -> list[str]:
     return []
 
 
+class Keys(unittest.TestCase):
+    """What a repository may have written goes on being read: one that begins to use a key while it is there cannot be
+    planned at all once it has gone, and then nothing of it runs."""
+
+    NOW = {"tests/ci.toml": config.TOP_KEYS, "suite": config.SUITE_KEYS, "suite.nightly": config.NIGHTLY_KEYS, "suite.nightly.first": config.NIGHTLY_FIRST,
+           "suite.services": config.KNOWN_SERVICES, "build": config.BUILD_KEYS, "release": config.RELEASE_KEYS, "release.when": config.RELEASE_WHEN,
+           "release.packages": config.PACKAGES, "hygiene": config.HYGIENE_KEYS, "hygiene.forbid": config.FORBID_KEYS}
+
+    def test_no_key_and_no_value_is_ever_taken_away(self):
+        ever = json.loads((ROOT / "tests/keys.json").read_text())
+        for where, words in ever.items():
+            self.assertEqual(sorted(set(words) - set(self.NOW[where])), [], f"{where}: repositories may have this. Take nothing away from config.py or tests/keys.json")
+            self.assertEqual(sorted(set(self.NOW[where]) - set(words)), [], f"{where}: new, so add it to tests/keys.json, where it stays")
+
+
 class Config(unittest.TestCase):
     def test_the_spec_example_is_accepted(self):
         root = repo({"tests/services.yml": ""})
@@ -300,6 +315,38 @@ class Plan(unittest.TestCase):
         self.assertNotIn("mac", suites("release"))
         self.assertIn("mac", suites("nightly"))
         self.assertEqual(suites("one", one="mac"), {"mac"})
+
+    def test_a_release_does_not_wait_for_what_it_is_without(self):
+        text = 'version = 2\n[release]\nrun = "make it"\nwithout = [%s]\n[suite.lamp]\nrun = "make lamp"\n[suite.fuzz]\nrun = "make fuzz"'
+        root = repo({"tests/ci.toml": text % '"fuzz"'})
+        suites = lambda mode: {j["suite"] for j in plan.plan(root, mode)["jobs"]}
+        self.assertTrue({"lamp"} <= suites("release") and "fuzz" not in suites("release"))
+        for mode in ("pr", "main", "nightly"):
+            self.assertIn("fuzz", suites(mode))
+        with self.assertRaisesRegex(config.ConfigError, "release.without: no suite is named nope"):
+            plan.plan(repo({"tests/ci.toml": text % '"nope"'}), "pr")
+
+    def test_a_suite_of_the_night_has_every_system_there_and_none_before(self):
+        root = repo({"tests/ci.toml": 'version = 2\n[suite.server]\nrun = "make {system}"\nnightly = { systems = ["ubuntu", "fedora"], first = "night" }'})
+        on = lambda mode, **more: sorted(j["system"] for j in plan.plan(root, mode, **more)["jobs"] if j["suite"] == "server")
+        self.assertEqual([on("pr"), on("pr", before_merge=True), on("main")], [[], [], []])
+        self.assertEqual([on("nightly"), on("release")], [["fedora", "ubuntu"]] * 2)
+        self.assertEqual(on("one", one="server@fedora"), ["fedora"])
+
+    def test_a_nights_numbers_are_compared_with_the_last_green_night(self):
+        root = repo({"tests/ci.toml": 'version = 2\n[suite.speed]\nrun = "make speed"\nbudgets = "budgets.toml"\nnightly = "only"', "budgets.toml": "p99_ms = 100\n"})
+        out = root / "plan.json"
+
+        def since(mode, runs):
+            with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/app"}), mock.patch.object(standards.github, "get", side_effect=runs), \
+                    mock.patch.object(standards.merged, "released", return_value=None), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(standards.main(["--root", str(root), "plan", "--mode", mode, "--out", str(out)]), 0)
+            return json.loads(out.read_text()).get("since")
+        nights = {"schedule": [{"created_at": "2026-01-02T03:00:00Z", "head_sha": "older"}], "workflow_dispatch": [
+            {"created_at": "2026-01-03T03:00:00Z", "head_sha": "last", "display_title": "Nightly"}, {"created_at": "2026-01-04T03:00:00Z", "head_sha": "x", "display_title": "One suite, speed"}]}
+        self.assertEqual(since("nightly", lambda path, **q: {"workflow_runs": nights[q["event"]]}), "last")
+        self.assertIsNone(since("nightly", lambda path, **q: {"workflow_runs": []}))
+        self.assertIsNone(since("nightly", standards.github.Error(502, "no")))
 
     def test_what_main_runs_is_run_before_the_merge_where_the_owner_says_so(self):
         cfg = config.parse('version = 2\n[suite.a]\nrun = "x"\nnightly = true\n[suite.b]\nrun = "x"\nnightly = "only"\n'

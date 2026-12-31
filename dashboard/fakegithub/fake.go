@@ -633,6 +633,9 @@ func (g *GitHub) Job(run int64, j M) {
 	g.jobs[run] = append(g.jobs[run], j)
 }
 
+// Jobs are those of a run. Call it inside Set.
+func (g *GitHub) Jobs(run int64) []M { return g.jobs[run] }
+
 // Leave takes a repository away, as from the App. Call it inside Set.
 func (g *GitHub) Leave(repo string) {
 	g.repos = slices.DeleteFunc(slices.Clone(g.repos), func(r M) bool { return r["full_name"] == repo })
@@ -663,6 +666,9 @@ func (g *GitHub) Reconciled(repo string, id int64, conclusion, event, who, title
 		g.notes[id*10] = []M{{"annotation_level": "notice", "title": "x", "message": "y"}, {"annotation_level": "failure", "title": title, "message": message}}
 	})
 }
+
+// Notes are what a job said of itself. Call it inside Set.
+func (g *GitHub) Notes(job int64, all ...M) { g.notes[job] = all }
 
 // Issues are the open issues of a repository from now on.
 func (g *GitHub) Issues(repo string, all ...M) { g.Set(func() { g.issues[repo] = all }) }

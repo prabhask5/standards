@@ -53,7 +53,8 @@ def runs_in(s: Suite, mode: str, before_merge: bool = False) -> bool:
     if mode == "pr" and before_merge:
         mode = "main"
     if isinstance(s.nightly, dict):
-        return mode != "pr" or s.nightly.get("first", "pr") == "pr"
+        first = s.nightly.get("first", "pr")
+        return mode in ("nightly", "release") or first == "pr" or first == "main" and mode != "pr"
     return mode in ("nightly", "release") or s.nightly != "only" and not (s.nightly is True and mode == "pr")
 
 
@@ -139,8 +140,11 @@ def plan(root: Path, mode: str, history: dict[str, optimize.TestHistory] | None 
         wanted.setdefault(asked, []).extend([on] if on else [])
     if wanted:
         suites = {n: s for n, s in suites.items() if n in wanted}
+    without = cfg.release.get("without", [])
+    if gone := [n for n in without if not wanted and n not in suites]:
+        raise config.ConfigError([f"release.without: no suite is named {n}" for n in gone])
     if mode == "release":  # (GitHub may have no Mac for hours: what needs one is the night's, and no release waits for it)
-        suites = {n: s for n, s in suites.items() if "mac" not in s.devices}
+        suites = {n: s for n, s in suites.items() if "mac" not in s.devices and n not in without}
     seconds = seconds or {}  # what a job of each suite took lately, its build with it
     jobs: list[dict] = []
     skipped: list[str] = []

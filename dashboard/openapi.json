@@ -639,6 +639,12 @@
           "title": {
             "type": "string"
           },
+          "unplanned": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "url": {
             "type": "string"
           }
