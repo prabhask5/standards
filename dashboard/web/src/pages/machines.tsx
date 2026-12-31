@@ -187,7 +187,7 @@ const SourceRow = ({ of: x }: { of: Source }) => (
       </p>
       {x.hours && (
         <div class={`fuel ${x.hours.left < x.hours.of / 5 ? "low" : ""}`}>
-          <i style={{ width: `${(100 * x.hours.left) / x.hours.of}%` }} />
+          <i style={{ translate: `${(100 * x.hours.left) / x.hours.of - 100}%` }} />
         </div>
       )}
     </div>
@@ -259,7 +259,7 @@ export function MachinesPage() {
                 <span>{`Free minutes start over on ${dayOf(anew)}. A Mac uses ten a minute, and public repositories use none.`}</span>
               </p>
               <div class={`fuel ${left < included / 5 ? "low" : ""}`}>
-                <i style={{ width: `${(100 * left) / included}%` }} />
+                <i style={{ translate: `${(100 * left) / included - 100}%` }} />
               </div>
             </div>
             {left ? (
@@ -272,7 +272,11 @@ export function MachinesPage() {
             <div>
               <p class="title">Your Mac</p>
               <p class="under">
-                <span>{mac?.connected ? macSays(mac) : "Agents can try things on its iPhones"}</span>
+                {!mac && !yours.error ? (
+                  <span class="bone soon" />
+                ) : (
+                  <span>{mac?.connected ? macSays(mac) : "Agents can try things on its iPhones"}</span>
+                )}
               </p>
             </div>
             {mac?.connected ? <MacStands of={mac} /> : ICONS["after"]}

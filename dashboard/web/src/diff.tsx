@@ -71,7 +71,14 @@ class Piece {
   }
 }
 
-function piecesOf(patch: string, grammar: string): Piece[] {
+/** The pieces of the changes that show, which know their colours: what was coloured once is not seen without again. */
+const made = new Map<string, Piece[]>();
+let madeOf = "";
+function piecesOf(patch: string, file: string): Piece[] {
+  const name = `${file}\n${patch}`;
+  const had = made.get(name);
+  if (had) return had;
+  const grammar = grammarOf(file, patch);
   const raw = patch.split("\n");
   const rows = rowsOf(patch);
   const pieces: Piece[] = [];
@@ -82,6 +89,7 @@ function piecesOf(patch: string, grammar: string): Piece[] {
     pieces.push(new Piece(rows.slice(from, i), raw.slice(from, i), grammar));
     from = i;
   }
+  made.set(name, pieces);
   return pieces;
 }
 
@@ -130,7 +138,7 @@ function Patch({ text, file }: { text: string; file: string }) {
   const lines = useMemo(() => text.split("\n").length, [text]);
   const chunks = useMemo(() => {
     if (!seen.current) return [];
-    return piecesOf(text, grammarOf(file, text)).flatMap((piece) =>
+    return piecesOf(text, file).flatMap((piece) =>
       Array.from({ length: Math.ceil(piece.rows.length / CHUNK) }, (_, i) => ({ piece, from: i * CHUNK })),
     );
   }, [text, file, seen.current]);
@@ -165,10 +173,35 @@ function OneFile({ f }: { f: File }) {
   );
 }
 
+const PATIENCE = 400; // ms that the first lines wait for their colours
+/** Whether what is on the screen first has its colours: they came a moment after the lines, which was one more change. */
+function useColoured(files: File[] | undefined): boolean {
+  const first = files?.find((f) => f.patch);
+  const piece = first && piecesOf(first.patch!, first.filename)[0];
+  const ready = !piece?.grammar || !!piece.lines;
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!piece || ready) return;
+    let here = true;
+    const go = () => here && setLate(true);
+    void piece.colours().then(go);
+    const timer = window.setTimeout(go, PATIENCE);
+    return () => {
+      here = false;
+      window.clearTimeout(timer);
+    };
+  }, [piece]);
+  useEffect(() => () => made.clear(), []);
+  return ready || late;
+}
+
 /** What a pull request changes. It is asked for when somebody looks at it, not with the page. */
 export function Diff({ at }: { at: string }) {
+  if (madeOf !== at) made.clear();
+  madeOf = at;
   const { data, error, again } = useData<File[]>(`${at}/files`, (w) => w === `pull:${at.slice(6).replace(/\/(\d+)$/, "#$1")}`);
-  if (!data) return <Waiting like="diff" error={error} again={again} />;
+  const coloured = useColoured(data);
+  if (!data || !coloured) return <Waiting like="diff" error={data ? "" : error} again={again} />;
   if (!data.length)
     return (
       <Empty title="It changes nothing">

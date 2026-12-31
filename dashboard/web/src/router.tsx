@@ -1,7 +1,7 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { BASE } from "./mode";
-import { type Goes, moving } from "./motion";
+import { type Goes, letsGo, moving, stays, turning } from "./motion";
 import { PLACES } from "./places";
 
 const moved = "moved";
@@ -41,6 +41,7 @@ export function go(to: string, instead = false, how: Goes = "in") {
     } catch {
       return; // Safari takes a hundred of them in half a minute
     }
+    stays();
     return tell();
   }
   left.set(here, window.scrollY);
@@ -49,6 +50,8 @@ export function go(to: string, instead = false, how: Goes = "in") {
   within = how === "in";
   announce();
   moving(how, () => {
+    turning();
+    letsGo();
     tell();
     window.scrollTo(0, 0);
   });
@@ -82,6 +85,8 @@ window.addEventListener("popstate", (e) => {
   const shownAlready = (e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition;
   announce();
   moving(shownAlready ? "" : goes, () => {
+    turning();
+    letsGo();
     tell();
     // (what is drawn from memory is there at once; a page that is read first grows until it is long enough)
     const until = Date.now() + 1500;
