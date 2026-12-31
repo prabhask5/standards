@@ -381,7 +381,8 @@ def cmd_release(args) -> int:
                 print("This repository releases nothing: tests/ci.toml has no [release].")
                 return 2
             repo = github.here(root)
-            release._gh("workflow", "run", "ci.yml", "-R", repo, "-f", "mode=release", "-f", f"release={args.what}")
+            # (over REST: `gh workflow run` wants GraphQL, which a session on claude.ai has not)
+            github.call("POST", f"repos/{repo}/actions/workflows/ci.yml/dispatches", {"ref": github.get(f"repos/{repo}")["default_branch"], "inputs": {"mode": "release", "release": args.what}})
             print(f"The release run starts. `gh run watch -R {repo}` follows it, and nothing is published when a check fails.")
             return 0
         if args.what == "rehearse":
