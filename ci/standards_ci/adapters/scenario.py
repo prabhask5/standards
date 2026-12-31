@@ -30,7 +30,9 @@ def run(ctx: Context, only: list[str] | None = None, host: machines.Host | None 
     again = f"standards run {ctx.suite.name} --on ci" + (f" --system {ctx.system}" if ctx.system else "")
 
     def machine(name: str) -> machines.Machine:
+        nonlocal ends
         if name not in up:
+            began = time.monotonic()
             m = host.machine(name, named[name])
             ctx.bench.step(f"the machine {name} ({named[name]})", m.make, tries=2, pause=10)
             up[name] = m
@@ -39,12 +41,14 @@ def run(ctx: Context, only: list[str] | None = None, host: machines.Host | None 
             m.run("command -v restorecon >/dev/null 2>&1 && restorecon -R /usr/local/bin; true", limit=60)  # the label of its place
             for f in plan.files:
                 m.put(f, f"/root/{f.name}")
+            ends += time.monotonic() - began  # (getting a machine ready takes one minute or ten, and none of the steps')
         return up[name]
 
     for step in plan.steps:
         if step.only and named[step.on] not in step.only:
             continue
         m = machine(step.on)
+        source = machine(step.source) if step.action == "copy" else None
         started, left = time.monotonic(), max(30, ends - time.monotonic())
         print(f"standards: {step.name}", flush=True)
         if step.action == "remove":
@@ -55,7 +59,7 @@ def run(ctx: Context, only: list[str] | None = None, host: machines.Host | None 
             ctx.bench.step(f"{step.on} again after a reboot", m.reboot, tries=1)
             done = shell.Done(0, "", time.monotonic() - started)
         elif step.action == "copy":
-            done = machines.carry(machine(step.source), m, step.what)
+            done = machines.carry(source, m, step.what)
         elif step.action == "until":
             while True:
                 done = m.run(step.what, limit=min(left, step.within), env=env)
@@ -80,7 +84,7 @@ def run(ctx: Context, only: list[str] | None = None, host: machines.Host | None 
         t.file = ctx.rel(str(file or plan.file))
         t.output = shell.tail(done.output, 80, 8000)
         said = [x.strip() for x in shell.clean(done.output).splitlines() if x.strip() and not x.startswith("+")]
-        t.message = f"it did not come true in {step.within} s" if step.action == "until" else (said[-1][:300] if said else f"ended with {done.code}")
+        t.message = f"it did not come true in {step.within} s" if step.action == "until" else f"ran out of time after {t.seconds:.0f} s" if done.timed_out else (said[-1][:300] if said else f"ended with {done.code}")
         try:
             (ctx.out / "services.log").write_text("\n".join(x.said() for x in up.values()))
         except (OSError, Failed) as e:

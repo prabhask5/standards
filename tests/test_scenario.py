@@ -123,8 +123,9 @@ class Stand(machines.Machine):
 
     def run(self, command, limit=None, env=None):
         self.host.did.append(f"{self.name}$ {command}")
+        self.host.limits.append((command, limit))
         self.host.env = env or self.host.env
-        return next((shell.Done(code, said, 0.1) for word, code, said in self.host.answers if word in command), shell.Done(0, "", 0.1))
+        return next((shell.Done(code, said, 0.1, timed_out=code == 124) for word, code, said in self.host.answers if word in command), shell.Done(0, "", 0.1))
 
     def put(self, file, to, mode=None):
         self.host.did.append(f"{self.name} < {to}")
@@ -139,12 +140,12 @@ class Stand(machines.Machine):
 
 
 class Running(Case):
-    def go(self, text=GOOD, system=None, answers=(), lost=False, only=None):
+    def go(self, text=GOOD, system=None, answers=(), lost=False, only=None, limit=None):
         self.load(text)
         suite = config.Suite("restore", machines="tests/e2e/s.toml", runner="scenario")
-        self.ctx = adapters.Context(self.root, self.root, self.root, suite, system=system, bench=providers.Bench())
+        self.ctx = adapters.Context(self.root, self.root, self.root, suite, system=system, bench=providers.Bench(), limit=limit)
         host = machines.Host(self.ctx)
-        host.did, host.answers, host.lost, host.env = [], answers, lost, {}
+        host.did, host.answers, host.lost, host.env, host.limits = [], answers, lost, {}, []
         host.machine = lambda name, sys_: host.made.append(m := Stand(host, name, sys_)) or m
         self.host = host
         carry, runs.PAUSE = machines.carry, 0
@@ -173,6 +174,18 @@ class Running(Case):
         t, = out.tests
         self.assertEqual((t.verdict, t.message, t.file, t.command), ("failed", "no space left", "tests/e2e/make.sh", "standards run restore --on ci"))
         self.assertIn("x.service failed", (self.root / "services.log").read_text())
+
+    def test_making_a_machine_takes_nothing_of_the_steps_time(self):
+        now = [0.0]
+        with mock.patch.object(Stand, "make", lambda m: now.__setitem__(0, now[0] + 700)), mock.patch.object(runs.time, "monotonic", lambda: now[0]):
+            self.go(system="ubuntu-to-fedora", limit=1200)
+        given = dict(self.host.limits)
+        self.assertEqual((given["/root/make.sh --all"], given["echo here"]), (1200, 1200))
+
+    def test_a_step_that_was_ended_says_that_its_time_was_over(self):
+        t, = self.go(answers=[("make.sh", 124, "half of it\n")]).tests
+        self.assertEqual(t.verdict, "timed-out")
+        self.assertRegex(t.message, r"^ran out of time after \d+ s$")
 
     def test_until_waits_and_then_says_so(self):
         out = self.go(answers=[("lamp verify", 1, "not yet\n")])
@@ -209,7 +222,7 @@ class Left(Case):
 
         def provide(ctx, bench, install=True):
             self.host = host = ctx.host = machines.Host(ctx)
-            host.did, host.answers, host.lost, host.env = [], answers, False, {}
+            host.did, host.answers, host.lost, host.env, host.limits = [], answers, False, {}, []
             host.machine = lambda name, system: host.made.append(m := Stand(host, name, system)) or m
             bench.undo.append(host.close)
 
