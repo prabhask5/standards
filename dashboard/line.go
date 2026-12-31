@@ -269,8 +269,8 @@ func (ls *Lines) tidy(now time.Time) {
 		if l.mine && l.ended.IsZero() {
 			ls.tidyMac(l, now)
 		}
-		if l.queued() && !l.own && now.Sub(l.last) > placeKept {
-			l.over("left", "nobody asked for it for ten minutes, so the place went to whoever came after")
+		if l.queued() && !l.own && now.Sub(l.last) > keptFor(l.system) {
+			l.over("left", "nobody asked for it for "+spoken(keptFor(l.system))+", so the place went to whoever came after")
 			ls.write(l)
 		}
 		if !l.ended.IsZero() && now.Sub(l.ended) > keptAfter {
@@ -289,6 +289,7 @@ func (s *Server) lineRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST "+at+"/hello", s.lineHello)
 	m.HandleFunc("POST "+at+"/away", s.lineAway)
 	m.HandleFunc("POST "+at+"/wait", s.lineWaits)
+	m.HandleFunc("POST "+at+"/do", s.lineDoes)
 	// The machine's.
 	m.HandleFunc("POST "+at+"/state", s.lined(false, s.lineState))
 	m.HandleFunc("POST "+at+"/next", s.lined(false, s.lineNext))
@@ -366,7 +367,7 @@ func (s *Server) lineRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	on, no, err := s.places(r.Context(), want)
 	if err == nil && len(no) == 0 && s.ahead(want) { // whoever waits goes first
-		no = []notNow{{title: "GitHub", why: "others wait for one"}}
+		no = []notNow{{title: "GitHub", why: s.before(want)}}
 	}
 	if err != nil {
 		slog.Warn("whether there is room for a machine is not known", "error", err)

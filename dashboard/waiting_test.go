@@ -88,7 +88,7 @@ func TestWhoeverFindsNoMachineWaitsAndGetsOneInTurn(t *testing.T) {
 		Why         string
 	}
 	w.ciWaits(false)
-	if w.line("GET", "/hooks/machines?system=linux&private=false&away=true", "", nil, &room); room.Room || room.Never || room.Why != "others wait for one" {
+	if w.line("GET", "/hooks/machines?system=linux&private=false&away=true", "", nil, &room); room.Room || room.Never || room.Why != "atlas waits for the next one" {
 		t.Errorf("%+v", room)
 	}
 	w.s.gives(context.Background())

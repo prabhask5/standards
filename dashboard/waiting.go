@@ -22,6 +22,7 @@ import (
 
 const (
 	placeKept   = 10 * time.Minute // nobody asked for it any more
+	macKept     = 35 * time.Minute // … for a Mac: whoever asks for one goes on with other work, and comes back
 	placesMost  = 60
 	turnsEvery  = 10 * time.Second // what changes a turn rings; this is for what does not
 	askedAgain  = time.Minute
@@ -128,6 +129,31 @@ func (s *Server) placeOf(l *line) *Place {
 }
 
 // ahead says whether somebody waits already for what is wanted.
+// before says who is ahead of whoever asks now: how many, and who has the next turn.
+func (s *Server) before(x wanted) string {
+	s.lines.mu.Lock()
+	defer s.lines.mu.Unlock()
+	n, first := 0, ""
+	for _, l := range s.lines.inLine() {
+		if l.system == x.system {
+			if n++; first == "" {
+				first = short(l.repo)
+			}
+		}
+	}
+	if n < 2 {
+		return first + " waits for the next one"
+	}
+	return fmt.Sprintf("%d wait for one, %s first", n, first)
+}
+
+func keptFor(system string) time.Duration {
+	if system == "macos" {
+		return macKept
+	}
+	return placeKept
+}
+
 func (s *Server) ahead(x wanted) bool {
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()

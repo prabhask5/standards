@@ -52,6 +52,17 @@ standards iphone open empty --picture .qa/pictures/empty.png   # at a step of it
 
 On a Mac with Xcode it opens there. Anywhere else a [machine](machines.md) of GitHub's is started, a Mac that stays while it is used, and `standards machine run --mac -- 'axe tap --label Add --udid $SIMULATOR_UDID'` taps in it.
 
+## The app from a checkout
+
+```
+standards iphone apps          # its versions, what is being signed, which iPhones have it, what is in the way
+standards iphone try 12        # sign what pull request 12 makes of it, to install beside the real app
+standards iphone send          # ring your iPhones: a press there installs it. With 12: what that pull request makes
+standards iphone back 1.4.0    # an earlier version comes out again, as the next one
+```
+
+The dashboard does what its buttons do. Nobody signs in for it: whoever may write to the repository shows that with a name pushed there, which the dashboard takes away again. A merge or a release cannot be asked for this way.
+
 ## `[iphone]` in `tests/ci.toml`
 
 ```toml

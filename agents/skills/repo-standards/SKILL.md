@@ -1,13 +1,13 @@
 ---
 name: repo-standards
-description: Audit a repository against the repository standard and bring it up to it in one pull request — public-facing README, MIT LICENSE, CLAUDE.md, a complete ARCHITECTURE.md deep dive, tests that standards finds and runs, Dockerfile or install.sh, docs/development.md with dev/ infrastructure, the pre-push hook, and removal of internal artifacts. Use when creating a new repository, when a "Repository standards" issue appears, or when asked to clean up a repo or make it public-ready.
+description: Audit a repository against the repository standard and bring it up to it in one pull request — public-facing README, MIT LICENSE, CLAUDE.md, a complete ARCHITECTURE.md deep dive, tests that standards finds and runs, Dockerfile or install.sh, docs/development.md with dev/ infrastructure, the pre-push hook, and removal of internal artifacts. Use when a "Repository standards" issue appears, or when asked to clean up a repo or make it public-ready.
 ---
 
 # Repository standard
 
 Every repository of an account that follows the standard meets it. This skill is part of the standard's agent kit: the standards repository (below, `<kit>`) is three folders up from this file, and every link below points into it, so what you read is the standard as it is in the kit. Whose it is, `.github/workflows/ci.yml` of the repository you are in says: `uses: <owner>/<standards>/…`. What that owner chose (`owner`, `license_holder` and exceptions) is in `standard.toml` there, over [`defaults.toml`](../../../defaults.toml). The standard has three layers; the repository owns two, and this skill owns the third:
 
-- **Settings** (squash-only, pull requests by collaborators only, the default-branch ruleset requiring `ci / required`, the secrets every repository gets): applied by the [reconciler](../../../reconcile/reconcile.py), within seconds of creating a repository where there is a [dashboard](../../../docs/dashboard.md), otherwise at the next six-hourly run. This skill never changes settings by hand.
+- **Settings** (squash-only, pull requests by collaborators only, the default-branch ruleset requiring `ci / required`, the secrets every repository gets): applied by the [reconciler](../../../reconcile/reconcile.py), within a minute or two of `standards join` where there is a [dashboard](../../../docs/dashboard.md), otherwise at the next six-hourly run. This skill never changes settings by hand.
 - **CI and releases**: [standards](../../../README.md) itself. A repository has the workflow file [`templates/ci.yml`](../../../templates/ci.yml), the same everywhere, and says in `tests/ci.toml` only what standards cannot see.
 - **Files**: this skill. Written for *this* repository, in public-facing language.
 
@@ -106,8 +106,4 @@ The standard's audit names the first four where the names of the files tell that
 
 ## A new repository
 
-`gh repo create <owner>/<name> --private --description "<one sentence>"` (or `--public`; on GitHub's Free plan a private repository gets no rulesets). Nothing else has to be done or merged: within a minute or two (the dashboard starts the reconciler; without one at the next six-hourly run, or with `standards setup <name>`) its default branch has the workflow file, the pre-push hook and a LICENSE, and the settings and the ruleset are there. An empty repository gets its first commit this way, and one with code keeps all of it.
-
-- **Push code you already have first, or start from what is there**: `git pull --rebase` before the first push, and from then on by pull request, because the default branch takes nothing else.
-- What only the repository can say (its description, README, CLAUDE.md, ARCHITECTURE.md) is in its issue "Repository standards". Write it with this skill.
-- A repository that already has other CI gets a pull request instead, which merges by itself once `ci / required` passed; take the old CI apart with this skill.
+It does not join the standard by itself. The [`standards-repository`](../standards-repository/SKILL.md) skill makes one and has standards take it in (`standards join`); what only the repository can say is then written with this skill.

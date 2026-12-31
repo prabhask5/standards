@@ -34,6 +34,7 @@ from .adapters import scenario as scenario_suites
 VERSION = 1
 SYSTEMS = {"linux": "ubuntu-24.04", "macos": apple.LABEL}
 IDLE = 10 * 60          # seconds without a command
+FIRST = 15 * 60         # … and so much longer before the first one on a Mac: whoever asked went on with other work
 LONGEST = 350 * 60      # GitHub ends a job after six hours: before that it ends by itself
 STAYS = 30 * 24 * 3600  # one of another service: until the dashboard has no use for it
 GRACE = 20              # seconds the worker has to end when it is told to
@@ -202,6 +203,9 @@ def needs(root: Path, system: str) -> dict:
                "builds": [], "release": s.release.get("packages", []) if s.release and system == "linux" else None, "limit_s": 60, "runs_on": SYSTEMS[system], "shard": [1, 1]}
         jobs.append((s, runner.entry(root, one)))
     first = lambda key: next((e[key] for _, e in jobs if e[key]), "")
+    if system == "macos":  # (for Xcode and an iPhone: what else a command there needs, it fetches itself, and is not waited for)
+        return {"id": "machine", "machine": True, "tier": 1, "runs_on": SYSTEMS[system], "node": first("node"), "go": first("go"), "tools": "", "machines": False, "docker": False,
+                "cache": "", "cache_of": "", "cache_paths": "", "jobs": ""}
     weight = {"nextest": 5, "playwright": 4, "package-scripts": 3, "go": 2}
     heavy = max((x for x in jobs if x[1]["cache"]), key=lambda x: weight.get(x[0].runner, 1), default=None)
     return {"id": "machine", "machine": True, "tier": 1, "runs_on": SYSTEMS[system], "node": first("node"), "go": first("go"),
@@ -243,6 +247,7 @@ def prepare(root: Path, system: str, out: Path, away: bool = False) -> tuple[dic
             env["PATH"] = os.pathsep.join([f"{android}/emulator", f"{android}/platform-tools", f"{android}/cmdline-tools/latest/bin", env["PATH"]])
     if system == "macos":
         apple.prepare(whole, bench)
+        return env, bench
     for s in suites(root):
         ctx, r = base(s), s.runner or ""
         here = lambda f: (ctx.dir / f).is_file()
@@ -391,6 +396,8 @@ def run(root: Path) -> str:
         tell("preparing", doing="the worker")
         command = program(k.get("program"), here / "bin")
         (here / "alive").touch()
+        if k["system"] == "macos" and not k.get("away"):
+            os.utime(here / "alive", (time.time() + FIRST,) * 2)
         whole = {**{n: v for n, v in os.environ.items() if not NOT_ITS.match(n)}, **env, "MACHINE_ADDRESS": k["address"], "MACHINE_KEY": k["key"], "MACHINE_FOLDER": str(root.resolve()),
                  "MACHINE_SYSTEM": k["system"], "MACHINE_ENDS": str(k["ends"]), "MACHINE_ALIVE": str(here / "alive"),
                  **({"MACHINE_AWAY": "1"} if k.get("away") else {})}

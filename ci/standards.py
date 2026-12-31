@@ -8,6 +8,7 @@ On a developer's machine or an agent's:
     standards why RUN                  the failures of any run (its number or its address)
     standards run SUITE [TEST …]       one suite, or some of its tests, as CI runs it (--on ci: on GitHub's machines)
     standards machine run -- COMMAND   any command on a machine of GitHub's that stays, with this checkout (--mac: a Mac)
+    standards join                     hold this repository to the standard, from a checkout of it
     standards review                   what to give a fresh agent that reviews the change
     standards suites                   the repository's suites, and what is wrong in tests/ci.toml
     standards tidy [DIR]               remove build output nobody uses, below a folder
@@ -36,7 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from standards_ci import adapters, agents, backends, changes, config, coverage, discover, github, hired, history, iphone, job, live, looks, machine, merged, mymac, night, providers, release, remote, report, review, runner, setup, signing, standard, tidy, uses, wait, worker  # noqa: E402
+from standards_ci import adapters, agents, backends, changes, config, coverage, desk, discover, github, hired, history, iphone, job, live, looks, machine, merged, mymac, night, providers, release, remote, report, review, runner, setup, signing, standard, tidy, uses, wait, worker  # noqa: E402
 from standards_ci import plan as planner  # noqa: E402
 from standards_ci.adapters import iphone as iphone_suites  # noqa: E402
 
@@ -150,19 +151,25 @@ def cmd_why(args) -> int:
     if not m:
         print("Which run? Its number, or its address on GitHub.", file=sys.stderr)
         return 2
-    repo = m.group(1) or github.here(root_of(args.root))
+    repo, began = m.group(1) or github.here(root_of(args.root)), time.monotonic()
+    tell = lambda text: print(text, file=sys.stderr, flush=True)
+    tell(f"Asking GitHub about run {m.group(2)} of {repo} …")
     run = github.get(f"repos/{repo}/actions/runs/{m.group(2)}")
     seen: set[int] = set()
     try:
-        failed = report.failures({"jobs": wait.records(repo, run["id"], seen)})
+        failed = report.failures({"jobs": wait.records(repo, run["id"], seen, tell)})
     except github.Error as e:
         if e.status:
             raise
+        tell("What the jobs left cannot be fetched from here: reading the pull request's comment instead …")
         failed = wait.from_comment(repo, run["head_sha"])
+    if not failed and run["conclusion"] != "success":
+        tell("No test failed in what is there: looking at each check …")
     failed = failed or wait.noted(repo, run["head_sha"], set())
     print(f"{repo} {run['head_sha'][:7]}, {run['event']}: {run['conclusion'] or run['status']}  {run['html_url']}\n")
     for n, f in enumerate(failed, 1):
         print(wait.say(f, n))
+    tell(f"Read in {time.monotonic() - began:.0f} s")
     print(f"{len(failed)} failed." if failed else "Nothing of the repository's failed.")
     if not failed and run["conclusion"] == "failure":  # a step of the pipeline's own, publishing for one
         for j in github.every(f"repos/{repo}/actions/runs/{run['id']}/jobs", "jobs"):
@@ -210,6 +217,14 @@ def cmd_iphone(args) -> int:
         print(f"\n{name} opens, keeps notes, has a demo and knows when it is old. Its pull request builds and tests it; `standards suites` says with what.")
     elif args.what == "open":
         return cmd_iphone_open(root, args)
+    elif args.what in ("apps", "try", "send", "back"):
+        pull = 0
+        if getattr(args, "pull", ""):
+            pull = int(args.pull.lstrip("#")) if args.pull.lstrip("#").isdigit() else 0
+            if not pull:
+                print("Which pull request? Its number.", file=sys.stderr)
+                return 2
+        return desk.guarded(lambda: desk.does(root, "app" if args.what == "apps" else args.what, pull=pull, version=getattr(args, "version", "")))
     elif args.what == "before":  # in CI, before anything of the repository runs
         print("Main's pictures are here." if looks.before(os.environ["GITHUB_REPOSITORY"], Path(args.to)) else "Main has no pictures yet.")
     elif args.what == "pictures":
@@ -721,6 +736,7 @@ def _options_machine(z) -> None:
 
     def where(q):
         q.add_argument("--long", action="store_true", help="it may take longer than the 5 hours 50 a machine of GitHub's stays: one of another service, where the owner connected any")
+        q.add_argument("--wait", type=_long, metavar="TIME", help="how long to wait for it: 10m, at most 1h; 0m for as long as it takes. A Mac is waited for 3 minutes unless you say; it stays asked for, and the same command later goes on with it")
         q.add_argument("--no-wait", action="store_true", help="where none is free, end with 3 at once and do not wait in line")
         q.add_argument("--on", default="", metavar="SERVICE", help="where a new one comes from: github, freestyle or instabox (GitHub, else what has room)")
     x = one("run", "runs a command there as if it ran here: starts the machine if there is none, sends the checkout as it is, gives back output and exit code")
@@ -769,6 +785,13 @@ def _options_iphone(o) -> None:
     op.add_argument("--on", default="", choices=[mymac.WORD], help="on the owner's own Mac")
     op.add_argument("--picture", default="", metavar="FILE", help="also photograph it, into this file of the repository")
     phone.add_parser("setup", help="once for all apps: Apple's key, with which they are signed for your iPhones").add_argument("--again", action="store_true", help="ask for everything anew")
+    phone.add_parser("apps", help="this repository's app: its versions, what is being signed, which iPhones have it")
+    x = phone.add_parser("try", help="sign what a pull request makes of the app, to install it beside the real one")
+    x.add_argument("pull", metavar="PULL")
+    x = phone.add_parser("send", help="ring the owner's iPhones: a press there installs the app, or what a pull request makes of it")
+    x.add_argument("pull", nargs="?", default="", metavar="PULL")
+    x = phone.add_parser("back", help="an earlier version comes out again, as the next one")
+    x.add_argument("version", metavar="VERSION")
     b = phone.add_parser("before")
     b.add_argument("--to", required=True)
     k = phone.add_parser("pictures")
@@ -876,6 +899,7 @@ COMMANDS = [
     ("review", cmd_review, _options_review, "what to give a fresh agent that reviews the change"),
     ("suites", cmd_suites, None, "the repository's suites"),
     ("hello", cmd_hello, None, ""),
+    ("join", lambda args: desk.join(root_of(args.root), args.name), lambda j: j.add_argument("name", nargs="?", default="", metavar="REPOSITORY", help="only to be sure which one is meant"), "hold this repository to the standard: its settings, its CI"),
     ("iphone", cmd_iphone, _options_iphone, "an iPhone app of this repository, installed without the App Store"),
     ("tidy", cmd_tidy, _options_tidy, "remove build output nobody uses, below a folder"),
     ("agents", cmd_agents, _options_agents, "tell the agents of this computer how standards works"),

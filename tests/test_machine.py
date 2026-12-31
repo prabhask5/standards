@@ -211,7 +211,8 @@ class Needs(unittest.TestCase):
         self.assertEqual((got["go"], got["runs_on"], got["docker"], got["machine"]), ("dashboard/go.mod", "ubuntu-24.04", True, True))
         self.assertTrue(got["node"].endswith("package.json"))
         self.assertIn("ms-playwright", got["cache_paths"])
-        self.assertEqual(machine.needs(ROOT, "macos")["runs_on"], apple.LABEL)
+        mac = machine.needs(ROOT, "macos")  # Xcode and an iPhone are what it is for: nobody waits for the rest there
+        self.assertEqual((mac["runs_on"], mac["tools"], mac["docker"], mac["cache"], mac["jobs"]), (apple.LABEL, "", False, "", ""))
 
     def test_it_can_make_the_release_a_suites_machines_install(self):
         """`machine up` of such a suite builds the packages first."""

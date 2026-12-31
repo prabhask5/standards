@@ -66,6 +66,7 @@ def session(root: Path) -> hired.One:
     try:
         got = hired.ask("POST", f"{at}/hooks/machines/{id_}/mac", data=json.dumps({"repository": repo, "session": print_, "branch": branch}).encode())
     except hired.Refused:
+        hired.unshows(one, id_, print_)
         one.forget()
         raise
     one.keep(title=got["name"], list=got["list"], apps=got["apps"])

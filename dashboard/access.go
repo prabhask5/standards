@@ -182,15 +182,22 @@ func browserOf(agent string) string {
 	return name + " on " + on
 }
 
-// who is what a request comes from: a browser or a token, or neither.
+// who is what a request comes from: a browser, a token or an agent (agents.go), or none of them.
 type who struct {
 	browser *Browser
 	token   *Token
+	agent   *Agent
 }
 
-func (w who) in() bool { return w.browser != nil || w.token != nil }
+func (w who) in() bool { return w.browser != nil || w.token != nil || w.agent != nil }
+
+// whoIs is where a request that this program puts to itself has who it is for (mcp.go). Nothing from outside gets there.
+type whoIs struct{}
 
 func (s *Server) who(r *http.Request) (who, error) {
+	if w, is := r.Context().Value(whoIs{}).(who); is {
+		return w, nil
+	}
 	word, cookie := token(r)
 	if word == "" {
 		return who{}, nil
