@@ -1260,8 +1260,23 @@ type ghCheck struct {
 	URL        string    `json:"html_url"`
 	Ended      time.Time `json:"completed_at"`
 	App        struct {
+		ID   int64  `json:"id"`
 		Slug string `json:"slug"`
 	} `json:"app"`
+}
+
+// others is whether a check of the gate's name is another App's: of the one the dashboard had before, above all. The
+// rules ask for the one it has now, so such a check says nothing.
+func (w *Watcher) others(g ghCheck) bool {
+	own := w.ownApp()
+	return g.Name == gateCheck && own != 0 && g.App.ID != 0 && g.App.ID != own
+}
+
+func (w *Watcher) ownApp() int64 {
+	if v, err := w.store.Settings(); err == nil && v.App != nil {
+		return v.App.ID
+	}
+	return 0
 }
 
 func checkOf(g ghCheck) Check {
@@ -1335,7 +1350,7 @@ func (w *Watcher) checks(ctx context.Context, repo, commit string) ([]Check, err
 	}
 	var out []Check
 	for _, g := range all {
-		if c := checkOf(g); c.State != "skipped" {
+		if c := checkOf(g); c.State != "skipped" && !w.others(g) {
 			out = append(out, c)
 		}
 	}

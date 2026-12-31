@@ -772,7 +772,7 @@ The interface is kept in the browser by its service worker (`web/sw/worker.ts`),
 
 The job `required` takes seconds, but it is a job: while all of the account's machines are busy it waits for one like any test, and a pull request that is green waits with it. The dashboard hears every job end, so it says the same without a machine (`gate.go`). *GitHub's small runners were no way out: they count among the same twenty.*
 
-- **What it says** is a check of its App on the pull request's commit, `standards / required`. It is green as soon as nothing but the job `required` is left and every other job passed. Where any of them did not, or `collect` or `again` has work, it says what the job says, once that has run: only the job reads the records. The job still runs, for the report, the comment and the history.
+- **What it says** is a check of its App on the pull request's commit, `standards / required`. It is green as soon as nothing but the job `required` is left and every other job passed. Where any of them did not, or `collect` or `again` has work, it says what the job says, once that has run: only the job reads the records. The job still runs, for the report, the comment and the history. After a change of App (`standards setup dashboard`) the new one says it again on every open pull request: *the rules ask for its word alone, and one that was green before would wait for ever.*
 - **When**: at the event that ends a job, and every 15 seconds for what no event told.
 - **Only where the App may.** Writing checks is a permission the first Apps were made without. Settings says what to allow; until then everything is as it was.
 - **The branch rule follows** ([the ruleset](#the-reconciler)), and goes back to the job's check when the dashboard is gone.

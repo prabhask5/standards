@@ -52,6 +52,7 @@ type GitHub struct {
 	Going       int64 // the run that is going on
 	commits     []M
 	Channel     string
+	Speaks      int64               // the App whose checks are made
 	Refuse      int                 // so many merges are refused for the moment
 	OldFlow     bool                // every ci.yml is from before a nightly could be checked
 	Own         string              // the owner's settings: standard.toml of their standards repository
@@ -490,7 +491,7 @@ func (g *GitHub) routes() {
 		}
 		var in M
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		in["id"], in["completed_at"], in["app"], in["html_url"] = g.id()+99000, time.Now().UTC(), M{"slug": "dash"}, in["details_url"]
+		in["id"], in["completed_at"], in["app"], in["html_url"] = g.id()+99000, time.Now().UTC(), M{"slug": "dash", "id": g.Speaks}, in["details_url"]
 		sha := in["head_sha"].(string)
 		g.checks[sha] = append(g.checks[sha], in)
 		answer(w, 201, in)
