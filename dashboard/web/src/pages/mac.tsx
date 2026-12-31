@@ -506,6 +506,42 @@ const MAY: Record<string, string> = {
 /** What goes with another word above. */
 const WITH = /^(npm|node|up|open|iphone (type|swipe|home|night|text|motion|signal|record|screen))$/;
 
+/** A number with a button at each side. */
+function Count(at: {
+  of: number;
+  unit?: string;
+  least: number;
+  most: number;
+  step: number;
+  less: string;
+  more: string;
+  set: (to: number) => void;
+}) {
+  return (
+    <span class="count">
+      <button
+        type="button"
+        class="button"
+        aria-label={at.less}
+        disabled={at.of <= at.least}
+        onClick={() => at.set(Math.max(at.least, at.of - at.step))}
+      >
+        −
+      </button>
+      <b>{`${at.of}${at.unit ?? ""}`}</b>
+      <button
+        type="button"
+        class="button"
+        aria-label={at.more}
+        disabled={at.of >= at.most}
+        onClick={() => at.set(Math.min(at.most, at.of + at.step))}
+      >
+        +
+      </button>
+    </span>
+  );
+}
+
 export function MacSettingsPage() {
   const { data: m, error, again, put } = useMac();
   const how = useRef<HTMLDialogElement>(null);
@@ -540,27 +576,19 @@ export function MacSettingsPage() {
         <Row name="What happens on it" says={<MacStands of={m} />} to="/machines/mac" />
         <Row name="Versions" says={`macOS ${s.macos}, Xcode ${s.xcode || "missing"}, iOS ${s.ios || "missing"}`} />
         <Row name="iPhones at once" says={`Suggested: ${m.suggested}, for ${gb(s.memory)} of memory`}>
-          <span class="count">
-            <button
-              type="button"
-              class="button"
-              aria-label="One less"
-              disabled={m.set.phones < 2}
-              onClick={() => set({ phones: m.set.phones - 1 })}
-            >
-              −
-            </button>
-            <b>{m.set.phones}</b>
-            <button
-              type="button"
-              class="button"
-              aria-label="One more"
-              disabled={m.set.phones > 11}
-              onClick={() => set({ phones: m.set.phones + 1 })}
-            >
-              +
-            </button>
-          </span>
+          <Count of={m.set.phones} least={1} most={12} step={1} less="One less" more="One more" set={(phones) => set({ phones })} />
+        </Row>
+        <Row name="Room on its disk" says={`${gb(s.ours)} used now. What nobody uses goes first`}>
+          <Count
+            of={m.set.disk}
+            unit=" GB"
+            least={5}
+            most={1000}
+            step={5}
+            less="5 GB less"
+            more="5 GB more"
+            set={(disk) => set({ disk })}
+          />
         </Row>
         {s.battery >= 0 && (
           <Row

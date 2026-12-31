@@ -52,7 +52,7 @@ export class MacWorld {
       name: "Alex's MacBook Pro",
       since: checked ? ago(3 * 24 * 60 * MINUTE) : ago(0),
       state: "idle",
-      set: { phones: 3, battery: false, off: [] },
+      set: { phones: 3, battery: false, disk: 20, off: [] },
       says: {
         version: "4f1c2ab",
         chip: "Apple M4 Pro",
@@ -165,7 +165,7 @@ export class MacWorld {
       .sort((a, b) => b.began.localeCompare(a.began));
 
   page(): Mac {
-    const none: MacSettings = { phones: 3, battery: false, off: [] };
+    const none: MacSettings = { phones: 3, battery: false, disk: 20, off: [] };
     const past = this.all((c) => c.state !== "runs" && c.state !== "waits");
     const works = this.all((c) => c.state === "runs");
     const week = new Map<string, { repo: string; commands: number; seconds: number; part: number }>();

@@ -10,6 +10,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -362,6 +364,78 @@ class WhatAPageShows(unittest.TestCase):
 
     def test_nothing_is_nothing(self):
         self.assertEqual(self.read(), [])
+
+
+class Room(unittest.TestCase):
+    """No more of the disk than its owner allows."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        for name, to in {"AT": d.name, "HOME": d.name, "scratch": lambda word: [], "log": lambda *_: None}.items():
+            p = mock.patch.object(bridge, name, to)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(bridge, "weighs", lambda *all_: sum(self.gb.get(n, 0) for n in {os.path.basename(f) for f in all_}) if all_[0] != d.name else self.tools + sum(self.gb[i] for i in self.b.sessions))
+        p.start()
+        self.addCleanup(p.stop)
+        self.gb, self.tools = {}, 2
+        self.b = bridge.Bridge({"address": "http://localhost", "key": "FAKE", "allowed": []})
+        self.b.tells = self.b.look = lambda: None
+        self.b.set = {"disk": 10}
+
+    def session(self, id_, gb, ago=600, **more):
+        s = self.b.sessions[id_] = bridge.Session(self.b, id_, "alex/" + id_)
+        s.asked, self.gb[id_] = time.time() - ago, gb
+        for k, v in more.items():
+            setattr(s, k, v)
+        return s
+
+    def room(self):
+        self.b.measures()
+        self.b.makes_room()
+        return self.b.goes, self.b.full
+
+    def test_under_it_everything_stays(self):
+        self.session("one", 4)
+        self.assertEqual(self.room(), ([], False))
+
+    def test_whoever_was_not_there_for_longest_goes_and_no_more_than_has_to(self):
+        self.session("old", 4, ago=9000)
+        self.session("older", 3, ago=90000)
+        self.session("new", 5, ago=300)
+        self.assertEqual(self.room(), (["older", "old"], False))  # (14 GB: without the older one it is 11)
+        for id_ in ("older", "old"):
+            self.b.sessions.pop(id_)
+        self.assertEqual(self.room(), ([], False))
+
+    def test_what_is_in_use_stays_and_nothing_new_begins(self):
+        self.session("on", 9, on=True)
+        self.session("works", 3, taking=1)
+        self.assertEqual(self.room(), ([], True))
+
+    def test_one_that_was_there_just_now_is_waited_for_before_anything_is_stopped(self):
+        p = mock.Mock(spec=["pid"])
+        works = self.session("works", 5, taking=1, running={1: p})
+        works.stop = mock.Mock()
+        self.session("now", 5, ago=20)
+        self.assertEqual(self.room(), ([], True))
+        works.stop.assert_not_called()
+
+    def test_what_fills_it_is_stopped_and_hears_why(self):
+        p, small = mock.Mock(), mock.Mock()
+        big = self.session("big", 9, taking=1, running={3: p, 4: threading.Event()})
+        other = self.session("small", 1, taking=1, running={1: small})
+        big.stop, other.stop = mock.Mock(), mock.Mock()
+        self.assertEqual(self.room(), ([], True))
+        big.stop.assert_called_once_with(3)
+        other.stop.assert_not_called()
+        self.assertIn("its owner allows 10", p.why)
+
+    def test_a_dashboard_that_says_no_limit_has_none(self):
+        self.b.set = {}
+        self.session("one", 900)
+        self.assertEqual(self.room(), ([], False))
 
 
 class NoCI(unittest.TestCase):

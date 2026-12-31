@@ -33,6 +33,9 @@ const (
 	macWatched   = 6 * time.Second // after somebody looked at an iPhone's picture its pictures go on coming
 	macPhones    = 3
 	macPhonesMax = 12
+	macDisk      = 20 // GB of its disk, unless its owner says otherwise
+	macDiskLeast = 5  // (iOS, an iPhone and an app are about four)
+	macDiskMost  = 1000
 )
 
 // Mac is what is kept of it, in mac.json.
@@ -84,6 +87,13 @@ func (m *Mac) notesNews(was, is MacSays, slept time.Duration, whose func(line st
 			m.notes("", "Works again")
 		}
 	}
+	if is.Full != was.Full {
+		if is.Full {
+			m.notes("", fmt.Sprintf("Its %d GB are full, so nothing new begins", m.Set.Disk))
+		} else {
+			m.notes("", "It has room again")
+		}
+	}
 	on := func(in []MacPhone, line string) bool {
 		return slices.ContainsFunc(in, func(p MacPhone) bool { return p.Line == line })
 	}
@@ -112,6 +122,7 @@ type MacSettings struct {
 	Phones  int      `json:"phones"`  // iPhones at once
 	Battery bool     `json:"battery"` // it works on battery, too
 	Off     []string `json:"off"`     // the repositories that may not use it
+	Disk    int      `json:"disk"`    // GB of its disk that standards may take
 }
 
 // MacSays is what the Mac tells of itself with each question.
@@ -123,10 +134,12 @@ type MacSays struct {
 	IOS      string     `json:"ios"`
 	Memory   float64    `json:"memory"` // GB
 	Used     float64    `json:"used"`
-	Load     float64    `json:"load"`    // of all its processors, in percent
-	Free     float64    `json:"free"`    // of the disk, GB
-	Ours     float64    `json:"ours"`    // of it what is standards', GB
-	Battery  int        `json:"battery"` // percent; -1 where it has none
+	Load     float64    `json:"load"`           // of all its processors, in percent
+	Free     float64    `json:"free"`           // of the disk, GB
+	Ours     float64    `json:"ours"`           // of it what is standards', GB
+	Full     bool       `json:"full,omitempty"` // that is over the limit, and nothing more can go
+	Goes     []string   `json:"goes,omitempty"` // lines nobody uses, whose copies have to go for that
+	Battery  int        `json:"battery"`        // percent; -1 where it has none
 	Plugged  bool       `json:"plugged"`
 	List     []string   `json:"list"`              // what may be asked for
 	Wants    []string   `json:"wants,omitempty"`   // what a new version adds to that, and does not do yet
@@ -185,6 +198,7 @@ func (s *Server) loadMac() error {
 		return err
 	}
 	if is.Key != "" || is.Code != "" {
+		is.Set.Disk = cmp.Or(is.Set.Disk, macDisk) // (one that was connected before there was a limit)
 		s.mac.is = is
 	}
 	return nil
@@ -292,6 +306,9 @@ func (s *Server) macWhy(w macWork, now time.Time) string {
 		return "Your Mac was paused by its owner"
 	case !m.Says.Plugged && m.Says.Battery >= 0 && !m.Set.Battery:
 		return "Your Mac is on battery, and works only when it is plugged in"
+	}
+	if m.Says.Full && !(w.x.Serve == 0 && w.x.Args[0] == "get") {
+		return fmt.Sprintf("Your Mac: the %d GB that standards may take there are full", m.Set.Disk)
 	}
 	on, works := map[string]bool{}, 0
 	for _, p := range m.Says.Phones {
@@ -510,6 +527,7 @@ func (s *Server) macHello(w http.ResponseWriter, r *http.Request) {
 	if set.Phones == 0 {
 		set.Phones = macPhones
 	}
+	set.Disk = cmp.Or(set.Disk, macDisk)
 	now := time.Now().UTC()
 	s.mac.is = &Mac{Name: short60(said.Name), Key: said.Key, Since: now, Heard: now, Set: set}
 	s.keepMac()
@@ -680,6 +698,13 @@ func (s *Server) macSaid(says MacSays) {
 	}
 	m.Says = says
 	had := len(m.Log)
+	for _, id := range says.Goes { // (the Mac takes its copy away once it hears that the session is over)
+		if l := s.lines.all[id]; l != nil && l.mine && l.ended.IsZero() && !slices.ContainsFunc(l.all, func(x *work) bool { return x.came == nil }) {
+			m.notes(l.repo, "Its copy went, to make room")
+			l.over("idle", fmt.Sprintf("the Mac made room: standards may take %d GB there. The next command sends the checkout again", m.Set.Disk))
+			s.lines.write(l)
+		}
+	}
 	m.notesNews(was, says, slept, func(id string) string {
 		if l := s.lines.all[id]; l != nil {
 			return l.repo
@@ -1059,6 +1084,9 @@ func (s *Server) macSet(_ http.ResponseWriter, r *http.Request) (MacPage, error)
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 64<<10)).Decode(&in); err != nil || in.Phones < 1 || in.Phones > macPhonesMax {
 		return MacPage{}, say{status: 400, text: fmt.Sprintf("One to %d iPhones at once.", macPhonesMax)}
 	}
+	if in.Disk != 0 && (in.Disk < macDiskLeast || in.Disk > macDiskMost) {
+		return MacPage{}, say{status: 400, text: fmt.Sprintf("%d to %d GB of its disk.", macDiskLeast, macDiskMost)}
+	}
 	for _, name := range in.Off {
 		if _, err := s.known(name); err != nil {
 			return MacPage{}, say{status: 400, text: name + " is no repository of yours."}
@@ -1072,6 +1100,7 @@ func (s *Server) macSet(_ http.ResponseWriter, r *http.Request) (MacPage, error)
 		return MacPage{}, errNoMac
 	}
 	in.Off = append([]string{}, in.Off...)
+	in.Disk = cmp.Or(in.Disk, s.mac.is.Set.Disk) // (an app that knows of no limit changes none)
 	s.mac.is.Set = in
 	for _, l := range s.lines.macLines() {
 		if slices.Contains(in.Off, l.repo) {
@@ -1083,7 +1112,7 @@ func (s *Server) macSet(_ http.ResponseWriter, r *http.Request) (MacPage, error)
 	s.mac.rings()
 	s.mac.mu.Unlock()
 	s.lines.mu.Unlock()
-	s.done(r, "change what the Mac may be used for", fmt.Sprintf("%d iPhones, on battery %t, %d repositories out", in.Phones, in.Battery, len(in.Off)), nil)
+	s.done(r, "change what the Mac may be used for", fmt.Sprintf("%d iPhones, %d GB, on battery %t, %d repositories out", in.Phones, in.Disk, in.Battery, len(in.Off)), nil)
 	s.hub.tell("mac")
 	return s.macPage(), nil
 }
