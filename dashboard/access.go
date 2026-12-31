@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -93,6 +94,7 @@ const (
 // nothing, and a guesser with many of them is held as well. A session, a token and a passkey are not affected. It is
 // kept on the disk: a restart forgets nothing.
 type Guard struct {
+	one   sync.Mutex // tries are looked at one after another: many at once are no more than five
 	store *Store
 	now   func() time.Time
 }
@@ -358,16 +360,43 @@ func (s *Server) tooMany() error {
 }
 
 // right looks at a passcode, and counts one that is wrong.
-func (s *Server) right(stored, code string) error {
-	if !checkPasscode(stored, code) {
+func (s *Server) right(code string) error {
+	_, err := s.look(code, func() bool { return true })
+	return err
+}
+
+// look is the same, and says whether it was looked at: while everybody waits, it is not. `still` says whether whoever sent it
+// may still ask, right before and right after: a try takes its time, and waits for those before it. The passcode there is is
+// read when its turn has come, too: the one before it opens nothing any more.
+func (s *Server) look(code string, still func() bool) (looked bool, err error) {
+	s.guard.one.Lock()
+	defer s.guard.one.Unlock()
+	if !still() {
+		return false, errSignedOut
+	}
+	v, err := s.store.Settings()
+	if err != nil {
+		return false, err
+	}
+	if v.Passcode == "" {
+		return false, errNoPasscode
+	}
+	if err := s.tooMany(); err != nil {
+		return false, err
+	}
+	is := checkPasscode(v.Passcode, code)
+	if !still() {
+		return true, errSignedOut
+	}
+	if !is {
 		s.guard.failed()
 		if err := s.tooMany(); err != nil {
-			return err
+			return true, err
 		}
-		return errWrong
+		return true, errWrong
 	}
 	s.guard.passed()
-	return nil
+	return true, nil
 }
 
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) (Session, error) {
@@ -385,7 +414,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) (Session, error)
 	if v.Passcode == "" {
 		return Session{}, say{409, "No passcode is set yet.", 0}
 	}
-	if err := s.right(v.Passcode, in.Passcode); err != nil {
+	if err := s.right(in.Passcode); err != nil {
 		return Session{}, err
 	}
 	s.learn(in.Passcode)
@@ -394,6 +423,14 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) (Session, error)
 
 // checkOnly looks at a passcode for whoever is in already.
 func (s *Server) checkOnly(_ http.ResponseWriter, r *http.Request) (Done, error) {
+	switch me, err := s.who(r); {
+	case err != nil:
+		return Done{}, err
+	case me.token != nil: // it was looked at, as the token's proof
+		return Done{true}, nil
+	case me.browser == nil:
+		return Done{}, errSignedOut
+	}
 	var in PasscodeIn
 	if err := read(r, &in); err != nil {
 		return Done{}, err
@@ -401,11 +438,7 @@ func (s *Server) checkOnly(_ http.ResponseWriter, r *http.Request) (Done, error)
 	if err := s.tooMany(); err != nil {
 		return Done{}, err
 	}
-	v, err := s.store.Settings()
-	if err != nil {
-		return Done{}, err
-	}
-	if err := s.right(v.Passcode, in.Passcode); err != nil {
+	if err := s.right(in.Passcode); err != nil {
 		return Done{}, err
 	}
 	s.learn(in.Passcode)
@@ -523,11 +556,12 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) (Session, error)
 		return Session{}, err
 	}
 	switch {
+	case who.token != nil: // it proved that it may, with the one there is (proof.go)
 	case v.Passcode != "" && who.browser == nil:
 		return Session{}, errHasPasscode
 	case v.Passcode != "" && a.Choose: // it was asked for a moment ago, when it let the owner in this once
 	case v.Passcode != "":
-		if err := s.right(v.Passcode, in.Now); err != nil {
+		if err := s.right(in.Now); err != nil {
 			return Session{}, err
 		}
 	case who.browser == nil && in.Key != v.SetupKey:
@@ -552,7 +586,7 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) (Session, error)
 	}
 	s.learn(in.Passcode)
 	switch {
-	case who.browser != nil:
+	case who.browser != nil || who.token != nil:
 		return s.session(w, r)
 	case !slices.ContainsFunc(a.Browsers, func(b Browser) bool { return time.Now().Before(b.Until) }): // the first of all: there is nobody to tell
 		if _, err := s.begin(w, r); err != nil {
@@ -564,6 +598,14 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) (Session, error)
 }
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) (Done, error) {
+	if me, err := s.who(r); err != nil {
+		return Done{}, err
+	} else if me.token != nil { // an app is signed in by its token
+		_, err := s.stop(me.token.ID)
+		s.did(me, r, "stop a token", me.token.Name, err)
+		s.hub.tell("tokens")
+		return Done{err == nil}, err
+	}
 	word, _ := token(r)
 	s.forgetCookie(w, r)
 	return Done{true}, s.out(func(b Browser) bool { return b.Print == fingerprint(word) })
@@ -632,7 +674,9 @@ func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request) ([]DeviceL
 func (s *Server) removeDevices(w http.ResponseWriter, r *http.Request) (Done, error) {
 	err := errors.Join(s.out(func(Browser) bool { return true }), s.store.Change(func(v *Settings) error { v.Sessions = nil; return nil }))
 	s.done(r, "sign out everywhere", "every device", err)
-	s.forgetCookie(w, r)
+	if _, cookie := token(r); cookie {
+		s.forgetCookie(w, r)
+	}
 	return Done{err == nil}, err
 }
 
@@ -652,6 +696,7 @@ type TokenLine struct {
 	Begin string     `json:"begin"`
 	Made  time.Time  `json:"made"`
 	Seen  *time.Time `json:"seen"` // nothing where it was never used
+	This  bool       `json:"this"` // whoever asks
 }
 
 // TokenMade has the token itself, said this once.
@@ -662,7 +707,7 @@ type TokenMade struct {
 }
 
 func (t Token) line() TokenLine {
-	out := TokenLine{t.ID, t.Name, t.Begin, t.Made, nil}
+	out := TokenLine{t.ID, t.Name, t.Begin, t.Made, nil, false}
 	if !t.Seen.IsZero() {
 		out.Seen = &t.Seen
 	}
@@ -677,11 +722,14 @@ func called(name string) string {
 	return name
 }
 
-func (s *Server) tokens(_ http.ResponseWriter, _ *http.Request) ([]TokenLine, error) {
+func (s *Server) tokens(_ http.ResponseWriter, r *http.Request) ([]TokenLine, error) {
 	a, err := s.store.Access()
+	me, _ := s.who(r)
 	out := []TokenLine{}
 	for _, t := range slices.Backward(a.Tokens) {
-		out = append(out, t.line())
+		line := t.line()
+		line.This = me.token != nil && me.token.ID == t.ID
+		out = append(out, line)
 	}
 	return out, err
 }
@@ -707,22 +755,15 @@ func (s *Server) makeToken(_ http.ResponseWriter, r *http.Request) (TokenMade, e
 }
 
 func (s *Server) stopToken(w http.ResponseWriter, r *http.Request) ([]TokenLine, error) {
-	name := ""
-	err := s.store.ChangeAccess(func(a *Access) error {
-		i := slices.IndexFunc(a.Tokens, func(t Token) bool { return t.ID == r.PathValue("id") })
-		if i < 0 {
-			return errNotThere
-		}
-		name = a.Tokens[i].Name
-		a.Tokens = slices.Delete(a.Tokens, i, i+1)
-		return nil
-	})
+	me, err := s.who(r) // (it may be the very one that is stopped)
 	if err != nil {
 		return nil, err
 	}
-	s.hub.check()
-	s.forgetStopped()
-	s.done(r, "stop a token", name, nil)
+	name, err := s.stop(r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	s.did(me, r, "stop a token", name, nil)
 	s.hub.tell("tokens")
 	return s.tokens(w, r)
 }

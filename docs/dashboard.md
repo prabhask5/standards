@@ -201,9 +201,9 @@ The page is a client of its own API, and an app may be another: everything the p
 
 **[`dashboard/openapi.json`](../dashboard/openapi.json) describes all of it** (OpenAPI 3.1; a dashboard serves its own at `/api/v1/openapi.json`). It is made from the program's own types, and a client can be generated from it. It grows: fields, routes and words of a list are added, none is taken away or changes its meaning. So a client leaves out what it does not know.
 
-**A token** is made in **Settings, API tokens**, which shows it once, beside the address. It begins with `st_`, goes with every request as `Authorization: Bearer st_…`, does not run out, and is stopped in the same place. It can do whatever the page can but sign in and out, change the passcode or passkeys, and see, make or stop devices and tokens (`browser_only`).
+**A token** is made in **Settings, API tokens**, which shows it once, beside the address. It begins with `st_`, goes with every request as `Authorization: Bearer st_…`, does not run out, and is stopped in the same place. By itself it can do whatever the page can but decide who comes in: devices, tokens, passkeys, the passcode, connected programs, your iPhones and your Mac's settings. That it can do **with your passcode**, sent with each such request as `"proof": {"passcode": "…"}` in its body ([how](iphone-app.md#what-asks-for-the-passcode)). Wrong ones count with everybody's.
 
-`GET /api/v1/instance` needs none and answers `{"name": "standards", "version": "…", "api_version": 1, "configured": true}`. Anything else, a page or a redirect say, means that a sign-in in front of the dashboard covers `/api/v1`.
+`GET /api/v1/instance` needs none and answers `{"name": "standards", "version": "…", "api_version": 1, "configured": true, "push_key": "BPsJ…", "proof": ["passcode"]}`. Anything else, a page or a redirect say, means that a sign-in in front of the dashboard covers `/api/v1`.
 
 **Staying current.** `GET /api/v1/live` is one stream of server-sent events that goes on for as long as you hold it:
 
@@ -265,9 +265,12 @@ A **gateway** between the dashboard and several phones needs one token and one s
 | `not_there` | It is gone, or never was |
 | `github_refused`, `github_down` | GitHub said no, or did not answer: show the sentence |
 | `no_github` | The dashboard is not connected to GitHub yet |
-| `browser_only` | A token may not do that |
+| `needs_proof` | A token may do that only with the passcode: ask for it and send the request again |
+| `wrong_passcode` | Not that one. The token is still good |
+| `no_passcode` | None was chosen yet, so there is none to send |
+| `browser_only` | A browser's own: no token may, with the passcode either |
 | `app_only` | Only an app with a token may: it says where its iPhone is reached |
-| `wait` | Too many tries: `Retry-After` says for how many seconds |
+| `wait` | Too many tries: `Retry-After` says for how many seconds. For a passcode sent with a token, `wrong` says whether this one was looked at |
 
 `GET /api/v1/words` is what the page calls each state, so that an app calls it the same.
 

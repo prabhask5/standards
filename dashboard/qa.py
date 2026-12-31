@@ -256,7 +256,8 @@ def rules(c: Check, all_: dict) -> None:
         ("DELETE", "session", None),
     ):
         status, _, text = c.ask(method, path, body)
-        c.that(status == 403 and '"browser_only"' in text, f"{method} {path} is not for a token", f"{status} {text[:160]}")
+        word = "browser_only" if method == "GET" or path == "session" and method == "POST" else "needs_proof"  # (without the passcode: nothing is counted)
+        c.that(status == 403 and f'"{word}"' in text, f"{method} {path} is not for a token alone", f"{status} {text[:160]}")
     status, head, _ = c.ask("GET", "words", head={"Origin": "https://evil.example.com", "Sec-Fetch-Site": "cross-site"}, token="")
     c.that(status in (401, 403) and not head.get("Access-Control-Allow-Origin"), "another site reads nothing", str(status))
     settings = all_["settings"]

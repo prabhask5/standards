@@ -149,8 +149,9 @@ func (s *Server) agentRoutes(m *http.ServeMux) {
 	serve(s, m, pages, "POST /api/v1/agents/asks", about{id: "agentAsks", says: "A program wants to be connected: who it is, as its address said. Nothing is allowed by it.", takes: AgentAsks{}}, s.agentAsks)
 	serve(s, m, pages, "POST /api/v1/agents/asks/{id}", about{id: "answerAgent", says: "Lets it in, or not, and to what. Answers where the browser has to go next.", path: idOf, takes: AgentAnswer{}}, s.agentAnswer)
 	serve(s, m, pages, "GET /api/v1/agents", about{id: "agents", says: "The programs that are connected, the one that was used last first."}, s.agentList)
-	serve(s, m, pages, "PUT /api/v1/agents/{id}", about{id: "changeAgent", says: "What one may do from now on.", path: idOf, takes: AgentMay{}}, s.agentChange)
-	serve(s, m, pages, "DELETE /api/v1/agents/{id}", about{id: "dropAgent", says: "Disconnects one, at once.", path: idOf}, s.agentDrop)
+	serve(s, m, pages, "POST /api/v1/agents/read", about{proof: true, id: "agentsForApp", says: "The same as `GET agents`, for a token: a GET has no body, and the passcode goes nowhere else."}, s.agentList)
+	serve(s, m, pages, "PUT /api/v1/agents/{id}", about{proof: true, id: "changeAgent", says: "What one may do from now on.", path: idOf, takes: AgentMay{}}, s.agentChange)
+	serve(s, m, pages, "DELETE /api/v1/agents/{id}", about{proof: true, id: "dropAgent", says: "Disconnects one, at once.", path: idOf}, s.agentDrop)
 }
 
 func toProgram(w http.ResponseWriter, status int, body any) {

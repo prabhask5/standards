@@ -30,10 +30,12 @@ type param struct {
 
 type about struct {
 	id, says string
-	asks     []param // after the question mark
-	path     []param // what a {part} may be, where that is a list
-	takes    any     // the body
-	may      bool    // it may be left out
+	asks     []param                  // after the question mark
+	path     []param                  // what a {part} may be, where that is a list
+	takes    any                      // the body
+	may      bool                     // it may be left out
+	proof    bool                     // a token may too, with the passcode in the request (proof.go)
+	alone    func(*http.Request) bool // and this one of its requests is a browser's all the same
 }
 
 type route struct {
@@ -46,7 +48,14 @@ type route struct {
 func serve[T any](s *Server, m *http.ServeMux, d door, pattern string, a about, h func(http.ResponseWriter, *http.Request) (T, error)) {
 	method, path, _ := strings.Cut(pattern, " ")
 	s.api = append(s.api, route{method, path, d, a, reflect.TypeFor[T]()})
-	m.Handle(pattern, s.json(func(w http.ResponseWriter, r *http.Request) (any, error) { return h(w, r) }, d))
+	m.Handle(pattern, s.json(func(w http.ResponseWriter, r *http.Request) (any, error) { return h(w, r) }, d, a))
+}
+
+// WithProof goes beside what a route takes, where a token asks for what it may not do alone. A browser leaves it out.
+type WithProof struct {
+	Proof *struct {
+		Passcode string `json:"passcode"`
+	} `json:"proof,omitempty"`
 }
 
 // Words are what the page calls each state, so that an app calls it the same.
@@ -103,9 +112,25 @@ func openAPI(all []route) obj {
 		if r.takes != nil {
 			op["requestBody"] = obj{"required": !r.may, "content": obj{"application/json": obj{"schema": schema(reflect.TypeOf(r.takes), defs)}}}
 		}
+		if r.proof {
+			op["x-proof"] = "passcode"
+			if r.door != open {
+				op["security"] = []obj{{"token": []string{}}, {"browser": []string{}}}
+			}
+			proof := schema(reflect.TypeFor[WithProof](), defs)
+			if r.takes != nil {
+				proof = obj{"allOf": []obj{schema(reflect.TypeOf(r.takes), defs), proof}}
+			}
+			op["requestBody"] = obj{"required": r.takes != nil && !r.may, "content": obj{"application/json": obj{"schema": proof}}}
+		}
 		op["responses"] = obj{
 			"200":     obj{"description": "It is done, or here it is.", "content": obj{"application/json": obj{"schema": schema(r.gives, defs)}}},
 			"default": obj{"description": "It was not done, and why.", "content": obj{"application/json": obj{"schema": schema(reflect.TypeFor[Wrong](), defs)}}},
+		}
+		if r.proof {
+			wrong := obj{"application/json": obj{"schema": schema(reflect.TypeFor[Wrong](), defs)}}
+			op["responses"].(obj)["403"] = obj{"description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`.", "content": wrong}
+			op["responses"].(obj)["429"] = obj{"description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at.", "content": wrong}
 		}
 		at, _ := paths[r.path].(obj)
 		if at == nil {

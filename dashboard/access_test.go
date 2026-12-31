@@ -112,7 +112,7 @@ func TestChangingThePasscodeAsksForTheOneThereIs(t *testing.T) {
 	w.must(401, "POST", "passcode/check", PasscodeIn{"482615"}, "Not that one.") // (for a browser's lock)
 	w.must(200, "POST", "passcode/check", PasscodeIn{"13579135"}, "true")
 	w.another().must(401, "POST", "passcode/check", PasscodeIn{"13579135"}, "signed_out")
-	w.letIn().gets(403, "PUT", "passcode", Choice{Now: "13579135", Passcode: "482615"}, "browser_only")
+	w.letIn().gets(403, "PUT", "passcode", Choice{Now: "13579135", Passcode: "482615"}, "needs_proof")
 }
 
 func TestAForgottenPasscodeIsTakenAwayOnceAndNothingElse(t *testing.T) {
@@ -269,7 +269,7 @@ func TestTheAPICanBeOpenToTheInternet(t *testing.T) {
 	for _, path := range []string{"live", "iphone/x/icon", "pictures/alex/atlas/" + strings.Repeat("a", 40) + "/x.png"} {
 		stranger.gets(401, "GET", path, nil, "signed_out")
 	}
-	stranger.gets(200, "GET", "instance", nil, `{"name":"standards","version":"`+version()+`","api_version":1,"configured":true,"push_key":"`+must(w.s.notify.pushPublic())+`"}`)
+	stranger.gets(200, "GET", "instance", nil, `{"name":"standards","version":"`+version()+`","api_version":1,"configured":true,"push_key":"`+must(w.s.notify.pushPublic())+`","proof":["passcode"]}`)
 	stranger.gets(200, "GET", "openapi.json", nil, "3.1.0")
 	if len(w.fake.Calls) > 0 {
 		t.Errorf("a stranger changed something: %v", w.fake.Calls)
@@ -282,7 +282,11 @@ func TestATokenCannotLetOthersInOrChangeWhoIs(t *testing.T) {
 	for _, r := range a.s.api {
 		if r.door == pages || r.door == open && r.method != "GET" { // (what is open to change is the way in)
 			n++
-			a.gets(403, r.method, strings.ReplaceAll(r.path, "{id}", "x"), nil, "browser_only")
+			word := "browser_only"
+			if r.proof { // (with the passcode it may: proof_test.go)
+				word = "needs_proof"
+			}
+			a.gets(403, r.method, strings.ReplaceAll(r.path, "{id}", "x"), nil, word)
 		}
 	}
 	if n < 9 {

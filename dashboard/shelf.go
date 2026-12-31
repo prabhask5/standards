@@ -1377,7 +1377,7 @@ func (s *Server) phoneInvite(_ http.ResponseWriter, r *http.Request) (PhoneInvit
 		return PhoneInvite{}, err
 	}
 	word, until := random(24), time.Now().Add(inviteLasts).UTC()
-	err = s.shelves(func(h *shelf) error { h.Invites[word] = shelfInvite{Until: until, Browser: me.browser.ID}; return nil })
+	err = s.shelves(func(h *shelf) error { h.Invites[word] = shelfInvite{Until: until, Browser: me.id()}; return nil })
 	return PhoneInvite{s.address + hooksOfTheApp + "/add/" + word, until}, err
 }
 
@@ -1530,7 +1530,7 @@ func (s *Server) phoneChange(_ http.ResponseWriter, r *http.Request) (Phones, er
 			p.Name = string([]rune(name)[:min(40, len([]rune(name)))])
 		}
 		if in.This {
-			h.On[me.browser.ID] = p.ID
+			h.On[me.id()] = p.ID
 		}
 		return nil
 	})
@@ -1603,8 +1603,8 @@ func (s *Server) appInstall(_ http.ResponseWriter, r *http.Request) (AppLink, er
 	word := ""
 	err = s.shelves(func(h *shelf) error {
 		phone := ""
-		if me.browser != nil {
-			phone = h.On[me.browser.ID]
+		if me.id() != "" {
+			phone = h.On[me.id()]
 		}
 		if h.app(r.PathValue("id")) == nil {
 			return errNotThere

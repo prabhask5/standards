@@ -10,7 +10,7 @@ Take what the owner typed, put `https://` before it if nothing is there, and ask
 
 ```
 GET /api/v1/instance
-{"name": "standards", "version": "2027.01.02-1a2b3c4", "api_version": 1, "configured": true, "push_key": "BPsJ…"}
+{"name": "standards", "version": "2027.01.02-1a2b3c4", "api_version": 1, "configured": true, "push_key": "BPsJ…", "proof": ["passcode"]}
 ```
 
 - Another `name`: this is something else's address.
@@ -86,7 +86,29 @@ A change made anywhere, in the browser or on GitHub, arrives within a quarter of
 
 The answer is the thing as it is from then on: show it, without waiting for the stream. Ask before what cannot be undone, as the page does.
 
-A refusal is `{"error": {"code": "…", "message": "…"}}`. Show the sentence, and act on the word: `moved_on` means that there is a newer commit (read the pull request again and show it), `signed_out` that the token was stopped, `browser_only` that only the dashboard's own page may do that. A 429 or 503 has `Retry-After`, in seconds.
+A refusal is `{"error": {"code": "…", "message": "…"}}`. Show the sentence, and act on the word: `moved_on` means that there is a newer commit (read the pull request again and show it), `signed_out` that the token was stopped, `needs_proof` that it takes the passcode ([below](#what-asks-for-the-passcode)), `browser_only` that only the dashboard's own page may do that. A 429 or 503 has `Retry-After`, in seconds.
+
+### What asks for the passcode
+
+Who may come in, your iPhones and what your Mac may be used for take the dashboard's passcode, typed each time. Send it in the body of that very request, beside what the route takes, and forget it at once: never in the Keychain, in a log or in the queue of [what waits for a signal](#6-no-signal).
+
+```json
+{"name": "Watch", "proof": {"passcode": "482615"}}
+```
+
+| | |
+|---|---|
+| Tokens | `POST tokens/read`, `POST tokens`, `DELETE tokens/{id}`. `this` is your own |
+| Devices | `POST devices/read`, `DELETE devices/{id}`, `DELETE devices` (every browser; tokens go on) |
+| Sign out here | `DELETE session`: it stops your token |
+| The passcode | `PUT passcode` with the new one as `passcode`; `POST passcode/check` with the proof alone |
+| Passkeys | `POST passkeys/read`, `DELETE passkeys/{id}`. A new one is made in a browser |
+| Which browsers ring | `POST push/read`, `DELETE push/{id}` |
+| Connected programs | `POST agents/read`, `PUT agents/{id}`, `DELETE agents/{id}` |
+| iPhones | `POST iphones`, `PUT iphones/{id}`, `DELETE iphones/{id}`. The iPhone that opens the profile is taken to be your token's |
+| Your Mac | `POST mac/connect`, `PUT mac/settings`, `POST mac/allow` |
+
+They are marked `x-proof` in the [description](../dashboard/openapi.json), and `proof` in `GET instance` says that this dashboard knows them. `digits` of `GET session` is how many digits to draw. `wrong_passcode` means *Not that one.*, and is not the end of your token. `wait` means that nothing is looked at for `Retry-After` seconds: count them down. With `"wrong": true` this one was looked at and was wrong; with `false` it was not looked at, so say nothing about it.
 
 ## 6. No signal
 
@@ -119,4 +141,4 @@ What the notification service opens has the words a browser gets (`title`, `body
 
 ## 8. The end of a token
 
-A 401 means that the owner stopped it. Delete the token and everything that was kept, and ask for another one. When the owner signs out in the app, do the same: the token itself is stopped on the dashboard.
+A 401 means that the owner stopped it. Delete the token and everything that was kept, and ask for another one. When the owner signs out in the app, stop the token with `DELETE session` and the passcode, and then do the same.

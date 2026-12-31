@@ -282,13 +282,13 @@ func (s *Server) phones() Phones {
 func (s *Server) phonesFor(r *http.Request) Phones {
 	out := s.phones()
 	me, err := s.who(r)
-	if err != nil || me.browser == nil {
+	if err != nil || me.id() == "" {
 		return out
 	}
 	s.shelf.mu.Lock()
 	defer s.shelf.mu.Unlock()
 	h, now := &s.shelf.is, time.Now()
-	out.This = h.On[me.browser.ID]
+	out.This = h.On[me.id()]
 	if out.This == "" {
 		return out
 	}
