@@ -64,6 +64,19 @@ class Tools(unittest.TestCase):
             self.assertEqual(bridge.named(d), ("24.13.0", ""))
 
 
+class Watching(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_nexts_server_looks_by_itself_unless_the_app_says_how_often(self):
+        with tempfile.TemporaryDirectory() as d:
+            server = Path(d, "node_modules/next/dist/server/dev/hot-reloader-turbopack.js")
+            server.parent.mkdir(parents=True)
+            server.write_text("module.exports = (config) => { let o; return {\n  pollIntervalMs: (o = config.watchOptions) == null ? void 0 : o.pollIntervalMs\n} };\n")
+            Path(d, "polls.js").write_text(bridge.POLLS)
+            js = f"const f=require({json.dumps(str(server))});console.log(f({{}}).pollIntervalMs,f({{watchOptions:{{pollIntervalMs:7}}}}).pollIntervalMs,process.env.CHOKIDAR_USEPOLLING)"
+            said = subprocess.run(["node", "-e", js], env={"PATH": os.environ["PATH"], "NODE_OPTIONS": f'--require="{d}/polls.js"'}, capture_output=True, text=True)
+            self.assertEqual(said.stdout, "2000 7 true\n", said.stderr)
+
+
 def binary(kind=2, room=200, linker=True, more=b""):
     """The smallest thing with the shape of a Mach-O binary: a segment with one section, a loader and one library."""
     lib = struct.pack("<IIIIII", 0xC, 56, 24, 2, 0, 0) + b"/usr/lib/libSystem.B.dylib\0".ljust(32, b"\0")

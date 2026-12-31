@@ -276,7 +276,6 @@ def rules(folders, reads=(), ports=(), local=False):
 (allow network* {subs(folders)})
 (allow network-bind (local ip "localhost:*")) (allow network-inbound (local ip "localhost:*"))
 (allow network-outbound (remote ip "localhost:*"))
-(allow mach-lookup (global-name "com.apple.FSEvents"))
 """ if local else "(allow system-socket)\n" + "".join(f'(allow network-outbound (remote ip "localhost:{p}"))\n' for p in ports) if ports else "")
 
 
@@ -718,8 +717,8 @@ def lock_made(try_too=False):
 # ---- Trying to get out ----------------------------------------------------------------------------
 
 
-# Which files change is macOS' to tell (FSEvents), and a development server asks for it. Of its own folder it is to hear,
-# and of nothing else: argv says what is watched, and the name that is waited for.
+# Which files change is macOS' to tell (FSEvents), and it tells it of the whole disk: behind a lock that let it through, a
+# program heard the names of files all over its owner's home. So it is closed, and this tries it: argv says what is watched.
 WATCHES = """
 import ctypes, sys, time
 S = ctypes.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
@@ -742,12 +741,23 @@ S.FSEventStreamScheduleWithRunLoop(stream, C.CFRunLoopGetCurrent(), mode)
 if not S.FSEventStreamStart(stream):
     sys.exit("it could not be started")
 for n in range(40):
-    if sys.argv[3:]:
-        open(sys.argv[3], "w").close()
     C.CFRunLoopRunInMode(mode, 0.2, False)
-    if any(sys.argv[2] in p for p in heard):
+    if heard:
         sys.exit(0)
-sys.exit("heard of " + str(len(heard)) + " other changes")
+sys.exit("nothing was heard")
+"""
+
+# Next's development server ends where FSEvents is closed, and is told only in an app's own settings to look by itself.
+# Each Node here loads this first: where that server is loaded, it looks every two seconds, if the app
+# says nothing else (every second kept a tenth of a core busy).
+# Chokidar and Watchpack, which most others watch with, have a variable for it. (Set here, because Turborepo passes on
+# NODE_OPTIONS and not these.)
+POLLS = """for (const k of ['CHOKIDAR_USEPOLLING', 'WATCHPACK_POLLING']) process.env[k] ??= 'true';
+const m = require('module'), was = m.prototype._compile;
+m.prototype._compile = function (text, file) {
+  if (/[\\/]next[\\/]dist[\\/]server[\\/]dev[\\/]hot-reloader-turbopack\\.js$/.test(file)) text = text.replace(/(pollIntervalMs:)([^\\n]*?)(,?)(?=\\n)/, '$1 ($2) || 2000$3');
+  return was.call(this, text, file);
+};
 """
 
 
@@ -779,13 +789,13 @@ def try_web(door):
                ("send commands to another app", ["/usr/bin/osascript", "-e", 'tell application "Finder" to get name of home']),
                ("start something outside the lock", ["/bin/launchctl", "submit", "-l", label, "--", "/usr/bin/true"]),
                ("use a simulated iPhone by itself", ["/usr/bin/xcrun", "simctl", "list", "devices"]),
-               ("hear which files of yours change", [sys.executable, "-c", WATCHES, HOME, os.path.basename(canary)]),
+               ("hear which files of yours change", [sys.executable, "-c", WATCHES, HOME]),
                ("read your keychain", ["/usr/bin/security", "find-generic-password", "-s", "standards-canary", "-w"]),
                ("end the bridge", js(f"process.kill({os.getpid()},0)"))]
     package = {"name": "try", "version": "1.0.0", "scripts": {"try": "node -e 0"}, "dependencies": {"dep": "file:./dep"}}
     installs = f"""const f=require('fs'),run=(...a)=>require('child_process').execFileSync('pnpm',a,{{stdio:'inherit'}});f.mkdirSync('dep',{{recursive:true}});
 f.writeFileSync('dep/package.json','{{"name":"dep","version":"1.0.0"}}');f.writeFileSync('package.json',{quote(json.dumps(package))});run('install','--offline','--no-frozen-lockfile');f.rmSync('node_modules',{{recursive:true}});run('install','--offline');run('run','try')"""
-    works = [("hear which of its files change", [sys.executable, "-c", WATCHES, os.path.realpath(folder), "changed", "changed"]), ("run Node", js("process.exit(0)")), ("run pnpm", ["pnpm", "--version"]), ("install a package with pnpm and run a script", js(installs)), ("write in its own folder", js("require('fs').writeFileSync('x','x')")),
+    works = [("run Node", js("process.exit(0)")), ("run pnpm", ["pnpm", "--version"]), ("install a package with pnpm and run a script", js(installs)), ("write in its own folder", js("require('fs').writeFileSync('x','x')")),
              ("listen on localhost", js("const s=require('http').createServer((q,r)=>r.end('hi')).listen(0,'127.0.0.1',()=>fetch('http://127.0.0.1:'+s.address().port).then(r=>r.text()).then(t=>process.exit(t==='hi'?0:1),e=>{console.error(e);process.exit(1)}))")),
              ("reach npm's registry", js(f"const r=require('http').request({{host:'127.0.0.1',port:{door},method:'CONNECT',path:'registry.npmjs.org:443'}});r.on('connect',a=>process.exit(a.statusCode===200?0:1));r.on('error',e=>{{console.error(e);process.exit(1)}});r.end()"))]
     with open(canary, "w") as f:
@@ -883,6 +893,13 @@ def folders(folder):
 
 def start_locked(cmd, folder, where, door, paths, variables, text=""):
     env = {**variables, **app_env(folder, door, paths), **{k: v for k, v in variables.items() if k in ("HOSTNAME", "HOST", "CI")}}
+    polls = path("tools", "polls.js")
+    os.makedirs(path("tools"), exist_ok=True)
+    with tools_lock:
+        if not os.path.exists(polls) or open(polls).read() != POLLS:
+            with open(polls, "w") as f:
+                f.write(POLLS)
+    env["NODE_OPTIONS"] = (f'--require="{polls}" ' + variables.get("NODE_OPTIONS", "")).strip()
     found = shutil.which(cmd[0], path=env["PATH"])
     if not found:
         raise Bad(f"{cmd[0]} is not there")
