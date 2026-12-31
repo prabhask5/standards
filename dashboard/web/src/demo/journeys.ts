@@ -2104,6 +2104,24 @@ export const journeys = (): Journey[] => [
                 daily: false,
                 lasting: false,
               },
+              {
+                id: "codex",
+                name: "Codex",
+                host: "localhost",
+                made: ago(5 * 24 * HOUR),
+                seen: ago(26 * HOUR),
+                daily: true,
+                lasting: false,
+              },
+              {
+                id: "cursor",
+                name: "Cursor",
+                host: "cursor.com",
+                made: ago(2 * 24 * HOUR),
+                seen: ago(3 * HOUR),
+                daily: false,
+                lasting: true,
+              },
             ];
             w.agentDid("rerun-failed", "alex/atlas run 7682");
             w.agentDid("merge", "alex/harbor#41");
@@ -2111,7 +2129,7 @@ export const journeys = (): Journey[] => [
           },
         },
       },
-      { part: "What they do", says: "Two of them. The log says who did what, and what was refused.", do: setting("Claude") },
+      { part: "What they do", says: "Four of them. The log says who did what, and what was refused.", do: setting("Claude") },
       { says: "One of them: what it may do, and what it did.", do: inSwitch("Everyday actions") },
       { part: "What one may", says: "From now on it reads, and does what lasts.", do: inSwitch("Actions that last") },
       { says: "Now it only reads. It is told so when it tries more.", do: [inSwitch("Everyday actions"), { tap: "Disconnect" }] },
