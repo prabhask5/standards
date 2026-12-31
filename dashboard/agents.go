@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -38,12 +39,14 @@ const (
 	nextStays    = 2 * time.Minute // the word before the last still brings a new one: an answer can be lost on its way
 	askLasts     = 10 * time.Minute
 	codeLasts    = 2 * time.Minute
-	programsMost = 100
+	programsMost = 200
+	oldKept      = 50
 	idleProgram  = 24 * time.Hour // a program that registered and was never let in is forgotten
 )
 
 // Agents is the file.
 type Agents struct {
+	Key      string    `json:"key,omitempty"` // what the words that renew are made with
 	Programs []Program `json:"programs,omitempty"`
 	Agents   []Agent   `json:"agents,omitempty"`
 }
@@ -67,6 +70,7 @@ type Agent struct {
 	Words   []aWord   `json:"words,omitempty"`
 	Next    string    `json:"next"`
 	Before  aWord     `json:"before,omitzero"`
+	Old     []string  `json:"old,omitempty"` // those before that one: whoever has one took it from somebody
 	Made    time.Time `json:"made"`
 	Seen    time.Time `json:"seen,omitzero"`
 }
@@ -189,8 +193,12 @@ func (s *Server) registers(w http.ResponseWriter, r *http.Request) {
 			return slices.ContainsFunc(a.Agents, func(x Agent) bool { return x.Program == id })
 		}
 		a.Programs = slices.DeleteFunc(a.Programs, func(x Program) bool { return now.Sub(x.Made) > idleProgram && !used(x.ID) })
-		if len(a.Programs) >= programsMost {
-			return say{429, "too many programs registered today", 3600}
+		for len(a.Programs) >= programsMost { // (anybody may register, and nobody may keep others out by it)
+			i := slices.IndexFunc(a.Programs, func(x Program) bool { return !used(x.ID) })
+			if i < 0 {
+				return say{429, "too many programs are connected", 3600}
+			}
+			a.Programs = slices.Delete(a.Programs, i, i+1)
 		}
 		a.Programs = append(a.Programs, p)
 		return nil
@@ -372,14 +380,22 @@ func (s *Server) agentAnswer(_ http.ResponseWriter, r *http.Request) (AgentGoes,
 	return AgentGoes{to.String()}, nil
 }
 
-// words gives an agent new ones. The ones before end by themselves.
-func (a *Agent) words(now time.Time) some {
-	word, next := agentWord+random(32), agentNext+random(32)
+// words gives an agent new ones, for the one that brings them; the first time that is none. The ones before end by
+// themselves. An answer can be lost on its way, so a program may ask with the same one again, and gets the same next
+// one: it is made of the one before and of a key that only this program has.
+func (a *Agent) words(key, from string, now time.Time) some {
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte(cmp.Or(from, random(32))))
+	word, next := agentWord+random(32), agentNext+base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	a.Words = append(slices.DeleteFunc(a.Words, func(w aWord) bool { return now.After(w.Until) }), aWord{fingerprint(word), now.Add(wordLasts)})
 	if len(a.Words) > 10 {
 		a.Words = a.Words[len(a.Words)-10:]
 	}
-	if a.Next != "" {
+	if from != "" && fingerprint(from) == a.Next {
+		if a.Before.Print != "" {
+			a.Old = append(a.Old, a.Before.Print)
+			a.Old = a.Old[max(0, len(a.Old)-oldKept):]
+		}
 		a.Before = aWord{a.Next, now.Add(nextStays)}
 	}
 	a.Next, a.Seen = fingerprint(next), now
@@ -419,8 +435,13 @@ func (s *Server) givesWords(w http.ResponseWriter, r *http.Request) {
 		}
 		to, _ := url.Parse(ask.back)
 		one := Agent{ID: mark[:16], Name: ask.program.Name, Host: to.Host, Program: ask.program.ID, Daily: ask.daily, Lasting: ask.lasting, Made: now}
-		said := one.words(now)
-		if err := s.store.ChangeAgents(func(a *Agents) error { a.Agents = append(a.Agents, one); return nil }); err != nil {
+		var said some
+		if err := s.store.ChangeAgents(func(a *Agents) error {
+			a.Key = cmp.Or(a.Key, random(32))
+			said = one.words(a.Key, "", now)
+			a.Agents = append(a.Agents, one)
+			return nil
+		}); err != nil {
 			toProgram(w, 503, some{"error": "temporarily_unavailable"})
 			return
 		}
@@ -429,17 +450,32 @@ func (s *Server) givesWords(w http.ResponseWriter, r *http.Request) {
 		toProgram(w, 200, said)
 	case "refresh_token":
 		var said some
-		mark := fingerprint(f.Get("refresh_token"))
+		from := f.Get("refresh_token")
+		mark, ended := fingerprint(from), ""
 		err := s.store.ChangeAgents(func(a *Agents) error {
 			i := slices.IndexFunc(a.Agents, func(x Agent) bool {
 				return x.Next == mark || x.Before.Print == mark && now.Before(x.Before.Until)
 			})
 			if i < 0 || f.Get("client_id") != "" && f.Get("client_id") != a.Agents[i].Program {
+				// One that is over: whoever has it now, or whoever renewed before them, is not who was let in. Neither stays.
+				if i = slices.IndexFunc(a.Agents, func(x Agent) bool {
+					return x.Before.Print == mark && !now.Before(x.Before.Until) || slices.Contains(x.Old, mark)
+				}); i >= 0 {
+					ended = a.Agents[i].Name
+					a.Agents = slices.Delete(a.Agents, i, i+1)
+					return nil
+				}
 				return errNotThere
 			}
-			said = a.Agents[i].words(now)
+			a.Key = cmp.Or(a.Key, random(32))
+			said = a.Agents[i].words(a.Key, from, now)
 			return nil
 		})
+		if ended != "" && err == nil {
+			s.done(r, "disconnect an agent", ended+": a word of it came twice", nil)
+			s.hub.tell("agents")
+			err = errNotThere
+		}
 		if errors.Is(err, errNotThere) {
 			notGiven(w, "invalid_grant", "it was disconnected, or this was used already")
 			return

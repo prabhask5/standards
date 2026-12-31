@@ -580,6 +580,12 @@ func (s *Server) may(w http.ResponseWriter, r *http.Request, id string, said *as
 		}
 		return repo, had, true
 	}
+	return repo, nil, s.shown(w, r, repo.Name, id, said.Session)
+}
+
+// shown is whether a name in the repository says that whoever asks may write there. What is no is answered here.
+func (s *Server) shown(w http.ResponseWriter, r *http.Request, repo, id, session string) bool {
+	var err error
 	var ref struct{ Ref string }
 	name := ""
 looks:
@@ -587,8 +593,8 @@ looks:
 		if n > 0 {
 			time.Sleep(time.Second)
 		}
-		for _, name = range shownAs(id, said.Session) {
-			if err = s.gh.Get(r.Context(), "repos/"+repo.Name+"/git/ref/"+name, &ref); !missing(err) {
+		for _, name = range shownAs(id, session) {
+			if err = s.gh.Get(r.Context(), "repos/"+repo+"/git/ref/"+name, &ref); !missing(err) {
 				break looks
 			}
 		}
@@ -597,12 +603,12 @@ looks:
 		var g *Refusal
 		if err != nil && !errors.As(err, &g) {
 			plain(w, 503, "GitHub cannot be asked now")
-			return
+			return false
 		}
 		plain(w, 403, "whoever asks has not shown that they may write to the repository")
-		return
+		return false
 	}
-	return repo, nil, true
+	return true
 }
 
 // lineAway: an agent wants a machine of a service.

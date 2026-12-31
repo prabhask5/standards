@@ -128,23 +128,39 @@ func (s *Server) placeOf(l *line) *Place {
 	return nil
 }
 
-// ahead says whether somebody waits already for what is wanted.
-// before says who is ahead of whoever asks now: how many, and who has the next turn.
-func (s *Server) before(x wanted) string {
+// aheadOf are those in line who wait already for what is wanted. It holds the lock.
+func (s *Server) aheadOf(x wanted) []*line {
+	return slices.DeleteFunc(s.lines.inLine(), func(l *line) bool {
+		return l.system != x.system || l.wants.On != "" && x.on != "" && l.wants.On != x.on || !time.Now().After(l.wants.Not)
+	})
+}
+
+func (s *Server) ahead(x wanted) bool {
 	s.lines.mu.Lock()
 	defer s.lines.mu.Unlock()
-	n, first := 0, ""
-	for _, l := range s.lines.inLine() {
-		if l.system == x.system {
-			if n++; first == "" {
-				first = short(l.repo)
-			}
-		}
+	return len(s.aheadOf(x)) > 0
+}
+
+// before says who has the next turn, to whoever asks. Anybody may ask, so a private repository is not named.
+func (s *Server) before(x wanted) string {
+	s.lines.mu.Lock()
+	all := s.aheadOf(x)
+	names := make([]string, len(all))
+	for i, l := range all {
+		names[i] = l.repo
 	}
-	if n < 2 {
+	s.lines.mu.Unlock()
+	if len(names) == 0 {
+		return "others wait for one"
+	}
+	first := "a private repository"
+	if r, err := s.known(names[0]); err == nil && !r.Private {
+		first = short(r.Name)
+	}
+	if len(names) == 1 {
 		return first + " waits for the next one"
 	}
-	return fmt.Sprintf("%d wait for one, %s first", n, first)
+	return fmt.Sprintf("%d wait for one, %s first", len(names), first)
 }
 
 func keptFor(system string) time.Duration {
@@ -152,14 +168,6 @@ func keptFor(system string) time.Duration {
 		return macKept
 	}
 	return placeKept
-}
-
-func (s *Server) ahead(x wanted) bool {
-	s.lines.mu.Lock()
-	defer s.lines.mu.Unlock()
-	return slices.ContainsFunc(s.lines.inLine(), func(l *line) bool {
-		return l.system == x.system && (l.wants.On == "" || x.on == "" || l.wants.On == x.on) && time.Now().After(l.wants.Not)
-	})
 }
 
 // waitsInLine gives it a place. It holds the lock.

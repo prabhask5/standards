@@ -18,11 +18,11 @@ With a sign-in in front of the dashboard, such as Cloudflare Access, `/mcp`, `/o
 |---|---|
 | Read everything | Always. Pull requests with their conversation and changes, runs and each failure, tests, repositories, machines, iPhone apps, the log |
 | Everyday things | Run again, try, stop, take in the base branch, quarantine a test, run a command on a machine, send an app |
-| Lasting things | Merge, close, release, take a release back, let a repository join or leave |
+| Lasting things | Merge ("Merge anyway" too, where you have it on), close, release, take a release back, let a repository join or leave, change settings, disconnect the Mac |
 
 Both switches are on when you connect, and each can be turned off, then or later under **Settings → Connected agents**. There you also see when an agent last did something. **Disconnect** ends its access at once.
 
-**What no agent can do**, whatever is switched on: change the passcode, passkeys, devices, API tokens or connected agents, connect a Mac, or allow it more. Those need your browser.
+**What no agent can do**, whatever is switched on: change the passcode, passkeys, devices, API tokens or connected agents, who may write to your repositories, connect a Mac, or allow it more. Those need your browser.
 
 Everything an agent does is in the dashboard's log, with its name. A merge is refused where something of the change failed, for an agent as for you.
 

@@ -41,8 +41,8 @@ func TestACheckoutJoinsTheStandard(t *testing.T) {
 		t.Errorf("one that is not there: %d %s", code, text)
 	}
 	// Whoever may write to a repository may not merge by it, nor touch another's.
-	for _, do := range []string{"merge", "release", "withdraw", "leave", "change", ""} {
-		if code, _ := w.does(w.mayWrite("alex/harbor"), do, nil); code != 400 {
+	for _, do := range []string{"back", "merge", "release", "withdraw", "leave", "change", ""} {
+		if code, _ := w.does(w.mayWrite("alex/harbor"), do, nil); code != 400 && code != 403 {
 			t.Errorf("%q is done from a checkout: %d", do, code)
 		}
 	}
@@ -65,7 +65,22 @@ func TestACheckoutAsksAboutItsApp(t *testing.T) {
 	if code, text := w.does(w.mayWrite(app), "app", nil); code != 200 || !strings.Contains(text, "version ") || strings.Contains(text, "standards_do") {
 		t.Errorf("%d %s", code, text)
 	}
-	if code, text := w.does(w.mayWrite(app), "back", M{"version": "9.9.9"}); code != 409 {
+	if code, text := w.does(w.mayWrite(app), "back", M{"version": "1.4.0"}); code != 403 || !strings.Contains(text, "STANDARDS_TOKEN") {
+		t.Errorf("what lasts, without a token: %d %s", code, text)
+	}
+	// A machine's line of one repository opens nothing of another's.
+	w.s.lines.mu.Lock()
+	id := strings.Split(aDesk, "/")[3]
+	w.s.lines.all[id] = &line{id: id, repo: "alex/recipes", secret: fingerprint("FAKE-secret"), wants: &Wants{}}
+	w.s.lines.mu.Unlock()
+	w.fake.Set(func() { w.fake.Refs = nil })
+	if code, text := w.does(M{"repository": app, "session": fingerprint("FAKE-secret")}, "app", nil); code != 403 {
+		t.Errorf("another repository's line opens it: %d %s", code, text)
+	}
+	w.s.lines.mu.Lock()
+	delete(w.s.lines.all, id)
+	w.s.lines.mu.Unlock()
+	if code, text := w.line("POST", aDesk, w.letIn().token, M{"repository": app, "do": "back", "with": M{"version": "9.9.9"}}, nil); code != 409 {
 		t.Errorf("a version that never was: %d %s", code, text)
 	}
 	// With a token nothing has to be shown.

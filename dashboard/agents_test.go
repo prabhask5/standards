@@ -230,15 +230,31 @@ func TestWordsOfAnAgentEndAndAreRenewed(t *testing.T) {
 	if c.word == first || c.word == "" || c.next == next {
 		t.Errorf("no new words: %v", out)
 	}
-	if status, out := renew(next); status != 200 { // (the answer before may have been lost)
-		t.Errorf("whose answer was lost is out: %d", status)
-	} else {
-		c.takes(out)
+	for range 3 { // (the answer before may have been lost, more than once)
+		if status, out := renew(next); status != 200 || out["refresh_token"] != c.next {
+			t.Errorf("whose answer was lost is out: %d %v", status, out)
+		}
 	}
 	_ = c.s.store.ChangeAgents(func(a *Agents) error { a.Agents[0].Before.Until = time.Now().Add(-time.Second); return nil })
 	if status, _ := renew(next); status != 400 {
 		t.Error("an old word renews for ever")
 	}
+	if status, _ := c.rpc("ping", nil); status != 401 {
+		t.Errorf("a word came twice, and whoever renewed is still in: %d", status)
+	}
+	c = connected(t, AgentMay{})
+	one := c.next
+	for range 2 {
+		_, out = renew(c.next)
+		c.takes(out)
+	}
+	if status, _ := renew(one); status != 400 {
+		t.Error("one from long ago renews")
+	}
+	if status, _ := c.rpc("ping", nil); status != 401 {
+		t.Errorf("one from long ago came, and whoever renewed is still in: %d", status)
+	}
+	c = connected(t, AgentMay{})
 	_ = c.s.store.ChangeAgents(func(a *Agents) error {
 		for i := range a.Agents[0].Words {
 			a.Agents[0].Words[i].Until = time.Now().Add(-time.Second)
@@ -247,6 +263,21 @@ func TestWordsOfAnAgentEndAndAreRenewed(t *testing.T) {
 	})
 	if status, _ := c.rpc("ping", nil); status != 401 {
 		t.Errorf("a word whose hour is over opens it: %d", status)
+	}
+}
+
+func TestNobodyKeepsAProgramOutByRegisteringOthers(t *testing.T) {
+	c := connected(t, AgentMay{})
+	_ = c.s.store.ChangeAgents(func(a *Agents) error {
+		for i := range programsMost {
+			a.Programs = append(a.Programs, Program{ID: "p_" + itoa(int64(i)), Made: time.Now()})
+		}
+		return nil
+	})
+	is := c.id
+	c.registers("Another")
+	if status, _ := c.form(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {c.next}, "client_id": {is}}); c.id == is || c.id == "" || status != 200 {
+		t.Errorf("%q is registered, and the one that is connected gets %d", c.id, status)
 	}
 }
 
@@ -461,4 +492,22 @@ func TestGitHubsHTMLIsReadAsText(t *testing.T) {
 func (a *app) status(path string) (int, string) {
 	status, _, text := a.send("GET", path, nil, "", nil)
 	return status, text
+}
+
+func TestALinkThatIsNoneDoesNothing(t *testing.T) {
+	c := connected(t, AgentMay{Daily: true, Lasting: true})
+	for _, link := range []string{"/runs/alex/atlas/..", "/pulls/alex/atlas/x", "/machines/alex/atlas/%2e%2e"} {
+		if text, wrong := c.uses("standards_do", M{"link": link, "do": "rerun"}); !wrong {
+			t.Errorf("%s: %s", link, text)
+		}
+	}
+	if text, wrong := c.uses("standards_do", M{"link": "/machines", "do": "out", "with": M{"place": ".."}}); !wrong {
+		t.Errorf("a place that is none: %s", text)
+	}
+	c.s.watch.state.mu.Lock()
+	c.s.watch.state.Repos["team/atlas"] = &Repo{Name: "team/atlas", Issues: []Issue{}, Suites: []Suite{}}
+	c.s.watch.state.mu.Unlock()
+	if text, wrong := c.uses("standards_open", M{"link": "atlas#41"}); !wrong || !strings.Contains(text, "team/atlas") || !strings.Contains(text, "alex/atlas") {
+		t.Errorf("two of that name: %s", text)
+	}
 }

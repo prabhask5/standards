@@ -41,6 +41,7 @@ func (p spot) path() string {
 }
 
 var (
+	aNumber    = regexp.MustCompile(`^\d{1,19}$`)
 	shortPull  = regexp.MustCompile(`^([\w.-]+(?:/[\w.-]+)?)#(\d+)$`)
 	githubPull = regexp.MustCompile(`^/([\w.-]+/[\w.-]+)/(?:pull|issues)/(\d+)(?:/|$)`)
 	githubRun  = regexp.MustCompile(`^/([\w.-]+/[\w.-]+)/actions/runs/(\d+)(?:/|$)`)
@@ -49,19 +50,22 @@ var (
 
 // whole is a repository's name with its owner, however it was written.
 func (s *Server) whole(name string) (string, error) {
-	found := ""
+	found := []string{}
 	for _, r := range s.repoList() {
 		if strings.EqualFold(r.Name, name) {
 			return r.Name, nil
 		}
 		if strings.EqualFold(short(r.Name), name) {
-			found = r.Name
+			found = append(found, r.Name)
 		}
 	}
-	if found == "" {
+	if len(found) > 1 {
+		return "", fmt.Errorf("%s may be %s: say it with its owner", name, strings.Join(found, " or "))
+	}
+	if len(found) == 0 {
 		return "", fmt.Errorf("%s is not one of the repositories this dashboard watches: standards_find with what=repos lists them", name)
 	}
-	return found, nil
+	return found[0], nil
 }
 
 // leads is where a link goes.
@@ -111,6 +115,8 @@ func (s *Server) leads(link string) (p spot, err error) {
 		switch {
 		case parts[0] == "machines" && parts[1] == "mac":
 			p.kind = "mac"
+		case parts[3] != "" && !aNumber.MatchString(parts[3]):
+			return p, no
 		case parts[3] != "":
 			p, err = in(strings.TrimSuffix(parts[0], "s"), parts[1]+"/"+parts[2], parts[3])
 		default:

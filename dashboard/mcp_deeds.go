@@ -224,15 +224,15 @@ func init() {
 			var x Standard
 			return a.get("standard", &x) == nil && x.Newer != ""
 		}},
-		{"change", "changes settings, one of these at a time. with: settings {auto_patch, merge_anyway, notify, updates, may_write}", []string{"settings"}, true, func(a *agentAsk, _ spot) (string, string, any, error) {
+		{"change", "changes settings, one of these at a time. with: settings {auto_patch, merge_anyway, notify, updates}", []string{"settings"}, true, func(a *agentAsk, _ spot) (string, string, any, error) {
 			x := a.in.With.Settings
 			switch {
 			case x == nil:
 				return needs("settings")
 			case x.MergeAnyway != nil:
 				return http.MethodPut, "settings/merge-anyway", AnywayDo{On: x.MergeAnyway}, nil
-			case x.Updates != nil || x.Write != nil:
-				return http.MethodPut, "standard", StandardDo{Updates: x.Updates, Write: x.Write}, nil
+			case x.Updates != nil:
+				return http.MethodPut, "standard", StandardDo{Updates: x.Updates}, nil
 			}
 			body := map[string]any{}
 			if x.AutoPatch != nil {

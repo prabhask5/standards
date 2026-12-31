@@ -161,7 +161,6 @@ type Args struct {
 		AutoPatch   *bool           `json:"auto_patch,omitempty"`
 		MergeAnyway *bool           `json:"merge_anyway,omitempty"`
 		Updates     *string         `json:"updates,omitempty"`
-		Write       *[]string       `json:"may_write,omitempty"`
 	} `json:"settings,omitempty"`
 }
 
@@ -186,7 +185,7 @@ func (a *agentAsk) puts(method, path string, body any) (*httptest.ResponseRecord
 	}
 	out := httptest.NewRecorder()
 	a.s.itself.ServeHTTP(out, req)
-	if out.Code >= 400 {
+	if out.Code < 200 || out.Code > 299 { // (a path with dots in it is answered with another one)
 		var no Wrong
 		if json.Unmarshal(out.Body.Bytes(), &no) != nil || no.Error.Message == "" {
 			return nil, fmt.Errorf("the dashboard answered %d", out.Code)
@@ -264,7 +263,7 @@ func init() { // (the actions name the tools' functions, and those the actions)
 		"pull": number_("a pull request's number"), "suite": words_("its name"), "system": words_("linux or macos, or one of a suite's systems"), "ref": words_("a branch with an open pull request"), "test": words_("suite::id"),
 		"command": words_("a shell command"), "branch": words_("a branch"), "keep": some{"type": "array", "items": some{"type": "string"}, "description": "files to keep once it has ended"}, "number": number_("a command's number"), "place": words_("a place in line"),
 		"on": some{"type": "boolean"}, "now": some{"type": "boolean", "description": "end what runs, too"},
-		"settings": some{"type": "object", "description": "auto_patch, merge_anyway (yes or no), notify, updates (by itself, when I say so), may_write (names at GitHub): only what changes"}}}
+		"settings": some{"type": "object", "description": "auto_patch, merge_anyway (yes or no), notify, updates (by itself, when I say so): only what changes"}}}
 	tools = []tool{
 		{name: "standards_open", title: "Open a link", reads: true, takes: some{"link": words_(aLink)}, needs: []string{"link"}, does: (*agentAsk).open,
 			says: "Reads everything a page of the standards dashboard shows (a pull request, a CI run with its failures, a test, a repository, metrics, iPhone apps, machines, settings), with its pictures, and names what can be done there. Use it for every link of the dashboard, which no other tool can read, and for GitHub's links to the same things."},

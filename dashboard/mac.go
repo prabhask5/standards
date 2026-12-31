@@ -328,7 +328,7 @@ func (s *Server) lineMac(w http.ResponseWriter, r *http.Request) {
 	s.mac.mu.Unlock()
 	if !there {
 		// (whoever asked left a name in the repository, which goes away again)
-		if repo, err := s.known(said.Repository); err == nil && lineID.MatchString(id) && aPrint.MatchString(strings.ToLower(said.Session)) {
+		if repo, err := s.known(said.Repository); err == nil && lineID.MatchString(id) && aPrint.MatchString(strings.ToLower(said.Session)) && s.finding.may(10*time.Second) {
 			go s.unnames(repo.Name, id, strings.ToLower(said.Session))
 		}
 		plain(w, 409, "no Mac is connected to this dashboard. Its owner does that under Settings, Your Mac")

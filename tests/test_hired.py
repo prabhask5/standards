@@ -199,6 +199,8 @@ class Desk(unittest.TestCase):
         code, out, bad = self.does("join")
         self.assertEqual((code, out, self.names()), (3, "", []))
         self.assertIn("may not see", bad)
+        self.answer = hired.Refused("the dashboard does not answer")  # an older one says a page
+        self.assertEqual((self.does("join")[0], self.names()), (3, []))
 
     def test_the_apps_commands(self):
         for words, do, with_ in ((["apps"], "app", {}), (["try", "#12"], "try", {"pull": 12}), (["send"], "send", {}), (["back", "1.2.0"], "back", {"version": "1.2.0"})):

@@ -30,7 +30,7 @@ def does(root: Path, what: str, **with_) -> dict:
     _, id_, session = hired._shows(one, repo)
     try:
         return hired.ask("POST", f"{at}/hooks/machines/{id_}/do", data=json.dumps({"repository": repo, "session": session, "do": what, "with": with_}).encode())
-    except (hired.No, hired.Lost):
+    except (hired.Refused, hired.Lost):  # (after a yes the dashboard takes the name away)
         hired.unshows(one, id_, session)
         raise
 

@@ -346,10 +346,12 @@ def has(root: Path) -> list[str]:
 NOT_ITS = re.compile(r"^(ACTIONS_|GITHUB_TOKEN$|GH_TOKEN$|STANDARDS_|INPUT_|MACHINE_)")
 
 
-def watch(command: list[str], root: Path, env: dict[str, str], ends: float, out: Path, now=time.time, every: float = 2, idle: float = IDLE) -> tuple[str, str]:
-    """Runs the worker until it ends or its time is over. (why it ended, its last words, which only the host hears)"""
+def watch(command: list[str], root: Path, env: dict[str, str], ends: float, out: Path, now=time.time, every: float = 2, idle: float = IDLE, first: float = 0) -> tuple[str, str]:
+    """Runs the worker until it ends or its time is over. (why it ended, its last words, which only the host hears)
+    `first` is how much longer it may be without a command before the first one."""
     alive = Path(env["MACHINE_ALIVE"])
     alive.touch()
+    os.utime(alive, (time.time() + first,) * 2)
     stopped: list[int] = []
     before = {s: signal.signal(s, lambda n, _f: stopped.append(n)) for s in (signal.SIGTERM, signal.SIGINT)}
     try:
@@ -395,9 +397,7 @@ def run(root: Path) -> str:
         env, bench = prepare(root, k["system"], here / "prepare", bool(k.get("away")))
         tell("preparing", doing="the worker")
         command = program(k.get("program"), here / "bin")
-        (here / "alive").touch()
-        if k["system"] == "macos" and not k.get("away"):
-            os.utime(here / "alive", (time.time() + FIRST,) * 2)
+        first = FIRST if k["system"] == "macos" and not k.get("away") else 0
         whole = {**{n: v for n, v in os.environ.items() if not NOT_ITS.match(n)}, **env, "MACHINE_ADDRESS": k["address"], "MACHINE_KEY": k["key"], "MACHINE_FOLDER": str(root.resolve()),
                  "MACHINE_SYSTEM": k["system"], "MACHINE_ENDS": str(k["ends"]), "MACHINE_ALIVE": str(here / "alive"),
                  **({"MACHINE_AWAY": "1"} if k.get("away") else {})}
@@ -406,7 +406,7 @@ def run(root: Path) -> str:
         return over("cancelled")
     except (Refused, OSError, subprocess.SubprocessError) as e:
         return over("failed", str(e))
-    return over(*watch(command, root, whole, k["ends"], here / "worker.log", idle=float("inf") if k.get("away") else IDLE))
+    return over(*watch(command, root, whole, k["ends"], here / "worker.log", idle=float("inf") if k.get("away") else IDLE, first=first))
 
 
 def over(why: str, says: str = "") -> str:

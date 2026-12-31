@@ -135,6 +135,43 @@ func TestOneRepositoryHoldsUpNobody(t *testing.T) {
 	}
 }
 
+func TestAPrivateRepositoryInLineIsNotNamed(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	w.ciWaits(true)
+	w.place("alex/atlas", "one", time.Minute)
+	var room struct{ Why string }
+	w.ciWaits(false)
+	w.s.watch.state.mu.Lock()
+	w.s.watch.state.Repos["alex/atlas"].Private = true
+	w.s.watch.state.mu.Unlock()
+	if w.line("GET", "/hooks/machines?system=linux&private=false&away=true", "", nil, &room); room.Why != "a private repository waits for the next one" {
+		t.Errorf("anybody hears %q", room.Why)
+	}
+}
+
+func TestAMacsPlaceIsKeptWhileOtherWorkGoesOn(t *testing.T) {
+	w := signedIn(t)
+	w.connected()
+	w.ciWaits(true)
+	id := w.place("alex/atlas", "mac", time.Minute)
+	w.s.lines.mu.Lock()
+	w.s.lines.all[id].system = "macos"
+	w.s.lines.mu.Unlock()
+	w.s.lines.mu.Lock()
+	w.s.lines.all[id].last = time.Now().Add(-34 * time.Minute)
+	w.s.lines.mu.Unlock()
+	if w.waiting(); !w.s.lines.all[id].queued() {
+		t.Error("it is gone after 34 minutes")
+	}
+	w.s.lines.mu.Lock()
+	w.s.lines.all[id].last = time.Now().Add(-36 * time.Minute)
+	w.s.lines.mu.Unlock()
+	if w.waiting(); w.s.lines.all[id].queued() {
+		t.Error("it is there after 36 minutes")
+	}
+}
+
 func TestAPlaceNobodyAsksForGoes(t *testing.T) {
 	w := signedIn(t)
 	w.connected()
