@@ -29,6 +29,7 @@ struct Demo: View {
       Home(notes: Invented.notes).onAppear {
         Updates.shared.pretend(runsOut: Invented.day.addingTimeInterval(9 * 86400))
       }
+    case "closed": Closed(by: "Alex")
     default: Home(notes: Invented.notes).onAppear { Updates.shared.pretend() }
     }
   }

@@ -2,12 +2,12 @@
 // may be used for is under Settings.
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { call, type Mac, type MacCommand, type MacSettings, shot, useData } from "../api";
+import { call, type Mac, type MacCommand, type MacSettings, type Place, shot, useData } from "../api";
 import { Waiting } from "../loading";
 import { lower, raise } from "../motion";
 import { Link } from "../router";
 import { Act, Command, Empty, Entries, Entry, lasted, More, Press, Rows, Sheet, Status, Time, toast, untell } from "../ui";
-import { clock, place, PlaceEntry, WENT } from "./machines";
+import { clock, place, WENT } from "./machines";
 import { Part, Row } from "./settings";
 
 export const useMac = () => useData<Mac>("mac", (w) => w === "mac");
@@ -19,7 +19,7 @@ const NOW: Record<Mac["state"], [lamp: string, text: string]> = {
   paused: ["queued", "Paused"],
   asleep: ["none", "Asleep"],
   off: ["none", "Off"],
-  broken: ["failed", "Does nothing until this is mended"],
+  broken: ["failed", "Stopped"],
 };
 export const MacStands = ({ of: m }: { of: Mac }) =>
   m.says.checking && m.state !== "asleep" && m.state !== "off" ? (
@@ -104,19 +104,32 @@ function Phone({ of: p, after }: { of: Mac["phones"][number]; after: (m: Mac) =>
   );
 }
 
-const Command_ = ({ of: c, after }: { of: MacCommand; after: () => void }) => (
-  <Entry
-    to={`${place({ repo: c.repo, run: c.session })}?command=${c.number}`}
-    title={c.repo}
-    lines={[<code>{c.run}</code>, c.branch && <code>{c.branch}</code>, !!c.port && `Port ${c.port}`, c.says]}
-    when={
-      <>
-        {c.state === "runs" ? "Began" : `Took ${lasted(c.seconds)},`} <Time at={c.began} />
-      </>
-    }
-    state={<Status of={WENT[c.state][0]} text={c.code ? `Failed, exit code ${c.code}` : WENT[c.state][1]} />}
-    act={
-      c.state === "runs" && (
+/** One command, in the one list of all there were. */
+const Line = ({ of: c, after }: { of: MacCommand; after: () => void }) => (
+  <li>
+    <div class="what">
+      <Link to={`${place({ repo: c.repo, run: c.session })}?command=${c.number}`} class="plain">
+        <code>{c.run}</code>
+      </Link>
+      {c.says && <span>{c.says}</span>}
+    </div>
+    <span class="whose">{c.repo}</span>
+    <Status
+      of={WENT[c.state][0]}
+      text={
+        c.state === "runs"
+          ? c.port
+            ? `Running on port ${c.port}`
+            : "Running"
+          : c.code
+            ? `Failed, exit code ${c.code}`
+            : c.state === "passed"
+              ? `Passed in ${lasted(c.seconds)}`
+              : WENT[c.state][1]
+      }
+    />
+    <span class="end">
+      {c.state === "runs" ? (
         <Act
           path={`machines/${c.repo}/${c.session}/commands/${c.number}/stop`}
           kind="danger"
@@ -126,9 +139,41 @@ const Command_ = ({ of: c, after }: { of: MacCommand; after: () => void }) => (
         >
           Stop
         </Act>
-      )
-    }
-  />
+      ) : (
+        <Time at={c.began} />
+      )}
+    </span>
+  </li>
+);
+
+/** One that waits for a free iPhone, in the same list. */
+const Waits = ({ of: p, after }: { of: Place; after: () => void }) => (
+  <li>
+    <div class="what">
+      <code>{p.what}</code>
+      <span>{p.for.map((x) => x.replace(/^Your Mac: /, "")).join(", ")}</span>
+    </div>
+    <span class="whose">{p.repo}</span>
+    <Status of="queued" text={p.number === 1 ? "Waits, and is next" : `Waits, number ${p.number}`} />
+    <span class="end">
+      {p.number > 1 && (
+        <Act path={`machines/line/${p.id}/front`} doing="Moving…" done={`${p.repo} is next.`} after={after}>
+          To the front
+        </Act>
+      )}
+      <Act
+        path={`machines/line/${p.id}/out`}
+        kind="danger"
+        doing="Removing…"
+        done="It does not wait any more."
+        after={after}
+        title="Remove it from the line?"
+        ask="Whoever waits is told that you took them out, and may ask again."
+      >
+        Remove
+      </Act>
+    </span>
+  </li>
 );
 
 /** Pausing asks one thing, where something runs: whether that may finish. */
@@ -181,10 +226,26 @@ function Pause({ of: m, put }: { of: Mac; put: (m: Mac) => void }) {
   );
 }
 
-const Note = ({ of, title, children }: { of: "bad" | "caution"; title: string; children: ComponentChildren }) => (
-  <div class={`plate pad note ${of}`}>
-    <p class="title">{title}</p>
-    {children}
+/** Something the owner has to see to: what it is, and the one button for it. */
+const Problem = ({
+  of,
+  title,
+  children,
+  act,
+}: {
+  of: "failed" | "due";
+  title: string;
+  children: ComponentChildren;
+  act: ComponentChildren;
+}) => (
+  <div class="plate pad problem">
+    <div>
+      <p class="title">
+        <Status of={of} text={title} />
+      </p>
+      <p class="quiet">{children}</p>
+    </div>
+    {act}
   </div>
 );
 
@@ -192,34 +253,30 @@ export function MacPage() {
   const { data: m, error, again, put } = useMac();
   const [asked, setAsked] = useState("");
   const [most, setMost] = useState(10);
-  if (!m) return <Waiting like="machines" error={error} again={again} />;
+  if (!m) return <Waiting like="mac" error={error} again={again} />;
   const now = (to: Mac) => put(() => to);
   if (!m.connected) return <MacSettingsPage />;
   const s = m.says;
   const away = m.state === "asleep" || m.state === "off";
-  const past = m.past.filter((c) => !asked || c.repo === asked);
+  const its = (c: { repo: string }) => !asked || c.repo === asked;
+  const past = m.past.filter(its);
+  const works = m.works.filter(its);
+  const line = m.line.filter(its);
+  const repos = [...new Set([...m.week, ...m.works, ...m.line, ...m.past].map((x) => x.repo))].sort();
   return (
     <>
       <header class="head">
         <div>
           <h1>Your Mac</h1>
-          <p>Agents try things on its iPhones. Nothing runs on it that is not on this page.</p>
+          <p class="stands">
+            <MacStands of={m} />
+            {away || m.state === "paused"
+              ? `${since(m) || ""}. What agents ask for waits.`
+              : `, ${s.battery < 0 || s.plugged ? "plugged in" : `on battery, ${s.battery}%`}. ${gb(s.used).replace(" GB", "")} of ${gb(s.memory)} memory in use, ${gb(s.free)} of disk free.`}
+          </p>
         </div>
         <div class="acts">
-          {m.state === "broken" ? (
-            <Act<Mac>
-              path="mac/check"
-              kind="main"
-              doing="Checking…"
-              done="Everything is tried again."
-              after={now}
-              off={s.checking ? "It is being checked" : undefined}
-            >
-              Check again
-            </Act>
-          ) : (
-            <Pause of={m} put={now} />
-          )}
+          {m.state !== "broken" && <Pause of={m} put={now} />}
           {m.works.length > 0 && (
             <Act<Mac>
               path="mac/stop"
@@ -233,144 +290,95 @@ export function MacPage() {
             </Act>
           )}
           <Link to="/settings/mac" class="button">
-            Its settings
+            Settings
           </Link>
         </div>
       </header>
       {m.state === "broken" && (
-        <Note of="bad" title={s.trouble!.replace(/^./, (c) => c.toUpperCase())}>
-          <p>{`${s.do ? `${s.do} ` : ""}Nothing is done on it until then, and whoever asks is told why.`}</p>
-        </Note>
+        <Problem
+          of="failed"
+          title={s.trouble!.replace(/^./, (c) => c.toUpperCase())}
+          act={
+            <Act<Mac>
+              path="mac/check"
+              kind="main"
+              doing="Checking…"
+              done="Everything is tried again."
+              after={now}
+              off={s.checking ? "It is being checked" : undefined}
+            >
+              Check again
+            </Act>
+          }
+        >
+          {`${s.do ? `${s.do} ` : ""}Agents have to wait until then.`}
+        </Problem>
       )}
       {!!s.wants?.length && (
-        <Note of="caution" title="A new version may do more on your Mac">
-          <p>It adds {s.wants.map((w, i) => [i > 0 && ", ", <code>{w}</code>])}. Until you say yes it does what the version before did.</p>
-          <div class="acts">
+        <Problem
+          of="due"
+          title={
+            s.wants.length === 1 ? "The new version asks for one more command" : `The new version asks for ${s.wants.length} more commands`
+          }
+          act={
             <Act<Mac> path="mac/allow" kind="main" doing="Allowing…" done="It may do that now." after={now}>
-              Allow it
+              Allow
             </Act>
-          </div>
-        </Note>
+          }
+        >
+          {s.wants.map((w, i) => [i > 0 && ", ", <code>{w}</code>])}. Until you allow it, only what was allowed before can be done.
+        </Problem>
       )}
-      <dl class="plate facts">
-        <div>
-          <dt>Now</dt>
-          <dd>
-            <MacStands of={m} />
-            {since(m)}
-          </dd>
-        </div>
-        <div>
-          <dt>Locked</dt>
-          <dd>
-            {s.tried.ways ? (
-              <Status
-                of={s.tried.worked.length ? "failed" : "passed"}
-                text={
-                  s.tried.worked.length
-                    ? `${s.tried.worked.length} of ${s.tried.ways} ways out worked`
-                    : `${s.tried.ways} ways out tried, none worked`
-                }
-              />
-            ) : (
-              <Status of="none" text="Not tried yet" />
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>Power</dt>
-          <dd>{s.battery < 0 ? "Plugged in" : `${s.plugged ? "Plugged in" : "Battery"}, ${s.battery} %`}</dd>
-        </div>
-        <div>
-          <dt>In use</dt>
-          <dd>{away ? "Nothing" : `Processor ${s.load} %, memory ${gb(s.used)} of ${gb(s.memory)}`}</dd>
-        </div>
-        <div>
-          <dt>Disk</dt>
-          <dd>{`${gb(s.free)} free, ${gb(s.ours)} are standards'`}</dd>
-        </div>
-        <div>
-          <dt>Has</dt>
-          <dd>{`macOS ${s.macos}, Xcode ${s.xcode || "missing"}, iOS ${s.ios || "missing"}`}</dd>
-        </div>
-      </dl>
       <section>
-        <h2>iPhones that are on</h2>
-        {m.phones.length ? (
-          <div class="plate pad phones">
+        <h2>{away || !m.phones.length ? "No iPhone is on" : `${m.phones.length} of ${m.set.phones} iPhones on`}</h2>
+        {m.phones.length > 0 && (
+          <div class="phones">
             {m.phones.map((p) => (
               <Phone of={p} after={now} key={`${p.repo}/${p.run}`} />
             ))}
           </div>
-        ) : (
-          <Empty title={away ? "Your Mac is not awake" : "None is on"}>
-            {away
-              ? "What agents ask for waits, and begins when it wakes up. You are not notified of that."
-              : "One is turned on when an agent asks for it, and off again after ten minutes without a tap."}
-          </Empty>
         )}
       </section>
-      {m.works.length > 0 && (
-        <section>
-          <h2>At work</h2>
-          <Entries>
-            {m.works.map((c) => (
-              <Command_ of={c} after={again} key={`${c.session}/${c.number}`} />
-            ))}
-          </Entries>
-        </section>
-      )}
-      {m.line.length > 0 && (
-        <section>
-          <h2>Waiting</h2>
-          <Entries>
-            {m.line.map((p) => (
-              <PlaceEntry of={p} after={again} key={p.id} />
-            ))}
-          </Entries>
-        </section>
-      )}
-      {m.week.length > 0 && (
-        <section>
-          <h2>The past week</h2>
-          <div class="plate">
-            {m.week.map((w) => (
-              <button
-                type="button"
-                class="row plain"
-                aria-pressed={asked === w.repo}
-                onClick={() => {
-                  setAsked(asked === w.repo ? "" : w.repo);
-                  setMost(10);
-                }}
-                key={w.repo}
-              >
-                <div class="share">
-                  <p class="title">{w.repo}</p>
-                  <p class="under">
-                    <span>{`${lasted(w.seconds)}, ${several(w.commands, "command")}`}</span>
-                  </p>
-                  <div class="fuel">
-                    <i style={{ width: `${100 * w.part}%` }} />
-                  </div>
-                </div>
-                <span>{`${Math.round(100 * w.part)} %`}</span>
-              </button>
-            ))}
-          </div>
-          {past.length > 0 && (
-            <>
-              <h3>{asked ? `What was done for ${asked}` : "What was done"}</h3>
-              <Entries>
-                {past.slice(0, most).map((c) => (
-                  <Command_ of={c} after={again} key={`${c.session}/${c.number}`} />
-                ))}
-              </Entries>
-              <More shown={Math.min(most, past.length)} total={past.length} more={() => setMost(most + 20)} busy={false} />
-            </>
+      <section>
+        <div class="with-filter">
+          <h2>Commands</h2>
+          {(repos.length > 1 || asked) && (
+            <select
+              class="filter"
+              aria-label="Repository"
+              value={asked}
+              onChange={(e) => {
+                setAsked(e.currentTarget.value);
+                setMost(10);
+              }}
+            >
+              <option value="">Every repository</option>
+              {repos.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
           )}
-        </section>
-      )}
+        </div>
+        {works.length + line.length + past.length ? (
+          <ul class="plate commands">
+            {works.map((c) => (
+              <Line of={c} after={again} key={`${c.session}/${c.number}`} />
+            ))}
+            {line.map((p) => (
+              <Waits of={p} after={again} key={p.id} />
+            ))}
+            {past.slice(0, most).map((c) => (
+              <Line of={c} after={again} key={`${c.session}/${c.number}`} />
+            ))}
+          </ul>
+        ) : (
+          <Empty title="None this week" />
+        )}
+        <More shown={Math.min(most, past.length)} total={past.length} more={() => setMost(most + 20)} busy={false} />
+        {m.week.length > 0 && <p class="quiet below">{`This week: ${m.week.map((w) => `${w.repo} ${lasted(w.seconds)}`).join(", ")}.`}</p>}
+      </section>
     </>
   );
 }
@@ -484,6 +492,7 @@ export function MacSettingsPage() {
     >
       <Rows>
         <Row name="What happens on it" says={<MacStands of={m} />} to="/machines/mac" />
+        <Row name="Versions" says={`macOS ${s.macos}, Xcode ${s.xcode || "missing"}, iOS ${s.ios || "missing"}`} />
         <Row name="iPhones at once" says={`Suggested: ${m.suggested}, for ${gb(s.memory)} of memory`}>
           <span class="count">
             <button

@@ -66,7 +66,7 @@ What it does not close: an app and a page may talk to the internet over https (a
 
 ## What you see
 
-**Machines → Your Mac** on the dashboard has everything that happens there: whether it is awake, its load, memory and disk; each iPhone that is on, live, to look at large; every command with who asked, how long it runs and what it prints; who waits; and the past week by repository. You can stop one command or all, turn an iPhone off, pause (and let what runs finish), and move or take out who waits. **Settings → Your Mac** has how many iPhones at once, whether it works on battery, which repositories may use it, the list, the checks, and the end of it.
+**Machines → Your Mac** on the dashboard has everything that happens there: whether it is awake, its battery, memory and disk; each iPhone that is on, live, to look at large; every command with who asked, how long it runs and what it prints; who waits; and the past week by repository. You can stop one command or all, turn an iPhone off, pause (and let what runs finish), and move or take out who waits. **Settings → Your Mac** has how many iPhones at once, whether it works on battery, which repositories may use it, the list, the checks, and the end of it.
 
 - A new version comes by itself. One that would do **more** than the one before does no more until you say yes on the dashboard, and it can add only what a version of standards has.
 - You are notified when it does nothing until you mend something, and when a version waits for your yes. Not when it sleeps.

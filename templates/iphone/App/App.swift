@@ -19,10 +19,12 @@ struct Start: View {
     if let step {
       Demo(step: step) { self.step = $0 }
     } else {
-      Home(notes: notes)
-        .onChange(of: phase, initial: true) {
-          if phase == .active { Task { await Updates.shared.check() } }
-        }
+      Group {
+        if let owner = Updates.shared.closed { Closed(by: owner) } else { Home(notes: notes) }
+      }
+      .onChange(of: phase, initial: true) {
+        if phase == .active { Task { await Updates.shared.check() } }
+      }
     }
   }
 }

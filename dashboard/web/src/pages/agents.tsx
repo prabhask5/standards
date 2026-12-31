@@ -6,7 +6,7 @@ import { Act, Empty, Entries, Entry, Press, Rows, Status, Time } from "../ui";
 import { Copied, Part, Row } from "./settings";
 
 const EVERYDAY = "Run again, stop, try an app, start a machine, let a test out of quarantine";
-const LASTING = "Merge, release, withdraw, change a setting";
+const LASTING = "Merge, release, withdraw, share an app, change a setting";
 
 const may = (a: Agent) =>
   a.daily && a.lasting

@@ -182,6 +182,13 @@ func everyPush(t *testing.T) []Pushed {
 	next(func() {
 		n.merged(&Pull{Repo: "alex/harbor", Number: 39, Commit: "def", Title: "Bump rustls from 0.23.31 to 0.23.32", URL: "https://github.com/alex/harbor/pull/39"})
 	})
+	sharing := func(phone string) Notice {
+		h := shelf{People: []*shelfPerson{{ID: "kim", Name: "Kim", Phone: phone}}, Phones: []*shelfPhone{{ID: "one", Name: "iPhone Air"}, {ID: "two", Name: "iPhone 18 Pro"}}}
+		return h.claims(shelfInvite{Person: "kim"}, h.Phones[1], time.Now())
+	}
+	next(func() { n.say("one", sharing("")) })
+	next(func() { n.say("two", sharing("one")) })
+	next(func() { n.say("three", leftNotice("Kim", "kim")) })
 	all := store.notices()
 	next(func() { n.send(inOne([]Notice{all[7], all[4], all[3]})) })
 	return phone.got("iphone")
@@ -285,6 +292,9 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		{"⚠️", "A new version may do more on your Mac", "It waits for your yes.", false},
 		{"⚠️", "New sign-in", "Firefox on Windows signed in to standards. If that was not you, sign it out in Settings.", false},
 		{"✅", "harbor #39 merged by itself", "Bump rustls from 0.23.31 to 0.23.32", true},
+		{"✅", "Kim opened your link", "Their iPhone 18 Pro is on the list now.", true},
+		{"⚠️", "Kim has a new iPhone", "Their iPhone 18 Pro waits until you allow it.", false},
+		{"✅", "Kim took their iPhone off", "Nothing is shared with them any more.", true},
 		{"❌", "3 things from CI", "❌ atlas #212 failed\n⚠️ atlas #211 is held up\n✅ atlas v1.5.0 is out", false},
 	}
 	got := everyPush(t)

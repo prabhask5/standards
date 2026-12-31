@@ -180,7 +180,7 @@ For both:
 
 - **Trying again**: at once when the signal is back or the app is opened; else after 1 second, doubling up to 30. As a safety net the open app also asks every 30 seconds.
 - **Out of sight** the stream is let go after 30 seconds. Back, the app catches up.
-- **A change from another device** happens in its place, with a short glow. What one reads or writes never moves: then a message says that there is more.
+- **A change from another device** happens in its place, and fades in once. What one reads or writes never moves: then a message says that there is more.
 - **Signing out with no signal** clears the device at once, and the server is told when there is signal.
 - **A new version** says so and never loads by itself while the app is open.
 

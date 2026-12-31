@@ -196,6 +196,21 @@
         ],
         "type": "object"
       },
+      "Allowing": {
+        "properties": {
+          "phone": {
+            "type": "string"
+          },
+          "yes": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "yes",
+          "phone"
+        ],
+        "type": "object"
+      },
       "AnywayDo": {
         "properties": {
           "on": {
@@ -2271,7 +2286,8 @@
                   "standards",
                   "apple",
                   "app",
-                  "renew"
+                  "renew",
+                  "person"
                 ],
                 "type": "string"
               },
@@ -2414,6 +2430,7 @@
                   "held",
                   "app",
                   "phone",
+                  "person",
                   "ends",
                   "trouble",
                   "membership",
@@ -2750,6 +2767,121 @@
         ],
         "type": "object"
       },
+      "Person": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/PersonApp"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ios": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "new": {
+            "type": "string"
+          },
+          "new_id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waiting",
+                  "ended",
+                  "checking",
+                  "ready",
+                  "asks",
+                  "left"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "link",
+          "state",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "PersonApp": {
+        "properties": {
+          "ends": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "newest": {
+            "type": "string"
+          },
+          "seen": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "signing",
+                  "taken",
+                  "has",
+                  "old",
+                  "over"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
       "Phone": {
         "properties": {
           "added": {
@@ -2932,8 +3064,17 @@
           "membership": {
             "type": "string"
           },
+          "most": {
+            "type": "integer"
+          },
           "page": {
             "type": "string"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "type": "array"
           },
           "phones": {
             "items": {
@@ -2946,12 +3087,18 @@
           },
           "trouble": {
             "$ref": "#/components/schemas/Trouble"
+          },
+          "used": {
+            "type": "integer"
           }
         },
         "required": [
           "page",
           "phones",
-          "apps"
+          "apps",
+          "people",
+          "used",
+          "most"
         ],
         "type": "object"
       },
@@ -3579,6 +3726,9 @@
       },
       "Repo": {
         "properties": {
+          "about": {
+            "type": "string"
+          },
           "after": {
             "$ref": "#/components/schemas/After"
           },
@@ -4144,6 +4294,30 @@
           "fixed",
           "gone"
         ],
+        "type": "object"
+      },
+      "Sharing": {
+        "properties": {
+          "apps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "link": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "none": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [],
         "type": "object"
       },
       "Shot": {
@@ -6995,6 +7169,176 @@
           }
         ],
         "summary": "Removes one."
+      }
+    },
+    "/api/v1/people": {
+      "post": {
+        "operationId": "shareApps",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Sharing"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Person"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Shares apps with somebody, and answers with the link to give to them. The first iPhone that opens it is theirs; one that nobody opened ends after seven days."
+      }
+    },
+    "/api/v1/people/{id}": {
+      "delete": {
+        "operationId": "stopSharing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Phones"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Stops sharing with somebody. Their link opens nothing from now on, and their apps close when they are next opened with a signal."
+      },
+      "put": {
+        "operationId": "changeSharing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Sharing"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Person"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Changes a name, a note or which apps are shared. An app that is not shared any more closes when it is next opened with a signal."
+      }
+    },
+    "/api/v1/people/{id}/allow": {
+      "post": {
+        "operationId": "allowPhone",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Allowing"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Person"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Says yes or no to somebody's new iPhone, which takes the place of the one before."
       }
     },
     "/api/v1/pictures/{owner}/{name}/{commit}/{path}": {

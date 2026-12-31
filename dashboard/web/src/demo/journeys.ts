@@ -40,6 +40,17 @@ const inLine =
       .filter((e) => e.textContent?.includes(title))
       .flatMap((e) => [...e.querySelectorAll<HTMLElement>("button")])
       .find((b) => b.textContent === button);
+/** The same in the list of what an owner's Mac did, does and is to do. */
+const inCommands =
+  (title: string, button: string): Find =>
+  () =>
+    [...document.querySelectorAll<HTMLElement>(".commands > li")]
+      .filter((e) => e.textContent?.includes(title))
+      .flatMap((e) => [...e.querySelectorAll<HTMLElement>("button")])
+      .find((b) => b.textContent === button);
+const command = (text: string): Part => ({
+  tap: () => [...document.querySelectorAll<HTMLElement>(".commands a")].find((a) => a.textContent === text),
+});
 /** A row of Settings, and a button in one. */
 const setting = (name: string): Part => ({ tap: new RegExp(`^${name}`), among: ".settings" });
 const inSwitch = (name: string): Part => ({ tap: new RegExp(`^${name}`), among: ".column .settings" });
@@ -520,10 +531,9 @@ export const journeys = (): Journey[] => [
         do: see(heading("Its settings and files")),
       },
       {
-        says: "Two are not as they should be. A tap says more.",
-        do: { tap: "The files every repository has" },
+        says: "Two are not as they should be. The pull request above brings one.",
+        do: see(heading("Its last runs")),
       },
-      { says: "The pull request that brings it is named above.", do: see(heading("Its last runs")) },
       {
         part: "A new version",
         says: "The suite is among the last runs. Now the new version.",
@@ -1080,6 +1090,138 @@ export const journeys = (): Journey[] => [
       { says: "Before there is any app, it says how one begins.", do: [{ then: (w) => w.be({ noApps: true }) }, visit("/apps")] },
       { says: "That one is not made here.", do: visit("/apps/none") },
       { says: "And a link to an app that has ended says so." },
+    ],
+  },
+  {
+    id: "share",
+    name: "Your apps for someone else",
+    says: "One link for each person, and you choose the apps.",
+    to: "/apps",
+    steps: [
+      {
+        part: "The link",
+        says: "People stand below your iPhones. There is nobody yet.",
+        do: [see(heading("People")), { tap: "Share with someone" }],
+      },
+      {
+        says: "A name, and the apps for them. The others stay yours alone.",
+        do: [
+          { type: "Name", text: "Sam" },
+          { tap: /^Harbor/, among: ".settings" },
+        ],
+      },
+      {
+        says: "A line for their page, if you like.",
+        do: [{ type: "A note, if you like", text: "Tell me what you think of it!" }, { tap: "Make the link" }],
+      },
+      { says: "This link is Sam's. Send it any way you like.", do: { tap: /^Copy/ } },
+      {
+        part: "On their iPhone",
+        says: "The first iPhone that opens it is theirs.",
+        do: {
+          then: (w) => {
+            w.people.now("Sam", { state: "checking", phone: "iPhone 17", ios: "27.2" }, { state: "signing" });
+            w.rings("opened your link", {
+              title: "✅ Sam opened your link",
+              text: "Their iPhone 17 is on the list now. Apple is told by itself.",
+            });
+          },
+        },
+      },
+      {
+        says: "Sam opened it. Apple looks at each new iPhone first.",
+        do: [hush, { then: (w) => w.people.now("Sam", { state: "ready" }) }],
+      },
+      { says: "Apple took it. Harbor is signed for it, too.", do: { then: (w) => w.people.now("Sam", {}, { state: "none" }) } },
+      {
+        says: "Nothing is installed: that is up to Sam.",
+        do: { then: (w) => w.people.now("Sam", {}, { state: "taken", version: "1.3.0" }) },
+      },
+      {
+        says: "It is there, and was not opened yet.",
+        do: { then: (w) => w.people.now("Sam", {}, { state: "has", seen: ago(26 * HOUR) }) },
+      },
+      { says: "And now it was. One app has to stay, or you stop sharing.", do: { tap: /^Harbor/, among: ".settings" } },
+      { says: "One more for Sam is a switch.", do: { tap: /^Lantern/, among: ".settings" } },
+      { says: "Name and note can change. The link never does.", do: [{ tap: "Edit" }, { tap: "Save" }] },
+      {
+        part: "Everybody",
+        says: "Some time later there are more.",
+        do: [
+          {
+            then: (w) => {
+              w.people.now("Sam", {}, { state: "old", version: "1.2.0" }, "harbor");
+              w.people.now("Sam", {}, { state: "has", version: "1.5.0", seen: ago(HOUR) }, "lantern");
+              w.people.has("Kim", ["harbor"]);
+              w.people.now("Kim", { state: "ready", phone: "iPhone Air" }, { state: "has", version: "1.3.0", seen: ago(3 * HOUR) });
+              w.people.has("Robin", ["lantern"]);
+              w.people.now("Robin", { state: "ended", since: ago(HOUR) });
+              w.people.has("Mia", ["harbor"]);
+              w.people.now("Mia", { state: "ready", phone: "iPhone 16" }, { state: "none" });
+              w.people.has("Noor", ["harbor", "lantern"]);
+              w.people.now("Noor", { state: "checking", phone: "iPhone 18 Pro", since: ago(HOUR) }, { state: "signing" });
+              go("/apps", true, "over");
+            },
+          },
+          see(heading("People")),
+        ],
+      },
+      { says: "How each one stands, at a glance.", do: open("Sam") },
+      {
+        says: "Sam has not updated Harbor. It opens for a year without.",
+        do: [{ then: (w) => w.people.now("Sam", {}, { state: "over", ends: ago(24 * HOUR).slice(0, 10) }, "harbor") }],
+      },
+      {
+        says: "After that it stops. What is in it is kept, and an update opens it.",
+        do: [{ then: () => go("/apps", true, "over") }, see(heading("People"))],
+      },
+      { says: "Robin did not open the link for a week, so it ended.", do: open("Robin") },
+      { says: "A new one is a press.", do: { tap: "Make a new link" } },
+      {
+        part: "A new iPhone",
+        says: "Kim opens the link on another iPhone.",
+        do: [
+          { then: () => go("/apps", true, "over") },
+          see(heading("People")),
+          {
+            then: (w) => {
+              w.people.now("Kim", { state: "asks", new: "iPhone 18 Pro", since: ago(0) });
+              w.rings("Kim has a new iPhone");
+            },
+          },
+        ],
+      },
+      {
+        says: "The list says so, and so does the first page.",
+        do: [hush, { then: () => go("/", true, "over") }, { tap: "See it", among: "main" }],
+      },
+      { says: "It waits for you. A no leaves everything as it was.", do: { tap: "Refuse" } },
+      {
+        says: "And a yes moves the apps there.",
+        do: [{ then: (w) => w.people.now("Kim", { state: "asks", new: "iPhone 18 Pro", since: ago(0) }) }, { tap: "Allow" }],
+      },
+      {
+        says: "Apple is told by itself.",
+        do: [
+          { then: () => go("/apps", true, "over") },
+          see(heading("People")),
+          {
+            then: (w) => {
+              w.people.now("Mia", { state: "left", since: ago(HOUR) });
+              w.rings("took their iPhone off", { title: "✅ Mia took their iPhone off" });
+            },
+          },
+        ],
+      },
+      {
+        part: "The end",
+        says: "Mia took the iPhone off, without asking anybody.",
+        do: [hush, open("Mia"), { tap: "Remove from the list" }],
+      },
+      { says: "The others stay. Now you stop sharing with Sam.", do: [open("Sam"), { tap: "Stop sharing" }] },
+      { says: "It asks first, and says what it means for Sam.", do: { tap: "Stop sharing" } },
+      { says: "The apps close there. Yours are as they were.", do: visit("/apps/people/person-1") },
+      { says: "An old address says so." },
     ],
   },
   {
@@ -1683,7 +1825,7 @@ export const journeys = (): Journey[] => [
           },
         },
       },
-      { says: "Three agents at once, each with an iPhone of its own, live.", do: see(heading("iPhones that are on")) },
+      { says: "Three agents at once, each with an iPhone of its own, live.", do: see(heading("3 of 3 iPhones on")) },
       {
         says: "One of them, large. You see what it taps.",
         do: [{ tap: ".phones .glass" }, { then: (w) => w.mac.taps(w.mac.sessions[0]!) }],
@@ -1692,8 +1834,8 @@ export const journeys = (): Journey[] => [
         says: "It added a note. You can only look, or turn the iPhone off.",
         do: { tap: "Turn it off" },
       },
-      { says: "Below: every command, who gave it, and how long it runs.", do: see(heading("At work")) },
-      { says: "What one of them prints, as it comes.", do: open("alex/lantern") },
+      { says: "Below: every command, who gave it, and how long it runs.", do: see(heading("Commands")) },
+      { says: "What one of them prints, as it comes.", do: command("iphone app tests") },
       { says: "The same page a hired machine has. You can stop it.", do: { tap: "Stop" } },
       {
         part: "When it is full",
@@ -1706,10 +1848,10 @@ export const journeys = (): Journey[] => [
               w.mac.waiting("alex/almanac", "iphone app open", "Your Mac: 3 of 3 iPhones are in use", 50_000);
             },
           },
-          see(heading("Waiting")),
+          see(heading("Commands")),
         ],
       },
-      { says: "No iPhone is free: these two wait, and begin by themselves.", do: { tap: inLine("alex/almanac", "To the front") } },
+      { says: "No iPhone is free: these two wait, and begin by themselves.", do: { tap: inCommands("alex/almanac", "To the front") } },
       {
         part: "Pausing it",
         says: "You need your Mac for yourself for a while.",
@@ -1775,16 +1917,13 @@ export const journeys = (): Journey[] => [
           },
         },
       },
-      { says: "The Mac waits for your yes, and names what is new.", do: [hush, { tap: "Allow it" }] },
+      { says: "The Mac waits for your yes, and names what is new.", do: [hush, { tap: "Allow" }] },
       {
         part: "The week",
         says: "Whose time it was. A repository shows what was done for it.",
-        do: [
-          see(heading("The past week")),
-          { tap: () => [...document.querySelectorAll<HTMLElement>("button.row")].find((b) => b.textContent?.startsWith("alex/lantern")) },
-        ],
+        do: [see(heading("Commands")), { choose: "Repository", to: "alex/lantern" }],
       },
-      { says: "Every command is kept for a week, with what it printed.", do: [TOP, { tap: "Its settings" }] },
+      { says: "Every command is kept for a week, with what it printed.", do: [TOP, { tap: "Settings", among: "main" }] },
       {
         part: "Its settings",
         says: "How many iPhones at once, and whether on battery.",

@@ -240,24 +240,26 @@ const SHAPES = {
   ),
   metrics: () => (
     <>
-      <div class="tiles">
-        {some(8).map((i) => (
-          <div class="plate tile" key={i} style={{ "--i": i }}>
-            <Bone w={8} h={0.875} />
-            <p class="big">
-              <Bone w={2.6} h={0.75} />
-            </p>
-            <Bone w={10} />
-            <div class="pulse">
-              <div>
-                <svg viewBox="0 0 200 40" preserveAspectRatio="none">
-                  <path d="M0 30 20 24 40 28 60 14 80 20 100 12 120 22 140 10 160 18 180 8 200 12" />
-                </svg>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
+      <table class="plate measures">
+        <tbody>
+          {some(8).map((i) => (
+            <tr key={i}>
+              <th scope="row">
+                <Bone w={10 + ((i * 3) % 5)} />
+              </th>
+              <td class="now">
+                <Bone w={3} />
+              </td>
+              <td class="was">
+                <Bone w={3} />
+              </td>
+              <td class="drawn-at">
+                <div class="stage spark" />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       <div class="charts">
         <Chart across i={0} />
         {some(6).map((i) => (
@@ -280,35 +282,25 @@ const SHAPES = {
         <Rows n={5} from={3} />
       </Part>
       <Part w={10}>
-        <ul class="asked">
-          {some(9).map((i) => (
-            <li key={i}>
-              <span class="cell">
-                <Lamp w={6 + ((i * 3) % 5)} />
-              </span>
-            </li>
-          ))}
-        </ul>
+        <p class="lead">
+          <Bone w={13} />
+        </p>
       </Part>
     </>
   ),
   machine: () => (
     <>
       <Head acts={2} />
-      <div class="plate facts">
-        {some(3).map((i) => (
-          <div key={i}>
-            <p>
-              <Bone w={6} />
-            </p>
-            <p>
-              <Bone w={8} />
-            </p>
-          </div>
-        ))}
-      </div>
       <Part>
         <Rows n={3} act />
+      </Part>
+    </>
+  ),
+  mac: () => (
+    <>
+      <Head acts={2} />
+      <Part w={9}>
+        <Rows n={5} act />
       </Part>
     </>
   ),

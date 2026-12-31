@@ -268,9 +268,6 @@ export function SourcePage({ name }: { name: Source["name"] }) {
               <div class="plate pad">
                 <p class="title strong">{hoursLeft(x.hours)}</p>
                 <p class="under">{`They start over on ${dayOf(x.hours.again)}. The last ones are kept back, so that no job is cut off.`}</p>
-                <div class={`fuel ${x.hours.left < x.hours.of / 5 ? "low" : ""}`}>
-                  <i style={{ translate: `${(100 * x.hours.left) / x.hours.of - 100}%` }} />
-                </div>
               </div>
             </section>
           )}

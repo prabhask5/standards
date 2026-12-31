@@ -119,6 +119,9 @@ type Phones struct {
 	Apps       []PhoneApp `json:"apps"`
 	Trouble    *Trouble   `json:"trouble,omitempty"`    // Apple's own, which holds up every app
 	Membership string     `json:"membership,omitempty"` // the day Apple's membership has to go on
+	People     []Person   `json:"people"`               // whom apps are shared with
+	Used       int        `json:"used"`                 // how many new iPhones there were in a year, theirs too
+	Most       int        `json:"most"`                 // how many Apple takes
 }
 
 type Phone struct {
@@ -267,9 +270,12 @@ func (m *boardMaking) trouble() *Trouble {
 // phones is all of it, as it stands.
 func (s *Server) phones() Phones {
 	v, _ := s.store.Settings()
+	people, used := s.people()
 	s.watch.state.mu.RLock()
 	defer s.watch.state.mu.RUnlock()
-	return s.watch.state.phonesNow(s.address, v.Silent)
+	out := s.watch.state.phonesNow(s.address, v.Silent)
+	out.People, out.Used, out.Most = people, used, phonesApple
+	return out
 }
 
 // phonesFor is the same as one browser sees it: with what the iPhone it is on has.
@@ -305,7 +311,7 @@ func opens(bundle string) string {
 }
 
 func (st *State) phonesNow(address string, silent []string) Phones {
-	out := Phones{Phones: []Phone{}, Apps: []PhoneApp{}}
+	out := Phones{Phones: []Phone{}, Apps: []PhoneApp{}, People: []Person{}}
 	b := st.Board
 	if b == nil || len(b.Apps)+len(b.Phones) == 0 {
 		return out
@@ -732,6 +738,11 @@ func phoneNeeds(all Phones, now time.Time) []Need {
 	if all.Trouble != nil {
 		apple(all.Trouble, "")
 	}
+	for _, p := range all.People {
+		if p.State == "asks" {
+			out = append(out, Need{Kind: "person", Title: p.Name + " has a new iPhone", Text: "Their " + p.New + " waits until you allow it.", Link: "/apps/people/" + p.ID, At: p.Since})
+		}
+	}
 	for _, a := range all.Apps {
 		if a.Trouble != nil && !a.Trouble.Again {
 			apple(a.Trouble, a.Repo)
@@ -907,6 +918,16 @@ func andMore(all []string) string {
 
 // phonesAgain looks every hour at what only time changes: how many days are left.
 func (s *Server) phonesAgain(ctx context.Context) {
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(3 * time.Minute):
+				s.tellGuests(ctx, time.Now())
+			}
+		}
+	}()
 	for {
 		s.tidyApps(time.Now())
 		s.watch.state.mu.RLock()

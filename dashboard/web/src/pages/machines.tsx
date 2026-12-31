@@ -185,11 +185,6 @@ const SourceRow = ({ of: x }: { of: Source }) => (
         <span>{`Linux, ${x.size}, for days if it has to be`}</span>
         <span>{`${x.going.length} of ${x.most} in use`}</span>
       </p>
-      {x.hours && (
-        <div class={`fuel ${x.hours.left < x.hours.of / 5 ? "low" : ""}`}>
-          <i style={{ translate: `${(100 * x.hours.left) / x.hours.of - 100}%` }} />
-        </div>
-      )}
     </div>
     {x.hours ? (
       <Status of={x.hours.left < 1 ? "failed" : "passed"} text={hoursLeft(x.hours)} />
@@ -258,9 +253,6 @@ export function MachinesPage() {
               <p class="under">
                 <span>{`Free minutes start over on ${dayOf(anew)}. A Mac uses ten a minute, and public repositories use none.`}</span>
               </p>
-              <div class={`fuel ${left < included / 5 ? "low" : ""}`}>
-                <i style={{ translate: `${(100 * left) / included - 100}%` }} />
-              </div>
             </div>
             {left ? (
               <Status of="passed" text={`${left.toLocaleString("en")} of ${included.toLocaleString("en")} free minutes left`} />
@@ -353,6 +345,19 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
               {m.branch && <code>{m.branch}</code>}
             </Dotted>
           </p>
+          <p class="stands">
+            <Stands of={m} />
+            {`, ${over ? "ran" : queued ? "waiting" : "running"} for ${lasted(Math.max(1, (new Date(over ? m.since : Date.now()).getTime() - new Date(m.began).getTime()) / 1000))}. `}
+            {over
+              ? `Kept until ${dayOf(m.until!)}.`
+              : queued
+                ? m.place?.for.map((x) => `${x}.`).join(" ")
+                : m.mac
+                  ? "What it left there goes after a day."
+                  : m.on
+                    ? "Without work it sleeps, and ends after three days."
+                    : `Ends at ${clock(m.ends)} at the latest${m.hold_for ? `, and is held for ${Math.round(m.hold_for / 60)} min after each command` : ""}.`}
+          </p>
         </div>
         <div class="acts">
           {!m.mac && (
@@ -367,56 +372,6 @@ export function MachineView({ repo, run }: { repo: string; run: string }) {
           )}
         </div>
       </header>
-      <dl class="plate facts">
-        <div>
-          <dt>State</dt>
-          <dd>
-            <Stands of={m} />
-          </dd>
-        </div>
-        <div>
-          <dt>{over ? "Ran for" : queued ? "Waiting for" : "Running for"}</dt>
-          <dd>{lasted(Math.max(1, (new Date(over ? m.since : Date.now()).getTime() - new Date(m.began).getTime()) / 1000))}</dd>
-        </div>
-        {!!m.hold_for && (
-          <div>
-            <dt>Held</dt>
-            <dd>{`${Math.round(m.hold_for / 60)} min after each command`}</dd>
-          </div>
-        )}
-        {over ? (
-          <div>
-            <dt>Kept until</dt>
-            <dd>{dayOf(m.until!)}</dd>
-          </div>
-        ) : queued ? (
-          <div>
-            <dt>What it waits for</dt>
-            <dd>
-              {m.place?.for.map((x) => (
-                <span key={x} style={{ display: "block" }}>
-                  {x}
-                </span>
-              ))}
-            </dd>
-          </div>
-        ) : m.mac ? (
-          <div>
-            <dt>Without work</dt>
-            <dd>What it left there goes after a day</dd>
-          </div>
-        ) : m.on ? (
-          <div>
-            <dt>Without work</dt>
-            <dd>It sleeps, and ends after three days</dd>
-          </div>
-        ) : (
-          <div>
-            <dt>Ends at the latest</dt>
-            <dd>{clock(m.ends)}</dd>
-          </div>
-        )}
-      </dl>
       <section>
         <h2>Commands</h2>
         {m.all.length ? (

@@ -8,6 +8,7 @@ import { lower, raise } from "../motion";
 import { fromHome, iPhone } from "../push";
 import { go, Link } from "../router";
 import { Act, Command, Empty, Entries, Entry, Press, Rows, Sheet, Status, Time, toast } from "../ui";
+import { People } from "./people";
 import { AppIcon, dayOf, daysLeft, Signs } from "./iphone";
 import { Row } from "./settings";
 
@@ -236,7 +237,6 @@ export function AppsPage() {
       <header class="head">
         <div>
           <h1>iPhone apps</h1>
-          <p class="small">Your own apps, straight onto your iPhones.</p>
         </div>
       </header>
       {all.trouble && (
@@ -299,6 +299,7 @@ export function AppsPage() {
           <p class="quiet below">Apple’s membership ends on {dayOf(all.membership)}. Without it nothing new can be signed.</p>
         )}
       </section>
+      <People all={all} />
       <Sheet at={sheet} title={of?.name ?? ""}>
         {of && <OnePhone key={of.id} of={of} all={all} put={put} shut={() => lower(sheet.current)} />}
       </Sheet>
@@ -421,7 +422,6 @@ export function AddPhone() {
       <header class="head">
         <div>
           <h1>Add an iPhone</h1>
-          <p class="small">Apple lets an app onto iPhones it knows by their number. This page sees by itself when each step is done.</p>
         </div>
       </header>
       {step === 3 ? (
@@ -464,7 +464,7 @@ export function AddPhone() {
         {steps.map(([name, says], i) => (
           <li class="entry" key={name}>
             <div class="what with-icon">
-              <span class={`step ${i < step ? "is-done" : ""}`}>{i < step ? "✓" : i + 1}</span>
+              <span class="nth">{i + 1}.</span>
               <div>
                 <p class="title">{name}</p>
                 <p class="under">

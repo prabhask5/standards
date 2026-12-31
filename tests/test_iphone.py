@@ -302,7 +302,7 @@ class Looks(unittest.TestCase):
 
     def test_what_changed_is_new_or_gone(self):
         said = json.loads((self.folder() / "pictures.json").read_text())
-        self.assertEqual({s["id"]: (s["day"], s["night"]) for s in said["steps"]}, {"notes": ("same", "same"), "empty": ("same", "changed"), "newer": ("new", "new"), "runs-out": ("same", "same")})
+        self.assertEqual({s["id"]: (s["day"], s["night"]) for s in said["steps"]}, {"notes": ("same", "same"), "empty": ("same", "changed"), "newer": ("new", "new"), "runs-out": ("same", "same"), "closed": ("same", "same")})
         self.assertEqual(said["gone"], ["old-day.png"])
 
     def test_a_pull_request_shows_before_and_after_and_main_keeps_its_own(self):
@@ -314,14 +314,14 @@ class Looks(unittest.TestCase):
             files = lambda branch: subprocess.run(["git", "-C", str(server / "alex/atlas"), "ls-tree", "-r", "--name-only", branch], capture_output=True, text=True).stdout.split()
             self.assertEqual(files("standards/pictures-iphone-41"), ["before/empty-night.png", "empty-night.png", "newer-day.png", "newer-night.png", "pictures.json"])
             text = said[0][3]
-            self.assertIn("4 steps of its demo at `ccccccc`: 1 changed, 1 new", text)
+            self.assertIn("5 steps of its demo at `ccccccc`: 1 changed, 1 new", text)
             self.assertIn("night, before", text)
             self.assertNotIn("day, before", text)
             self.assertIn("A newer version (new)", text)
             looks.post("alex/atlas", now, None, "c" * 40)
-            self.assertEqual(len(files("standards/pictures-iphone")), 8)
+            self.assertEqual(len(files("standards/pictures-iphone")), 10)
             self.assertTrue(looks.before("alex/atlas", self.d / "again"))
-            self.assertEqual(len(list((self.d / "again").iterdir())), 8)
+            self.assertEqual(len(list((self.d / "again").iterdir())), 10)
             self.assertFalse(looks.before("alex/other", self.d / "again"))
 
 

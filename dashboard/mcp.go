@@ -155,6 +155,9 @@ type Args struct {
 	Number   int      `json:"number,omitempty"`
 	Place    string   `json:"place,omitempty"`
 	On       *bool    `json:"on,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Apps     []string `json:"apps,omitempty"`
+	Note     *string  `json:"note,omitempty"`
 	Now      bool     `json:"now,omitempty"`
 	Settings *struct {
 		Notify      json.RawMessage `json:"notify,omitempty"`
@@ -263,6 +266,7 @@ func init() { // (the actions name the tools' functions, and those the actions)
 		"commit": words_("the commit you looked at; it is refused if there is a newer one"), "kind": words_("patch, minor, major or pre"), "tag": words_("of the release"), "version": words_("of an app"),
 		"pull": number_("a pull request's number"), "suite": words_("its name"), "system": words_("linux or macos, or one of a suite's systems"), "ref": words_("a branch with an open pull request"), "test": words_("suite::id"),
 		"command": words_("a shell command"), "branch": words_("a branch"), "keep": some{"type": "array", "items": some{"type": "string"}, "description": "files to keep once it has ended"}, "number": number_("a command's number"), "place": words_("a place in line"),
+		"name": words_("whom apps are shared with"), "apps": some{"type": "array", "items": some{"type": "string"}, "description": "apps, by their names"}, "note": words_("a line of the owner's"),
 		"on": some{"type": "boolean"}, "now": some{"type": "boolean", "description": "end what runs, too"},
 		"settings": some{"type": "object", "description": "auto_patch, auto_minor, merge_anyway (yes or no), notify, updates (by itself, when I say so): only what changes"}}}
 	tools = []tool{
@@ -282,7 +286,7 @@ func init() { // (the actions name the tools' functions, and those the actions)
 			says: "An everyday action, which can be repeated or taken back: run CI again, update a branch, run a command on a machine, try an app, let a test out of quarantine, pause the Mac. standards_open names what can be done with a link."},
 		{name: "standards_do_lasting", title: "Do something lasting", lasting: true, does: func(a *agentAsk) (string, error) { return a.act(true) },
 			takes: some{"link": words_(aLink), "do": words_("The action, as standards_open names it"), "with": with}, needs: []string{"link", "do"},
-			says: "An action that lasts: merge or close a pull request, release or withdraw a version, add a repository to the standard, change a setting. Only when the person asked for it."},
+			says: "An action that lasts: merge or close a pull request, release or withdraw a version, add a repository to the standard, share an app with somebody, change a setting. Only when the person asked for it."},
 	}
 }
 

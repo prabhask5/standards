@@ -196,6 +196,12 @@ func init() {
 		appDeed("withdraw", "takes a version back. with: version", true, func(w Args) (any, string) {
 			return PhoneDo{Version: w.Version}, map[bool]string{true: "version"}[w.Version == ""]
 		}),
+		{"share", "shares apps with somebody, who installs them from a link of their own; a name that is there gets more apps. with: name, apps, note (a line of the owner's on their page)", []string{"apps", "person"}, true, shares, nil},
+		{"unshare", "stops sharing: the apps close when they are next opened online. with: name; apps, for only those", []string{"apps", "person"}, true, unshares, nil},
+		{"allow", "says yes or no to somebody's new iPhone. with: name, on", []string{"apps", "person"}, true, allows, func(a *agentAsk, _ spot) bool {
+			x, err := a.people()
+			return err != nil || slices.ContainsFunc(x.People, func(p Person) bool { return p.State == "asks" })
+		}},
 		{"stop", "ends the machine", []string{"machine"}, false, func(_ *agentAsk, p spot) (string, string, any, error) {
 			return post("machines/"+p.repo+"/"+p.id+"/stop", nil)
 		}, nil},

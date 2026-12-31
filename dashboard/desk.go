@@ -20,7 +20,7 @@ import (
 var fromCheckout = map[string]string{"join": "repo", "app": "app", "try": "app", "send": "app"}
 
 // withToken is what lasts, and needs an API token of the owner's.
-var withToken = map[string]string{"back": "app"}
+var withToken = map[string]string{"back": "app", "people": "", "share": "", "link": "", "unshare": ""}
 
 // finding keeps nobody who is nobody from asking GitHub something, and them from asking it all the time.
 type finding struct {
@@ -48,16 +48,28 @@ func (s *Server) lineDoes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in, _ := s.who(r)
-	kind, id, lasts := fromCheckout[said.Do], r.PathValue("id"), withToken[said.Do] != ""
+	kind, id := fromCheckout[said.Do], r.PathValue("id")
+	of, lasts := withToken[said.Do]
 	said.Session = strings.ToLower(said.Session)
 	switch {
 	case lasts && in.token == nil:
-		plain(w, 403, "that lasts, so the owner does it: on the app's page of "+s.address+", or with an API token of the dashboard in STANDARDS_TOKEN")
+		plain(w, 403, "only the owner does that: under iPhone apps on "+s.address+", or with an API token of the dashboard in STANDARDS_TOKEN")
 		return
 	case lasts:
-		kind = withToken[said.Do]
+		kind = of
 	case kind == "":
 		plain(w, 400, "that is not done from a checkout")
+		return
+	}
+	if lasts && kind == "" { // (of no repository)
+		a := &agentAsk{s: s, me: in, ctx: r.Context()}
+		a.in.With = said.With
+		text, err := a.fromLine(said.Do)
+		if err != nil {
+			plain(w, 409, err.Error())
+			return
+		}
+		sent(w, map[string]string{"says": text})
 		return
 	}
 	if !aRepo.MatchString(said.Repository) || strings.Contains(said.Repository, "..") {

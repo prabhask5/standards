@@ -60,7 +60,13 @@ export class AppsWorld {
   }
   all(): Phones {
     const p = this.w.phones;
-    return { ...p, ...(this.iphone && this.this ? { this: this.this } : {}), apps: p.apps.map((a) => this.app(a)) };
+    return {
+      ...p,
+      people: this.w.people.all(),
+      used: p.phones.length + this.w.people.phones(),
+      ...(this.iphone && this.this ? { this: this.this } : {}),
+      apps: p.apps.map((a) => this.app(a)),
+    };
   }
 
   /** Install was pressed: iOS asks, fetches it, and puts it on the Home Screen. */

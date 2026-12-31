@@ -218,7 +218,11 @@ func pushed(x Notice, waits int) Pushed {
 
 // deliver hands one notification to a browser's push service. errPushGone says that the address is no more.
 func (n *Notifier) deliver(ctx context.Context, to Subscription, x Notice) error {
-	p := pushed(x, n.waits())
+	return n.hand(ctx, to, pushed(x, n.waits()), x.loud())
+}
+
+// hand is the same for whatever is said.
+func (n *Notifier) hand(ctx context.Context, to Subscription, p Pushed, loud bool) error {
 	text, err := json.Marshal(p)
 	if len(text) > 3000 { // (a service takes 4,096 bytes, sealed)
 		p.Text = string([]rune(p.Text)[:400]) + "…"
@@ -249,11 +253,11 @@ func (n *Notifier) deliver(ctx context.Context, to Subscription, x Notice) error
 			return err
 		}
 		for k, v := range map[string]string{"Authorization": proof, "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": fmt.Sprint(int(pushLasts.Seconds())),
-			"Urgency": map[bool]string{true: "high", false: "normal"}[x.loud()]} {
+			"Urgency": map[bool]string{true: "high", false: "normal"}[loud]} {
 			req.Header.Set(k, v)
 		}
-		if x.Thing != "" { // one that has not reached the phone yet is not needed any more, either
-			sum := sha256.Sum256([]byte(x.Thing))
+		if p.Tag != "" { // one that has not reached the phone yet is not needed any more, either
+			sum := sha256.Sum256([]byte(p.Tag))
 			req.Header.Set("Topic", base64.RawURLEncoding.EncodeToString(sum[:18]))
 		}
 		res, err := n.client.Do(req)

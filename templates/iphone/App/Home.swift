@@ -54,6 +54,20 @@ struct Home: View {
   }
 }
 
+/// All there is once the owner shares the app with somebody no longer. What was written stays in the app.
+struct Closed: View {
+  let by: String
+
+  var body: some View {
+    ContentUnavailableView(
+      "This app is closed", systemImage: "lock",
+      description: Text(
+        by.isEmpty ? "It is not shared with you any more." : "\(by) does not share it any more.")
+    )
+    .accessibilityIdentifier("closed")
+  }
+}
+
 /// Says that there is a newer version, and when this one stops opening.
 struct UpdateNotice: View {
   private let updates = Updates.shared

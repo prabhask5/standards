@@ -123,13 +123,20 @@ def due(app: dict, tags: dict[str, str], phones: list[str], today: date) -> list
             out.append({"why": "version", "version": version, "commit": commit, "file": built[commit]["file"], "sha": built[commit]["sha"]})
         elif again:
             out.append({"why": "back", "version": version, "commit": commit, "file": again["file"], "sha": again["sha"], "from": again["version"]})
-    if not any(o["why"] in ("version", "back") for o in out) and have:
-        newest = max(have.values(), key=lambda v: number(v["version"]))
+    offered = [v for v in have.values() if not v.get("gone")]  # (one that was withdrawn is signed for nobody)
+    if not any(o["why"] in ("version", "back") for o in out) and offered:
+        newest = max(offered, key=lambda v: number(v["version"]))
         why = ("renew" if (date.fromisoformat(newest["ends"]) - today).days <= RENEW_DAYS else
                "phones" if set(phones) - set(newest["phones"]) else "")
         if why and newest["file"]:
             out.append({"why": why, "version": newest["version"], "commit": newest["commit"], "file": newest["file"], "sha": newest["sha"], "notes": newest["notes"]})
     return out
+
+
+def whose(app: dict, phones: list[dict], which: str = "phones") -> list[dict]:
+    """The iPhones an app is signed for: the owner's own, and those of whoever it is shared with. What a pull request
+    makes of it is for the owner's alone (`mine`). A dashboard from before sharing says neither: then it is all."""
+    return [p for p in phones if which not in app or p["id"] in app[which]]
 
 
 def next_version(tags: dict[str, str] | list[str], kind: str = "minor") -> str:
@@ -377,18 +384,18 @@ class Signer:
                         self.back(app, tags, w["back"])
                         self.page.tell(unwanted={"app": app["id"], "what": {"back": w["back"]}}, made={"app": app["id"]})
                     b = next((b for b in app["built"] if b["pull"] and b["pull"] == w.get("pull")), None)
-                    if b and ready:
+                    if b and whose(app, ready, "mine"):
                         todo.append({"why": "try", "pull": b["pull"], "commit": b["commit"], "file": b["file"], "sha": b["sha"], "title": b["title"], "notes": b["notes"]})
                     elif w.get("pull") and not b:
                         self.page.tell(unwanted={"app": app["id"], "what": {"pull": w["pull"]}}, made={"app": app["id"], "pull": w["pull"]})
-                todo += due(app, tags, [p["id"] for p in ready], self.today)
+                todo += due(app, tags, [p["id"] for p in whose(app, ready)], self.today)
             except (github.Error, Away) as e:
                 self.trouble(app, {}, e)
                 continue
             for what in todo:
                 try:
                     certificate = certificate or self.store.certificate(self.keys.key)
-                    self.one(app, what, tags, ready, certificate)
+                    self.one(app, what, tags, whose(app, ready, "mine" if what.get("pull") else "phones"), certificate)
                 except (Away, Refused, Broken, github.Error, OSError) as e:
                     self.trouble(app, what, e)
                 except Exception:  # what nobody thought of is ours, and says so in the log
@@ -485,7 +492,7 @@ class Signer:
                 since = max((v for v in tags if number(v) < number(what["version"])), key=number, default=None)
                 notes = [{"text": f"{what['from']} again"}] if what["why"] == "back" else notes_of(app["repo"], tags.get(since), what["commit"])
             ipa = pack(bundle, folder / "app.ipa")
-            said = self.page.call("POST", "signed", ipa, {**called, "build": build, "commit": what["commit"], "ends": ends, "bundle": names[bundle], "key": key, "notes": notes, "phones": [p["id"] for p in phones], "sha": hashlib.sha256(ipa).hexdigest()})
+            said = self.page.call("POST", "signed", ipa, {**called, "build": build, "commit": what["commit"], "ends": ends, "bundle": names[bundle], "key": key, "notes": notes, "phones": [p["id"] for p in phones], "needs": plistlib.loads((bundle / "Info.plist").read_bytes()).get("MinimumOSVersion", ""), "sha": hashlib.sha256(ipa).hexdigest()})
             if said.get("refused"):
                 raise Away(said["refused"])
             if preview:
@@ -531,7 +538,7 @@ def waits(page: Page) -> str:
         return "somebody asked"
     for app in work["apps"]:
         try:
-            if due(app, tags_of(app["repo"]), [p["id"] for p in work["phones"]], datetime.now(timezone.utc).date()):
+            if due(app, tags_of(app["repo"]), [p["id"] for p in whose(app, work["phones"])], datetime.now(timezone.utc).date()):
                 return f"app {app['number']} is due"
         except github.Error as e:
             print(f"App {app['number']}: its versions cannot be read ({e.status}).")

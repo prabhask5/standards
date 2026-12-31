@@ -193,7 +193,7 @@ export function Toast() {
  *  a blank page looks broken. */
 export function Empty({ title, children }: { title: string; children?: ComponentChildren }) {
   return (
-    <div class="plate pad empty">
+    <div class="empty">
       <p class="title">{title}</p>
       {children && <p class="quiet">{children}</p>}
     </div>
@@ -335,11 +335,14 @@ export function Press({
   go,
   doing,
   kind = "",
+  off: not,
   children,
 }: {
   go: () => Promise<unknown>;
   doing: string;
   kind?: "main" | "danger" | "wide" | "small" | "";
+  /** Why it cannot be pressed yet. */
+  off?: string | undefined;
   children: ComponentChildren;
 }) {
   const [busy, setBusy] = useState(false);
@@ -354,7 +357,8 @@ export function Press({
       setBusy(false);
     }
   };
-  const off = useOff();
+  const none = useOff();
+  const off = not ?? none;
   const said = useSaid(busy);
   return (
     <button
@@ -774,7 +778,7 @@ export function Entry({
 let mine = 0;
 /** What changes on the page now was done here. */
 const acted = () => (mine = Date.now());
-/** What changes somewhere else says so in its place, with a light that goes by. */
+/** What changes somewhere else says so in its place: the row fades in once. */
 function useGlow(at: { current: HTMLElement | null }) {
   const was = useRef<string | undefined>(undefined);
   useEffect(() => {

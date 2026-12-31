@@ -83,6 +83,7 @@ export function Part({ name, says, children }: { name: string; says?: ComponentC
 
 /** A row of a list of them: what it is, one line about it, and what is at its right. */
 export function Row({
+  icon,
   name,
   says,
   to,
@@ -92,6 +93,7 @@ export function Row({
   local,
   children,
 }: {
+  icon?: ComponentChildren;
   name: string;
   says?: ComponentChildren;
   /** It opens a page. */
@@ -125,6 +127,7 @@ export function Row({
   };
   const inside = (
     <>
+      {icon}
       <span class="what">
         <span class="title">{name}</span>
         {says && <span class="under">{says}</span>}

@@ -34,6 +34,8 @@ func (p spot) path() string {
 		return "/repos/" + p.repo
 	case "app":
 		return "/apps/" + p.id
+	case "person":
+		return "/apps/people/" + p.id
 	case "mac":
 		return "/machines/mac"
 	}
@@ -135,10 +137,17 @@ func (s *Server) leads(link string) (p spot, err error) {
 			p.kind = "repos"
 		}
 	case "apps":
-		if parts[1] != "" && parts[1] != "add" {
-			p.kind, p.id = "app", parts[1]
-		} else {
+		switch {
+		case parts[1] == "people" && parts[2] != "":
+			p.kind, p.id = "person", parts[2]
+		case slices.Contains([]string{"", "add", "share", "people"}, parts[1]):
 			p.kind = "apps"
+		default:
+			p.kind, p.id = "app", parts[1]
+		}
+	case "get":
+		if p.kind, p.id = "person", parts[1]; p.id == "" {
+			return p, no
 		}
 	case "metrics", "standards", "settings":
 		p.kind = parts[0]
@@ -156,7 +165,7 @@ func (a *agentAsk) open() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	show := map[string]func(spot) (string, error){"home": a.showHome, "pull": a.showPull, "run": a.showRun, "repo": a.showRepo, "test": a.showTest, "app": a.showApp, "machine": a.showMachine, "mac": a.showMac,
+	show := map[string]func(spot) (string, error){"home": a.showHome, "pull": a.showPull, "run": a.showRun, "repo": a.showRepo, "test": a.showTest, "app": a.showApp, "person": a.showPerson, "machine": a.showMachine, "mac": a.showMac,
 		"pulls": a.lists("pulls"), "runs": a.lists("runs"), "tests": a.lists("tests"), "repos": a.lists("repos"), "machines": a.showMachines, "apps": a.showApps,
 		"metrics": a.showMetrics, "standards": a.showStandards, "settings": a.showSettings}[p.kind]
 	text, err := show(p)
@@ -560,6 +569,8 @@ func (a *agentAsk) showApps(spot) (string, error) {
 	}
 	if len(x.Apps) == 0 {
 		b.say("No repository has an app yet. standards_read with what=\"skill standards-repository\" says how one begins.")
+	} else {
+		b.say("\n## Shared with other people\n\n%s", x.shared())
 	}
 	return b.String(), nil
 }

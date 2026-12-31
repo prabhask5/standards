@@ -9,6 +9,10 @@ import Observation
 ///
 ///     .task { await Updates.shared.check() }
 ///     if let newer = Updates.shared.newer { … Button("Install") { Updates.shared.install() } }
+///
+/// and nothing but that it is closed, where its owner shares it with somebody no longer:
+///
+///     if let owner = Updates.shared.closed { Closed(by: owner) }
 @MainActor @Observable
 public final class Updates {
   public static let shared = Updates()
@@ -29,6 +33,9 @@ public final class Updates {
   public private(set) var newer: Version?
   /// The day the app stops opening, from 14 days before.
   public private(set) var runsOut: Date?
+  /// The owner's name, once the app is not shared with whoever has it any more: it shows that, and nothing else. It
+  /// stays so until it is shared again. An app of the owner's own iPhones never closes.
+  public private(set) var closed: String?
   /// True while `install()` asks for the link.
   public private(set) var installing = false
 
@@ -38,6 +45,9 @@ public final class Updates {
     let notes: [String]?
     let install: URL?
     let page: URL?
+    let closed: Bool?
+    let by: String?
+    let shared: Bool?
   }
 
   private var pretending = false
@@ -45,18 +55,35 @@ public final class Updates {
   private static let hour: TimeInterval = 3600
   private static let notice: TimeInterval = 14 * 24 * 3600
 
-  init() { runsOut = Self.ending(Standards.said("StandardsEnds"), now: Date()) }
+  init() {
+    runsOut = Self.ending(Standards.said("StandardsEnds"), now: Date())
+    closed = remembered.string(forKey: Self.shut)
+  }
 
-  /// Asks what is newest, at most once an hour. For when the app opens or comes back; nothing happens without a
-  /// connection.
+  private static let shut = "standards.updates.closed"
+  private static let lent = "standards.updates.shared"
+
+  /// Asks what is newest, at most once an hour, and each time where the app is shared with
+  /// somebody. For when the app opens or comes back; nothing happens without a connection.
   public func check() async {
     guard !pretending else { return }
     runsOut = Self.ending(Standards.said("StandardsEnds"), now: Date())
     let last = remembered.double(forKey: "standards.updates.asked")
-    guard abs(Date().timeIntervalSince1970 - last) >= Self.hour,
+    // (one that is shared asks each time, so that it closes when that ends; a closed one may be
+    // shared again)
+    guard
+      closed != nil || remembered.bool(forKey: Self.lent)
+        || abs(Date().timeIntervalSince1970 - last) >= Self.hour,
       let answer = await ask(install: false)
     else { return }
     remembered.set(Date().timeIntervalSince1970, forKey: "standards.updates.asked")
+    closed = answer.closed == true ? answer.by ?? "" : nil
+    remembered.set(closed, forKey: Self.shut)
+    remembered.set(answer.shared == true, forKey: Self.lent)
+    if closed != nil {
+      newer = nil
+      return
+    }
     let new =
       answer.build > Standards.build
       && remembered.string(forKey: "standards.updates.shown") != answer.version
@@ -84,8 +111,9 @@ public final class Updates {
   }
 
   /// For the demo: says what it is told and asks nobody.
-  public func pretend(newer: Version? = nil, runsOut: Date? = nil) {
+  public func pretend(newer: Version? = nil, runsOut: Date? = nil, closed: String? = nil) {
     pretending = true
+    self.closed = closed
     self.newer = newer
     self.runsOut = runsOut
   }

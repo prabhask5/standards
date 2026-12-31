@@ -225,6 +225,9 @@ def cmd_iphone(args) -> int:
                 print("Which pull request? Its number.", file=sys.stderr)
                 return 2
         return desk.guarded(lambda: desk.does(root, "app" if args.what == "apps" else args.what, pull=pull, version=getattr(args, "version", "")))
+    elif args.what in ("people", "share", "link", "unshare"):
+        apps = [a.strip() for a in getattr(args, "apps", "").split(",") if a.strip()]
+        return desk.guarded(lambda: desk.does(root, args.what, name=getattr(args, "person", ""), apps=apps, note=getattr(args, "note", "")))
     elif args.what == "before":  # in CI, before anything of the repository runs
         print("Main's pictures are here." if looks.before(os.environ["GITHUB_REPOSITORY"], Path(args.to)) else "Main has no pictures yet.")
     elif args.what == "pictures":
@@ -792,6 +795,15 @@ def _options_iphone(o) -> None:
     x.add_argument("pull", nargs="?", default="", metavar="PULL")
     x = phone.add_parser("back", help="an earlier version comes out again, as the next one")
     x.add_argument("version", metavar="VERSION")
+    phone.add_parser("people", help="whom apps are shared with, and what they have of them")
+    x = phone.add_parser("share", help="share apps with somebody, and print the link to give to them; a name that is there gets more apps")
+    x.add_argument("person", metavar="NAME")
+    x.add_argument("--apps", required=True, metavar="A,B")
+    x.add_argument("--note", default="", metavar="TEXT", help="a line of yours that stands on their page")
+    phone.add_parser("link", help="print somebody's link again").add_argument("person", metavar="NAME")
+    x = phone.add_parser("unshare", help="stop sharing: their apps close when they are next opened online")
+    x.add_argument("person", metavar="NAME")
+    x.add_argument("--apps", default="", metavar="A,B", help="only these")
     b = phone.add_parser("before")
     b.add_argument("--to", required=True)
     k = phone.add_parser("pictures")

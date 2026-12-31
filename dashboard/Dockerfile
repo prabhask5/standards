@@ -9,6 +9,7 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod *.go ./
+COPY get ./get
 COPY --from=web /src/dist ./dist
 COPY web/src/words.json ./web/src/words.json
 ARG TARGETOS TARGETARCH VERSION

@@ -1,5 +1,6 @@
 // The server of the demo: the answers of the real one over an invented GitHub (story.json, which a Go test
 // records), moved to the present, and what follows when something is pressed. Runs go by in a quarter of a minute.
+import { PeopleWorld } from "./people";
 import { AppsWorld } from "./apps";
 import { MacWorld } from "./mac";
 import {
@@ -218,6 +219,7 @@ export class World {
   readonly mac = new MacWorld(this);
   /** The iPhone this is on. */
   readonly apps = new AppsWorld(this);
+  readonly people = new PeopleWorld(this);
   /** What the owner's repositories are held to. */
   held: Standard = {
     repo: "alex/standards",
@@ -564,7 +566,7 @@ export class World {
         case "standards":
           return how.empty ? { channel: null, incidents: [], repos: {}, repository: "" } : { ...this.standards, ...how.standards };
         case "iphone":
-          return how.empty || how.noApps ? { page: "", phones: [], apps: [] } : this.apps.all();
+          return how.empty || how.noApps ? { page: "", phones: [], apps: [], people: [], used: 0, most: 100 } : this.apps.all();
         case "settings":
           return owner === "hooks"
             ? (how.hooks ?? { app: true, heard: ago(40_000), checks: true, every: 7 })
@@ -1103,6 +1105,8 @@ export class World {
         const what = repo.split("/")[1]!;
         return what === "install" ? this.apps.install(owner, Number(body["pull"] ?? 0)) : this.onApp(owner, what, body, write);
       }
+      case "people":
+        return this.people.does(method, owner, repo.split("/")[1] ?? "", body, write);
       case "iphones":
         return method === "POST" ? this.apps.invite() : this.apps.change(owner, method, body);
       case "machines": {
@@ -1284,7 +1288,7 @@ export class World {
   }
 
   private phoneNeeds(): Need[] {
-    const out: Need[] = [];
+    const out: Need[] = this.people.needs();
     const its = this.phones.apps.find((a) => a.trouble && !a.trouble.again);
     const wrong = this.phones.trouble ?? its?.trouble;
     if (wrong)
