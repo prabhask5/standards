@@ -94,12 +94,16 @@ class TheIPhoneThatSaysNothing(unittest.TestCase):
     BLIND = "Error: No translation object returned for simulator. This means you have likely specified a point onscreen that is invalid"
 
     def setUp(self):
-        self.did, self.blind, self.clock, self.starts = [], True, 0.0, 0.0
+        self.did, self.blind, self.clock, self.starts, self.state = [], True, 0.0, 0.0, "Booted"
         at = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, at)
 
         def sim(*args, **_):
             self.did.append(" ".join(args[:2]))
+            if args[:3] == ("list", "-j", "devices"):
+                return json.dumps({"devices": {"ios": [{"udid": "one", "state": self.state}]}})
+            if args[:3] == ("list", "-j", "devicetypes"):
+                return json.dumps({"devicetypes": []})
             if args[0] == "bootstatus" and self.did.count("bootstatus one") >= self.sees_after:
                 self.blind = False
             return ""
@@ -129,6 +133,14 @@ class TheIPhoneThatSaysNothing(unittest.TestCase):
         self.assertTrue(self.one.wakes())
         self.assertEqual(len(self.did), 2, "one that says it is left alone")
 
+    def test_one_that_was_turned_off_behind_its_back_is_turned_on_again(self):
+        self.blind, self.one.on = False, True
+        self.one.turn_on()
+        self.assertNotIn("bootstatus one", self.did)
+        self.state = "Shutdown"
+        self.one.turn_on()
+        self.assertEqual(self.did.count("bootstatus one"), 1)
+
     def test_one_that_is_still_starting_is_waited_for(self):
         self.blind, self.starts = False, 280.0
         self.assertTrue(self.one.wakes())
@@ -145,7 +157,7 @@ class TheIPhoneThatSaysNothing(unittest.TestCase):
         self.assertEqual(self.did.count("shutdown one"), 2)
         with self.assertRaises(bridge.Blind) as e:
             self.one.screen()
-        self.assertIn("`iphone off`, then `iphone on`", str(e.exception))
+        self.assertIn("ten minutes, which turns it off, then `iphone on`", str(e.exception))
         self.assertNotIn("translation", str(e.exception))
 
     def tried(self, *outcomes):
