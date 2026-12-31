@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"regexp"
@@ -49,6 +50,61 @@ type Mac struct {
 	Told   string      `json:"told,omitempty"` // the trouble the owner was told of
 	Code   string      `json:"code,omitempty"` // of a line to paste that nobody used yet
 	Until  time.Time   `json:"until,omitzero"`
+	Log    []MacEvent  `json:"log,omitempty"` // the newest last
+}
+
+// MacEvent is something that happened to the Mac by no command: an iPhone went off, it slept, a new version came.
+type MacEvent struct {
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
+	Repo string    `json:"repo,omitempty"` // whose iPhone
+}
+
+const macEvents = 1000
+
+// notes writes down what happened to it. It holds the Mac's lock.
+func (m *Mac) notes(repo, text string) {
+	now := time.Now().UTC()
+	m.Log = append(m.Log, MacEvent{now, text, repo})
+	m.Log = slices.DeleteFunc(m.Log[max(0, len(m.Log)-macEvents):], func(e MacEvent) bool { return now.Sub(e.At) > leftFor })
+}
+
+// notesNews compares what the Mac says of itself with what it said before.
+func (m *Mac) notesNews(was, is MacSays, slept time.Duration, whose func(line string) string) {
+	if slept > 0 {
+		m.notes("", "Awake again, after "+longer(slept))
+	}
+	if was.Version != "" && is.Version != was.Version {
+		m.notes("", "Updated itself to version "+is.Version)
+	}
+	if is.Trouble != was.Trouble {
+		if is.Trouble != "" {
+			m.notes("", "Does nothing: "+is.Trouble)
+		} else {
+			m.notes("", "Works again")
+		}
+	}
+	on := func(in []MacPhone, line string) bool {
+		return slices.ContainsFunc(in, func(p MacPhone) bool { return p.Line == line })
+	}
+	for _, p := range was.Phones {
+		if repo := whose(p.Line); !on(is.Phones, p.Line) && repo != "" {
+			m.notes(repo, "Its iPhone was turned off")
+		}
+	}
+	for _, p := range is.Phones {
+		if repo := whose(p.Line); !on(was.Phones, p.Line) && repo != "" {
+			m.notes(repo, "Its iPhone is on")
+		}
+	}
+}
+
+// longer is a time as one says it, hours too.
+func longer(d time.Duration) string {
+	if d >= 2*time.Hour {
+		return fmt.Sprintf("%d hours", int(d.Round(time.Hour).Hours()))
+	}
+	return spoken(d)
 }
 
 // MacSettings is what the owner chose for it.
@@ -609,6 +665,8 @@ func (s *Server) macTells(w http.ResponseWriter, r *http.Request) {
 
 // macSaid keeps what the Mac tells of itself, and tells the owner of what needs him.
 func (s *Server) macSaid(says MacSays) {
+	s.lines.mu.Lock()
+	defer s.lines.mu.Unlock()
 	s.mac.mu.Lock()
 	defer s.mac.mu.Unlock()
 	if !s.mac.connected() {
@@ -616,14 +674,24 @@ func (s *Server) macSaid(says MacSays) {
 	}
 	m, was := s.mac.is, s.mac.is.Says
 	says.Checks, says.Phones = says.Checks[:min(len(says.Checks), 20)], says.Phones[:min(len(says.Phones), macPhonesMax)]
-	woke := m.silent(time.Now())
+	woke, slept := m.silent(time.Now()), time.Duration(0)
+	if woke && !m.Heard.IsZero() {
+		slept = time.Since(m.Heard)
+	}
 	m.Says = says
+	had := len(m.Log)
+	m.notesNews(was, says, slept, func(id string) string {
+		if l := s.lines.all[id]; l != nil {
+			return l.repo
+		}
+		return ""
+	})
 	round := func(x MacSays) string { // (a moment's load is no news)
 		x.Load, x.Used, x.Free = math.Round(x.Load/10), math.Round(x.Used), math.Round(x.Free/5)
 		text, _ := json.Marshal(x)
 		return string(text)
 	}
-	if news := round(was) != round(says); news || woke {
+	if news := round(was) != round(says) || len(m.Log) != had; news || woke {
 		s.hub.tell("mac")
 		if news {
 			s.keepMac()
@@ -853,6 +921,98 @@ func (s *Server) macPage() MacPage {
 	return out
 }
 
+// MacLogged is one line of what happened on the Mac: a command, somebody who waits, or an event of its own.
+type MacLogged struct {
+	At      time.Time   `json:"at"`
+	Command *MacCommand `json:"command,omitempty"`
+	Waits   *Place      `json:"waits,omitempty"`
+	Event   *MacEvent   `json:"event,omitempty"`
+}
+
+// MacLog is a page of all that happened there in seven days: on the first one what runs, then who waits, then the
+// newest.
+type MacLog struct {
+	Page    int         `json:"page"`
+	Pages   int         `json:"pages"`
+	Next    int         `json:"next,omitempty"` // `from` of the page after it, where there is one
+	Entries []MacLogged `json:"entries"`
+	Repos   []string    `json:"repos"` // that are in it
+	Until   time.Time   `json:"until"` // `until` of the pages after it
+}
+
+// macLog answers with one page. With `until` nothing that came or ended later is in it, so that a page stands still
+// while more happens. The first page says it: a browser's clock is not this one.
+func (s *Server) macLog(_ http.ResponseWriter, r *http.Request) (MacLog, error) {
+	q, most, now := r.URL.Query(), 10, time.Now()
+	if n, err := strconv.Atoi(q.Get("most")); err == nil {
+		most = min(max(n, 1), 200)
+	}
+	from, _ := strconv.Atoi(q.Get("from"))
+	until, err := time.Parse(time.RFC3339Nano, q.Get("until"))
+	if err != nil {
+		until = now
+	}
+	repo, repos := q.Get("repo"), map[string]bool{}
+	first, past := []MacLogged{}, []MacLogged{}
+	its := func(of string) bool {
+		if of != "" {
+			repos[of] = true
+		}
+		return repo == "" || of == repo
+	}
+	s.lines.mu.Lock()
+	s.lines.tidy(now)
+	s.mac.mu.Lock()
+	for _, l := range s.lines.all {
+		if !l.mine {
+			continue
+		}
+		run, _ := strconv.ParseInt(l.run, 10, 64)
+		for _, x := range l.all {
+			if !x.ofMac() || x.came == nil && !x.taken || now.Sub(x.left) > leftFor || !its(l.repo) {
+				continue
+			}
+			one := MacLogged{At: x.left, Command: &MacCommand{x.shown(l), l.repo, l.branch, run}}
+			if x.came == nil {
+				first = append(first, one)
+			} else if !x.ended.After(until) {
+				past = append(past, one)
+			}
+		}
+	}
+	byTime := func(a, b MacLogged) int { return b.At.Compare(a.At) }
+	slices.SortStableFunc(first, byTime)
+	if s.mac.connected() {
+		for _, p := range s.macPlaces(now) {
+			if its(p.Repo) {
+				first = append(first, MacLogged{At: p.Since, Waits: &p})
+			}
+		}
+		for _, e := range s.mac.is.Log {
+			if now.Sub(e.At) <= leftFor && its(e.Repo) && !e.At.After(until) {
+				past = append(past, MacLogged{At: e.At, Event: &e})
+			}
+		}
+	}
+	s.mac.mu.Unlock()
+	s.lines.mu.Unlock()
+	slices.SortStableFunc(past, byTime)
+	// (what runs and who waits come and go: they take room on the first page alone, and move no other)
+	from = min(max(from, 0), len(past))
+	out := MacLog{Page: 1, Until: until, Entries: first, Repos: slices.AppendSeq([]string{}, slices.Values(slices.Sorted(maps.Keys(repos))))}
+	room := max(most-len(first), 1)
+	if from > 0 {
+		out.Page, out.Entries, room = 1+(from+most-1)/most, []MacLogged{}, most
+	}
+	to := min(from+room, len(past))
+	out.Entries = append(out.Entries, past[from:to]...)
+	out.Pages = out.Page + (len(past)-to+most-1)/most
+	if to < len(past) {
+		out.Next = to
+	}
+	return out, nil
+}
+
 func (s *Server) repoNames() []string {
 	out := []string{}
 	for _, r := range s.repoList() {
@@ -952,11 +1112,18 @@ func (s *Server) macAct(_ http.ResponseWriter, r *http.Request) (MacPage, error)
 	case "pause":
 		if s.mac.is.Paused.IsZero() {
 			s.mac.is.Paused = time.Now().UTC()
+			s.mac.is.notes("", "Paused")
 		}
 	case "resume":
+		if !s.mac.is.Paused.IsZero() {
+			s.mac.is.notes("", "Went on after the pause")
+		}
 		s.mac.is.Paused = time.Time{}
 	case "check", "clean":
 		s.mac.word = action
+	}
+	if action == "stop" {
+		s.mac.is.notes("", "Everything was stopped")
 	}
 	if action == "stop" || action == "pause" && in.Now {
 		for _, l := range s.lines.macLines() {
@@ -1033,6 +1200,9 @@ func (s *Server) macPhoneOff(_ http.ResponseWriter, r *http.Request) (MacPage, e
 	s.mac.mu.Lock()
 	s.mac.phoneOf[l.id] = true
 	if s.mac.is != nil {
+		if slices.ContainsFunc(s.mac.is.Says.Phones, func(p MacPhone) bool { return p.Line == l.id }) {
+			s.mac.is.notes(l.repo, "Its iPhone was turned off, by you")
+		}
 		s.mac.is.Says.Phones = slices.DeleteFunc(slices.Clone(s.mac.is.Says.Phones), func(p MacPhone) bool { return p.Line == l.id })
 	}
 	s.mac.rings()

@@ -22,6 +22,7 @@ The Mac itself has this list and refuses everything else, whoever asks. There is
 |---|---|
 | `iphone on` | This checkout's own iPhone. Every command below turns it on by itself |
 | `iphone open ADDRESS` | An address of localhost, or a public one with https, in Safari; or a link into the session's own app |
+| `iphone open ADDRESS --home-screen` | The same page as an app of the Home Screen: added there as one does it by hand (Share, *Add to Home Screen*), and opened from there |
 | `iphone tap "Add"`, `tap "#id"`, `tap X Y` | By its label, by its accessibility identifier, or a place. A label is waited for |
 | `iphone type "Text"` | Into the field that was tapped |
 | `iphone swipe up\|down\|left\|right`, `swipe X Y X2 Y2`, `iphone home` | |
@@ -67,6 +68,8 @@ What it does not close: an app and a page may talk to the internet over https (a
 ## What you see
 
 **Machines → Your Mac** on the dashboard has everything that happens there: whether it is awake, its battery, memory and disk; each iPhone that is on, live, to look at large; every command with who asked, how long it runs and what it prints; who waits; and the past week by repository. You can stop one command or all, turn an iPhone off, pause (and let what runs finish), and move or take out who waits. **Settings → Your Mac** has how many iPhones at once, whether it works on battery, which repositories may use it, the list, the checks, and the end of it.
+
+**What happened** there is one list, a week long and ten to a page: the commands, and what the Mac did by itself (an iPhone went on or off, it slept, it updated itself, somebody paused it). What runs and who waits is first. A command opens what it printed. An older page stands still while more happens.
 
 - A new version comes by itself. One that would do **more** than the one before does no more until you say yes on the dashboard, and it can add only what a version of standards has.
 - You are notified when it does nothing until you mend something, and when a version waits for your yes. Not when it sleeps.

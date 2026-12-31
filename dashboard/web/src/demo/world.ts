@@ -560,7 +560,7 @@ export class World {
           if (more[0] === "commands") return this.done.get(Number(id))?.said.get(Number(more[1])) ?? { text: "", lost: false };
           return this.machinePage(repo, Number(id));
         case "mac":
-          return this.mac.page();
+          return owner === "log" ? this.mac.log(q("repo"), Number(q("from")) || 0, q("until")) : this.mac.page();
         case "sources":
           return this.sourcesNow();
         case "standards":

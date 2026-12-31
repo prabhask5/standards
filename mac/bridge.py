@@ -101,6 +101,9 @@ def scheme(url):
     return m[1] if m and m[1] not in ("http", "https", "file", "javascript", "data", "about", "blob", "ftp", "smb", "tel", "sms", "mailto", "x-apple", "prefs") else ""
 
 
+HOMED = "--home-screen"
+
+
 def words(args):
     """What of LIST a command is, or nothing."""
     return " ".join(args[:2]) if args[:1] == ["iphone"] and len(args) > 1 else args[0] if args else ""
@@ -134,11 +137,11 @@ def wrong(args, variables=None, allowed=LIST):
                 "notice": n in (2, 3) and (n == 2 or bool(scheme(rest[2]))), "tests": all(re.fullmatch(r"(ScreenTests|AppTests)(/[\w().-]+){0,2}", a) for a in rest)}
         help_ = {"open": "open [STEP] [--still]", "notice": "notice TITLE TEXT [LINK INTO THE APP]", "tests": "tests [ScreenTests/Class/test]"}
         return "" if fine.get(what) else "iphone app " + help_.get(what, "build | open | close | log | crashes | notice | tests")
-    fine = {"on": n == 0, "open": n == 1 and (public(rest[0]) or bool(scheme(rest[0]))), "tap": n == 1 and bool(rest[0]) or n == 2 and all(map(number, rest)), "type": n == 1 and bool(rest[0]),
+    fine = {"on": n == 0, "open": n == 1 and (public(rest[0]) or bool(scheme(rest[0]))) or n == 2 and public(rest[0]) and rest[1] == HOMED, "tap": n == 1 and bool(rest[0]) or n == 2 and all(map(number, rest)), "type": n == 1 and bool(rest[0]),
             "swipe": n == 1 and rest[0] in ("up", "down", "left", "right") or n == 4 and all(map(number, rest)), "home": n == 0, "day": n == 0, "night": n == 0, "text": n == 1 and rest[0] in SIZES,
             "motion": rest in (["less"], ["full"]), "signal": rest in (["off"], ["on"]), "picture": n == 1 and bool(re.fullmatch(r"[\w. -]{1,80}\.png", rest[0])),
             "record": n in (1, 2) and bool(re.fullmatch(r"[\w. -]{1,80}\.mp4", rest[0])) and (n == 1 or number(rest[1]) and 1 <= float(rest[1]) <= 180), "screen": n == 0}
-    help_ = {"open": "open ADDRESS, one of localhost or a public one with https", "tap": 'tap "Label" | tap "#id" | tap X Y', "type": 'type "Text"', "swipe": "swipe up|down|left|right | swipe X Y X2 Y2",
+    help_ = {"open": "open ADDRESS [--home-screen], one of localhost or a public one with https", "tap": 'tap "Label" | tap "#id" | tap X Y', "type": 'type "Text"', "swipe": "swipe up|down|left|right | swipe X Y X2 Y2",
              "text": "text " + "|".join(SIZES), "motion": "motion less|full", "signal": "signal off|on", "picture": "picture FILE.png", "record": "record FILE.mp4 [SECONDS, at most 180]"}
     what = args[1]
     return "" if fine[what] else "iphone " + help_.get(what, what)
@@ -1448,7 +1451,7 @@ class Session:
         was found."""
         width, height = next(((c[6], c[7]) for c in seen if c[0] == "Application"), (402, 874))
         there = [c for c in seen if c[0] != "Application" and c[6] * c[7] < width * height / 2]
-        found, felt = [], set()
+        found, felt, sheet, met = [], set(), {}, {}
         p = subprocess.Popen([axe(), "serve", "--udid", self.udid], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         late = threading.Timer(40, p.kill)
         late.start()
@@ -1471,20 +1474,35 @@ class Session:
             if not (label or value) or not f.get("width") or not f.get("height"):
                 return
             one = (n.get("type") or "Thing", label, value, "", *(round(f.get(k, 0)) for k in ("x", "y", "width", "height")))
+            if not (one[4] - 3 <= x <= one[4] + one[6] + 3 and one[5] - 3 <= y <= one[5] + one[7] + 3):
+                sheet.setdefault(one, []).append((x, y))
+                return
+            met.setdefault(one, []).append((x, y))
             if one not in found and one not in seen and one[6] * one[7] < width * height / 2:
                 found.append(one)
 
         def enough():
             return until and any(until in c[1:3] for c in found)
+
+        def placed():
+            """What stands on a sheet of iOS' own (Share, a question) says its place on that sheet. Each point that met
+            something says a little of where the sheet is, and all of them together say it well."""
+            off = []
+            for k in (0, 1):  # (each point allows some places. The one most of them allow it is: near an edge a point may meet the thing beside it)
+                may = [(p[k] - c[4 + k] - c[6 + k], p[k] - c[4 + k]) for c, ps in sheet.items() for p in ps + met.get(c, [])]
+                votes = {at: sum(low <= at <= high for low, high in may) for at in range(min(m[0] for m in may), max(m[1] for m in may) + 1)}
+                best = [at for at, n in votes.items() if n == max(votes.values())]
+                off.append(best[len(best) // 2])
+            return [(*c[:4], c[4] + off[0], c[5] + off[1], *c[6:]) for c in sheet]
         try:
             p.stdout.readline()
             for x, y in ((.5, .2), (.15, .15), (.5, .45), (.85, .3), (.2, .6), (.5, .75)):
                 feel(width * x, height * y)
             for y in range(64, int(height), 24):  # (a short page is a heading at the top, which all of these miss)
                 for x in (.15, .5):
-                    if not found:
+                    if not found and not sheet:
                         feel(width * x, y)
-            if found:
+            if found or sheet:
                 for y in range(64, int(height), 24):
                     for x in (.08, .3, .5, .7, .92):
                         if not enough():
@@ -1500,7 +1518,7 @@ class Session:
             late.cancel()
             p.kill()
             p.communicate()  # (which closes both ends, and lets a broken one be)
-        return sorted(found, key=lambda c: (c[5] // 12, c[4]))
+        return sorted([c for c in found if c not in sheet] + (placed() if sheet else []), key=lambda c: (c[5] // 12, c[4]))
 
     def taps(self, url):
         """The whole of what a session does with one: it is turned on, opens a page, finds what is on it and taps it.
@@ -1546,7 +1564,7 @@ class Session:
             if word == "on":
                 self.says(x, (text or "") + f"{self.name} is on\n")
             elif word == "open":
-                return self.opens(rest[0])
+                return self.to_home(rest[0]) if rest[1:] == [HOMED] else self.opens(rest[0])
             elif word in ("day", "night"):
                 sim("ui", self.udid, "appearance", "light" if word == "day" else "dark")
             elif word == "text":
@@ -1611,9 +1629,81 @@ class Session:
                 time.sleep(0.4)
                 continue
             names = list(dict.fromkeys(c[1] or c[2] for c in self.all()))[:40] if word == "tap" else []
-            raise Bad(said.strip()[-400:] + (". On the screen: " + ", ".join(quote(n[:60], ensure_ascii=False) for n in names) if names else ""))
+            why = f"nothing on the screen is called {quote(rest[0], ensure_ascii=False)}" if "No accessibility element matched" in said else said.strip()[-400:]
+            raise Bad(why + (". On the screen: " + ", ".join(quote(n[:60], ensure_ascii=False) for n in names) if names else ""))
         if word == "home":
             self.shows = "its Home Screen"
+
+    def presses(self, *names, wait=20):
+        """Taps the first of these that is on the screen, by its name or its identifier; which one it was."""
+        began, tried = time.time(), ""
+        while True:
+            seen = self.screen()[0]
+            for felt in (False, True):  # (what is Safari's own is known at once; a sheet of iOS' has to be felt for)
+                all_ = self.pages(seen) if felt else seen
+                for name in names:
+                    it = next((c for c in all_ if name in c[1:4]), None)
+                    if not it or tried:
+                        continue
+                    if self.finger("tap", "-x", str(it[4] + it[6] // 2), "-y", str(it[5] + it[7] // 2))[0] == 0:
+                        time.sleep(1)
+                        return name
+                    tried = name  # (no second one before the screen was looked at again)
+            if tried and not any(tried in c[1:4] for c in self.all()):  # (told as one that failed, and it is gone: it was pressed)
+                return tried
+            tried = ""
+            if time.time() - began > wait:
+                raise Bad(f"{names[0]} is not on the screen. On it: " + ", ".join(quote(n[:60], ensure_ascii=False) for n in dict.fromkeys(c[1] or c[2] for c in self.all()))[:1500])
+            time.sleep(0.5)
+
+    def to_home(self, url):
+        """A page as an app of the Home Screen, as somebody puts it there: Share, Add to Home Screen, Add. Then it is
+        opened from there."""
+        self.opens(url)
+        time.sleep(3)  # (its name and its icon come with the page)
+        if self.presses("MoreMenuButton", "Done") == "Done":  # (a page that begins with its keyboard hides Safari's menu)
+            self.presses("MoreMenuButton")
+
+        def asked():  # (what iOS would call it, once it asks for that)
+            return next((c[2] or c[1] for c in self.all() if c[0] == "TextField" and c[1] != "Address" and (c[2] or c[1])), "")
+
+        name = ""
+        for _ in range(4):
+            try:
+                if self.presses("Add to Home Screen", "Share", "View More") == "Add to Home Screen":
+                    break
+            except Bad:  # (a press that opened something may be told as one that failed)
+                name = asked()
+                if not name:
+                    raise
+                break
+        else:
+            raise Bad("Safari does not offer to add this page to the Home Screen")
+        for _ in range(10):  # (it comes up)
+            name = name or asked()
+            if name:
+                break
+            time.sleep(1)
+        self.presses("Add")
+        time.sleep(2)  # (iOS goes to the page of the Home Screen it stands on)
+        if name:
+            try:
+                self.presses(name, wait=6)
+            except Bad:  # (or it does not)
+                self.touch("home", [])
+                for n in range(5):
+                    self.touch("swipe", ["left"])
+                    time.sleep(1)
+                    if any(name in c[1:3] for c in self.screen()[0]):
+                        break
+                self.presses(name, wait=2)
+            for _ in range(10):  # (it is white until its page has come)
+                time.sleep(1)
+                if len({c[1] for c in self.all() if c[1] and c[1] not in (name, "Web")}) > 1:
+                    break
+        self.shows = f"{name or url}, from its Home Screen"[:200]
+        self.bridge.tells()
+        return f"{name} is on the Home Screen, and open from there" if name else "it is on the Home Screen; its name could not be read, so it is not open"
 
     def opens(self, url):
         if scheme(url):

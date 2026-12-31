@@ -527,6 +527,23 @@ export interface MacCommand extends Command {
   /** Whose page has what it printed. */
   session: number;
 }
+/** One line of what happened on the Mac: a command, somebody who waits, or what it did by itself. */
+export interface MacLogged {
+  at: string;
+  command?: MacCommand;
+  waits?: Place;
+  event?: { at: string; text: string; repo?: string };
+}
+export interface MacLog {
+  page: number;
+  pages: number;
+  /** Where the page after it begins. */
+  next?: number;
+  entries: MacLogged[];
+  repos: string[];
+  /** What the pages after it are asked with: nothing later is in them. */
+  until: string;
+}
 export interface Week {
   start: string;
   slow: number | null;
