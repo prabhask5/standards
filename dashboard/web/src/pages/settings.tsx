@@ -16,7 +16,7 @@ import {
 import { ICONS } from "../icons";
 import { Reading, Waiting } from "../loading";
 import { dropLock, keepLock, lockState, soonness, useLock } from "../lock";
-import { BASE, enterDemo } from "../mode";
+import { enterDemo } from "../mode";
 import { showIt } from "../motion";
 import { addPasskey, keys, waved } from "../passkey";
 import { bell, hushHere, ringHere, type Way } from "../push";
@@ -147,11 +147,6 @@ export function Row({
   );
 }
 
-/** The demo is another page, which takes a moment to come. */
-const demo = async () => {
-  enterDemo();
-  if (!BASE) await new Promise((left) => window.setTimeout(left, 8000));
-};
 /** The second line of a row, before it is known: it keeps its room. */
 const SOON = <span class="bone soon" />;
 
@@ -234,7 +229,7 @@ function List({ github }: { github: boolean }) {
         />
         <Row name="What was done here" says="Every merge, rerun, release and change of a setting" to="/settings/log" />
         <Row name="Demo mode" says="Invented things, to show somebody.">
-          <Press kind="small" doing="Opening…" go={demo}>
+          <Press kind="small" doing="Opening…" go={enterDemo}>
             Open
           </Press>
         </Row>

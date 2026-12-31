@@ -16,7 +16,12 @@ export function turnedOn(): boolean {
 }
 /** The demo's own sign, which the demo puts here. */
 export const sign = { open: () => undefined as void };
-export const enterDemo = () => (BASE ? sign.open() : location.assign(DEMO));
+/** Goes there. It is another page, which takes a moment to come. */
+export async function enterDemo(): Promise<void> {
+  if (BASE) return sign.open();
+  location.assign(DEMO);
+  await new Promise((left) => window.setTimeout(left, 8000));
+}
 export function leaveDemo(): void {
   try {
     sessionStorage.removeItem(ON);
