@@ -1,0 +1,14 @@
+name: Something is missing
+description: A language, a tool or a key that tests/ci.toml has no word for
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: What the repository has and what you would like to happen. An example of the repository helps, if it is public.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it today?

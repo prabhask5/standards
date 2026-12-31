@@ -295,7 +295,7 @@ func TestWhatATokenDoesIsWrittenDownWithItsName(t *testing.T) {
 	a.gets(200, "POST", "pulls/alex/harbor/41/merge", nil, `"state":"merged"`)
 	var log []Entry
 	a.send("GET", "audit", nil, "", &log)
-	if log[0].Action != "merge" || log[0].By != "DevRex on iPhone" || log[1].Action != "make a token" || log[1].By != "" {
+	if log[0].Action != "merge" || log[0].By != "Pocket on iPhone" || log[1].Action != "make a token" || log[1].By != "" {
 		t.Errorf("the log says %+v", log[:2])
 	}
 }

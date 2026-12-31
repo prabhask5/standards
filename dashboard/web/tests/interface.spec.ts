@@ -819,7 +819,7 @@ test("a test is quarantined at once, and what was done can be undone", async ({ 
 
 test("a token is made, shown once, lets an app in, and is stopped after a question", async ({ page, request }) => {
   await page.goto("/settings/tokens");
-  await page.getByLabel("What is the new one for?").fill("DevRex on iPad");
+  await page.getByLabel("What is the new one for?").fill("Pocket on iPad");
   await page.getByRole("button", { name: "Make a token" }).click();
   const shown = page.locator(".shown-once code");
   await expect(shown).toHaveText(["http://localhost:8092", /^st_/]);
@@ -828,7 +828,7 @@ test("a token is made, shown once, lets an app in, and is stopped after a questi
   const ask = () => request.get("/api/v1/home", { headers: { Authorization: `Bearer ${token}` } });
   expect((await ask()).status()).toBe(200);
   await page.reload();
-  const row = page.locator(".settings > li", { hasText: "DevRex on iPad" });
+  const row = page.locator(".settings > li", { hasText: "Pocket on iPad" });
   await expect(row).toContainText(`${token.slice(0, 7)}…`);
   await expect(shown).toHaveCount(0);
   await row.locator(".button.small").click();
