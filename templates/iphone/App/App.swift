@@ -9,22 +9,28 @@ struct Main: App {
   }
 }
 
-/// The app itself, or the demo when it was opened with one.
+/// The app itself, or in a test and a preview the step it was opened with.
 struct Start: View {
-  @State private var step = Standards.demo
+  #if STEPS
+    @State private var step = Standards.demo
+  #endif
   @State private var notes = Notes(at: URL.documentsDirectory.appending(path: "notes.json"))
   @Environment(\.scenePhase) private var phase
 
   var body: some View {
-    if let step {
-      Demo(step: step) { self.step = $0 }
-    } else {
-      Group {
-        if let owner = Updates.shared.closed { Closed(by: owner) } else { Home(notes: notes) }
-      }
-      .onChange(of: phase, initial: true) {
-        if phase == .active { Task { await Updates.shared.check() } }
-      }
+    #if STEPS
+      if let step { Demo(step: step) { self.step = $0 } } else { app }
+    #else
+      app
+    #endif
+  }
+
+  private var app: some View {
+    Group {
+      if let owner = Updates.shared.closed { Closed(by: owner) } else { Home(notes: notes) }
+    }
+    .onChange(of: phase, initial: true) {
+      if phase == .active { Task { await Updates.shared.check() } }
     }
   }
 }

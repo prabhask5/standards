@@ -1,9 +1,10 @@
 import Foundation
 import Security
+import Wire
 
 /// A small store in the keychain the parts of an app share: the sign-in, what a widget shows, what the share sheet
 /// hands over. An app group would do for more, but Apple lets nobody make one without a person on its site.
-public struct Shared: Sendable {
+public struct Shared: Vault {
   /// The most one key holds.
   public static let limit = 1_000_000
   private static let service = "standards.shared"

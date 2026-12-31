@@ -13,7 +13,7 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 | `templates/` | The files that are the same in every repository (`ci.yml`, and `pre-push`, which stays executable) |
 | `reconcile/reconcile.py`, `defaults.toml` | Repository settings, ruleset, files, the audit issue |
 | `agent-kit.toml`, `agents/` | The agent kit (format: `docs/agent-kit.md`): rules, skills, the command, the hook |
-| `iphone/`, `templates/iphone/` | What every iPhone app gets: the module `Standards`, the budgets' tests, and the small app `standards iphone new` writes ([docs/iphone.md](docs/iphone.md), ARCHITECTURE.md § iPhone apps) |
+| `iphone/`, `templates/iphone/` | What every iPhone app gets: the modules `Standards` and `Wire`, the budgets' tests, and the small app `standards iphone new` writes ([docs/iphone.md](docs/iphone.md), ARCHITECTURE.md § iPhone apps) |
 | `mac/` | What runs on the owner's own Mac: the bridge with the list of what may be asked for, and the lock around an iPhone app ([docs/mac.md](docs/mac.md), ARCHITECTURE.md § Machines) |
 | `ci/standards_ci/setup.py`, `own.py`, `ci/update.py`, `templates/own/` | `standards setup`, and the copy of the framework it makes in somebody's account, which takes its new versions itself ([docs/setup.md](docs/setup.md), ARCHITECTURE.md § A copy of the framework) |
 | `dashboard/`, `docs/dashboard.md` | The optional dashboard: one Go program (standard library only) with a Preact interface built in. It reads GitHub and the runs' records, presses GitHub's buttons, and decides nothing |
