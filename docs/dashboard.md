@@ -91,12 +91,13 @@ Home says **Live** while what GitHub says and what you press reaches the page as
 | `DATA_DIR` | `/data` | Its settings, the App's key, the records of 90 days, the log |
 | `GITHUB_TOKEN` | | A token to use instead of an App |
 | `GITHUB_APP_ID`, `GITHUB_APP_KEY` | | The App to connect to when the data directory has none |
+| `APPLE_PUSH_KEY`, `APPLE_PUSH_KEY_ID`, `APPLE_TEAM_ID` | | Your key for notifications from Apple, in place of the one that `standards setup iphone` brings: the text of the `.p8` file (`\n` for a new line works too), its Key ID and your Team ID |
 | `SETUP_KEY` | made at the first start, and in the log | The key the first passcode is chosen with; `standards setup dashboard` writes one, and gives you a link with it |
 | `STANDARDS_REPOSITORY` | read from the repositories | The standards repository, `owner/name` |
 | `GITHUB_API` | `https://api.github.com` | Another GitHub's API (GitHub Enterprise) |
 | `RESET_PASSCODE` | | `1` takes the passcode away at the next start, once ([below](#passcode-passkeys-and-devices)) |
 
-Back up `/data`. Everything in it but `settings.json`, `access.json`, `services.json` and `push.json` (the key notifications are signed with) can be read from GitHub again.
+Back up `/data`. Everything in it but `settings.json`, `access.json`, `services.json`, `push.json` (the key notifications are signed with), `apple-key.json` (yours from Apple), `relay.json` and `app-phones.json` (which iPhone apps ring) can be read from GitHub again.
 
 | Path | Answers |
 |---|---|
@@ -246,7 +247,9 @@ After connecting, read once more what you show: what was told while nobody liste
 
 A **gateway** between the dashboard and several phones needs one token and one stream: it reads again what is named and hands on what changed.
 
-**Notifications of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`, `iphone`, `merged`), its mood (`good`, `caution`, `bad`: how to look), what happened, and the repository, pull request or run it is about. `go` is a button that leads somewhere else, to where an app is installed for example. The rules and quiet hours in Settings are for the web app's notifications: an app has its own. Turn the web app's off on a phone that has such an app, or everything comes twice.
+**Notifications of its own.** `GET /api/v1/notices?after=<last>` is everything worth telling the owner, with its kind (`needs`, `ci`, `system`, `iphone`, `merged`), its mood (`good`, `caution`, `bad`: how to look), what happened, and the repository, pull request or run it is about. `go` is a button that leads somewhere else, to where an app is installed for example. The rules and quiet hours in Settings are for what is sent to a phone, to the web app and to a closed iPhone app; what an app shows by itself from the notices goes by rules of its own. Turn the web app's off on a phone that has such an app, or everything comes twice.
+
+**An iPhone app that is closed** is reached through the dashboard it was installed from, which has a key of yours from Apple ([docs/iphone.md](iphone.md#notifications-while-an-app-is-closed)). An app of this dashboard registers the address it got there (`POST /api/v1/push/app`) and hears from then on what a browser hears, by the same rules, of the kinds it wants. It is sealed for the iPhone as for a browser. [docs/iphone-app.md](iphone-app.md#7-notifications) has the rest.
 
 **Links.** In the HTML of descriptions and comments, a link to something the dashboard has a page for has the dashboard's address: `/pulls/{owner}/{name}/{number}`, `/runs/{owner}/{name}/{id}` or `/repos/{owner}/{name}`. An app that has a screen for it opens that. `pulls` beside a title or a text is the pull requests it names as `#7` that are here too.
 
@@ -263,6 +266,7 @@ A **gateway** between the dashboard and several phones needs one token and one s
 | `github_refused`, `github_down` | GitHub said no, or did not answer: show the sentence |
 | `no_github` | The dashboard is not connected to GitHub yet |
 | `browser_only` | A token may not do that |
+| `app_only` | Only an app with a token may: it says where its iPhone is reached |
 | `wait` | Too many tries: `Retry-After` says for how many seconds |
 
 `GET /api/v1/words` is what the page calls each state, so that an app calls it the same.

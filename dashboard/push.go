@@ -257,8 +257,7 @@ func (n *Notifier) hand(ctx context.Context, to Subscription, p Pushed, loud boo
 			req.Header.Set(k, v)
 		}
 		if p.Tag != "" { // one that has not reached the phone yet is not needed any more, either
-			sum := sha256.Sum256([]byte(p.Tag))
-			req.Header.Set("Topic", base64.RawURLEncoding.EncodeToString(sum[:18]))
+			req.Header.Set("Topic", pushTopic(p.Tag))
 		}
 		res, err := n.client.Do(req)
 		if err != nil {
@@ -281,8 +280,13 @@ func (n *Notifier) hand(ctx context.Context, to Subscription, p Pushed, loud boo
 	return last
 }
 
-// send gives a notification to every device that rings.
-func (n *Notifier) send(x Notice) {
+// theTest is what a device gets to show that it rings.
+var theTest = Notice{Kind: "system", Mood: "good", Title: "standards reaches this device", Text: "This is how good news looks.\n⚠️ is for what standards or GitHub could not finish.\n❌ is for what failed.", Link: "/settings/notifications", Thing: "test"}
+
+// send gives a notification to every device that rings; several of them as one.
+func (n *Notifier) send(held ...Notice) {
+	n.ringApps(held)
+	x := asOne(held)
 	a, err := n.store.Access()
 	if err != nil {
 		slog.Error("a notification was not sent", "title", x.Title, "error", err)
@@ -329,6 +333,9 @@ func (n *Notifier) settle(b Browser, err error, title string) {
 
 // rings says whether any device takes notifications.
 func (n *Notifier) rings() bool {
+	if len(n.store.appPlaces("device")) > 0 {
+		return true
+	}
 	a, err := n.store.Access()
 	return err == nil && slices.ContainsFunc(a.Browsers, func(b Browser) bool { return b.Push != nil && time.Now().Before(b.Until) })
 }
@@ -440,7 +447,7 @@ func (s *Server) testPush(_ http.ResponseWriter, r *http.Request) (Done, error) 
 	}
 	ctx, done := context.WithTimeout(r.Context(), 25*time.Second)
 	defer done()
-	err = s.notify.deliver(ctx, *me.browser.Push, Notice{Kind: "system", Mood: "good", Title: "standards reaches this device", Text: "This is how good news looks.\n⚠️ is for what standards or GitHub could not finish.\n❌ is for what failed.", Link: "/settings/notifications", Thing: "test"})
+	err = s.notify.deliver(ctx, *me.browser.Push, theTest)
 	s.notify.settle(*me.browser, err, "the test")
 	switch {
 	case errors.Is(err, errPushGone):

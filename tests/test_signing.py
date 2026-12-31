@@ -332,6 +332,25 @@ class Signing(unittest.TestCase):
         self.page.work.update(phones=[], apple=None)
         self.assertEqual((signing.looks(self.page, False), len(said())), ("", 2), "nobody has an iPhone here, so nobody waits")
 
+    def test_the_dashboard_gets_the_key_for_notifications_and_only_where_it_has_another(self):
+        self.page.work.update(phones=[], apps=[])
+        got, call = [], self.page.call
+        self.page.call = lambda method, path, body=None, *a, **k: got.append(json.loads(body)) or {} if path == "push-key" else call(method, path, body, *a, **k)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            for has, mine, key, due, sent in (
+                (None, "PUSH123456", "FAKE-key", False, None),  # a dashboard from before
+                ("", "", "", False, None), ("", "none", "", False, None), ("own", "PUSH123456", "FAKE-key", False, None),
+                ("", "PUSH123456", "FAKE-key", True, {"id": "PUSH123456", "team": "TEAM123456", "key": "FAKE-key"}), ("PUSH123456", "PUSH123456", "FAKE-key", False, None),
+                ("OLD1234567", "PUSH123456", "FAKE-key", True, {"id": "PUSH123456", "team": "TEAM123456", "key": "FAKE-key"}), ("PUSH123456", "none", "", True, {}), ("", "PUSH123456", "", True, None),
+            ):
+                self.page.work["push"] = has
+                got.clear()
+                with mock.patch.dict(os.environ, {"APPLE_PUSH_KEY_ID": mine, "APPLE_PUSH_KEY": key, "APPLE_TEAM_ID": "TEAM123456"}):
+                    self.assertEqual(bool(signing.looks(self.page, True)), due, (has, mine))
+                    signing.bring_push_key(self.page)
+                self.assertEqual(got, [] if sent is None else [sent], (has, mine))
+        self.assertNotIn("FAKE-key", out.getvalue())
+
     def test_the_membership_is_a_year_long(self):
         at = date(2026, 12, 26)
         self.assertEqual([signing.renews(d, at) for d in ("2027-01-19", "2025-12-27", "2025-12-26", "2024-02-29", "", "soon")], ["2027-01-19", "2026-12-27", "2026-12-26", "2027-02-28", "", ""])

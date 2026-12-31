@@ -91,10 +91,14 @@ type Notifier struct {
 
 	keys sync.Mutex
 	key  *ecdsa.PrivateKey
+
+	apple  *Apple       // Apple's push service, for the relay (apple.go)
+	apps   *Apps        // the iPhone apps of the dashboard itself (ringapps.go)
+	itself http.Handler // the program's own routes
 }
 
 func newNotifier(store *Store, address string) *Notifier {
-	n := &Notifier{store: store, address: address, client: &http.Client{Timeout: 15 * time.Second}, whose: func() string { return "" }, waits: func() int { return 0 }, pause: 3 * time.Second}
+	n := &Notifier{store: store, address: address, client: &http.Client{Timeout: 15 * time.Second}, whose: func() string { return "" }, waits: func() int { return 0 }, pause: 3 * time.Second, apple: theAppleKey(store), apps: newApps(address)}
 	var w waiting
 	if err := store.load("held.json", &w); err != nil {
 		slog.Warn("the notifications that waited cannot be read", "error", err)
@@ -254,11 +258,7 @@ func (n *Notifier) flush(now time.Time) {
 	if key, err := json.Marshal(held); err == nil && !n.store.once("batch "+string(key)) {
 		return // another dashboard on the same directory has sent them
 	}
-	if len(held) == 1 {
-		n.send(held[0])
-		return
-	}
-	n.send(inOne(held))
+	n.send(held...)
 }
 
 // A sign before the title says at a glance what kind of news it is. It is part of the title, because a phone draws
@@ -269,6 +269,14 @@ var signs = map[string]string{"good": "✅", "caution": "⚠️", "bad": "❌"}
 // for a sign-in, which may be somebody else's.
 func (x Notice) loud() bool {
 	return x.wakes || x.What == "signin" || x.Mood == "bad" && (x.Kind == "needs" || x.Kind == "iphone")
+}
+
+// asOne is what is sent of them.
+func asOne(held []Notice) Notice {
+	if len(held) == 1 {
+		return held[0]
+	}
+	return inOne(held)
 }
 
 // inOne is several in one: it looks like the worst of them, and has a line for each, that one first.

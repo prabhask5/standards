@@ -721,6 +721,7 @@ func (s *Server) stopToken(w http.ResponseWriter, r *http.Request) ([]TokenLine,
 		return nil, err
 	}
 	s.hub.check()
+	s.forgetStopped()
 	s.done(r, "stop a token", name, nil)
 	s.hub.tell("tokens")
 	return s.tokens(w, r)

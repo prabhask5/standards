@@ -89,6 +89,57 @@ def apple(store) -> None:
         store(name, value)
 
 
+PUSH = """
+Notifications while an app is closed
+  Apple takes them from nobody but you, by a key of its own kind. Your dashboard keeps it, and rings your iPhone apps for
+  their servers. No server of an app needs a key, or sees this one.
+  1. Open https://developer.apple.com/account/resources/authkeys/add
+  2. Key Name: standards notifications. Tick Apple Push Notifications service (APNs) and press Configure:
+     Environment Production, Key Restriction Team Scoped (All Topics). Press Save, Continue, Register.
+  3. Press Download. Apple gives the file once; it is not needed any more after this.
+  Without it everything else works, and an app says what is new when it is opened.
+"""
+NO_PUSH = "none"  # kept as the key's ID where there is to be none: it is not asked for again
+
+
+def _push_file(said: str) -> tuple[str, str] | None:
+    if not said:
+        return None
+    key, key_id = _file(said)
+    try:
+        about = appstore.openssl("pkey", "-noout", "-text", given=key.encode()).decode()
+    except appstore.Refused:
+        about = ""
+    if "P-256" not in about and "prime256v1" not in about:
+        raise ValueError("That file holds no key of Apple's.")
+    return key, key_id
+
+
+def _ten(said: str) -> str:
+    if not re.fullmatch(r"[A-Z0-9]{10}", said):
+        raise ValueError("It has ten capital letters and digits.")
+    return said
+
+
+def push(store, drop, had: str) -> None:
+    """The key for notifications, which may be left out, and can be taken back."""
+    talk.say(PUSH)
+    there = had not in ("", NO_PUSH)
+    got = until(f"The file, dropped into this window ({'Enter takes the key away that is there' if there else 'Enter: without'}):", _push_file)
+    if not got:
+        drop("APPLE_PUSH_KEY")
+        store("APPLE_PUSH_KEY_ID", NO_PUSH, "variable")
+        talk.say("  ✓ No app is rung while it is closed. `standards setup iphone --again` asks for a key." if not there else "  ✓ The dashboard forgets the key within the hour.")
+        return
+    key, key_id = got
+    key_id = key_id or until("Its Key ID, on the page of the key:", _ten)
+    team = until("Your Team ID, at https://developer.apple.com/account under Membership details:", _ten)
+    store("APPLE_PUSH_KEY", key)
+    store("APPLE_TEAM_ID", team, "variable")
+    store("APPLE_PUSH_KEY_ID", key_id, "variable")
+    talk.say("  ✓ Kept. The next signing brings it to your dashboard, in a few minutes.")
+
+
 def renewal(said: str) -> str:
     """The day the membership has to go on, as Apple writes it or as a date."""
     said = said.strip().rstrip(".")
@@ -130,6 +181,26 @@ def store_in(repo: str):
     return store
 
 
+def drop_in(repo: str):
+    def drop(name: str) -> None:
+        try:
+            github.call("DELETE", f"repos/{repo}/environments/{ENVIRONMENT}/secrets/{name}")
+        except github.Error as e:
+            if e.status != 404:
+                raise Stopped(f"GitHub did not take {name} away: {e}") from None
+
+    return drop
+
+
+def variable(repo: str, name: str) -> str:
+    try:
+        return github.get(f"repos/{repo}/actions/variables/{name}")["value"]
+    except github.Error as e:
+        if e.status != 404:
+            raise
+        return ""
+
+
 def setup(again: bool = False) -> int:
     try:
         page, repo = agents.dashboard(), standard.repository()
@@ -152,17 +223,15 @@ def setup(again: bool = False) -> int:
         if KEYS[3] not in had:  # never made anew: what it signed can only be replaced by itself
             store(KEYS[3], appstore.openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048").decode())
             talk.say("  ✓ The key that signs is made, and is only at GitHub.")
-        try:
-            known = github.get(f"repos/{repo}/actions/variables/APPLE_MEMBERSHIP")["value"]
-        except github.Error as e:
-            if e.status != 404:
-                raise
-            known = ""
+        known = variable(repo, "APPLE_MEMBERSHIP")
         if again or not known:
             talk.say("\nApple's membership\n  https://developer.apple.com/account says under Membership details when it renews. You hear of it a month before.")
             day = until("That day, like December 26, 2027:", renewal, given=known)
             store("APPLE_MEMBERSHIP", day, "variable")
             talk.say(f"  ✓ Kept: {signing.renews(day, date.today())}.")
+        pushes = variable(repo, "APPLE_PUSH_KEY_ID")
+        if again or not pushes:
+            push(store, drop_in(repo), pushes)
         github.call("POST", f"repos/{repo}/actions/workflows/iphone.yml/dispatches", {"ref": about["default_branch"]})
     except (Stopped, github.Error) as e:
         print(f"\n{e}", file=sys.stderr)

@@ -229,6 +229,44 @@
         ],
         "type": "object"
       },
+      "AppIn": {
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/PushKeys"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "device",
+                  "activity",
+                  "activity_start"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "wants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "endpoint"
+        ],
+        "type": "object"
+      },
       "AppInstall": {
         "properties": {
           "pull": {
@@ -246,6 +284,17 @@
         },
         "required": [
           "link"
+        ],
+        "type": "object"
+      },
+      "AppOut": {
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint"
         ],
         "type": "object"
       },
@@ -286,6 +335,36 @@
           "title",
           "at",
           "ready"
+        ],
+        "type": "object"
+      },
+      "AppTested": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "integer"
+          },
+          "sent": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sent",
+          "failed",
+          "removed",
+          "error"
         ],
         "type": "object"
       },
@@ -1246,6 +1325,9 @@
           "name": {
             "type": "string"
           },
+          "push_key": {
+            "type": "string"
+          },
           "version": {
             "type": "string"
           }
@@ -1254,7 +1336,8 @@
           "name",
           "version",
           "api_version",
-          "configured"
+          "configured",
+          "push_key"
         ],
         "type": "object"
       },
@@ -3762,7 +3845,8 @@
                   "wait",
                   "bad_request",
                   "other_site",
-                  "browser_only"
+                  "browser_only",
+                  "app_only"
                 ],
                 "type": "string"
               },
@@ -7960,6 +8044,108 @@
           }
         ],
         "summary": "Has notifications come to this browser, at the address its push service gave it. Another address takes the place of the one before."
+      }
+    },
+    "/api/v1/push/app": {
+      "delete": {
+        "operationId": "hushApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppOut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "It is not reached there any more. Also right where it never was."
+      },
+      "post": {
+        "operationId": "ringApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "An iPhone app says where it is reached while it is closed: the address that the dashboard it was installed from gave it. Send it at each launch: the last one counts, and it goes with the API token it came with. `kind`: device, notifications (what it is when left out), with the `keys` they are sealed with; activity, one Live Activity that is shown, with its `about`; activity_start, lets the dashboard start one for a release. `wants` are the kinds of notices it wants, or for activity_start `run`; left out, all."
+      }
+    },
+    "/api/v1/push/app/test": {
+      "post": {
+        "operationId": "testApp",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTested"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Sends the test to the iPhones that were registered with this token, and answers when their dashboard has. Once in five seconds."
       }
     },
     "/api/v1/push/test": {

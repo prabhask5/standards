@@ -930,6 +930,7 @@ func (s *Server) phonesAgain(ctx context.Context) {
 	}()
 	for {
 		s.tidyApps(time.Now())
+		s.tidyRelay(time.Now())
 		s.watch.state.mu.RLock()
 		b := s.watch.state.Board
 		s.watch.state.mu.RUnlock()

@@ -269,7 +269,7 @@ func TestTheAPICanBeOpenToTheInternet(t *testing.T) {
 	for _, path := range []string{"live", "iphone/x/icon", "pictures/alex/atlas/" + strings.Repeat("a", 40) + "/x.png"} {
 		stranger.gets(401, "GET", path, nil, "signed_out")
 	}
-	stranger.gets(200, "GET", "instance", nil, `{"name":"standards","version":"`+version()+`","api_version":1,"configured":true}`)
+	stranger.gets(200, "GET", "instance", nil, `{"name":"standards","version":"`+version()+`","api_version":1,"configured":true,"push_key":"`+must(w.s.notify.pushPublic())+`"}`)
 	stranger.gets(200, "GET", "openapi.json", nil, "3.1.0")
 	if len(w.fake.Calls) > 0 {
 		t.Errorf("a stranger changed something: %v", w.fake.Calls)

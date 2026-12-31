@@ -36,6 +36,7 @@ jobs:
           STANDARDS_APP_KEY: ${{ secrets.STANDARDS_APP_KEY }}
           GH_TOKEN: ${{ secrets.STANDARDS_TOKEN }} # reads which versions a private repository tagged
           APPLE_MEMBERSHIP: ${{ vars.APPLE_MEMBERSHIP }} # kept last by `standards setup iphone`: without it there is no key of Apple's
+          APPLE_PUSH_KEY_ID: ${{ vars.APPLE_PUSH_KEY_ID }} # whether the dashboard has the key for notifications
         run: python3 ci/standards.py iphone look
 
   sign:
@@ -61,4 +62,7 @@ jobs:
           APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
           APPLE_KEY: ${{ secrets.APPLE_KEY }}
           APPLE_SIGNING_KEY: ${{ secrets.APPLE_SIGNING_KEY }}
+          APPLE_PUSH_KEY: ${{ secrets.APPLE_PUSH_KEY }} # for notifications: the dashboard gets it, which sends them
+          APPLE_PUSH_KEY_ID: ${{ vars.APPLE_PUSH_KEY_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: python3 ci/standards.py iphone sign

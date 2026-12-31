@@ -36,6 +36,7 @@ type Server struct {
 	notify      *Notifier
 	progress    *Progress
 	shelf       Shelf // the iPhone apps, and the iPhones
+	relay       relay // where their servers ring them
 	guard       *Guard
 	address     string // where people reach it, without a slash at the end
 	web         http.Handler
@@ -214,13 +215,16 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, pages, "PUT /api/v1/push", about{id: "ring", says: "Has notifications come to this browser, at the address its push service gave it. Another address takes the place of the one before.", takes: Subscription{}}, s.ring)
 	serve(s, m, pages, "DELETE /api/v1/push/{id}", about{id: "hush", says: "Has none come to a device any more; `this` is whoever asks.", path: idOf}, s.hushDevice)
 	serve(s, m, pages, "POST /api/v1/push/test", about{id: "testPush", says: "Sends one to this browser, and answers whether its push service took it."}, s.testPush)
+	serve(s, m, mine, "POST /api/v1/push/app", about{id: "ringApp", says: "An iPhone app says where it is reached while it is closed: the address that the dashboard it was installed from gave it. Send it at each launch: the last one counts, and it goes with the API token it came with. `kind`: device, notifications (what it is when left out), with the `keys` they are sealed with; activity, one Live Activity that is shown, with its `about`; activity_start, lets the dashboard start one for a release. `wants` are the kinds of notices it wants, or for activity_start `run`; left out, all.", takes: AppIn{}}, s.appRing)
+	serve(s, m, mine, "DELETE /api/v1/push/app", about{id: "hushApp", says: "It is not reached there any more. Also right where it never was.", takes: AppOut{}}, s.appHush)
+	serve(s, m, mine, "POST /api/v1/push/app/test", about{id: "testApp", says: "Sends the test to the iPhones that were registered with this token, and answers when their dashboard has. Once in five seconds."}, s.appTest)
 	serve(s, m, mine, "GET /api/v1/audit", about{id: "audit", says: "What was done here, newest first."}, func(http.ResponseWriter, *http.Request) ([]Entry, error) { return s.store.Audit(200), nil })
 	description := openAPI(s.api)
 	m.Handle("GET /api/v1/openapi.json", s.json(func(http.ResponseWriter, *http.Request) (any, error) { return description, nil }, open))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, say{404, "there is nothing at this address", 0}) })
 	s.guestRoutes(m)
 	m.Handle("/", s.web)
-	s.itself = m
+	s.itself, s.notify.itself = m, m
 	return protect(m)
 }
 
@@ -242,13 +246,28 @@ func plain(w http.ResponseWriter, status int, text string) {
 	fmt.Fprintln(w, text)
 }
 
+// bodyLasts is how long a body may take to arrive. Who asks is looked at once it is there, and a request that is held open
+// for hours is no way around that.
+const bodyLasts = 30 * time.Second
+
+// inTime reads a body of at most so many bytes, in its time. What comes after it, a stream for hours, has as long as it takes.
+func inTime(w http.ResponseWriter, r *http.Request, most int64) ([]byte, error) {
+	c := http.NewResponseController(w)
+	timed := c.SetReadDeadline(time.Now().Add(bodyLasts)) == nil // (not where the program asks itself)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, most))
+	if timed && err == nil {
+		err = c.SetReadDeadline(time.Time{})
+	}
+	return body, err
+}
+
 // Wrong is every answer that is not what was asked for: a word for a program, and a sentence for the owner.
 type Wrong struct {
 	Error Refused `json:"error"`
 }
 
 type Refused struct {
-	Code    string `json:"code" one:"signed_out,wrong,not_there,not_so,moved_on,no_github,github_refused,github_down,wait,bad_request,other_site,browser_only"`
+	Code    string `json:"code" one:"signed_out,wrong,not_there,not_so,moved_on,no_github,github_refused,github_down,wait,bad_request,other_site,browser_only,app_only"`
 	Message string `json:"message"`
 }
 
@@ -279,6 +298,8 @@ func fail(w http.ResponseWriter, err error) {
 		code = "moved_on"
 	case errors.Is(err, errBrowserOnly):
 		code = "browser_only"
+	case errors.Is(err, errAppOnly):
+		code = "app_only"
 	case errors.Is(err, errWrong), errors.Is(err, errKey):
 		code = "wrong"
 	case errors.Is(err, errNoApp):
@@ -328,7 +349,14 @@ func (s *Server) json(h handler, d door) http.Handler {
 			fail(w, errBrowserOnly)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		if r.Method != http.MethodGet {
+			body, err := inTime(w, r, 1<<20)
+			if err != nil {
+				fail(w, say{400, "The request's body cannot be read.", 0})
+				return
+			}
+			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		}
 		out, err := h(w, r)
 		if err != nil {
 			fail(w, err)
@@ -1576,9 +1604,11 @@ type Instance struct {
 	Version    string `json:"version"`     // another one after each deployment
 	APIVersion int    `json:"api_version"` // of /api/v1: it grows, and never takes away or changes a meaning
 	Configured bool   `json:"configured"`  // it has been set up
+	PushKey    string `json:"push_key"`    // what an iPhone app names to its relay: only who signs with it rings the phone
 }
 
 func (s *Server) instance(_ http.ResponseWriter, _ *http.Request) (Instance, error) {
 	v, err := s.store.Settings()
-	return Instance{"standards", version(), 1, v.Passcode != ""}, err
+	key, kerr := s.notify.pushPublic()
+	return Instance{"standards", version(), 1, v.Passcode != "", key}, errors.Join(err, kerr)
 }

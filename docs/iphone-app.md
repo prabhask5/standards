@@ -10,13 +10,14 @@ Take what the owner typed, put `https://` before it if nothing is there, and ask
 
 ```
 GET /api/v1/instance
-{"name": "standards", "version": "2027.01.02-1a2b3c4", "api_version": 1, "configured": true}
+{"name": "standards", "version": "2027.01.02-1a2b3c4", "api_version": 1, "configured": true, "push_key": "BPsJ…"}
 ```
 
 - Another `name`: this is something else's address.
 - HTML, or a redirect: a sign-in stands in front of `/api`. Say that `/api` has to be open.
 - `configured` false: nobody has set it up. Say that it is done in a browser.
 - `api_version` above 1: the app is too old for it.
+- `push_key`: what the app names when it asks for the address it is reached at while it is closed ([7](#7-notifications)).
 
 ## 2. The token
 
@@ -94,6 +95,27 @@ Show what is on the device, in gray, with how old it is. Buttons that need the s
 ## 7. Notifications
 
 `GET /api/v1/notices?after=<last>` has everything worth telling the owner since `last`; the name `notice` says that there is another. The app draws them itself and has its own rules for which.
+
+**While it is closed** it is reached at an address that the dashboard it was installed from gives it, with `push_key` as `sender` ([docs/iphone.md](iphone.md#notifications-while-an-app-is-closed)). It registers that here:
+
+```
+POST /api/v1/push/app
+{"endpoint": "https://…/hooks/apps/push/…", "keys": {"p256dh": "…", "auth": "…"}, "wants": ["needs", "ci", "system", "iphone", "merged"]}
+```
+
+- Send it at each launch. The last one counts, whole. `wants` are the kinds of a notice; left out, all. It belongs to the API token it came with, and goes with it. A token keeps the last 4 iPhones and 16 activities.
+- `DELETE push/app` with `{"endpoint": "…"}` forgets it. `POST push/app/test` sends the web's own test and says what became of it, once in five seconds: `removed` means that the address is no more, so ask for another.
+- What comes, and when, follows *Settings, Notifications*, as for a browser: at once, collected or never, and quiet hours.
+
+What the notification service opens has the words a browser gets (`title`, `body`), and what a tap needs: `url`, a page of the dashboard; `kind`, `what`, `mood`, `repo`, `pull`, `commit`, `run` and `go`, as the notice has them, each only where there is one; and `about`: a later one about the same takes its place. `category` is `what`, or `collected`; `thread` is the repository. `badge` is how many things need the owner. `level` is `time-sensitive` for a red `main`, a failed release and a new sign-in; good news is `silent`.
+
+**A run on the lock screen.** The type is `StandardsActivityAttributes`, with `{"what": "run", "about": "run:alex/atlas/123", "url": "/runs/alex/atlas/123"}`. The content state, whole each time:
+
+```json
+{"state": "running", "title": "atlas #41", "text": "Retries wait longer\n212 passed", "done": null, "started_at": 1798700400, "ends_at": null, "version": 1798700460000}
+```
+
+`state` is the run's own, or `ended` for one that nobody knows any more. Read the times as `Int`, not as `Date`, and leave out what has no higher `version` than what is shown. The app starts one for a run its owner watches, and registers its address with `"kind": "activity"` and its `about`: from then on the dashboard sends what changes, and the end. With `"kind": "activity_start"`, the address of its push-to-start token, the dashboard starts one by itself for each release.
 
 ## 8. The end of a token
 
