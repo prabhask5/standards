@@ -56,7 +56,7 @@ How a haptic or a real gesture feels, the camera, Live Activities on the Lock Sc
 
 ## The lock
 
-The code of an app is its authors', and that of its packages is somebody else's. macOS keeps it in (`sandbox-exec`): it reads no file of yours and nothing of your Keychain, writes only in its session's folder, starts no program outside, and reaches only npm's registry and localhost. A package's install script is under the same lock, and so is Git when it writes the checkout.
+The code of an app is its authors', and that of its packages is somebody else's. macOS keeps it in (`sandbox-exec`): it reads no file of yours and nothing of your Keychain, writes only in its session's folder, starts no program outside, and reaches only npm's registry and localhost. Two things of macOS' it shares with your own programs: the folders in `/tmp` where pnpm keeps its locks (a pnpm of yours may wait a moment for one there, and nothing else is in them), and the word that a file of its own folder has changed, which a development server lives by. A package's install script is under the same lock, and so is Git when it writes the checkout.
 
 **Each time the bridge starts, it tries every way out itself**, by the same call that runs an app: reading a file of yours, through another program, by a link in place of its folder, a login item, the Keychain, the internet, another app. When one works, nothing is done on the Mac, the dashboard says so and you are notified.
 
