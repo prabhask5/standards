@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -62,6 +63,11 @@ func (s *Server) lineDoes(w http.ResponseWriter, r *http.Request) {
 	if !aRepo.MatchString(said.Repository) || strings.Contains(said.Repository, "..") {
 		plain(w, 400, "say which repository, as owner/name")
 		return
+	}
+	for _, x := range s.repoList() { // (a checkout may write it otherwise than GitHub)
+		if strings.EqualFold(x.Name, said.Repository) {
+			said.Repository = x.Name
+		}
 	}
 	me := in
 	if in.token == nil { // (shown anew each time, whatever machine there is by that name)
@@ -136,6 +142,7 @@ func (s *Server) showsIt(w http.ResponseWriter, r *http.Request, said *asksFor, 
 			plain(w, 409, s.unseen(said.Repository))
 			return false
 		}
+		said.Repository = cmp.Or(is.Name, said.Repository) // (it may have had another name)
 	}
 	return s.shown(w, r, said.Repository, id, said.Session)
 }

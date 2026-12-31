@@ -29,7 +29,7 @@ func TestACheckoutJoinsTheStandard(t *testing.T) {
 	if code, text := w.does(M{"repository": "alex/harbor", "session": fingerprint("FAKE-secret")}, "join", nil); code != 403 || !strings.Contains(text, "has not shown") {
 		t.Errorf("whoever shows nothing: %d %s", code, text)
 	}
-	if code, text := w.does(w.mayWrite("alex/harbor"), "join", nil); code != 200 || !strings.Contains(text, "alex/harbor is held to the standard from now on") {
+	if code, text := w.does(M{"repository": "Alex/Harbor", "session": w.mayWrite("alex/harbor")["session"]}, "join", nil); code != 200 || !strings.Contains(text, "alex/harbor is held to the standard from now on") {
 		t.Fatalf("%d %s", code, text)
 	}
 	w.eventually("the name is gone from the repository", func() (gone bool) { w.fake.Set(func() { gone = len(w.fake.Refs) == 0 }); return gone })

@@ -244,9 +244,15 @@ func TestWordsOfAnAgentEndAndAreRenewed(t *testing.T) {
 	}
 	c = connected(t, AgentMay{})
 	one := c.next
-	for range 2 {
+	for range 60 {
 		_, out = renew(c.next)
 		c.takes(out)
+	}
+	if status, _ := renew(one[:len(one)-4] + "abcd"); status != 400 {
+		t.Error("one that was never given renews")
+	}
+	if status, _ := c.rpc("ping", nil); status != 200 {
+		t.Errorf("a made-up word ends what an agent has: %d", status)
 	}
 	if status, _ := renew(one); status != 400 {
 		t.Error("one from long ago renews")
@@ -270,7 +276,7 @@ func TestNobodyKeepsAProgramOutByRegisteringOthers(t *testing.T) {
 	c := connected(t, AgentMay{})
 	_ = c.s.store.ChangeAgents(func(a *Agents) error {
 		for i := range programsMost {
-			a.Programs = append(a.Programs, Program{ID: "p_" + itoa(int64(i)), Made: time.Now()})
+			a.Programs = append(a.Programs, Program{ID: "p_" + itoa(int64(i)), Made: time.Now().Add(-time.Hour)})
 		}
 		return nil
 	})

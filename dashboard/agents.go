@@ -40,8 +40,8 @@ const (
 	askLasts     = 10 * time.Minute
 	codeLasts    = 2 * time.Minute
 	programsMost = 200
-	oldKept      = 50
-	idleProgram  = 24 * time.Hour // a program that registered and was never let in is forgotten
+	newProgram   = 10 * time.Minute // … and stays this long at least: its owner may be reading the page that asks
+	idleProgram  = 24 * time.Hour   // a program that registered and was never let in is forgotten
 )
 
 // Agents is the file.
@@ -70,7 +70,6 @@ type Agent struct {
 	Words   []aWord   `json:"words,omitempty"`
 	Next    string    `json:"next"`
 	Before  aWord     `json:"before,omitzero"`
-	Old     []string  `json:"old,omitempty"` // those before that one: whoever has one took it from somebody
 	Made    time.Time `json:"made"`
 	Seen    time.Time `json:"seen,omitzero"`
 }
@@ -193,10 +192,10 @@ func (s *Server) registers(w http.ResponseWriter, r *http.Request) {
 			return slices.ContainsFunc(a.Agents, func(x Agent) bool { return x.Program == id })
 		}
 		a.Programs = slices.DeleteFunc(a.Programs, func(x Program) bool { return now.Sub(x.Made) > idleProgram && !used(x.ID) })
-		for len(a.Programs) >= programsMost { // (anybody may register, and nobody may keep others out by it)
-			i := slices.IndexFunc(a.Programs, func(x Program) bool { return !used(x.ID) })
+		for len(a.Programs) >= programsMost { // (anybody may register: the oldest that was never let in goes)
+			i := slices.IndexFunc(a.Programs, func(x Program) bool { return !used(x.ID) && now.Sub(x.Made) > newProgram })
 			if i < 0 {
-				return say{429, "too many programs are connected", 3600}
+				return say{429, "too many programs register just now", 600}
 			}
 			a.Programs = slices.Delete(a.Programs, i, i+1)
 		}
@@ -380,22 +379,38 @@ func (s *Server) agentAnswer(_ http.ResponseWriter, r *http.Request) (AgentGoes,
 	return AgentGoes{to.String()}, nil
 }
 
-// words gives an agent new ones, for the one that brings them; the first time that is none. The ones before end by
-// themselves. An answer can be lost on its way, so a program may ask with the same one again, and gets the same next
-// one: it is made of the one before and of a key that only this program has.
-func (a *Agent) words(key, from string, now time.Time) some {
+// renewing is the word that brings an agent its next ones. It is made of the one before and of a key that only this
+// program has: an answer can be lost on its way, so a program may ask with the same one again, and gets the same next one.
+// It says whose it is and shows that it was made here, so that one from long ago is known without a list of them.
+func renewing(key, id, from string) string {
+	it := id + "." + sealed(key, "after", from)[:22]
+	return agentNext + it + "." + sealed(key, "is", it)
+}
+
+func sealed(key string, of ...string) string {
 	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte(cmp.Or(from, random(32))))
-	word, next := agentWord+random(32), agentNext+base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	mac.Write([]byte(strings.Join(of, " ")))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// whoseWord is the agent such a word was made for, once.
+func whoseWord(key, word string) string {
+	p := strings.Split(strings.TrimPrefix(word, agentNext), ".")
+	if key == "" || len(p) != 3 || !strings.HasPrefix(word, agentNext) || !hmac.Equal([]byte(p[2]), []byte(sealed(key, "is", p[0]+"."+p[1]))) {
+		return ""
+	}
+	return p[0]
+}
+
+// words gives an agent new ones, for the one that brings them; the first time that is none. The ones before end by
+// themselves.
+func (a *Agent) words(key, from string, now time.Time) some {
+	word, next := agentWord+random(32), renewing(key, a.ID, cmp.Or(from, random(32)))
 	a.Words = append(slices.DeleteFunc(a.Words, func(w aWord) bool { return now.After(w.Until) }), aWord{fingerprint(word), now.Add(wordLasts)})
 	if len(a.Words) > 10 {
 		a.Words = a.Words[len(a.Words)-10:]
 	}
 	if from != "" && fingerprint(from) == a.Next {
-		if a.Before.Print != "" {
-			a.Old = append(a.Old, a.Before.Print)
-			a.Old = a.Old[max(0, len(a.Old)-oldKept):]
-		}
 		a.Before = aWord{a.Next, now.Add(nextStays)}
 	}
 	a.Next, a.Seen = fingerprint(next), now
@@ -458,9 +473,7 @@ func (s *Server) givesWords(w http.ResponseWriter, r *http.Request) {
 			})
 			if i < 0 || f.Get("client_id") != "" && f.Get("client_id") != a.Agents[i].Program {
 				// One that is over: whoever has it now, or whoever renewed before them, is not who was let in. Neither stays.
-				if i = slices.IndexFunc(a.Agents, func(x Agent) bool {
-					return x.Before.Print == mark && !now.Before(x.Before.Until) || slices.Contains(x.Old, mark)
-				}); i >= 0 {
+				if i = slices.IndexFunc(a.Agents, func(x Agent) bool { return x.ID == whoseWord(a.Key, from) }); i >= 0 {
 					ended = a.Agents[i].Name
 					a.Agents = slices.Delete(a.Agents, i, i+1)
 					return nil
