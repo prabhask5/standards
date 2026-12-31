@@ -1286,9 +1286,10 @@ class Session:
     def wakes(self):
         """Until it says what is on its screen, whether it does. One that is still starting is waited for: a busy Mac
         takes minutes. One that is on and says nothing never will until it is started again, however long one waits."""
+        until = time.time() + 660
         for more in (True, True, False):
             began, blind = time.time(), 0.0
-            while time.time() - began < 300:
+            while time.time() < min(began + 300, until):
                 sees = self.sees()
                 if sees:
                     return True
@@ -1296,7 +1297,7 @@ class Session:
                 if blind and time.time() - blind >= 40:
                     break
                 time.sleep(2)
-            if not (blind and more):
+            if not more or time.time() >= until:
                 return False
             log(f"  {self.name} does not say what is on its screen: it is started again")
             sim("shutdown", self.udid, check=False)
@@ -1322,7 +1323,6 @@ class Session:
             return False
 
     def finger(self, *args):
-        blind = False
         for _ in range(4):
             try:
                 done = subprocess.run([axe(), args[0], *args[1:], "--udid", self.udid] if "--" not in args else [axe(), args[0], "--udid", self.udid, *args[1:]], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
@@ -1331,8 +1331,7 @@ class Session:
             if done.returncode == 0 or not re.search("timed out|still starting|expired|" + BLIND, done.stderr.lower()):
                 return done.returncode, done.stdout if done.returncode == 0 else (done.stderr or done.stdout)
             time.sleep(2)
-            blind = BLIND in done.stderr.lower()
-        return 1, SAYS_NOTHING if blind else "the iPhone did not answer in time"
+        return 1, SAYS_NOTHING
 
     def screen(self):
         """What is on the screen: every thing with a name, and the address Safari shows, if it is open."""
