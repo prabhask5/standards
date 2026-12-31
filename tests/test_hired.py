@@ -194,6 +194,14 @@ class Desk(unittest.TestCase):
         self.assertEqual((code, len(self.asked)), (3, 1))
         self.assertIn("this checkout is alex/harbor, not atlas", bad)
 
+    def test_a_new_repository_finds_its_owners_dashboard(self):
+        with mock.patch.object(hired, "dashboard", side_effect=hired.Refused("this standard has no dashboard")):
+            with mock.patch.object(hired.agents.standard, "fetched", lambda repo: '[dashboard]\naddress = "https://ci.alex.example/"' if repo == "alex/my-standards" else ""):
+                self.assertEqual(self.does("join")[0], 0)
+            self.assertTrue(self.asked[0][1].startswith("https://ci.alex.example/hooks/"))
+            with mock.patch.object(hired.agents.standard, "fetched", lambda _r: ""):
+                self.assertIn("has no dashboard", self.does("join")[2])
+
     def test_a_no_leaves_nothing_in_the_repository(self):
         self.answer = hired.No("the App may not see alex/harbor yet")
         code, out, bad = self.does("join")

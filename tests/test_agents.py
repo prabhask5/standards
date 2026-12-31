@@ -406,15 +406,6 @@ class Setup(Folder):
                     self.assertRaises(hired.Refused, hired.dashboard)
             self.assertEqual(agents.links(), "")  # none is set up: nothing is asked
 
-    def test_the_frameworks_own_checkout_asks_its_owners_standards(self):
-        root = self.root
-        subprocess.run(["git", "init", "-q", str(root)], check=True)
-        subprocess.run(["git", "-C", str(root), "remote", "add", "origin", "https://github.com/alex/standards.git"], check=True)
-        with mock.patch.object(standard, "fetched", lambda repo: {"x": 1} if repo == f"alex/{standard.NAME}" else {}), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": ""}):
-            self.assertEqual(standard._owners(root), f"alex/{standard.NAME}")
-            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
-                self.assertEqual(standard._owners(root), "")
-
     def test_a_dashboard_that_does_not_answer_is_not_linked_to(self):
         gone = socket.socket()
         gone.bind(("127.0.0.1", 0))  # (it takes no connection)

@@ -86,19 +86,22 @@ def repository(root: Path | str = ".") -> str:
             break
     if said := known().get("repository"):
         return said
-    return mine or _owners(root)
+    return mine or _beside(root)
 
 
-def _owners(root: Path | str) -> str:
-    """In a checkout that calls nobody's standards, the framework's own for one: those of whoever it belongs to."""
+def _beside(root: Path | str) -> str:
+    """In a checkout of the framework itself, which calls nobody's standards: those of whoever owns it, where they have some."""
     if os.environ.get("GITHUB_ACTIONS"):
-        return ""
+        return ""  # (its own runs go by the framework's settings alone)
     try:
-        at = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True, timeout=10).stdout
+        url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
-    m = re.search(r"[:/]([\w.-]+)/[\w.-]+?(?:\.git)?/?\s*$", at)
-    return f"{m[1]}/{NAME}" if m and fetched(f"{m[1]}/{NAME}") else ""
+    m = re.search(r"[:/]([^/:]+/[^/]+?)(\.git)?/?$", url)
+    if not m or m[1] != FRAMEWORK:
+        return ""
+    theirs = f"{FRAMEWORK.split('/')[0]}/{NAME}"
+    return theirs if fetched(theirs) else ""
 
 
 def _kits() -> str:
