@@ -116,6 +116,43 @@ func TestAPullRequestIsGreenBeforeItsLastJobHasAMachine(t *testing.T) {
 	}
 }
 
+// The rules ask for the check of the App there is now. What the one before said of a pull request that was green already
+// does not count any more, and nothing else would ever say it again.
+func TestAnotherAppSaysAgainWhatTheOneBeforeSaid(t *testing.T) {
+	w := signedIn(t)
+	w.asApp("write")
+	speaks := func(id int64) {
+		w.fake.Set(func() { w.fake.Speaks = id })
+		if err := w.s.store.Change(func(v *Settings) error { was := *v.App; was.ID = id; v.App = &was; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	speaks(41)
+	commit := w.ci(305, 81005, nil, "plan=success", "unit=success", "required=queued")
+	w.webhook("workflow_job", M{"action": "queued", "workflow_job": aJob(81005, "required", "queued")})
+	waitFor(t, "the first App's check", func() bool { return len(w.fake.Checks(commit, gateCheck)) == 1 })
+	round := func() {
+		if err := w.s.watch.repo(context.Background(), "alex/atlas"); err != nil {
+			t.Fatal(err)
+		}
+		w.webhook("check_run", M{"action": "created", "check_run": M{"id": 1, "name": "ci / required", "status": "queued", "conclusion": nil, "head_sha": commit}})
+		w.s.watch.gates(context.Background())
+	}
+	round()
+	if all := w.fake.Checks(commit, gateCheck); len(all) != 1 {
+		t.Fatalf("one App said %v", all)
+	}
+	speaks(42)
+	round()
+	round()
+	if all := w.fake.Checks(commit, gateCheck); !slices.Equal(all, []string{"success", "success"}) {
+		t.Errorf("after the change of App they said %v", all)
+	}
+	if p := w.known("alex/atlas#305"); p.CI != "passed" {
+		t.Errorf("the pull request is %s", p.CI)
+	}
+}
+
 func TestTheGatePassesTheJobsWordOn(t *testing.T) {
 	w := signedIn(t)
 	w.asApp("write")

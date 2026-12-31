@@ -170,6 +170,9 @@ func (w *Watcher) judge(repo string) {
 // sawCheck puts one check on the pull requests it belongs to. Once the last one is there GitHub is asked
 // whether it can merge, which no webhook says.
 func (w *Watcher) sawCheck(repo, commit string, g ghCheck) {
+	if w.others(g) {
+		return
+	}
 	c := checkOf(g)
 	w.change(repo, commit, func(p *Pull) {
 		at := slices.IndexFunc(p.Checks, func(x Check) bool { return x.Name == c.Name })

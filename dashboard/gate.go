@@ -96,7 +96,7 @@ func (w *Watcher) gate(ctx context.Context, repo string, r Run, said string) {
 		slog.Warn("a run's jobs could not be read for its gate", "run", r.URL, "error", err)
 		return
 	}
-	now, key := verdict(jobs), runKey(repo, r.ID)
+	now, key := verdict(jobs), runKey(repo, r.ID)+" "+itoa(w.ownApp())
 	if now == "" || now == said || w.gated[key] == now {
 		return
 	}
