@@ -85,8 +85,8 @@ def due(root: Path, base: str | None, head: str) -> str | None:
 
 def put(root: Path, repo: str, number: int, files: dict[str, str]) -> str:
     """The commit the pictures are at, on the pull request's own branch for them."""
-    if len(files) > MOST:
-        raise Trouble(f"{len(files)} pictures are more than anybody looks at: leave the {MOST} that show the change")
+    if (many := sum(not n.startswith(FINDINGS) for n in files)) > MOST:
+        raise Trouble(f"{many} pictures are more than anybody looks at: leave the {MOST} that show the change")
     for n in files:
         if (root / FOLDER / n).stat().st_size > LARGEST:
             raise Trouble(f"{n} is larger than {LARGEST // 1_000_000} MB")

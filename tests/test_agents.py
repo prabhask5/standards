@@ -528,6 +528,10 @@ class Pictures(Checkout):
         self.assertIn("No pictures: Only a type changed.", self.post(head))
 
     def test_a_picture_of_a_finding_is_none_of_the_change(self):
+        with mock.patch.object(pictures, "MOST", 1):
+            self.take("home/phone-day-webkit.png", "findings/b.png")
+            self.assertIn("phone-day-webkit", self.post(self.commit()))
+        (self.root / pictures.FOLDER / "home/phone-day-webkit.png").unlink()
         head = self.screen()
         self.take("findings/a.png")
         self.assertIn("no pictures", pictures.due(self.root, self.base, head))
