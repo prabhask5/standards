@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -150,10 +151,12 @@ func theMacTries(t *testing.T, w *world, here string, runs func(int, ...string) 
 		mine(0, "iphone", "motion", "full")
 		mine(0, "iphone", "swipe", "up")
 		mine(0, "iphone", "record", "shots/it.mp4", "3")
-		for _, f := range []string{"shots/night.png", "shots/it.mp4"} {
-			if s, err := os.Stat(filepath.Join(here, f)); err != nil || s.Size() < 20_000 {
-				wrong(t, "%s: %v", f, err)
-			}
+		if s, err := os.Stat(filepath.Join(here, "shots/night.png")); err != nil || s.Size() < 20_000 {
+			wrong(t, "the picture: %v", err)
+		}
+		// (Of a page that stands still a film is a few kilobytes. One that was cut off has no index, `moov`.)
+		if film, err := os.ReadFile(filepath.Join(here, "shots/it.mp4")); err != nil || !bytes.Contains(film, []byte("moov")) {
+			wrong(t, "the film, %d bytes: %v", len(film), err)
 		}
 		p := w.mac()
 		t.Logf("the page says: %s, %d works, phones %+v, %d past", p.State, len(p.Works), p.Phones, len(p.Past))

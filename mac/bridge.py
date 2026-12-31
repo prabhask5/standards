@@ -233,7 +233,7 @@ quote = json.dumps
 CLOSED = ("/Users", "/Volumes", "/Network", "/System/Volumes/Data/Users", "/private/tmp", "/private/var/folders", "/private/var/root", "/opt/homebrew/var", "/usr/local/var", "/Library/Keychains")
 FEW = ("com.apple.system.opendirectoryd.libinfo", "com.apple.system.logger", "com.apple.logd", "com.apple.system.notification_center", "com.apple.bsd.dirhelper")
 # What else a build asks macOS for. Nothing here starts a program, opens an app or gives a secret away.
-MANY = ("com.apple.CoreServices.coreservicesd", "com.apple.DiskArbitration.diskarbitrationd", "com.apple.FSEvents", "com.apple.FileCoordination", "com.apple.SystemConfiguration.configd",
+MANY = ("com.apple.CoreServices.coreservicesd", "com.apple.DiskArbitration.diskarbitrationd", "com.apple.FileCoordination", "com.apple.SystemConfiguration.configd",
         "com.apple.analyticsd", "com.apple.cfprefsd.agent", "com.apple.cfprefsd.daemon", "com.apple.distributed_notifications@Uv3", "com.apple.dnssd.service", "com.apple.lsd.mapdb",
         "com.apple.mobileassetd.v2", "com.apple.security.syspolicy", "com.apple.security.syspolicy.exec", "com.apple.tccd", "com.apple.tccd.system", "com.apple.trustd.agent", "com.apple.trustd",
         "com.apple.MTLCompilerService", "com.apple.CARenderServer", "com.apple.ocspd", "com.apple.system.libinfo.muser", "com.apple.system.DirectoryService.libinfo_v1")
