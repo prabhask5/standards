@@ -230,6 +230,62 @@ class Review(Checkout):
         self.assertIsNone(review.due(self.root, base, head))
         self.assertIsNone(review.load(self.root, base, head))
 
+    def test_a_branch_used_again_after_its_squash_merge_has_none(self):
+        git(self.root, "switch", "-qc", "f")
+        old = self.commit(60)
+        self.write(old, {"text": "old", "state": "open"})
+        git(self.root, "switch", "-qc", "stacked")
+        self.commit(3, "s.py")
+        git(self.root, "switch", "-q", "f")
+        self.commit(63)
+        git(self.root, "switch", "-q", "main")
+        self.commit(20, "theirs.py")
+        git(self.root, "merge", "-q", "--squash", "f")
+        base = self.commit()
+        for what, how in {"reset": ["checkout", "-qB", "f", "main"], "merged into": ["merge", "-q", "-X", "ours", "--no-edit", "main"], "stacked": ["rebase", "-q", "--onto", "main", "f"]}.items():
+            with self.subTest(what):
+                if what == "stacked":
+                    git(self.root, "switch", "-q", "stacked")
+                    git(self.root, "rebase", "-q", "--onto", "main", old)
+                else:
+                    git(self.root, "switch", "-q", "--detach", "f") if what == "merged into" else None
+                    git(self.root, *how) if what == "reset" else None
+                    if what == "merged into":
+                        git(self.root, "reset", "-q", "--hard", old)
+                        git(self.root, *how)
+                self.assertIsNone(review.load(self.root, base, self.commit(1, f"{what[:3]}.py")))
+
+    def test_another_branchs_review_is_not_this_ones(self):
+        git(self.root, "switch", "-qc", "one")
+        self.write(self.commit(60), {"text": "old", "state": "open"})
+        git(self.root, "switch", "-q", "main")
+        git(self.root, "switch", "-qc", "two")
+        self.assertIsNone(review.load(self.root, self.base, self.commit(5, "c.py")))
+
+    def test_the_same_commit_again_keeps_what_was_found(self):
+        head = self.commit(150)
+        self.part("code", head, {"text": "wrong", "severity": "must", "state": "open"})
+        self.assertIn("a review of this very commit: keep its findings", review.brief(self.root, self.base, head, "code"))
+        self.assertNotIn("keep its findings", review.brief(self.root, self.base, head, "use"))
+
+    def test_a_merge_that_throws_away_a_side_is_a_change(self):
+        git(self.root, "switch", "-qc", "change")
+        self.write(self.commit(40))
+        git(self.root, "switch", "-q", "main")
+        main = self.commit(200, "theirs.py")  # (so unlike the other that git takes neither for the other, renamed)
+        git(self.root, "update-ref", "refs/remotes/origin/main", main)
+        git(self.root, "switch", "-q", "change")
+        git(self.root, "merge", "-q", "-s", "ours", "--no-edit", "main")
+        self.assertIn("lines changed since", review.due(self.root, main, git(self.root, "rev-parse", "HEAD")))
+
+    def test_a_file_named_in_another_language_counts(self):
+        self.assertIsNotNone(self.due(self.commit(40, "ü.py")))
+
+    def test_a_finding_that_is_no_text_is_said(self):
+        head = self.commit(40)
+        self.write(head, {"text": ["x"], "state": "open"})
+        self.assertIn("finding 1 has no text", self.due(head))
+
     def test_a_rebase_or_an_amend_keeps_the_review(self):
         git(self.root, "switch", "-qc", "change")
         self.write(self.commit(60), {"text": "loses a row", "severity": "must", "state": "open"})
@@ -256,6 +312,8 @@ class Review(Checkout):
         self.write(head)
         self.assertIsNone(self.due(head))
         self.assertEqual([f["text"] for f in review.load(self.root, self.base, head)["findings"]], ["wrong"])
+        self.write(head, {"text": "wrong", "state": "fixed"})
+        self.assertEqual(len(review.load(self.root, self.base, head)["findings"]), 1, "the same finding, kept by the next agent, is one")
 
     def test_a_commit_nobody_has_was_read_by_nobody(self):
         head = self.commit(40)

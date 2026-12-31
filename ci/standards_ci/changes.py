@@ -11,7 +11,8 @@ HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
 def git(root: Path, *args: str) -> str:
-    got = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, errors="replace")
+    # (a name with a letter outside ASCII comes in quotes and in numbers else)
+    got = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=root, capture_output=True, text=True, errors="replace")
     return got.stdout if got.returncode == 0 else ""
 
 

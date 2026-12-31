@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from collections import Counter
 from pathlib import Path
 
@@ -76,13 +77,31 @@ def _one(path: Path) -> dict | None:
 def ours(root: Path, base: str | None, head: str, commit: str) -> bool:
     """Whether a review of that commit is one of this change: the folder it lies in outlives a branch, and what an agent
     wrote of the change before says nothing of this one. A commit that was rewritten since (an amend, a rebase) is still
-    in the branch's own history, which git keeps for each; a new branch has a new one."""
+    in the branch's own history, which git keeps for each; a new branch has a new one. What was merged is no part of what
+    the same branch is used for next."""
     if not (full := _full(root, commit)):
         return False
+    if base and (_within(root, full, base) or _merged(root, full, base)):
+        return False
     if _within(root, full, head):
-        return not base or not _within(root, full, base)
+        return True
     branch = changes.git(root, "symbolic-ref", "--quiet", "--short", "HEAD").strip()
     return bool(branch) and full in changes.git(root, "log", "--walk-reflogs", "--format=%H", f"refs/heads/{branch}", "--").split()
+
+
+def _merged(root: Path, commit: str, base: str) -> bool:
+    """Whether the change up to that commit is in the base already, squashed into one that is not its descendant. The
+    few lines that were mended after the review may differ."""
+    left = changes.git(root, "merge-base", commit, base).strip()
+    was = _lines(root, left, commit) if left else Counter()
+    names = sorted({name for name, _ in was})
+    if not was:
+        return False
+    for c in changes.git(root, "rev-list", "--no-merges", "--max-count=300", f"{left}..{base}", "--", *names).split():
+        now = _lines(root, f"{c}^", c)
+        if ((was - now) + (now - was)).total() <= min(SMALL, was.total() // 2):
+            return True
+    return False
 
 
 def _full(root: Path, commit: str) -> str:
@@ -106,11 +125,11 @@ def load(root: Path, base: str | None = None, head: str = "HEAD") -> dict | None
         return None
     by = list({id(d): d for d in each.values()}.values())
     first = min(by, key=lambda d: _age(root, d["commit"]))
-    findings, had = [], {f.get("text") for d in by for f in d["findings"] if isinstance(f, dict)}
+    findings, had = [], {str(f.get("text")) for d in by for f in d["findings"] if isinstance(f, dict)}
     for d in by + [d for d in there.values() if not any(d is x for x in by)]:
         part = next(p for p, x in there.items() if x is d)
         for f in d["findings"]:
-            text = f.get("text") if isinstance(f, dict) else None
+            text = str(f.get("text") or "") if isinstance(f, dict) else ""
             if not text or text not in had or any(d is x for x in by):
                 findings.append({**f, "part": part} if part and isinstance(f, dict) else f)
     return {"commit": first["commit"], "agent": by[0].get("agent"), "agents": [d.get("agent") or "unnamed" for d in by], "parts": each,
@@ -141,7 +160,7 @@ def problems(d: dict, parts: list[str] | None = None) -> list[str]:
         part = f.get("part") if isinstance(f, dict) else None
         counted[part] = counted.get(part, 0) + 1  # (as they stand in the file of that part)
         where = f"finding {counted[part]}" + (f" of {part}" if part else "")
-        if not isinstance(f, dict) or not f.get("text"):
+        if not isinstance(f, dict) or not f.get("text") or not isinstance(f["text"], str):
             out.append(f"{where} has no text")
         elif f.get("state") not in STATES:
             out.append(f"{where}: `state` is one of {', '.join(STATES)}")
@@ -183,6 +202,15 @@ def _lines(root: Path, since: str, to: str) -> Counter:
     return out
 
 
+def _mended(root: Path, commit: str, parents: list[str]) -> int:
+    """How many lines of a merge are somebody's own: what it holds against what git makes of the two sides by itself. A
+    side that was thrown away counts too."""
+    own = subprocess.run(["git", "merge-tree", "--write-tree", *parents[:2]], cwd=root, capture_output=True, text=True, errors="replace")
+    if own.returncode in (0, 1) and re.fullmatch(r"[0-9a-f]{40,64}", tree := own.stdout.split("\n")[0]):
+        return code_lines(root, tree, commit)
+    return len(re.findall(r"^(?:\+\+|--)(?!\+ |- )", changes.git(root, "show", "--format=", "--cc", commit), re.M))  # a git before 2.38
+
+
 def later(root: Path, since: str, head: str, base: str | None = None) -> int:
     """How many lines of code were written on this branch after a commit. What came in from the base by a merge or a rebase
     is no part of the change, and was reviewed where it was made; what somebody changed in the merge itself is."""
@@ -195,8 +223,8 @@ def later(root: Path, since: str, head: str, base: str | None = None) -> int:
     theirs = [r for r in ("origin/HEAD", "origin/main", "origin/master") if changes.git(root, "rev-parse", "--verify", "--quiet", r).strip()][:1]
     for row in changes.git(root, "rev-list", "--parents", f"{since}..{head}", *(["--not", *theirs] if theirs else [])).splitlines():
         commit, *parents = row.split()
-        if len(parents) > 1:  # (lines that neither side had, or both)
-            total += len(re.findall(r"^(?:\+\+|--)(?!\+ |- )", changes.git(root, "show", "--format=", "--cc", commit), re.M))
+        if len(parents) > 1:
+            total += _mended(root, commit, parents)
         else:
             total += _count(changes.git(root, "show", "--format=", "--numstat", commit))
     return total
@@ -236,7 +264,9 @@ def brief(root: Path, base: str, head: str, part: str | None = None) -> str:
     file = file_of(part) if part else FILE
     d = _one(root / file)
     since, again = base, "."
-    if d and d["commit"][:7] != head[:7] and ours(root, base, head, d["commit"]):
+    if d and _full(root, d["commit"]) == head:
+        again = f". {file} has a review of this very commit: keep its findings, see for yourself that each one marked fixed is, and add what is new."
+    elif d and ours(root, base, head, d["commit"]):
         since = d["commit"] if _within(root, _full(root, d["commit"]), head) else base  # (written anew: the old commit has no part of it)
         again = f"{', which is what changed since the last review' if since != base else ', all of it: its commits were rewritten since the last review'}. {file} has that review: keep its findings, see for yourself that each one marked fixed is, and add what is new."
     files = len([x for x in changes.git(root, "diff", "--name-only", since, head).splitlines() if x])
@@ -356,7 +386,8 @@ def carried(root: Path, base: str | None, head: str, had: dict) -> dict:
         return had
     if _full(root, had["read"]) and later(root, had["read"], head, base) <= SMALL:
         return {**had, "head": head}
-    return {**had, "head": head, "is": "due", "why": f"the review read {had['read'][:7]}, and more than {SMALL} lines changed since"}
+    since = f"more than {SMALL} lines changed since" if _full(root, had["read"]) else "this checkout does not have that commit any more"
+    return {**had, "head": head, "is": "due", "why": f"the review read {had['read'][:7]}, and {since}"}
 
 
 def better(root: Path, here: dict | None, why: str | None, there: dict) -> bool:
@@ -365,8 +396,8 @@ def better(root: Path, here: dict | None, why: str | None, there: dict) -> bool:
         return True
     if not why or there["is"] != "done" or not _full(root, there["read"]) or _age(root, here["commit"]) > _age(root, there["read"]):
         return False
-    known = {f.get("text") for f in there.get("findings", [])}
-    return bool(there.get("more")) or all(str(f.get("text", ""))[:160] in {str(k)[:160] for k in known} for f in here["findings"] if isinstance(f, dict))
+    known = {str(f.get("text"))[:160] for f in there.get("findings", [])}
+    return bool(there.get("more")) or all(str(f.get("text", ""))[:160] in known for f in here["findings"] if isinstance(f, dict))
 
 
 def post(root: Path, repo: str, base: str | None, head: str, out=print) -> list[str]:
