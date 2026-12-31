@@ -118,15 +118,23 @@ def _within(root: Path, commit: str, later: str) -> bool:
     return changes.git(root, "merge-base", commit, later).strip() == commit
 
 
+def _there(root: Path, base: str | None, head: str) -> dict:
+    """The reviews in the checkout that are of this change, by part; None is the one of all of it."""
+    all_ = {p: d for p in (None, *PARTS) if (d := _one(root / (file_of(p) if p else FILE)))}
+    # What was merged was reviewed in rounds: those before one of them are of that change, too.
+    over = [c for d in all_.values() if base and (c := _full(root, d["commit"])) and _here(root, head, c) and _merged(root, c, base)]
+
+    def before(c: str) -> bool:
+        return any(_within(root, c, m) or not _within(root, c, head) and _age(root, c) <= _age(root, m) for m in over)
+
+    return {p: d for p, d in all_.items() if ours(root, base, head, d["commit"]) and not before(_full(root, d["commit"]))}
+
+
 def load(root: Path, base: str | None = None, head: str = "HEAD") -> dict | None:
     """The review of this change, or None when there is none. Each part is said by whoever read the newest commit: one
     agent that looked at all of it, or the one for that part. What others found before stays. It is of the commit the
     first of them read: whoever read an older one has not seen the rest."""
-    all_ = {p: d for p in (None, *PARTS) if (d := _one(root / (file_of(p) if p else FILE)))}
-    there = {p: d for p, d in all_.items() if ours(root, base, head, d["commit"])}
-    # What was merged was reviewed in rounds: whatever is older than one of them is of that change, too.
-    over = [_age(root, c) for d in all_.values() if base and (c := _full(root, d["commit"])) and _here(root, head, c) and _merged(root, c, base)]
-    there = {p: d for p, d in there.items() if not over or _age(root, d["commit"]) > max(over)}
+    there = _there(root, base, head)
     each = {}
     for p in needs(root, base, head) if base else PARTS:
         if told := [there[x] for x in (p, None) if x in there]:
@@ -272,11 +280,11 @@ def brief(root: Path, base: str, head: str, part: str | None = None) -> str:
     """What a fresh agent is given: one part, or all that this change has."""
     parts = [part] if part else needs(root, base, head)
     file = file_of(part) if part else FILE
-    d = _one(root / file)
+    d = _there(root, base, head).get(part)
     since, again = base, "."
     if d and _full(root, d["commit"]) == head:
         again = f". {file} has a review of this very commit: keep its findings, see for yourself that each one marked fixed is, and add what is new."
-    elif d and ours(root, base, head, d["commit"]):
+    elif d:
         since = d["commit"] if _within(root, _full(root, d["commit"]), head) else base  # (written anew: the old commit has no part of it)
         again = f"{', which is what changed since the last review' if since != base else ', all of it: its commits were rewritten since the last review'}. {file} has that review: keep its findings, see for yourself that each one marked fixed is, and add what is new."
     files = len([x for x in changes.git(root, "diff", "--name-only", since, head).splitlines() if x])

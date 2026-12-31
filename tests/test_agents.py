@@ -269,9 +269,28 @@ class Review(Checkout):
         time.sleep(1.1)  # (git tells the newer of two by the second)
         head = self.commit(12, "a b.py")
         self.assertIsNone(review.load(self.root, base, head))
+        self.assertNotIn("keep its findings", review.brief(self.root, base, head) + review.brief(self.root, base, head, "code"))
         self.assertEqual(changes.lines(self.root, base), {"a b.py": set(range(1, 13))})
         self.part("code", head)
         self.assertEqual(review.load(self.root, base, head)["findings"], [])
+
+    def test_a_branch_taken_in_that_was_merged_takes_nothing_of_this_one(self):
+        git(self.root, "switch", "-qc", "other")
+        other = self.commit(60, "other.py")
+        git(self.root, "switch", "-q", "main")
+        git(self.root, "switch", "-qc", "mine")
+        self.part("code", self.commit(40), {"text": "mine", "severity": "must", "state": "open"})
+        time.sleep(1.1)
+        git(self.root, "switch", "-q", "other")
+        self.part("design", other)
+        git(self.root, "switch", "-q", "mine")
+        git(self.root, "merge", "-q", "--no-edit", "other")
+        git(self.root, "switch", "-q", "main")
+        git(self.root, "merge", "-q", "--squash", "other")
+        base = self.commit()
+        git(self.root, "switch", "-q", "mine")
+        found = review.load(self.root, base, git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual([f["text"] for f in found["findings"]], ["mine"])
 
     def test_a_conflict_that_keeps_both_sides_is_no_change(self):
         lines = [f"x{i} = {i}\n" for i in range(80)]
@@ -290,7 +309,8 @@ class Review(Checkout):
         text = (self.root / "c.py").read_text()
         self.assertIn("<<<<<<<", text)
         (self.root / "c.py").write_text("".join(x for x in text.splitlines(True) if x[:7] not in ("<<<<<<<", "=======", ">>>>>>>")))
-        self.assertIsNone(review.due(self.root, main, self.commit()))
+        since = json.loads((self.root / review.FILE).read_text())["commit"]
+        self.assertEqual(review.later(self.root, since, self.commit(), main), 0)
         self.assertNotEqual(base, main)
 
     def test_a_small_change_is_not_taken_for_another_small_one(self):
