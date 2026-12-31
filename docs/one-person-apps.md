@@ -86,12 +86,16 @@ All the demo has of its own (the sign, the list, the bar) lies over the page and
 | *Passcode* | Change it, how soon it asks, passkeys |
 | *Devices* | Each with when it was last seen; *Sign out* on each, *Sign out here*, *Sign out everywhere* |
 | *API tokens* | [Below](#api-tokens) |
+| *Notifications* | Only in an app that sends some: [below](#what-rings) |
 | *Connection* | Only with a database of the owner's: where it is, and what goes there |
 | *Demo mode* | With *Open* |
 | *About* | The version, with links to the API's description and the source |
 
 - What an app has of its own keeps its place among them.
 - The `/` key goes to the page's search field, where there is one.
+
+<a id="what-rings"></a>
+**Notifications.** The first row is *On this device*, a switch that turns all of them on or off here, whatever is chosen below it. While it is on, *Send a test* sends one to this device alone, at once, and says when the push service refuses it. The kinds, if there are several, come after that and count for every device.
 
 **Asking first.** What cannot be undone asks in a window, from the bottom of a phone and in the middle of a computer: the question, one line about what happens, a red button with the action's own verb, and *Stay*. Signing out another device, signing out everywhere and stopping a token are among it. What can be undone does not ask: it is done, and *Undo* shows.
 
@@ -149,7 +153,7 @@ data: {"names": ["run:alex/atlas/123"]}
 ## Messages
 
 - One build: a solid box above the bar at the bottom, as wide as the page less its margins, 420 px on a computer; a button at the right if there is something to do.
-- 4 seconds; 6 with *Undo*, and a thin line that runs out. One that has something to do stays until it is done or put away. One at a time: the next waits.
+- 4 seconds; 6 with *Undo*, and a thin line that runs out. It never lies over a sheet or the box that is written in: it stands above them. One that has something to do stays until it is done or put away. One at a time: the next waits.
 
 | When | What it says | Button |
 |---|---|---|
