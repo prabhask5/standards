@@ -24,14 +24,14 @@ bridge = mymac.bridge()
 
 class TheList(unittest.TestCase):
     def test_what_may_be_asked_for(self):
-        for line in ("iphone on", "iphone open http://localhost:3000/a?b=c", "iphone open https://example.com", "iphone open lantern://lamp/3", "iphone tap Add", "iphone tap #draft", "iphone tap 201 771.5",
+        for line in ("iphone on", "iphone open http://localhost:3000/a?b=c", "iphone open https://example.com", "iphone open http://localhost:3000/a --home-screen", "iphone open lantern://lamp/3", "iphone tap Add", "iphone tap #draft", "iphone tap 201 771.5",
                      "iphone type hello", "iphone swipe up", "iphone swipe 2 400 300 400", "iphone home", "iphone night", "iphone text accessibility-large", "iphone motion less", "iphone signal off", "iphone picture a.png",
                      "iphone record a.mp4", "iphone record a.mp4 12", "iphone screen", "iphone app build", "iphone app open", "iphone app open three-lamps --still", "iphone app close", "iphone app log", "iphone app crashes",
                      "iphone app notice Title Text", "iphone app notice Title Text lantern://x", "iphone app tests", "iphone app tests ScreenTests/Walk/test()", "pnpm install", "npm run build -- --x", "node server.js", "up 3000", "show 3000", "open 3000", "get dist .qa/a.png"):
             self.assertEqual(bridge.wrong(line.split(" ")), "", line)
 
     def test_nothing_else(self):
-        for line in ("bash -c ls", "sh", "/bin/ls", "python3 x.py", "iphone", "iphone erase", "iphone open", "iphone open file:///etc/passwd", "iphone open http://example.com", "iphone open http://192.168.1.1", "iphone open https://192.168.1.1",
+        for line in ("bash -c ls", "sh", "/bin/ls", "python3 x.py", "iphone", "iphone erase", "iphone open", "iphone open file:///etc/passwd", "iphone open http://example.com", "iphone open https://192.168.1.1 --home-screen", "iphone open lantern://lamp --home-screen", "iphone open https://example.com --anything", "iphone open http://192.168.1.1", "iphone open https://192.168.1.1",
                      "iphone open https://router.local", "iphone open https://nas.home", "iphone open http://localhost.example.com", "iphone open http://localhost@192.168.1.1/", "iphone open javascript:alert(1)", "iphone open tel:911", "iphone tap",
                      "iphone tap 1 2 3", "iphone swipe around", "iphone text huge", "iphone picture ../a.png", "iphone picture /tmp/a.png", "iphone record a.mp4 999", "iphone record a.mov", "iphone app", "iphone app run", "iphone app open ../x",
                      "iphone app tests ; ls", "iphone app notice only", "up 80", "up 3000 4000", "show 22", "open x", "get /etc/passwd", "get ../other", "get -T/etc/passwd", "reach github.com", "reach registry.npmjs.org", "xcodebuild", "xcrun simctl list"):
@@ -319,7 +319,7 @@ print("ready", flush=True)
 for line in sys.stdin:
     px, py = map(int, re.search(r"--point (\\d+),(\\d+)", line).groups())
     at = next((t for t in THINGS if t[1] <= px <= t[1] + t[3] and t[2] <= py <= t[2] + t[4]), None)
-    n = {"type": "Text", "AXLabel": at[0], "frame": dict(zip(("x", "y", "width", "height"), at[1:]))} if at else {}
+    n = {"type": "Text", "AXLabel": at[0], "frame": dict(zip(("x", "y", "width", "height"), (at[1] - at[5], at[2] - at[6], *at[3:5]) if at[5:] else at[1:]))} if at else {}
     print(json.dumps({"data": {"result": n}}), flush=True)
 """
 
@@ -346,6 +346,19 @@ class WhatAPageShows(unittest.TestCase):
     def test_what_floats_over_a_field_that_fills_the_page(self):
         bar = [("Demo", 153, 250, 43, 38), ("Journeys", 218, 250, 64, 38), ("Exit", 298, 250, 48, 38)]
         self.assertEqual(self.read(*bar, ("Your thought", 24, 189, 354, 458), ("Print it", 24, 692, 354, 58)), ["Your thought", "Demo", "Journeys", "Exit", "Print it"])
+
+    def test_a_sheet_of_ios_says_places_of_its_own(self):
+        """As Safari's Share does: each thing says where it is on the sheet, which begins 480 further down."""
+        things = [("Options", 116, 558, 92, 36, 9, 481), ("News", 29, 610, 82, 120, 9, 481), ("Copy", 29, 731, 82, 134, 9, 481), ("View More", 292, 731, 82, 134, 9, 481)]
+        with tempfile.TemporaryDirectory() as d:
+            axe = Path(d, "axe")
+            axe.write_text(AXE.replace("THINGS", repr(things)))
+            axe.chmod(0o755)
+            with mock.patch.object(bridge, "axe", lambda: str(axe)):
+                got = {c[1]: c[4:] for c in bridge.Session.pages(types.SimpleNamespace(udid="FAKE"), [("Application", "Safari", "", "", 0, 0, 402, 874)], "View More")}
+        self.assertEqual(set(got), {t[0] for t in things})
+        for name, x, y, w, h, *_ in things:
+            self.assertTrue(x < got[name][0] + w / 2 < x + w and y < got[name][1] + h / 2 < y + h, f"{name} would be tapped beside it: {got[name]}")
 
     def test_nothing_is_nothing(self):
         self.assertEqual(self.read(), [])

@@ -1554,6 +1554,25 @@
         "required": [],
         "type": "object"
       },
+      "MacEvent": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
       "MacLine": {
         "properties": {
           "line": {
@@ -1567,6 +1586,64 @@
         "required": [
           "line",
           "until"
+        ],
+        "type": "object"
+      },
+      "MacLog": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/MacLogged"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "pages": {
+            "type": "integer"
+          },
+          "repos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page",
+          "pages",
+          "entries",
+          "repos",
+          "until"
+        ],
+        "type": "object"
+      },
+      "MacLogged": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "command": {
+            "$ref": "#/components/schemas/MacCommand"
+          },
+          "event": {
+            "$ref": "#/components/schemas/MacEvent"
+          },
+          "waits": {
+            "$ref": "#/components/schemas/Place"
+          }
+        },
+        "required": [
+          "at"
         ],
         "type": "object"
       },
@@ -6325,6 +6402,70 @@
           }
         ],
         "summary": "A line to paste into the Mac's Terminal. It connects one, once, within ten minutes."
+      }
+    },
+    "/api/v1/mac/log": {
+      "get": {
+        "operationId": "macLog",
+        "parameters": [
+          {
+            "description": "Only this repository, owner/name.",
+            "in": "query",
+            "name": "repo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most; 10 unless it is said.",
+            "in": "query",
+            "name": "most",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Where the page begins: `next` of the one before it.",
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Nothing later than this moment, so that a page stands still while more happens.",
+            "in": "query",
+            "name": "until",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacLog"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "All that happened on the Mac in seven days, a page at a time: the commands, what runs and who waits first, and what it did by no command (an iPhone went off, it slept, a new version came). What a command printed: `commandOutput`."
       }
     },
     "/api/v1/mac/phones/{owner}/{name}/{run}/off": {
