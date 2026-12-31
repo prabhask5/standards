@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`standards`: the one program for CI and local runs (ARCHITECTURE.md § The system at a glance).
+"""`standards`: the one program for CI and local runs.
 
 On a developer's machine or an agent's:
 

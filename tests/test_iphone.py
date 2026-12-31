@@ -83,7 +83,7 @@ class Declared(unittest.TestCase):
 
     def test_nothing_of_a_real_app_is_written_into_standards(self):
         """Any repository can have an app: none is named where an app is built, signed or kept."""
-        names = [r"io\.prabhas\.\w"]
+        names = [r"[\"'](?:com|io|net|org|dev)\.(?!apple\.|example\.)[a-z][a-z0-9-]+\.[A-Za-z]"]
         for f in [*(ROOT / "ci/standards_ci").rglob("iphone*.py"), ROOT / "ci/standards_ci/looks.py", *(ROOT / "iphone").rglob("*.swift"), *(ROOT / "templates/iphone").rglob("*.*")]:
             if f.is_file():
                 for name in names:
