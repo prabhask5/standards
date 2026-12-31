@@ -98,6 +98,8 @@ export interface How {
   busy?: boolean;
   /** Nor is this one, and whoever pressed stops waiting for it, sooner here than for a real one. */
   late?: boolean;
+  /** A press does not get there, though the server is. */
+  loses?: boolean;
   session?: Partial<Session>;
   first?: FirstRead;
   /** Nothing has happened yet. */
@@ -492,6 +494,7 @@ export class World {
     const mine = this.asked;
     if (this.how.late && method !== "GET")
       return new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new TypeError("nobody waits any more"))));
+    if (this.how.loses && method !== "GET") throw new TypeError("it did not get there");
     await this.pause(method, at.pathname);
     // (The page itself asks once who is there, as it opens, and that may be the moment somebody presses Next.)
     if (mine !== this.asked && at.pathname !== "/api/v1/session") return new Promise<Response>(() => undefined);

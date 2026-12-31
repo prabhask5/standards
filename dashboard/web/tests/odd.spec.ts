@@ -190,3 +190,16 @@ test("a passcode of one digit six times goes as fast as somebody likes", async (
   await tap(page, passcode);
   await expect(page.getByRole("status").getByText("The lock is on.")).toBeVisible();
 });
+
+test("a word beside a choice chooses it, and one press is enough", async ({ page }) => {
+  await page.goto("/machines/new");
+  for (const name of ["Mac", "Linux", "Mac"]) {
+    await page.locator(".pick").getByText(name, { exact: true }).click();
+    await expect(page.locator(".pick label:has(input:checked)")).toHaveText(name);
+    await page.waitForTimeout(400); // (nobody is faster)
+  }
+  const tells = page.getByLabel("Notify me when it ends");
+  const was = await tells.isChecked();
+  await page.getByText("Notify me when it ends").click();
+  expect(await tells.isChecked()).toBe(!was);
+});

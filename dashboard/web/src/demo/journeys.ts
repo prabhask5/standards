@@ -1100,13 +1100,13 @@ export const journeys = (): Journey[] => [
         do: [
           { see: having(".toast", "No answer yet."), soon: true },
           { tap: "Put it away" },
-          { then: (w) => w.be({ gone: true }) },
+          { then: (w) => (w.how = { ...w.how, late: false, loses: true }) },
           { tap: "Merge" },
         ],
       },
       {
         says: "This one did not get there, so it did not happen, and it says so.",
-        do: { tap: "Put it away", soon: true },
+        do: [{ tap: "Put it away", soon: true }, { then: (w) => w.be({ gone: true }) }],
       },
       {
         part: "The server is away",

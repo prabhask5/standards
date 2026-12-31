@@ -102,7 +102,9 @@ export function once(): void {
       if (!e.isTrusted || !e.detail || it.closest(".keypad")) return; // (keys, and a passcode, are as fast as somebody likes)
       const on = it.closest("button, a, summary, label, select, input") ?? it;
       const soon = e.timeStamp - pressed.at < TWICE && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < NEAR;
-      if (soon && on !== pressed.on) {
+      // (a label presses its field by itself, in the same moment)
+      const its = [...((on as HTMLInputElement).labels ?? [])].includes(pressed.on as HTMLLabelElement);
+      if (soon && on !== pressed.on && !its) {
         e.preventDefault();
         e.stopPropagation();
         return;
