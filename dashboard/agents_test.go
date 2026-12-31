@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -526,4 +527,27 @@ func TestALinkThatIsNoneDoesNothing(t *testing.T) {
 	if text, wrong := c.uses("standards_open", M{"link": "atlas#41"}); !wrong || !strings.Contains(text, "team/atlas") || !strings.Contains(text, "alex/atlas") {
 		t.Errorf("two of that name: %s", text)
 	}
+}
+
+func TestAnAgentTurnsBothSwitchesOfUpdates(t *testing.T) {
+	no, yes := false, true
+	a := &agentAsk{}
+	a.in.With.Settings = &struct {
+		Notify      json.RawMessage `json:"notify,omitempty"`
+		AutoPatch   *bool           `json:"auto_patch,omitempty"`
+		AutoMinor   *bool           `json:"auto_minor,omitempty"`
+		MergeAnyway *bool           `json:"merge_anyway,omitempty"`
+		Updates     *string         `json:"updates,omitempty"`
+	}{AutoPatch: &no, AutoMinor: &yes}
+	for _, d := range deeds {
+		if d.name != "change" {
+			continue
+		}
+		method, path, body, err := d.asks(a, spot{kind: "settings"})
+		if err != nil || !d.lasting || method != http.MethodPut || path != "settings" || !reflect.DeepEqual(body, map[string]any{"auto_patch": false, "auto_minor": true}) {
+			t.Errorf("%s %s %v %v", method, path, body, err)
+		}
+		return
+	}
+	t.Error("nothing changes settings")
 }

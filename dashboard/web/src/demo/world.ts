@@ -1134,6 +1134,7 @@ export class World {
           this.settings = {
             ...this.settings,
             auto_patch: now.auto_patch ?? this.settings.auto_patch,
+            auto_minor: now.auto_minor ?? this.settings.auto_minor,
             notify: now.notify ?? this.settings.notify,
           };
           write("settings", "changed");

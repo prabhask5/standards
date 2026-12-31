@@ -224,7 +224,7 @@ func init() {
 			var x Standard
 			return a.get("standard", &x) == nil && x.Newer != ""
 		}},
-		{"change", "changes settings, one of these at a time. with: settings {auto_patch, merge_anyway, notify, updates}", []string{"settings"}, true, func(a *agentAsk, _ spot) (string, string, any, error) {
+		{"change", "changes settings, one of these at a time. with: settings {auto_patch, auto_minor, merge_anyway, notify, updates}", []string{"settings"}, true, func(a *agentAsk, _ spot) (string, string, any, error) {
 			x := a.in.With.Settings
 			switch {
 			case x == nil:
@@ -237,6 +237,9 @@ func init() {
 			body := map[string]any{}
 			if x.AutoPatch != nil {
 				body["auto_patch"] = *x.AutoPatch
+			}
+			if x.AutoMinor != nil {
+				body["auto_minor"] = *x.AutoMinor
 			}
 			if len(x.Notify) > 0 {
 				body["notify"] = x.Notify

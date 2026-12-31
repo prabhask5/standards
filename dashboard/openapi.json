@@ -2349,7 +2349,8 @@
                   "needs",
                   "ci",
                   "system",
-                  "iphone"
+                  "iphone",
+                  "merged"
                 ],
                 "type": "string"
               },
@@ -2403,6 +2404,7 @@
               {
                 "enum": [
                   "ready",
+                  "merged",
                   "main",
                   "green",
                   "release",
@@ -3137,6 +3139,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "auto_minor": {
+            "type": "boolean"
+          },
           "auto_patch": {
             "type": "boolean"
           },
@@ -3150,6 +3155,7 @@
         "required": [
           "notify",
           "auto_patch",
+          "auto_minor",
           "merge_anyway",
           "app",
           "app_id",
@@ -3168,6 +3174,9 @@
           "app_id": {
             "format": "int64",
             "type": "integer"
+          },
+          "auto_minor": {
+            "type": "boolean"
           },
           "auto_patch": {
             "type": "boolean"
@@ -8170,7 +8179,7 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "Changes `notify` and `auto_patch`, each only where it is sent: send what was changed, because another device may have changed the other. The rest is taken and left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`)."
+        "summary": "Changes `notify`, `auto_patch` and `auto_minor`, each only where it is sent: send what was changed, because another device may have changed the other. The rest is taken and left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`)."
       }
     },
     "/api/v1/settings/hooks": {

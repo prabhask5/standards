@@ -32,7 +32,9 @@ type Settings struct {
 	SetupKey string            `json:"setup_key,omitempty"` // shown in the log until the passcode is set
 	RunKey   string            `json:"run_key,omitempty"`   // signs the word a run sends its tests with
 	// AutoPatch merges Dependabot's patch bumps by themselves once everything passed.
-	AutoPatch bool     `json:"auto_patch"`
+	AutoPatch bool `json:"auto_patch"`
+	// AutoMinor does the same with its minor ones, from 1.0 on.
+	AutoMinor bool     `json:"auto_minor"`
 	Silent    []string `json:"silent,omitempty"` // the iPhone apps no push comes about
 	// Gate is what the reconciler was last told of the App's check (gate.go).
 	Gate string `json:"gate,omitempty"`

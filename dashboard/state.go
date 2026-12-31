@@ -1387,10 +1387,10 @@ func (w *Watcher) review(ctx context.Context, repo, commit string) string {
 	return "none"
 }
 
-// ready is told once for each commit of a pull request that becomes ready: Dependabot's patch updates merge
+// ready is told once for each commit of a pull request that becomes ready: Dependabot's small updates merge
 // by themselves where the owner chose that (patches.go), and for the rest the owner hears of it.
 func (w *Watcher) ready(p *Pull) {
-	if !w.mergePatch(p) {
+	if !w.mergeSmall(p) {
 		w.notify.ready(p)
 	}
 }
