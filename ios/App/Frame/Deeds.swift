@@ -159,6 +159,13 @@ extension Desk {
     UIApplication.shared.open(url)
   }
 
+  /// The share sheet of iOS, with a file.
+  func shares(_ file: URL) {
+    let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    scene?.keyWindow?.rootViewController?.present(sheet, animated: true)
+  }
+
   /// Whatever a text links to: a page of the app where there is one, else Safari.
   func follow(_ url: URL) {
     if url.scheme == nil { return go(Place(path: url.absoluteString)) }
