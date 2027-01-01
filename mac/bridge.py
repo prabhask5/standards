@@ -1682,24 +1682,33 @@ class Session:
         opened from there."""
         self.opens(url)
         time.sleep(3)  # (its name and its icon come with the page)
-        if self.presses("MoreMenuButton", "Done") == "Done":  # (a page that begins with its keyboard hides Safari's menu)
-            self.presses("MoreMenuButton")
 
         def asked():  # (what iOS would call it, once it asks for that)
-            return next((c[2] or c[1] for c in self.all() if c[0] == "TextField" and c[1] != "Address" and (c[2] or c[1])), "")
+            seen = self.all()  # (a page can have a field, too)
+            return next((c[2] or c[1] for c in seen if c[0] == "TextField" and c[1] != "Address" and (c[2] or c[1])), "") if any(c[1] == "Add" for c in seen) else ""
 
-        name = ""
+        # A page that begins with its keyboard hides Safari's menu, and a slow one brings the keyboard back after it was
+        # put away, also over the menu: then it is begun again.
+        name, last = "", None
         for _ in range(4):
             try:
-                if self.presses("Add to Home Screen", "Share", "View More") == "Add to Home Screen":
-                    break
-            except Bad:  # (a press that opened something may be told as one that failed)
-                name = asked()
-                if not name:
-                    raise
+                for _ in range(4):
+                    if self.presses("MoreMenuButton", "Done") == "MoreMenuButton":
+                        break
+                else:
+                    raise Bad("its keyboard comes back each time it is put away, over Safari's menu")
+                for _ in range(4):
+                    if self.presses("Add to Home Screen", "Share", "View More") == "Add to Home Screen":
+                        break
+                else:
+                    raise Bad("Safari does not offer to add this page to the Home Screen")
                 break
+            except Bad as e:  # (a press that opened something may be told as one that failed)
+                name, last = asked(), e
+                if name:
+                    break
         else:
-            raise Bad("Safari does not offer to add this page to the Home Screen")
+            raise last
         for _ in range(10):  # (it comes up)
             name = name or asked()
             if name:
