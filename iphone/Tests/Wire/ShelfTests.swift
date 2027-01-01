@@ -53,7 +53,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
       marks: ["seq": .int(seq)])
   }
 
-  let file = folder().appendingPathComponent("feed.shelf")
+  let file = folder().appendingPathComponent("notes.shelf")
 
   @Test func whatIsDoneHereLiesOverWhatTheServerSaysFieldByField() async throws {
     let shelf = try Shelf.open(at: file)
@@ -277,13 +277,31 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
     try await found.clear()
     let left = try FileManager.default.contentsOfDirectory(
       atPath: at.deletingLastPathComponent().path)
-    #expect(left.sorted() == ["feed.shelf", "feed.shelf.lock"])
+    #expect(left.sorted() == ["notes.shelf", "notes.shelf.lock"])
     #expect(await found.aside.isEmpty)
     let late = Arrival(
       asked: asked, isFirst: false, isLast: true, rows: ["thoughts": ["x": [:]]],
       marks: ["seq": 900])
     await #expect(throws: Shelf.Wrong.tooLate) { try await found.arrived(late) }
     #expect(await found.now == Holding())
+  }
+
+  /// The app ends in the middle of it: what lies aside is gone by then, and does not come back to whoever is next.
+  @Test func clearingBeginsWithWhatLiesAside() async throws {
+    let shelf = try Shelf.open(at: file)
+    try await shelf.did(Self.edit("1", "a", ["n": 1]))
+    let at = try restarted(file)
+    var data = try Data(contentsOf: at)
+    data[Shelf.mark.count - 1] = 2
+    try data.write(to: at.appendingPathExtension("newer"))
+    let found = try Shelf.open(at: at)
+    #expect(await found.aside.count == 1)
+    // Nothing can be written beside it: it stops at the file itself.
+    try FileManager.default.createDirectory(
+      at: at.appendingPathExtension("new").appendingPathComponent("x"),
+      withIntermediateDirectories: true)
+    await #expect(throws: (any Error).self) { try await found.clear() }
+    #expect(!FileManager.default.fileExists(atPath: at.appendingPathExtension("newer").path))
   }
 
   @Test func aRowThatIsOnlyNeededIsNotMade() async throws {
@@ -461,7 +479,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
     let box = await shelf.outbox(most: 2) { some in
       _ = await sent.add(some)
       return Dictionary(uniqueKeysWithValues: some.map { ($0.id, Outbox.Answer.taken) })
-    } drained: {
+    } drained: { _ in
       await sent.drains()
     }
     await box.now()
@@ -720,6 +738,52 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
     await box.stop()
   }
 
+  /// The server is back for all but the oldest, whose turn must not come each time.
+  @Test(.timeLimit(.minutes(1))) func amongThoseThatAreAsideEachHasItsTurn() async throws {
+    let shelf = try await Self.filled(4)
+    let isBack = Mutex(false)
+    let box = await shelf.outbox(most: 100, first: .milliseconds(3), longest: .milliseconds(3)) {
+      some in
+      if !isBack.withLock({ $0 }) { throw Trouble.gate }
+      if some.contains(where: { $0.id == "1" }) { throw Trouble.refused(Self.no) }
+      return Self.all(some)
+    }
+    await box.now()
+    #expect(await eventually { await box.state.held.count == 4 })
+    isBack.withLock { $0 = true }
+    #expect(await eventually { await shelf.now.waiting.map(\.id) == ["1"] })
+    await box.stop()
+  }
+
+  /// A pull that an outbox asked for and that goes on after somebody else signed in.
+  @Test(.timeLimit(.minutes(1))) func aPullOfBeforeReachesNobodyElse() async throws {
+    for _ in 0..<50 {
+      let shelf = try await Self.filled(1)
+      let box = await shelf.outbox(most: 100) { some in
+        Self.all(some)
+      } drained: { asked in
+        try? await shelf.arrived(
+          Arrival(
+            asked: asked, anew: true, isFirst: true, isLast: true,
+            rows: ["thoughts": ["theirs": [:]]],
+            marks: ["seq": 900]))
+      }
+      await box.now()
+      while await !shelf.now.waiting.isEmpty { await Task.yield() }
+      try await shelf.clear()
+      await box.pulls()
+      #expect(await shelf.now == Holding())
+    }
+  }
+
+  @Test func aLifeHasOneOutbox() async throws {
+    let shelf = try await Self.filled(1)
+    let one = await shelf.outbox(most: 1) { _ in [:] }
+    #expect(await shelf.outbox(most: 1) { _ in [:] } === one)
+    try await shelf.clear()
+    #expect(await shelf.outbox(most: 1) { _ in [:] } !== one)
+  }
+
   @Test(.timeLimit(.minutes(1))) func onceAllIsWellManyGoAtOnceAgain() async throws {
     let (shelf, sent) = (try await Self.filled(40), Sent())
     let box = await shelf.outbox(most: 100, first: .milliseconds(1), longest: .milliseconds(1)) {
@@ -801,7 +865,7 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
     let box = await shelf.outbox(most: 100) { some in
       _ = await sent.add(some)
       return Self.all(some)
-    } drained: {
+    } drained: { _ in
       await sent.drains()
       for await _ in gate { break }
     }

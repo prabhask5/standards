@@ -9,21 +9,21 @@ import Testing
 
 @Suite struct AddressTests {
   @Test(arguments: [
-    "feed.example.com", " https://feed.example.com/ ", "HTTPS://Feed.Example.com/settings?x=1#y",
-    "https://feed.example.com:443",
+    "notes.example.com", " https://notes.example.com/ ", "HTTPS://Notes.Example.com/settings?x=1#y",
+    "https://notes.example.com:443",
   ]) func whateverIsPastedIsOneAddress(typed: String) throws {
-    #expect(try Address(typed: typed).origin.absoluteString == "https://feed.example.com")
+    #expect(try Address(typed: typed).origin.absoluteString == "https://notes.example.com")
   }
 
   @Test func aPortOfItsOwnStaysAndPlainHttpIsForThisComputerAlone() throws {
     #expect(try Address(typed: "ci.example.com:8443").name == "ci.example.com:8443")
     #expect(
       try Address(typed: "http://localhost:5703").origin.absoluteString == "http://localhost:5703")
-    #expect(throws: Address.Wrong.notSafe) { try Address(typed: "http://feed.example.com") }
+    #expect(throws: Address.Wrong.notSafe) { try Address(typed: "http://notes.example.com") }
   }
 
   @Test(arguments: [
-    "feed", "https://", "ftp://a.example.com", "https://me:pw@a.example.com", "a b.example.com",
+    "notes", "https://", "ftp://a.example.com", "https://me:pw@a.example.com", "a b.example.com",
   ]) func whatIsNoneIsSaid(typed: String) {
     #expect(throws: Address.Wrong.notAnAddress) { try Address(typed: typed) }
   }
@@ -42,11 +42,11 @@ import Testing
 }
 
 @Suite struct ConnectionTests {
-  static let feed = #"{"name":"Feed","version":"2.1.0","api_version":1,"configured":true}"#
+  static let notes = #"{"name":"Notes","version":"2.1.0","api_version":1,"configured":true}"#
 
   @Test func theAddressIsTriedWithoutTheToken() async throws {
-    let server = FakeServer { _, _ in .says(reply(200, Self.feed)) }
-    let found = try await connection(server).instance(of: "Feed")
+    let server = FakeServer { _, _ in .says(reply(200, Self.notes)) }
+    let found = try await connection(server).instance(of: "Notes")
     #expect(found.version == "2.1.0")
     #expect(server.asked[0].value(forHTTPHeaderField: "Authorization") == nil)
     #expect(server.asked[0].url?.path == "/api/v1/instance")
@@ -54,11 +54,11 @@ import Testing
 
   @Test(arguments: [
     (
-      reply(200, feed.replacingOccurrences(of: "Feed", with: "moi")),
-      NotThisOne.another(name: "moi")
+      reply(200, notes.replacingOccurrences(of: "Notes", with: "other")),
+      NotThisOne.another(name: "other")
     ),
-    (reply(200, feed.replacingOccurrences(of: ":1,", with: ":2,")), .tooNew),
-    (reply(200, feed.replacingOccurrences(of: "true", with: "false")), .notSetUp),
+    (reply(200, notes.replacingOccurrences(of: ":1,", with: ":2,")), .tooNew),
+    (reply(200, notes.replacingOccurrences(of: "true", with: "false")), .notSetUp),
     (reply(302, "", ["Location": "https://login.example.com"]), .gate),
     (reply(200, "<html>", ["Content-Type": "text/html"]), .gate),
     (reply(403, "<html>", ["Content-Type": "text/html"]), .gate),
@@ -68,7 +68,7 @@ import Testing
     (reply(200, #"{"hello":1}"#), .nothing),
   ]) func aWrongAddressSaysWhatIsWrong(gets: Reply, expected: NotThisOne) async throws {
     let one = try connection(FakeServer { _, _ in .says(gets) })
-    await #expect(throws: expected) { try await one.instance(of: "Feed") }
+    await #expect(throws: expected) { try await one.instance(of: "Notes") }
   }
 
   @Test func aRefusalKeepsItsWordAndItsSentence() async throws {

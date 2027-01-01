@@ -44,6 +44,10 @@ actor WildServer {
 
   func tames() { isWild = false }
   func heals() { poison = [] }
+  /// Nothing goes through for a while, and then all but this one.
+  private var isDown = false
+  func goesDown() { isDown = true }
+  func isBack(but one: String) { (isDown, poison) = (false, [one]) }
   /// Somebody presses, or it begins anew: what comes meanwhile may come at once.
   func nudges() { isNudged = true }
   func nudged(anew: Bool = false) {
@@ -80,6 +84,7 @@ actor WildServer {
     {
       poison.insert(one.id)
     }
+    if isDown { throw fails(.gate) }
     if some.contains(where: { poison.contains($0.id) }) {
       throw fails(
         dice.chance(70) ? .refused(.init(status: 500, code: "internal", message: "")) : .unanswered)
@@ -350,6 +355,26 @@ private struct Life {
     await server.heals()
     #expect(
       await eventually { await now.now.waiting.isEmpty }, "seed \(seed): it is tried for ever")
+    try await check()
+
+    // Away for a while, and then it falls over the oldest alone: the others have their turn, with no new beginning.
+    await server.goesDown()
+    for n in 100..<104 {
+      let change = Change(
+        id: "\(n)", kind: "k", body: .null, touches: [.init("t", "x\(n)", ["n": 1])],
+        at: Date(timeIntervalSince1970: 0))
+      try await shelf.did(change)
+      told.append(change)
+      ever.insert(change.id)
+    }
+    await presses()
+    #expect(await eventually { await box.state.held.count == 4 }, "seed \(seed)")
+    await server.isBack(but: "100")
+    #expect(
+      await eventually { await now.now.waiting.map(\.id) == ["100"] },
+      "seed \(seed): one that is aside holds up the others")
+    await server.heals()
+    #expect(await eventually { await now.now.waiting.isEmpty }, "seed \(seed)")
     try await check()
 
     // And one more pull shows what the server has.

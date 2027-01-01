@@ -391,6 +391,13 @@ public actor Shelf {
     aside = Self.around(file)
   }
 
+  private static func syncFolder(of file: URL) {
+    let folder = systemOpen(file.deletingLastPathComponent().path, O_RDONLY, 0)
+    guard folder >= 0 else { return }
+    fsync(folder)
+    close(folder)
+  }
+
   /// A file with what counts alone takes the place of this one at a stroke, which keeps another name where it is damaged.
   private static func replace(_ file: URL, _ holding: Holding, keeps: Bool = false) throws -> Int {
     let whole = whole(holding)
@@ -409,12 +416,7 @@ public actor Shelf {
       try? FileManager.default.removeItem(at: new)
       throw error
     }
-    // The new name counts before anything it stands for is removed.
-    let folder = systemOpen(file.deletingLastPathComponent().path, O_RDONLY, 0)
-    if folder >= 0 {
-      fsync(folder)
-      close(folder)
-    }
+    syncFolder(of: file)  // the new name counts before anything it stands for is removed
     return whole.count
   }
 
@@ -440,18 +442,25 @@ public actor Shelf {
   /// What sends what waits here. It belongs to who is signed in now: `clear()` ends it for good, and it never sees a
   /// change of whoever comes after.
   ///
-  /// `most` go at once: 100 for Feed and Cascade, 1 for a server that takes each by itself. `drained` is called when
-  /// something was taken and nothing more can be sent now: it is time to pull. Sending goes on while it runs, and it is
-  /// called once more after it where there was more.
+  /// There is one: asked again, this gives the one that is there, with what it was made with. So `send` reads the token
+  /// each time, for a new one after `signedIn()`.
+  ///
+  /// `most` go at once, 1 for a server that takes each by itself. `drained` is called when something was taken and
+  /// nothing more can be sent now. Sending goes on while it runs, and it is called once more after it where there was
+  /// more.
   public func outbox(
     most: Int, first: Duration = .seconds(1), longest: Duration = .seconds(30),
-    send: @escaping Outbox.Send, drained: @escaping @Sendable () async -> Void = {}
+    send: @escaping Outbox.Send, drained: @escaping Outbox.Drained = { _ in }
   ) -> Outbox {
+    if let there = boxes.lazy.compactMap(\.outbox).first { return there }
     let new = Outbox(self, life, most, first, longest, send, drained)
     boxes.removeAll { $0.outbox == nil }
     boxes.append(Box(outbox: new))
     return new
   }
+
+  /// `asks()` for that life, or nil where it is over.
+  func asks(in life: UUID) -> Arrival.Asked? { life == self.life ? asks() : nil }
 
   /// Nil where that life is over.
   func waiting(in life: UUID) -> [Change]? { life == self.life ? holding.waiting : nil }
@@ -481,16 +490,18 @@ public actor Shelf {
   public func clear() throws {
     let tables = Set(holding.base.rows.keys)
       .union((holding.waiting + holding.landed.map(\.change)).flatMap { $0.touches.map(\.table) })
+    // (before the file: if the app ended in between, what waits in them would come back to whoever signs in next)
+    for one in aside {
+      try FileManager.default.removeItem(at: one.file)
+      aside.removeAll { $0 == one }
+    }
+    Self.syncFolder(of: file)
     try rewrite(Holding())
     holding = Holding()
     life = UUID()
     for outbox in boxes.compactMap(\.outbox) { Task { await outbox.ends() } }
     boxes = []
     tell(tables)
-    for one in aside {
-      try FileManager.default.removeItem(at: one.file)
-      aside.removeAll { $0 == one }
-    }
   }
 
   // MARK: The file
@@ -543,6 +554,7 @@ public actor Shelf {
       try? FileManager.default.removeItem(at: beside)
       throw error
     }
+    Self.syncFolder(of: file)
     try? handle.close()
     handle = new
     end = UInt64(whole.count)

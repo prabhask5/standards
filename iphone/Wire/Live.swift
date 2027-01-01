@@ -37,7 +37,7 @@ public actor Live {
     /// The server listens: read once what is shown, or ask for what is newer.
     case ready(Data)
     case change(Data)
-    /// An event of the app's own (moi has none today, and may).
+    /// An event of the app's own.
     case other(ServerEvent)
     /// Time to look without being told.
     case look
@@ -51,7 +51,7 @@ public actor Live {
 
   private let connection: Connection
   private let rules: Rules
-  /// Adds what the server needs to go on where it was (DevRex: `after`).
+  /// Adds what the server needs to go on where it was.
   private let goingOn: @Sendable (_ lastID: String?) -> [String: String]
   private let clock = ContinuousClock()
 

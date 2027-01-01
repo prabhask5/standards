@@ -18,7 +18,7 @@ public actor LastState {
   private var unwritten: Set<String> = []
   private var writing: Task<Void, Never>?
 
-  /// Written at most once in `every`: moi's state comes each second.
+  /// Written at most once in `every`: a server may say how it is each second.
   public init(in folder: URL, every: Duration = .seconds(5)) {
     self.folder = folder
     self.every = every

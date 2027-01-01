@@ -2,7 +2,7 @@ import Foundation
 
 /// The public address of the owner's server, made of whatever was typed or pasted.
 public struct Address: Hashable, Codable, Sendable {
-  /// Scheme, host and port, and nothing after them: `https://feed.example.com`.
+  /// Scheme, host and port, and nothing after them: `https://notes.example.com`.
   public let origin: URL
 
   public enum Wrong: Error, Equatable, Sendable {
@@ -12,7 +12,7 @@ public struct Address: Hashable, Codable, Sendable {
     case notSafe
   }
 
-  /// `feed.example.com`, `https://feed.example.com/settings?x=1` and ` HTTPS://Feed.Example.com/ ` are one address.
+  /// `notes.example.com`, `https://notes.example.com/settings?x=1` and ` HTTPS://Notes.Example.com/ ` are one address.
   /// Plain http is taken for this computer's own alone, for tests in the Simulator.
   public init(typed: String) throws(Wrong) {
     var text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,7 +34,7 @@ public struct Address: Hashable, Codable, Sendable {
     origin = url
   }
 
-  /// What stands in Settings: `feed.example.com`.
+  /// What stands in Settings: `notes.example.com`.
   public var name: String {
     (origin.host() ?? "") + (origin.port.map { ":\($0)" } ?? "")
   }

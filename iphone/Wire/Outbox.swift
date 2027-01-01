@@ -42,6 +42,10 @@ public actor Outbox {
   /// sent again with all that follow it. What this throws is about all of them: a `Trouble`, as `Connection` has them.
   public typealias Send = @Sendable ([Change]) async throws -> [String: Answer]
 
+  /// It is time to pull. What it is given is for its `Arrival`s, in place of `Shelf.asks()`: of who was signed in when
+  /// the outbox was made, so that a pull of theirs never reaches whoever comes after.
+  public typealias Drained = @Sendable (_ asked: Arrival.Asked) async -> Void
+
   private struct Hard {
     var since = Date()
     var tries = 0
@@ -55,7 +59,7 @@ public actor Outbox {
   private let first: Duration
   private let longest: Duration
   private let send: Send
-  private let drained: @Sendable () async -> Void
+  private let drained: Drained
   private let clock = ContinuousClock()
 
   public private(set) var state = State() {
@@ -94,7 +98,7 @@ public actor Outbox {
 
   init(
     _ shelf: Shelf, _ life: UUID, _ most: Int, _ first: Duration, _ longest: Duration,
-    _ send: @escaping Send, _ drained: @escaping @Sendable () async -> Void
+    _ send: @escaping Send, _ drained: @escaping Drained
   ) {
     self.shelf = shelf
     self.life = life
@@ -140,6 +144,10 @@ public actor Outbox {
     again = false
     running?.cancel()
     pausing?.cancel()
+    if let pulling {
+      pulling.cancel()
+      took = true  // (it is asked for again)
+    }
   }
 
   /// The shelf was cleared.
@@ -154,6 +162,11 @@ public actor Outbox {
   /// For a test: once nothing of it runs any more.
   func ended() async {
     while let running { await running.value }
+  }
+
+  /// For a test: once it pulls no more.
+  func pulls() async {
+    while let pulling { await pulling.value }
   }
 
   // MARK: How it goes
@@ -297,7 +310,7 @@ public actor Outbox {
     var some: [Change] = []
     var held: [Held] = []
     var blocked: [[String]: Int] = [:]  // a row: which of `held` it waits for
-    var due: Change?
+    var due: (change: Change, next: ContinuousClock.Instant)?
     for change in waiting {
       let rows = change.touches.map { [$0.table, $0.row] }
       let before = rows.compactMap { blocked[$0] }.min()
@@ -305,7 +318,10 @@ public actor Outbox {
         // (also one that itself waits for another: it is still the one that did not go through)
         held.append(Held(id: change.id, since: hard.since, tries: hard.tries, last: hard.last))
         for row in rows where blocked[row] == nil { blocked[row] = held.count - 1 }
-        if before == nil, due == nil, hard.next <= clock.now { due = change }
+        // The one that waits longest: the pause may be as long as a turn, and the first would be due again each time.
+        if before == nil, hard.next <= clock.now, due.map({ hard.next < $0.next }) ?? true {
+          due = (change, hard.next)
+        }
       } else if let before {
         held[before].behind.append(change.id)
         for row in rows where blocked[row] == nil { blocked[row] = before }
@@ -316,7 +332,7 @@ public actor Outbox {
     state.held = held
     // One that is aside goes alone, and after it others.
     if let due, some.isEmpty || !wasAside {
-      return ([due], nil)
+      return ([due.change], nil)
     }
     return (some, some.isEmpty ? aside.values.map(\.next).min() : nil)
   }
@@ -327,8 +343,8 @@ public actor Outbox {
       pullsAgain = true
       return
     }
-    pulling = Task { [drained] in
-      await drained()
+    pulling = Task { [drained, shelf, life] in
+      if let asked = await shelf.asks(in: life), !Task.isCancelled { await drained(asked) }
       self.pulled()
     }
   }
