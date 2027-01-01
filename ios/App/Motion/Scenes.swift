@@ -234,7 +234,7 @@ nonisolated enum RailLines {
         if ms > 1080 {
           let f = 1 - pow(1 - clamp((ms - 1080) / 2400), 1.9)
           var front = mix(-150, 48, f)
-          if line.train, at > 40 { front = mix(front, at, ss(0.72, 1, film)) }
+          if line.train, at > 20 { front = mix(front, at, ss(0.72, 1, film)) }
           shot.train(ways[0], front)
         }
       } else if line.train, here {
