@@ -874,6 +874,24 @@ The interface is kept in the browser by its service worker (`web/sw/worker.ts`),
 
 **Security.** The first visit needs a key from the container's log. A browser that is signed in has a random word in an `HttpOnly`, `SameSite` cookie, and a request that changes something must come from the dashboard's own page. Webhooks count only with GitHub's signature. The App's key stays in `DATA_DIR`. The image is the program alone, without a shell, as a user without rights.
 
+### The app for iPhone
+
+`ios/` is the dashboard as an app of its own, built, tested, signed and installed by standards like any other. It calls the dashboard whose address and token its owner typed, and nothing else; its contract is [docs/iphone-app.md](docs/iphone-app.md).
+
+| Folder | What |
+|---|---|
+| `Core/` | The answers' types (`Model`), what can be read (`Ask`) and pressed (`Deed`), one answer that stays current (`Page`), and `Dashboard`, which holds the live line. No screen; tested on Linux. `ios/Core/README.md` is its guide |
+| `App/Frame` | The window: places and the way back (`Desk`), pressing with its question, its passcode and what is said afterwards (`Deeds`), sheets, island, lock, first screen |
+| `App/Screens` | The pages |
+| `App/Motion`, `App/Opening` | The railway in 3D (Metal), the lever, sounds and haptics. `ios/App/Motion/README.md` is their guide |
+| `App/Demo` | The steps: every screen on an invented dashboard, whose server is that of Core's tests, word for word |
+| `Widgets`, `Notifications`, `Share`, `Shared` | What is seen and done while it is closed |
+
+- **Nothing is done on the phone first.** A merge, a release and a stop are GitHub's or a machine's, so they are waited for, and with no signal they cannot be pressed: one that was sent an hour later would be another than the one that was meant. What gets no answer is said so, and never sent twice.
+- **The dashboard's passcode is typed for one request and kept nowhere.** While that request is on its way its sheet cannot be closed: it would say that nothing was done.
+- **The app's own lock is the phone's.** It reaches no server. While there is one, widgets, notifications and Siri do and tell nothing but what iOS shows by itself: they say that the app has to be opened first.
+- **A page never asks by itself how things are.** It holds a `Page`, which is read again when the live line names it, and only while somebody looks.
+
 ### The gate without a machine
 
 The job `required` takes seconds, but it is a job: while all of the account's machines are busy it waits for one like any test, and a pull request that is green waits with it. The dashboard hears every job end, so it says the same without a machine (`gate.go`). *GitHub's small runners were no way out: they count among the same twenty.*

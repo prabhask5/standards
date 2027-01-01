@@ -17,6 +17,7 @@ Every repository calls the pipeline at the tag `v2`, which moves by itself once 
 | `mac/` | What runs on the owner's own Mac: the bridge with the list of what may be asked for, and the lock around an iPhone app ([docs/mac.md](docs/mac.md), ARCHITECTURE.md § Machines) |
 | `ci/standards_ci/setup.py`, `own.py`, `ci/update.py`, `templates/own/` | `standards setup`, and the copy of the framework it makes in somebody's account, which takes its new versions itself ([docs/setup.md](docs/setup.md), ARCHITECTURE.md § A copy of the framework) |
 | `dashboard/`, `docs/dashboard.md` | The optional dashboard: one Go program (standard library only) with a Preact interface built in. It reads GitHub and the runs' records, presses GitHub's buttons, and decides nothing |
+| `ios/` | The dashboard as an iPhone app, by what `docs/iphone.md` gives every app (ARCHITECTURE.md § The app for iPhone) |
 | `install.sh` | Installs and updates the command on a computer; get.prabhas.io serves it from `main` |
 | `.github/workflows/ci.yml` | This repository's CI: the pipeline from the commit under test, then the canary, which moves the tag |
 | `.github/workflows/dashboard.yml` | The dashboard's image, after a merge that changes it |
