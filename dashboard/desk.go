@@ -47,7 +47,12 @@ func (s *Server) lineDoes(w http.ResponseWriter, r *http.Request) {
 	if !lettered(w, r, &said) {
 		return
 	}
-	in, _ := s.who(r)
+	in, err := s.who(r)
+	if err != nil {
+		w.Header().Set("Retry-After", "5")
+		plain(w, errUntold.status, errUntold.text)
+		return
+	}
 	kind, id := fromCheckout[said.Do], r.PathValue("id")
 	of, lasts := withToken[said.Do]
 	said.Session = strings.ToLower(said.Session)

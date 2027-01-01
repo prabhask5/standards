@@ -36,6 +36,7 @@ type Server struct {
 	notify      *Notifier
 	progress    *Progress
 	shelf       Shelf // the iPhone apps, and the iPhones
+	relay       relay // where their servers ring them
 	guard       *Guard
 	address     string // where people reach it, without a slash at the end
 	web         http.Handler
@@ -98,21 +99,24 @@ func (s *Server) routes() http.Handler {
 	codeOf := []param{{name: "code", says: "What the link ends with."}}
 	serve(s, m, open, "GET /api/v1/session", about{id: "session", says: "Whether whoever asks is signed in, and what the way in looks like."}, s.session)
 	serve(s, m, open, "POST /api/v1/session", about{id: "signIn", says: "Signs a browser in with the passcode. After five wrong ones, everybody's together, none is looked at for 30 seconds, then for twice as long each time, up to an hour.", takes: PasscodeIn{}}, s.signIn)
-	serve(s, m, pages, "DELETE /api/v1/session", about{id: "signOut", says: "Signs this browser out."}, s.signOut)
+	serve(s, m, pages, "DELETE /api/v1/session", about{proof: true, id: "signOut", says: "Signs this browser out."}, s.signOut)
 	serve(s, m, open, "POST /api/v1/session/key", about{id: "checkKey", says: "Whether the setup key is the one in the server's log.", takes: KeyIn{}}, s.checkKey)
-	serve(s, m, open, "PUT /api/v1/passcode", about{id: "setPasscode", says: "Sets the passcode, 6 to 12 digits: the first with the setup key, another with the one there is.", takes: Choice{}}, s.choose)
-	serve(s, m, pages, "POST /api/v1/passcode/check", about{id: "checkPasscode", says: "Whether it is the passcode, for the lock of a browser that is signed in. A wrong one counts.", takes: PasscodeIn{}}, s.checkOnly)
+	serve(s, m, open, "PUT /api/v1/passcode", about{proof: true, id: "setPasscode", says: "Sets the passcode, 6 to 12 digits: the first with the setup key, another with the one there is.", takes: Choice{}}, s.choose)
+	serve(s, m, pages, "POST /api/v1/passcode/check", about{proof: true, id: "checkPasscode", says: "Whether it is the passcode, for the lock of a browser that is signed in. A wrong one counts.", takes: PasscodeIn{}}, s.checkOnly)
 	serve(s, m, open, "POST /api/v1/passkeys/ask", about{id: "askPasskey", says: "The question a passkey answers, once and within five minutes."}, s.passkeyAsk)
 	serve(s, m, open, "POST /api/v1/session/passkey", about{id: "signInWithPasskey", says: "Signs a browser in with a passkey.", takes: PasskeyUse{}}, s.passkeyIn)
 	serve(s, m, pages, "GET /api/v1/passkeys", about{id: "passkeys", says: "The passkeys of this address."}, s.passkeys)
+	serve(s, m, pages, "POST /api/v1/passkeys/read", about{proof: true, id: "passkeysForApp", says: "The same as `GET passkeys`, for a token: a GET has no body, and the passcode goes nowhere else."}, s.passkeys)
 	serve(s, m, pages, "POST /api/v1/passkeys", about{id: "addPasskey", says: "Keeps a new one.", takes: PasskeyIn{}}, s.passkeyAdd)
-	serve(s, m, pages, "DELETE /api/v1/passkeys/{id}", about{id: "removePasskey", says: "Removes one.", path: idOf}, s.passkeyDrop)
+	serve(s, m, pages, "DELETE /api/v1/passkeys/{id}", about{proof: true, id: "removePasskey", says: "Removes one.", path: idOf}, s.passkeyDrop)
 	serve(s, m, pages, "GET /api/v1/devices", about{id: "devices", says: "The browsers that are signed in, whoever asks first."}, s.devices)
-	serve(s, m, pages, "DELETE /api/v1/devices/{id}", about{id: "signOutDevice", says: "Signs one out.", path: idOf}, s.removeDevice)
-	serve(s, m, pages, "DELETE /api/v1/devices", about{id: "signOutEverywhere", says: "Signs every browser out, this one too. Tokens go on working."}, s.removeDevices)
+	serve(s, m, pages, "POST /api/v1/devices/read", about{proof: true, id: "devicesForApp", says: "The same as `GET devices`, for a token: a GET has no body, and the passcode goes nowhere else."}, s.devices)
+	serve(s, m, pages, "DELETE /api/v1/devices/{id}", about{proof: true, id: "signOutDevice", says: "Signs one out.", path: idOf}, s.removeDevice)
+	serve(s, m, pages, "DELETE /api/v1/devices", about{proof: true, id: "signOutEverywhere", says: "Signs every browser out, this one too. Tokens go on working."}, s.removeDevices)
 	serve(s, m, pages, "GET /api/v1/tokens", about{id: "tokens", says: "The API tokens, the newest first."}, s.tokens)
-	serve(s, m, pages, "POST /api/v1/tokens", about{id: "makeToken", says: "Makes one. It is said this once, and does not run out.", takes: TokenIn{}}, s.makeToken)
-	serve(s, m, pages, "DELETE /api/v1/tokens/{id}", about{id: "stopToken", says: "Stops one: it opens nothing any more, and its streams end at once.", path: idOf}, s.stopToken)
+	serve(s, m, pages, "POST /api/v1/tokens/read", about{proof: true, id: "tokensForApp", says: "The same as `GET tokens`, for a token: a GET has no body, and the passcode goes nowhere else."}, s.tokens)
+	serve(s, m, pages, "POST /api/v1/tokens", about{proof: true, id: "makeToken", says: "Makes one. It is said this once, and does not run out.", takes: TokenIn{}}, s.makeToken)
+	serve(s, m, pages, "DELETE /api/v1/tokens/{id}", about{proof: true, id: "stopToken", says: "Stops one: it opens nothing any more, and its streams end at once.", path: idOf}, s.stopToken)
 	serve(s, m, mine, "GET /api/v1/github", about{id: "connectGitHub", says: "The form that has GitHub make the App."}, s.connect)
 	serve(s, m, mine, "POST /api/v1/github", about{id: "useApp", says: "Connects an App that is there already.", takes: KnownApp{}}, s.connectKnown)
 	serve(s, m, mine, "PUT /api/v1/settings/merge-anyway", about{id: "setMergeAnyway", says: "Turns \"Merge anyway\" on or off.", takes: AnywayDo{}}, s.setAnyway)
@@ -131,8 +135,8 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/notices", about{id: "notices", says: "What is worth telling the owner, oldest first: for an app's own pushes. The event `notice` says that there is another.",
 		asks: []param{{name: "after", says: "Only those after this one: `last` of the answer before.", number: true}}}, s.noticeList)
 	m.HandleFunc("GET /api/v1/live", func(w http.ResponseWriter, r *http.Request) {
-		if !s.signedIn(r) {
-			fail(w, errSignedOut)
+		if err := s.notIn(r); err != nil {
+			fail(w, err)
 			return
 		}
 		s.hub.serve(w, r, func() bool { return s.signedIn(r) })
@@ -168,9 +172,9 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "POST /api/v1/iphone/{id}/{action}", about{id: "actOnApp", says: "Does something with an app, and answers how it is from then on. try: signs what a pull request makes of it. back: an earlier version comes out again. withdraw: its page offers the one before. send: a notification on the owner's iPhones, which installs it when it is pressed. release: what is merged and in no version. pushes: whether they come.", takes: PhoneDo{}, may: true,
 		path: []param{{name: "action", one: phoneActions}}}, s.phoneDo)
 	serve(s, m, mine, "POST /api/v1/iphone/{id}/install", about{id: "installApp", says: "A link that has an iPhone ask whether to install it, good for ten minutes. It is opened there.", takes: AppInstall{}, may: true, path: idOf}, s.appInstall)
-	serve(s, m, pages, "POST /api/v1/iphones", about{id: "addPhone", says: "A profile that asks an iPhone which one it is, to open there in Safari within half an hour. It installs nothing. The browser that asks is taken to be on that iPhone."}, s.phoneInvite)
-	serve(s, m, pages, "PUT /api/v1/iphones/{id}", about{id: "changePhone", says: "Names one, or says that this browser is on it.", takes: PhoneNamed{}, path: idOf}, s.phoneChange)
-	serve(s, m, pages, "DELETE /api/v1/iphones/{id}", about{id: "removePhone", says: "Takes one off the list. What is on it goes on opening until its signature ends.", path: idOf}, s.phoneRemove)
+	serve(s, m, pages, "POST /api/v1/iphones", about{proof: true, id: "addPhone", says: "A profile that asks an iPhone which one it is, to open there in Safari within half an hour. It installs nothing. The browser that asks is taken to be on that iPhone."}, s.phoneInvite)
+	serve(s, m, pages, "PUT /api/v1/iphones/{id}", about{proof: true, id: "changePhone", says: "Names one, or says that this browser is on it.", takes: PhoneNamed{}, path: idOf}, s.phoneChange)
+	serve(s, m, pages, "DELETE /api/v1/iphones/{id}", about{proof: true, id: "removePhone", says: "Takes one off the list. What is on it goes on opening until its signature ends.", path: idOf}, s.phoneRemove)
 	serve(s, m, mine, "POST /api/v1/people", about{id: "shareApps", says: "Shares apps with somebody, and answers with the link to give to them. The first iPhone that opens it is theirs; one that nobody opened ends after seven days.", takes: Sharing{}}, s.shareMade)
 	serve(s, m, mine, "PUT /api/v1/people/{id}", about{id: "changeSharing", says: "Changes a name, a note or which apps are shared. An app that is not shared any more closes when it is next opened with a signal.", takes: Sharing{}, path: idOf}, s.shareChanged)
 	serve(s, m, mine, "DELETE /api/v1/people/{id}", about{id: "stopSharing", says: "Stops sharing with somebody. Their link opens nothing from now on, and their apps close when they are next opened with a signal.", path: idOf}, s.shareEnded)
@@ -187,9 +191,9 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/mac", about{id: "mac", says: "The owner's own Mac: how it stands, what runs there, which iPhones are on, who waits, and what was done in seven days."}, s.macIs)
 	serve(s, m, mine, "GET /api/v1/mac/log", about{id: "macLog", says: "All that happened on the Mac in seven days, a page at a time: the commands, what runs and who waits first, and what it did by no command (an iPhone went off, it slept, a new version came). What a command printed: `commandOutput`.",
 		asks: []param{ofRepo, most("10"), {name: "from", says: "Where the page begins: `next` of the one before it.", number: true}, {name: "until", says: "Nothing later than this moment, so that a page stands still while more happens."}}}, s.macLog)
-	serve(s, m, pages, "POST /api/v1/mac/connect", about{id: "connectMac", says: "A line to paste into the Mac's Terminal. It connects one, once, within ten minutes."}, s.macConnect)
-	serve(s, m, pages, "PUT /api/v1/mac/settings", about{id: "setMac", says: "How many iPhones at once, how many GB of its disk, whether on battery, and which repositories may not use it.", takes: MacSettings{}}, s.macSet)
-	serve(s, m, pages, "POST /api/v1/mac/allow", about{id: "allowMac", says: "Says yes to what a new version of the bridge adds to its list."}, s.macAllow)
+	serve(s, m, pages, "POST /api/v1/mac/connect", about{proof: true, id: "connectMac", says: "A line to paste into the Mac's Terminal. It connects one, once, within ten minutes."}, s.macConnect)
+	serve(s, m, pages, "PUT /api/v1/mac/settings", about{proof: true, id: "setMac", says: "How many iPhones at once, how many GB of its disk, whether on battery, and which repositories may not use it.", takes: MacSettings{}}, s.macSet)
+	serve(s, m, pages, "POST /api/v1/mac/allow", about{proof: true, id: "allowMac", says: "Says yes to what a new version of the bridge adds to its list."}, s.macAllow)
 	serve(s, m, mine, "DELETE /api/v1/mac", about{id: "disconnectMac", says: "Its key opens nothing from now on, and what runs there ends."}, s.macDrop)
 	serve(s, m, mine, "POST /api/v1/mac/{action}", about{id: "actOnMac", says: "pause: new commands wait, and with `now` what runs ends. resume: they go on. stop: what runs ends. check: everything is tried again. clean: what sessions left goes.",
 		path: []param{{name: "action", one: names(macDoes)}}, takes: MacDo{}, may: true}, s.macAct)
@@ -213,16 +217,20 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "PUT /api/v1/settings", about{id: "changeSettings", says: "Changes `notify`, `auto_patch` and `auto_minor`, each only where it is sent: send what was changed, because another device may have changed the other. The rest is taken and left as it is, `merge_anyway` too, which has a switch of its own (`setMergeAnyway`).", takes: PrefsDo{}}, s.changeSettings)
 	serve(s, m, mine, "GET /api/v1/settings/hooks", about{id: "webhooks", says: "Whether GitHub's webhooks arrive."}, func(_ http.ResponseWriter, r *http.Request) (Hooks, error) { return s.watch.hooks(r.Context()), nil })
 	serve(s, m, pages, "GET /api/v1/push", about{id: "ringing", says: "Which devices notifications come to, and the key a browser makes its address with."}, s.ringing)
+	serve(s, m, pages, "POST /api/v1/push/read", about{proof: true, id: "ringingForApp", says: "The same as `GET push`, for a token: a GET has no body, and the passcode goes nowhere else."}, s.ringing)
 	serve(s, m, pages, "PUT /api/v1/push", about{id: "ring", says: "Has notifications come to this browser, at the address its push service gave it. Another address takes the place of the one before.", takes: Subscription{}}, s.ring)
-	serve(s, m, pages, "DELETE /api/v1/push/{id}", about{id: "hush", says: "Has none come to a device any more; `this` is whoever asks.", path: idOf}, s.hushDevice)
+	serve(s, m, pages, "DELETE /api/v1/push/{id}", about{proof: true, alone: func(r *http.Request) bool { return r.PathValue("id") == "this" }, id: "hush", says: "Has none come to a device any more; `this` is whoever asks.", path: idOf}, s.hushDevice)
 	serve(s, m, pages, "POST /api/v1/push/test", about{id: "testPush", says: "Sends one to this browser, and answers whether its push service took it."}, s.testPush)
+	serve(s, m, mine, "POST /api/v1/push/app", about{id: "ringApp", says: "An iPhone app says where it is reached while it is closed: the address that the dashboard it was installed from gave it. Send it at each launch: the last one counts, and it goes with the API token it came with. `kind`: device, notifications (what it is when left out), with the `keys` they are sealed with; activity, one Live Activity that is shown, with its `about`; activity_start, lets the dashboard start one for a release. `wants` are the kinds of notices it wants, or for activity_start `run`; left out, all.", takes: AppIn{}}, s.appRing)
+	serve(s, m, mine, "DELETE /api/v1/push/app", about{id: "hushApp", says: "It is not reached there any more. Also right where it never was.", takes: AppOut{}}, s.appHush)
+	serve(s, m, mine, "POST /api/v1/push/app/test", about{id: "testApp", says: "Sends the test to the iPhones that were registered with this token, and answers when their dashboard has. Once in five seconds."}, s.appTest)
 	serve(s, m, mine, "GET /api/v1/audit", about{id: "audit", says: "What was done here, newest first."}, func(http.ResponseWriter, *http.Request) ([]Entry, error) { return s.store.Audit(200), nil })
 	description := openAPI(s.api)
-	m.Handle("GET /api/v1/openapi.json", s.json(func(http.ResponseWriter, *http.Request) (any, error) { return description, nil }, open))
+	m.Handle("GET /api/v1/openapi.json", s.json(func(http.ResponseWriter, *http.Request) (any, error) { return description, nil }, open, about{}))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { fail(w, say{404, "there is nothing at this address", 0}) })
 	s.guestRoutes(m)
 	m.Handle("/", s.web)
-	s.itself = m
+	s.itself, s.notify.itself = m, m
 	return protect(m)
 }
 
@@ -244,14 +252,30 @@ func plain(w http.ResponseWriter, status int, text string) {
 	fmt.Fprintln(w, text)
 }
 
+// bodyLasts is how long a body may take to arrive. Who asks is looked at once it is there, and a request that is held open
+// for hours is no way around that.
+const bodyLasts = 10 * time.Second
+
+// inTime reads a body of at most so many bytes, in its time. What comes after it, a stream for hours, has as long as it takes.
+func inTime(w http.ResponseWriter, r *http.Request, most int64) ([]byte, error) {
+	c := http.NewResponseController(w)
+	timed := c.SetReadDeadline(time.Now().Add(bodyLasts)) == nil // (not where the program asks itself)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, most))
+	if timed && err == nil {
+		err = c.SetReadDeadline(time.Time{})
+	}
+	return body, err
+}
+
 // Wrong is every answer that is not what was asked for: a word for a program, and a sentence for the owner.
 type Wrong struct {
 	Error Refused `json:"error"`
 }
 
 type Refused struct {
-	Code    string `json:"code" one:"signed_out,wrong,not_there,not_so,moved_on,no_github,github_refused,github_down,wait,bad_request,other_site,browser_only"`
+	Code    string `json:"code" one:"signed_out,wrong,not_there,not_so,moved_on,no_github,github_refused,github_down,wait,bad_request,other_site,browser_only,app_only,needs_proof,wrong_passcode,no_passcode"`
 	Message string `json:"message"`
+	Wrong   *bool  `json:"wrong,omitempty"` // with `wait`, and a token's passcode: whether it was looked at, and wrong
 }
 
 var (
@@ -281,6 +305,14 @@ func fail(w http.ResponseWriter, err error) {
 		code = "moved_on"
 	case errors.Is(err, errBrowserOnly):
 		code = "browser_only"
+	case errors.Is(err, errAppOnly):
+		code = "app_only"
+	case errors.Is(err, errProof):
+		code = "needs_proof"
+	case errors.Is(err, errNotThatOne):
+		code = "wrong_passcode"
+	case errors.Is(err, errNoPasscode):
+		code = "no_passcode"
 	case errors.Is(err, errWrong), errors.Is(err, errKey):
 		code = "wrong"
 	case errors.Is(err, errNoApp):
@@ -297,7 +329,12 @@ func fail(w http.ResponseWriter, err error) {
 		w.Header().Set("Retry-After", strconv.Itoa(e.wait))
 	}
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(Wrong{Refused{code, sentence(err.Error())}})
+	out := Wrong{Refused{Code: code, Message: sentence(err.Error())}}
+	var tried heldBack
+	if errors.As(err, &tried) {
+		out.Error.Wrong = &tried.wrong
+	}
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 // sentence is what is shown: it begins with a capital letter and ends with a stop. (But for a name, which stays.)
@@ -314,23 +351,51 @@ func sentence(text string) string {
 	return text
 }
 
-func (s *Server) json(h handler, d door) http.Handler {
+// passed says that this program asks itself, for an agent (mcp.go).
+func passed(r *http.Request) bool { _, is := r.Context().Value(whoIs{}).(who); return is }
+
+func (s *Server) json(h handler, d door, a about) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !sameSite(r) {
 			fail(w, say{403, "This request came from another site.", 0})
 			return
 		}
-		if d != open && !s.signedIn(r) {
-			fail(w, errSignedOut)
-			return
+		if d != open {
+			if err := s.notIn(r); err != nil {
+				fail(w, err)
+				return
+			}
 		}
 		// (not a 401: an app would take that for the end of its token. What is open to change is the way in.)
 		word, cookie := token(r)
-		if _, passed := r.Context().Value(whoIs{}).(who); (passed || word != "" && !cookie) && (d == pages || d == open && r.Method != http.MethodGet) {
+		asks := passed(r) || word != "" && !cookie
+		kept := asks && (d == pages || d == open && r.Method != http.MethodGet)
+		if kept && (passed(r) || !a.proof || a.alone != nil && a.alone(r)) {
 			fail(w, errBrowserOnly)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		if r.Method != http.MethodGet {
+			body, err := inTime(w, r, 1<<20)
+			if err != nil {
+				fail(w, say{400, "The request's body cannot be read.", 0})
+				return
+			}
+			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+			// Whoever asks may have been shut out while it came. (Where the door is open to anyone, a token that was stopped
+			// comes this far.)
+			if d != open || kept {
+				if err := s.notIn(r); err != nil {
+					fail(w, err)
+					return
+				}
+			}
+		}
+		if kept {
+			if err := s.proven(r); err != nil {
+				fail(w, err)
+				return
+			}
+		}
 		out, err := h(w, r)
 		if err != nil {
 			fail(w, err)
@@ -1219,11 +1284,18 @@ func cameFrom(r *http.Request) string {
 }
 
 func (s *Server) done(r *http.Request, action, target string, err error) {
+	me, _ := s.who(r)
+	s.did(me, r, action, target, err)
+}
+
+// did is the same where whoever did it is nobody any more: a token that stopped itself.
+func (s *Server) did(me who, r *http.Request, action, target string, err error) {
 	e := Entry{At: time.Now().UTC(), Action: action, Target: target, From: cameFrom(r)}
-	if who, err := s.who(r); err == nil && who.token != nil {
-		e.By = who.token.Name
-	} else if err == nil && who.agent != nil {
-		e.By = who.agent.Name
+	switch {
+	case me.token != nil:
+		e.By = me.token.Name
+	case me.agent != nil:
+		e.By = me.agent.Name
 	}
 	if err != nil {
 		e.Error = err.Error()
@@ -1614,13 +1686,16 @@ func wholePage(files http.FileSystem, name string) ([]byte, error) {
 
 // Instance is what anyone may know of this server, and all a client needs to begin from its address.
 type Instance struct {
-	Name       string `json:"name"`        // always standards
-	Version    string `json:"version"`     // another one after each deployment
-	APIVersion int    `json:"api_version"` // of /api/v1: it grows, and never takes away or changes a meaning
-	Configured bool   `json:"configured"`  // it has been set up
+	Name       string   `json:"name"`        // always standards
+	Version    string   `json:"version"`     // another one after each deployment
+	APIVersion int      `json:"api_version"` // of /api/v1: it grows, and never takes away or changes a meaning
+	Configured bool     `json:"configured"`  // it has been set up
+	PushKey    string   `json:"push_key"`    // what an iPhone app names to its relay: only who signs with it rings the phone
+	Proof      []string `json:"proof"`       // what a token may send for what it may not do alone
 }
 
 func (s *Server) instance(_ http.ResponseWriter, _ *http.Request) (Instance, error) {
 	v, err := s.store.Settings()
-	return Instance{"standards", version(), 1, v.Passcode != ""}, err
+	key, kerr := s.notify.pushPublic()
+	return Instance{"standards", version(), 1, v.Passcode != "", key, []string{"passcode"}}, errors.Join(err, kerr)
 }

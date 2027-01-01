@@ -220,8 +220,29 @@ A server on this computer (`http://localhost:3000`) can be asked by what is buil
 An app without a server works the same way. One with a server:
 
 - **Answers the version before too.** An iPhone may be weeks behind: no answer changes its meaning, and what the server cannot serve any more it says, so that the app can show its update.
-- **Pushes to the name the app gives.** The app sends its push token together with `Bundle.main.bundleIdentifier`; that name is the topic, so a preview gets a preview's pushes. Always Apple's production address, `api.push.apple.com`, also for previews.
+- **Rings the app through the dashboard**, with Web Push and no key of Apple's ([below](#notifications-while-an-app-is-closed)).
 - **Lets passkeys in**, with `passkeys` declared: `/.well-known/apple-app-site-association` names the app and its preview, with your team at Apple (`webcredentials.apps`).
 - **Knows nothing of installing.** Versions, links and iPhones are the dashboard's.
+
+### Notifications while an app is closed
+
+Apple takes a notification only from whoever has the key of the app's maker. That key is yours, and your dashboard alone has it: `standards setup iphone` asks for it, and Enter goes on without. The servers of your apps, also those of people you share one with, need none. For them an app is one more Web Push subscription.
+
+1. **The app asks the dashboard for an address**, with what is signed into it (`StandardsUpdates`, `StandardsKey`), at each launch and whenever iOS gives another token:
+
+   ```
+   POST <StandardsUpdates>/push        Authorization: Bearer <StandardsKey>
+   {"phone": "<identifierForVendor>", "model": "iPhone18,1", "build": 41, "version": "1.6.0", "kind": "device", "token": "<hexadecimal>",
+    "topic": "<Bundle.main.bundleIdentifier>", "sender": "<the server's public key for Web Push>", "endpoint": "<the address it has already, or null>"}
+   {"endpoint": "https://ci.example.com/hooks/apps/push/…"}
+   ```
+
+   `kind` is `device`, or for Live Activities `activity_start` (the push-to-start token) and `activity` (one that is shown). A `409` says `why`: `off`, there is no key from Apple; `unknown`, standards does not know this iPhone yet, as with updates. Ask again at the next launch. A `403`, `closed`: the app is not shared with it any more. `DELETE` with the `endpoint` gives it back.
+
+2. **It gives that to its server** as a browser gives its subscription, with a P-256 key and 16 random bytes that it made (`p256dh`, `auth`) and keeps where its notification service finds them (`shared`).
+
+3. **The server sends Web Push** to it: sealed (`aes128gcm`, at most 2,800 bytes), signed with its own key (VAPID), with `TTL`, `Urgency` and `Topic`. `Urgency: high` breaks through a Focus where the app has `rights = ["urgent"]`. `410` means that the address is no more. To an activity it sends Apple's `{"aps": {"event": …}}` as JSON, with the same signature.
+
+4. **`Notifications/` opens it**: `sealed` beside `aps` is what the server sealed, as base64url. Until then, and where it cannot, "Something new. Open the app to see it." stands under the app's name.
 
 And the app: data of a newer version that it does not know is kept as it is and never written over, so that going back is safe.

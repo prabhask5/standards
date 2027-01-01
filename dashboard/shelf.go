@@ -32,6 +32,8 @@ import (
 //	/hooks/apps/ci/…             runs of standards, by GitHub's word
 //	/hooks/apps/i/<link>/…       what iOS fetches: a link is good for ten minutes
 //	/hooks/apps/u/<app>          what an app asks when it opens, with the key that was signed into it
+//	/hooks/apps/u/<app>/push     and for the address where its own server rings it (relay.go)
+//	/hooks/apps/push/<address>   which that one uses
 //	/hooks/apps/add/<invite>     the profile that asks an iPhone who it is, and its answer
 
 const (
@@ -636,6 +638,17 @@ func (s *Server) appsCI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, some{})
+	case r.Method == "POST" && what == "push-key":
+		var in AppleKept
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
+			plain(w, 400, "not a key")
+			return
+		}
+		if err := s.appleKeyComes(in); err != nil {
+			refuses(err.Error())
+			return
+		}
+		reply(w, some{})
 	case r.Method == "POST" && what == "signed":
 		said, ok := stated(r)
 		if !ok {
@@ -789,7 +802,7 @@ func (s *Server) appsWork() some {
 		}
 		apps = append(apps, some{"id": a.ID, "number": a.Number, "repo": a.Repo, "name": a.Name, "ended": a.Ended, "builds": a.Builds, "built": built, "versions": versions, "previews": previews, "phones": h.phonesOf(a.ID), "mine": mine})
 	}
-	return some{"apple": h.Apple, "phones": phones, "wanted": wanted, "apps": apps}
+	return some{"apple": h.Apple, "push": s.notify.apple.called(), "push_refused": s.notify.apple.refusal(), "phones": phones, "wanted": wanted, "apps": apps}
 }
 
 func notNil[T any](x []T) []T {
@@ -1364,7 +1377,7 @@ func (s *Server) phoneInvite(_ http.ResponseWriter, r *http.Request) (PhoneInvit
 		return PhoneInvite{}, err
 	}
 	word, until := random(24), time.Now().Add(inviteLasts).UTC()
-	err = s.shelves(func(h *shelf) error { h.Invites[word] = shelfInvite{Until: until, Browser: me.browser.ID}; return nil })
+	err = s.shelves(func(h *shelf) error { h.Invites[word] = shelfInvite{Until: until, Browser: me.id()}; return nil })
 	return PhoneInvite{s.address + hooksOfTheApp + "/add/" + word, until}, err
 }
 
@@ -1517,7 +1530,7 @@ func (s *Server) phoneChange(_ http.ResponseWriter, r *http.Request) (Phones, er
 			p.Name = string([]rune(name)[:min(40, len([]rune(name)))])
 		}
 		if in.This {
-			h.On[me.browser.ID] = p.ID
+			h.On[me.id()] = p.ID
 		}
 		return nil
 	})
@@ -1590,8 +1603,8 @@ func (s *Server) appInstall(_ http.ResponseWriter, r *http.Request) (AppLink, er
 	word := ""
 	err = s.shelves(func(h *shelf) error {
 		phone := ""
-		if me.browser != nil {
-			phone = h.On[me.browser.ID]
+		if me.id() != "" {
+			phone = h.On[me.id()]
 		}
 		if h.app(r.PathValue("id")) == nil {
 			return errNotThere
@@ -1663,6 +1676,9 @@ func (s *Server) appRoutes(m *http.ServeMux) {
 	m.HandleFunc(hooksOfTheApp+"/ci/{what}/{more}", s.appsCI)
 	m.HandleFunc("GET "+hooksOfTheApp+"/i/{link}/{what}", s.appsFetch)
 	m.HandleFunc("POST "+hooksOfTheApp+"/u/{app}", s.appAsks)
+	m.HandleFunc("POST "+hooksOfTheApp+"/u/{app}/push", s.relayJoin)
+	m.HandleFunc("DELETE "+hooksOfTheApp+"/u/{app}/push", s.relayLeave)
+	m.HandleFunc("POST "+hooksOfTheApp+"/push/{key}", s.relayTakes)
 	m.HandleFunc("GET "+hooksOfTheApp+"/add/{invite}", s.phoneProfile)
 	m.HandleFunc("POST "+hooksOfTheApp+"/add/{invite}", s.phoneAnswers)
 	m.HandleFunc("GET "+hooksOfTheApp+"/added", s.phoneAdded)

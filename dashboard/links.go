@@ -89,8 +89,8 @@ var pictureTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", 
 
 // picture answers with one of a repository's, as it is at a commit.
 func (s *Server) picture(w http.ResponseWriter, r *http.Request) {
-	if !s.signedIn(r) {
-		fail(w, errSignedOut)
+	if err := s.notIn(r); err != nil {
+		fail(w, err)
 		return
 	}
 	repo, err := s.known(repoOf(r))

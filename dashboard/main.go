@@ -72,6 +72,11 @@ func run() error {
 		}
 	}()
 	go func() {
+		for t := range time.Tick(5 * time.Second) {
+			s.lookActivities(t)
+		}
+	}()
+	go func() {
 		for range time.Tick(anywayEvery) {
 			s.keepAnyway(ctx)
 			s.keepGate(ctx)

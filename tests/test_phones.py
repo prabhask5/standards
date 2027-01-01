@@ -50,16 +50,19 @@ class Setup(unittest.TestCase):
             return {"secrets": [{"name": n} for n in self.kept]}
         if path.endswith("deployment-branch-policies"):
             return {"branch_policies": [{"name": b["name"]} for m, p, b in self.sent if p.endswith("deployment-branch-policies")]}
-        if path.endswith("APPLE_MEMBERSHIP"):
-            if "APPLE_MEMBERSHIP" not in self.kept:
+        if "/actions/variables/" in path:
+            if (name := path.rpartition("/")[2]) not in self.kept:
                 raise github.Error(404, "Not Found")
-            return {"value": self.kept["APPLE_MEMBERSHIP"]}
+            return {"value": self.kept[name]}
         if path == "user":
             return {"email": None}
         return {"permissions": {"admin": self.admin}, "default_branch": "main"}
 
     def call(self, method, path, body=None):
-        if "/secrets/" in path:
+        if method == "DELETE":
+            if self.kept.pop(path.rpartition("/")[2], None) is None:
+                raise github.Error(404, "Not Found")
+        elif "/secrets/" in path:
             self.kept[path.rpartition("/")[2]] = self.box[1](body["encrypted_value"])
             self.asked.append(path)
         elif "/actions/variables" in path:
@@ -82,7 +85,7 @@ class Setup(unittest.TestCase):
         self.out, self.err = out.getvalue(), err.getvalue()
         return code
 
-    GOOD = [ISSUER, None, "December 26, 2027"]
+    GOOD = [ISSUER, None, "December 26, 2027", ""]  # (the last: without notifications)
 
     def good(self):
         return [str(self.file).replace(" ", "\\ ") if a is None else a for a in self.GOOD]
@@ -90,7 +93,7 @@ class Setup(unittest.TestCase):
     def test_from_nothing_to_keys_that_sign(self):
         self.assertEqual(self.run_(*self.good()), 0, self.out + self.err)
         self.assertEqual(self.answers, [])
-        self.assertEqual({k: v for k, v in self.kept.items() if k != "APPLE_SIGNING_KEY"}, {"APPLE_ISSUER": ISSUER, "APPLE_KEY_ID": "ABCDE12345", "APPLE_KEY": self.key, "APPLE_MEMBERSHIP": "2027-12-26"})
+        self.assertEqual({k: v for k, v in self.kept.items() if k != "APPLE_SIGNING_KEY"}, {"APPLE_ISSUER": ISSUER, "APPLE_KEY_ID": "ABCDE12345", "APPLE_KEY": self.key, "APPLE_MEMBERSHIP": "2027-12-26", "APPLE_PUSH_KEY_ID": "none"})
         self.assertIn("BEGIN PRIVATE KEY", self.kept["APPLE_SIGNING_KEY"])
         self.assertTrue(all("/environments/iphone/secrets/" in a for a in self.asked))
         self.assertEqual([(m, p.rpartition("/")[2]) for m, p, _ in self.sent], [("PUT", "iphone"), ("POST", "deployment-branch-policies"), ("POST", "dispatches")])
@@ -112,10 +115,33 @@ class Setup(unittest.TestCase):
         note = self.dir / "note.txt"
         note.write_text("hello")
         good = self.good()
-        self.assertEqual(self.run_("ABCDE12345", ISSUER, "/nowhere", str(note), str(other), *good[:2], "soon", "February 30, 2027", "26 Dec 2027"), 0, self.out + self.err)
+        self.assertEqual(self.run_("ABCDE12345", ISSUER, "/nowhere", str(note), str(other), *good[:2], "soon", "February 30, 2027", "26 Dec 2027", ""), 0, self.out + self.err)
         for reason in ("not an Issuer ID", "no file at that place", "not the key Apple gave", "Apple refuses the key", "not a day like", "no such day"):
             self.assertIn(reason, self.out)
         self.assertEqual((self.kept["APPLE_KEY"], self.kept["APPLE_MEMBERSHIP"]), (self.key, "2027-12-26"))
+
+    def test_the_key_for_notifications_is_optional_and_can_be_taken_back(self):
+        self.assertEqual(self.run_(*self.good()), 0)
+        self.assertIn("rings your iPhone apps for", " ".join(self.out.split()))
+        file = self.dir / "AuthKey_PUSH123456.p8"
+        file.write_text(self.key)
+        other = self.dir / "AuthKey_RSA1234567.p8"
+        other.write_text(fake.openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048").decode())
+        named = self.dir / "key.p8"
+        named.write_text(self.key)
+        self.assertEqual(self.run_(*self.good()[:3], str(other), str(file), "my team", "TEAM123456", again=True), 0, self.out + self.err)
+        self.assertEqual([self.kept[k] for k in ("APPLE_PUSH_KEY", "APPLE_PUSH_KEY_ID", "APPLE_TEAM_ID")], [self.key, "PUSH123456", "TEAM123456"])
+        self.assertIn("holds no key of Apple's", self.out)
+        self.assertIn("ten capital letters", self.out)
+        self.assertNotIn(self.key, self.out + self.err)
+        self.assertTrue(any(a.endswith("/environments/iphone/secrets/APPLE_PUSH_KEY") for a in self.asked))
+        self.assertEqual(self.run_(), 0)
+        self.assertEqual(self.questions, [])
+        self.assertEqual(self.run_(*self.good()[:3], str(named), "ABCDEFGHIJ", "TEAM123456", again=True), 0)
+        self.assertEqual(self.kept["APPLE_PUSH_KEY_ID"], "ABCDEFGHIJ")
+        self.assertEqual(self.run_(*self.good(), again=True), 0)
+        self.assertIn("Enter takes the key away", self.questions[-1][0])
+        self.assertEqual((self.kept.get("APPLE_PUSH_KEY"), self.kept["APPLE_PUSH_KEY_ID"]), (None, "none"))
 
     def test_it_stops_where_somebody_else_has_to_do_something(self):
         self.admin = False
