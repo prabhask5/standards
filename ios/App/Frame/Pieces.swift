@@ -259,15 +259,6 @@ extension Row where Lead == EmptyView {
       title, lines, mono: mono, go: go, lead: { EmptyView() }, state: state, end: end)
   }
 }
-extension Row where Lead == EmptyView, State == EmptyView {
-  init(
-    _ title: String, _ lines: [String] = [], mono: Bool = false, go: (() -> Void)? = nil,
-    @ViewBuilder end: () -> End
-  ) {
-    self.init(
-      title, lines, mono: mono, go: go, lead: { EmptyView() }, state: { EmptyView() }, end: end)
-  }
-}
 extension Row where Lead == EmptyView, End == EmptyView {
   init(
     _ title: String, _ lines: [String] = [], mono: Bool = false, go: (() -> Void)? = nil,

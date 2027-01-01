@@ -37,7 +37,7 @@ extension Desk {
   private func begin<A>(
     _ deed: Deed<A>, done: String?, undo: (() -> Void)?, then: (@MainActor (A) -> Void)?
   ) {
-    if deed.needsPasscode, deed.passcode == nil {
+    if deed.needsPasscode {
       return proves(deed, done: done, undo: undo, then: then)
     }
     Task {

@@ -524,7 +524,7 @@ struct MergingPage: View {
             Flip("Minor updates", it.autoMinor) { .autoMinor($0) }
           }
         }
-        if let on = it.review { review(on) }
+        review(it.review)
         anyway(it, repos.value ?? [])
       } else {
         NotRead(page: page, rows: 3)

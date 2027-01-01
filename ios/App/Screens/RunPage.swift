@@ -434,8 +434,7 @@ struct FailureView: View {
       } label: {
         VStack(alignment: .leading, spacing: 3) {
           Text(it.name).type(16, 680).foregroundStyle(Paint.ink)
-          (Text(it.suite)
-            + Text(it.file.map { ", \($0)" + (it.line.map { ":\($0)" } ?? "") } ?? ""))
+          Text(it.suite + (it.file.map { ", \($0)" + (it.line.map { ":\($0)" } ?? "") } ?? ""))
             .type(13.5).foregroundStyle(Paint.soft)
         }
         .multilineTextAlignment(.leading)

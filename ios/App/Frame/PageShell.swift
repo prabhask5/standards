@@ -16,7 +16,7 @@ extension EnvironmentValues {
   /// How much of the screen the keyboard takes.
   @Entry var keyboard = 0.0
   /// A field that is typed into is brought over the keyboard.
-  @Entry var reveal: @MainActor (AnyHashable) -> Void = { _ in }
+  @Entry var reveal = Reveal()
 }
 
 /// What the round button at a page's right has.
@@ -27,6 +27,21 @@ struct PageChoice: Identifiable {
   var id: String { words }
   init(_ words: String, _ sign: String, act: @escaping () -> Void) {
     (self.words, self.sign, self.act) = (words, sign, act)
+  }
+}
+
+/// Brings a field over the keyboard. It is the same as long as the page is.
+struct Reveal: Equatable {
+  var leaf = -1
+  var way: ScrollViewProxy?
+  static func == (a: Reveal, b: Reveal) -> Bool { a.leaf == b.leaf }
+  func callAsFunction(_ field: Namespace.ID) {
+    guard let way else { return }
+    Task {
+      // (the keyboard is on its way)
+      try? await Task.sleep(for: .milliseconds(280))
+      withAnimation(.smooth(duration: 0.25)) { way.scrollTo(field, anchor: .center) }
+    }
   }
 }
 
@@ -74,13 +89,7 @@ struct Page<Hero: View, Under: View, Content: View>: View {
 
   var body: some View {
     ScrollViewReader { way in
-      scroll.environment(\.reveal) { field in
-        Task {
-          // (the keyboard is on its way)
-          try? await Task.sleep(for: .milliseconds(280))
-          withAnimation(.smooth(duration: 0.25)) { way.scrollTo(field, anchor: .center) }
-        }
-      }
+      scroll.environment(\.reveal, Reveal(leaf: leaf, way: way))
     }
   }
 

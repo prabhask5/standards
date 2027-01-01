@@ -85,7 +85,7 @@ struct SettingsPage: View {
     let kinds = [it.autoPatch ? "patch" : nil, it.autoMinor ? "minor" : nil].compactMap { $0 }
     let first =
       kinds.isEmpty ? "Nothing" : "Dependabot’s \(kinds.joined(separator: " and ")) updates"
-    return it.review == true ? first + "; every change is reviewed" : first
+    return it.review ? first + "; every change is reviewed" : first
   }
 }
 
@@ -281,7 +281,7 @@ private struct NotificationsPage: View {
             "On this iPhone", ringer.stand == .on, works: ringer.isAtWork, off: desk.far
           ) { on in
             Task {
-              do {
+              do throws(Ringer.Silent) {
                 if on { try await ringer.turnsOn() } else { try await ringer.off() }
               } catch { desk.refused(error.why) }
             }
@@ -298,7 +298,7 @@ private struct NotificationsPage: View {
       if ringer.stand == .on {
         Key("Send a test", doing: "Sending…", works: ringer.isTesting, off: desk.far) {
           Task {
-            do { try await ringer.test() } catch { desk.refused(error.why) }
+            do throws(Ringer.Silent) { try await ringer.test() } catch { desk.refused(error.why) }
           }
         }
         .padding(.horizontal, 14).padding(.top, 12)

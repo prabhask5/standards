@@ -999,7 +999,7 @@
   }
 
   /// The smallest PNG there is: nothing in it is packed.
-  enum Pixels {
+  nonisolated enum Pixels {
     static func png(_ width: Int, _ height: Int, _ colour: (Int, Int) -> (UInt8, UInt8, UInt8))
       -> Data
     {
@@ -1048,7 +1048,7 @@
     }
   }
 
-  extension JSON {
+  nonisolated extension JSON {
     /// Writes one value of an object, or takes it away.
     fileprivate subscript(set key: String) -> JSON? {
       get { self[key] }
@@ -1063,7 +1063,7 @@
   // swift-format-ignore-file
 
   /// What the invented dashboard answers, each on a line of its own: the address, a tab, the answer.
-  enum Contents {
+  nonisolated enum Contents {
     /// When it was so: every time in it is moved to where it lies from now.
     static let at = "2027-01-01T03:28:30.527Z"
     static let all = ##"""
