@@ -633,7 +633,7 @@ func (s *Server) guestManifest(w http.ResponseWriter, r *http.Request) {
 	s.shelfHas(func(h *shelf) { owner = h.Owner })
 	w.Header().Set("Content-Type", "application/manifest+json")
 	w.Header().Set("Cache-Control", "no-store")
-	reply(w, some{"name": "Apps from " + cmp.Or(owner, "a friend"), "short_name": "Apps", "id": "/get/" + code, "start_url": "/get/" + code + "?k=" + k, "scope": "/get/", "display": "standalone",
+	reply(w, some{"name": "Apps from " + cmp.Or(owner, "a friend"), "short_name": "Apps", "id": "/get/" + code, "start_url": "/get/" + code + "?k=" + k, "scope": "/get/", "display": "standalone", "orientation": "portrait",
 		"background_color": "#0f1718", "theme_color": "#0f1718", "icons": []some{{"src": "/get/icon.png", "sizes": "180x180", "type": "image/png"}}})
 }
 

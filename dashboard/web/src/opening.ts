@@ -1,6 +1,5 @@
 // How the app opens: the line of its icon is laid, the signal goes up, and the train takes one in. Every moment is
 // drawn from the time alone. The page behind it is made meanwhile and waits for nothing.
-import { BASE } from "./mode";
 import { still } from "./motion";
 
 const END = 2700;
@@ -201,10 +200,10 @@ export function moment(x: CanvasRenderingContext2D, ms: number, W: number, H: nu
 }
 
 /** Plays it over the page. A tap or a key ends it, and presses nothing of what is behind. */
-export function plays(): Promise<void> {
+export function plays(begun?: HTMLCanvasElement): Promise<void> {
   if (still()) return Promise.resolve();
   return new Promise((done) => {
-    const at = document.createElement("canvas");
+    const at = begun ?? document.createElement("canvas");
     at.className = "opening";
     at.setAttribute("aria-hidden", "true");
     const x = at.getContext("2d");
@@ -226,7 +225,8 @@ export function plays(): Promise<void> {
       draws();
     };
     fits();
-    document.body.append(at);
+    at.style.background = "";
+    if (!begun) document.body.append(at);
     let began = 0;
     const ends = (e?: Event) => {
       if (e?.type === "keydown" && ["Tab", "Escape", "Enter", " "].includes((e as KeyboardEvent).key)) e.preventDefault();
@@ -252,17 +252,8 @@ export function plays(): Promise<void> {
   });
 }
 
-/** Only when the app is started: from the Home Screen, or at its first page in a new tab. Not when a tab is loaded again,
- *  and not for whoever follows a link to one of its pages. */
+/** Goes on with the opening that the page began before the app was there (public/first.js). */
 export function opens(): void {
-  const SEEN = "standards-opened";
-  try {
-    if (sessionStorage.getItem(SEEN)) return;
-    sessionStorage.setItem(SEEN, "1");
-  } catch {
-    return;
-  }
-  const app = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
-  if (still() || document.hidden || (!app && (location.pathname !== (BASE || "/") || document.referrer))) return;
-  void plays();
+  const begun = document.querySelector<HTMLCanvasElement>("canvas.opening");
+  if (begun) void plays(begun);
 }

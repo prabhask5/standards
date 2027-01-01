@@ -154,6 +154,11 @@ async function plays(page: Page, i: number, name: string) {
   }
 }
 
+test("no two movements have the same name", () => {
+  // The later one counts in the whole page, and the other is never seen.
+  expect(MOVES.filter((name, i) => MOVES.indexOf(name) !== i)).toEqual([]);
+});
+
 test("a journey has four to eight parts, and the line was cut by how long they really take", () => {
   const lengths = JSON.parse(read("demo/lengths.json")) as Record<"phone" | "computer", Record<string, number[]>>;
   const source = read("demo/journeys.ts");
