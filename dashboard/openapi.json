@@ -1,6 +1,17 @@
 {
   "components": {
     "schemas": {
+      "": {
+        "properties": {
+          "passcode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "passcode"
+        ],
+        "type": "object"
+      },
       "After": {
         "properties": {
           "fixed": {
@@ -229,6 +240,44 @@
         ],
         "type": "object"
       },
+      "AppIn": {
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/PushKeys"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "device",
+                  "activity",
+                  "activity_start"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "wants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "endpoint"
+        ],
+        "type": "object"
+      },
       "AppInstall": {
         "properties": {
           "pull": {
@@ -246,6 +295,17 @@
         },
         "required": [
           "link"
+        ],
+        "type": "object"
+      },
+      "AppOut": {
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint"
         ],
         "type": "object"
       },
@@ -286,6 +346,36 @@
           "title",
           "at",
           "ready"
+        ],
+        "type": "object"
+      },
+      "AppTested": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "integer"
+          },
+          "sent": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sent",
+          "failed",
+          "removed",
+          "error"
         ],
         "type": "object"
       },
@@ -1294,6 +1384,15 @@
           "name": {
             "type": "string"
           },
+          "proof": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "push_key": {
+            "type": "string"
+          },
           "version": {
             "type": "string"
           }
@@ -1302,7 +1401,9 @@
           "name",
           "version",
           "api_version",
-          "configured"
+          "configured",
+          "push_key",
+          "proof"
         ],
         "type": "object"
       },
@@ -3828,7 +3929,11 @@
                   "wait",
                   "bad_request",
                   "other_site",
-                  "browser_only"
+                  "browser_only",
+                  "app_only",
+                  "needs_proof",
+                  "wrong_passcode",
+                  "no_passcode"
                 ],
                 "type": "string"
               },
@@ -3839,6 +3944,9 @@
           },
           "message": {
             "type": "string"
+          },
+          "wrong": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5273,6 +5381,9 @@
                 "type": "null"
               }
             ]
+          },
+          "this": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5280,7 +5391,8 @@
           "name",
           "begin",
           "made",
-          "seen"
+          "seen",
+          "this"
         ],
         "type": "object"
       },
@@ -5313,6 +5425,9 @@
               }
             ]
           },
+          "this": {
+            "type": "boolean"
+          },
           "token": {
             "type": "string"
           }
@@ -5323,6 +5438,7 @@
           "begin",
           "made",
           "seen",
+          "this",
           "token",
           "address"
         ],
@@ -5507,6 +5623,15 @@
           "failed",
           "pulls"
         ],
+        "type": "object"
+      },
+      "WithProof": {
+        "properties": {
+          "proof": {
+            "$ref": "#/components/schemas/"
+          }
+        },
+        "required": [],
         "type": "object"
       },
       "Words": {
@@ -5702,19 +5827,19 @@
         "summary": "Lets it in, or not, and to what. Answers where the browser has to go next."
       }
     },
-    "/api/v1/agents/{id}": {
-      "delete": {
-        "operationId": "dropAgent",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
+    "/api/v1/agents/read": {
+      "post": {
+        "operationId": "agentsForApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
             }
-          }
-        ],
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -5729,6 +5854,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5742,10 +5887,94 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Disconnects one, at once."
+        "summary": "The same as `GET agents`, for a token: a GET has no body, and the passcode goes nowhere else.",
+        "x-proof": "passcode"
+      }
+    },
+    "/api/v1/agents/{id}": {
+      "delete": {
+        "operationId": "dropAgent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Disconnects one, at once.",
+        "x-proof": "passcode"
       },
       "put": {
         "operationId": "changeAgent",
@@ -5763,7 +5992,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AgentMay"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentMay"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithProof"
+                  }
+                ]
               }
             }
           },
@@ -5783,6 +6019,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5796,10 +6052,14 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "What one may do from now on."
+        "summary": "What one may do from now on.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/audit": {
@@ -5836,6 +6096,16 @@
     "/api/v1/devices": {
       "delete": {
         "operationId": "signOutEverywhere",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -5846,6 +6116,26 @@
               }
             },
             "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
           },
           "default": {
             "content": {
@@ -5860,10 +6150,14 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Signs every browser out, this one too. Tokens go on working."
+        "summary": "Signs every browser out, this one too. Tokens go on working.",
+        "x-proof": "passcode"
       },
       "get": {
         "operationId": "devices",
@@ -5900,19 +6194,19 @@
         "summary": "The browsers that are signed in, whoever asks first."
       }
     },
-    "/api/v1/devices/{id}": {
-      "delete": {
-        "operationId": "signOutDevice",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
+    "/api/v1/devices/read": {
+      "post": {
+        "operationId": "devicesForApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
             }
-          }
-        ],
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -5927,6 +6221,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5940,10 +6254,94 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Signs one out."
+        "summary": "The same as `GET devices`, for a token: a GET has no body, and the passcode goes nowhere else.",
+        "x-proof": "passcode"
+      }
+    },
+    "/api/v1/devices/{id}": {
+      "delete": {
+        "operationId": "signOutDevice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Signs one out.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/github": {
@@ -6307,6 +6705,16 @@
     "/api/v1/iphones": {
       "post": {
         "operationId": "addPhone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -6317,6 +6725,26 @@
               }
             },
             "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
           },
           "default": {
             "content": {
@@ -6331,10 +6759,14 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "A profile that asks an iPhone which one it is, to open there in Safari within half an hour. It installs nothing. The browser that asks is taken to be on that iPhone."
+        "summary": "A profile that asks an iPhone which one it is, to open there in Safari within half an hour. It installs nothing. The browser that asks is taken to be on that iPhone.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/iphones/{id}": {
@@ -6350,6 +6782,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -6360,6 +6802,26 @@
               }
             },
             "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
           },
           "default": {
             "content": {
@@ -6374,10 +6836,14 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Takes one off the list. What is on it goes on opening until its signature ends."
+        "summary": "Takes one off the list. What is on it goes on opening until its signature ends.",
+        "x-proof": "passcode"
       },
       "put": {
         "operationId": "changePhone",
@@ -6395,7 +6861,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PhoneNamed"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PhoneNamed"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithProof"
+                  }
+                ]
               }
             }
           },
@@ -6412,6 +6885,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6425,10 +6918,14 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Names one, or says that this browser is on it."
+        "summary": "Names one, or says that this browser is on it.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/live": {
@@ -6506,6 +7003,16 @@
     "/api/v1/mac/allow": {
       "post": {
         "operationId": "allowMac",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -6517,7 +7024,7 @@
             },
             "description": "It is done, or here it is."
           },
-          "default": {
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -6525,30 +7032,17 @@
                 }
               }
             },
-            "description": "It was not done, and why."
-          }
-        },
-        "security": [
-          {
-            "browser": []
-          }
-        ],
-        "summary": "Says yes to what a new version of the bridge adds to its list."
-      }
-    },
-    "/api/v1/mac/connect": {
-      "post": {
-        "operationId": "connectMac",
-        "responses": {
-          "200": {
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MacLine"
+                  "$ref": "#/components/schemas/Wrong"
                 }
               }
             },
-            "description": "It is done, or here it is."
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
           },
           "default": {
             "content": {
@@ -6563,10 +7057,81 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "A line to paste into the Mac's Terminal. It connects one, once, within ten minutes."
+        "summary": "Says yes to what a new version of the bridge adds to its list.",
+        "x-proof": "passcode"
+      }
+    },
+    "/api/v1/mac/connect": {
+      "post": {
+        "operationId": "connectMac",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MacLine"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "browser": []
+          }
+        ],
+        "summary": "A line to paste into the Mac's Terminal. It connects one, once, within ten minutes.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/mac/log": {
@@ -6694,7 +7259,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MacSettings"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/MacSettings"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithProof"
+                  }
+                ]
               }
             }
           },
@@ -6711,6 +7283,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6724,10 +7316,14 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "How many iPhones at once, how many GB of its disk, whether on battery, and which repositories may not use it."
+        "summary": "How many iPhones at once, how many GB of its disk, whether on battery, and which repositories may not use it.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/mac/{action}": {
@@ -7247,7 +7843,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Choice"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Choice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithProof"
+                  }
+                ]
               }
             }
           },
@@ -7264,6 +7867,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -7276,7 +7899,8 @@
           }
         },
         "security": [],
-        "summary": "Sets the passcode, 6 to 12 digits: the first with the setup key, another with the one there is."
+        "summary": "Sets the passcode, 6 to 12 digits: the first with the setup key, another with the one there is.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/passcode/check": {
@@ -7286,7 +7910,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PasscodeIn"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PasscodeIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithProof"
+                  }
+                ]
               }
             }
           },
@@ -7303,6 +7934,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -7316,10 +7967,14 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Whether it is the passcode, for the lock of a browser that is signed in. A wrong one counts."
+        "summary": "Whether it is the passcode, for the lock of a browser that is signed in. A wrong one counts.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/passkeys": {
@@ -7431,19 +8086,19 @@
         "summary": "The question a passkey answers, once and within five minutes."
       }
     },
-    "/api/v1/passkeys/{id}": {
-      "delete": {
-        "operationId": "removePasskey",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
+    "/api/v1/passkeys/read": {
+      "post": {
+        "operationId": "passkeysForApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
             }
-          }
-        ],
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -7458,6 +8113,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -7471,10 +8146,94 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Removes one."
+        "summary": "The same as `GET passkeys`, for a token: a GET has no body, and the passcode goes nowhere else.",
+        "x-proof": "passcode"
+      }
+    },
+    "/api/v1/passkeys/{id}": {
+      "delete": {
+        "operationId": "removePasskey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PasskeyLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Removes one.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/people": {
@@ -8184,6 +8943,175 @@
         "summary": "Has notifications come to this browser, at the address its push service gave it. Another address takes the place of the one before."
       }
     },
+    "/api/v1/push/app": {
+      "delete": {
+        "operationId": "hushApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppOut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "It is not reached there any more. Also right where it never was."
+      },
+      "post": {
+        "operationId": "ringApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "An iPhone app says where it is reached while it is closed: the address that the dashboard it was installed from gave it. Send it at each launch: the last one counts, and it goes with the API token it came with. `kind`: device, notifications (what it is when left out), with the `keys` they are sealed with; activity, one Live Activity that is shown, with its `about`; activity_start, lets the dashboard start one for a release. `wants` are the kinds of notices it wants, or for activity_start `run`; left out, all."
+      }
+    },
+    "/api/v1/push/app/test": {
+      "post": {
+        "operationId": "testApp",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTested"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "summary": "Sends the test to the iPhones that were registered with this token, and answers when their dashboard has. Once in five seconds."
+      }
+    },
+    "/api/v1/push/read": {
+      "post": {
+        "operationId": "ringingForApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ringing"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "browser": []
+          }
+        ],
+        "summary": "The same as `GET push`, for a token: a GET has no body, and the passcode goes nowhere else.",
+        "x-proof": "passcode"
+      }
+    },
     "/api/v1/push/test": {
       "post": {
         "operationId": "testPush",
@@ -8230,6 +9158,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -8240,6 +9178,26 @@
               }
             },
             "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
           },
           "default": {
             "content": {
@@ -8254,10 +9212,14 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Has none come to a device any more; `this` is whoever asks."
+        "summary": "Has none come to a device any more; `this` is whoever asks.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/repos": {
@@ -8666,6 +9628,16 @@
     "/api/v1/session": {
       "delete": {
         "operationId": "signOut",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -8676,6 +9648,26 @@
               }
             },
             "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
           },
           "default": {
             "content": {
@@ -8690,10 +9682,14 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Signs this browser out."
+        "summary": "Signs this browser out.",
+        "x-proof": "passcode"
       },
       "get": {
         "operationId": "session",
@@ -9589,7 +10585,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TokenIn"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TokenIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithProof"
+                  }
+                ]
               }
             }
           },
@@ -9606,6 +10609,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -9619,10 +10642,84 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Makes one. It is said this once, and does not run out."
+        "summary": "Makes one. It is said this once, and does not run out.",
+        "x-proof": "passcode"
+      }
+    },
+    "/api/v1/tokens/read": {
+      "post": {
+        "operationId": "tokensForApp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TokenLine"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "It is done, or here it is."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "It was not done, and why."
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "browser": []
+          }
+        ],
+        "summary": "The same as `GET tokens`, for a token: a GET has no body, and the passcode goes nowhere else.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/tokens/{id}": {
@@ -9638,6 +10735,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithProof"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -9652,6 +10759,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -9665,10 +10792,14 @@
         },
         "security": [
           {
+            "token": []
+          },
+          {
             "browser": []
           }
         ],
-        "summary": "Stops one: it opens nothing any more, and its streams end at once."
+        "summary": "Stops one: it opens nothing any more, and its streams end at once.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/words": {

@@ -40,9 +40,16 @@ type rpc struct {
 
 func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	word := bearer(r)
-	me := who{agent: s.agentBy(word)}
-	if me.agent == nil && strings.HasPrefix(word, tokenBegins) {
-		me, _ = s.who(r)
+	agent, err := s.agentBy(word)
+	me := who{agent: agent}
+	if err == nil && agent == nil && strings.HasPrefix(word, tokenBegins) {
+		me, err = s.who(r)
+	}
+	if err != nil { // (no 401: a program would forget its word)
+		slog.Error("who asks cannot be looked up", "error", err)
+		w.Header().Set("Retry-After", "5")
+		toProgram(w, 503, some{"error": "temporarily_unavailable"})
+		return
 	}
 	if !me.in() || me.browser != nil {
 		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.address+`/.well-known/oauth-protected-resource"`)

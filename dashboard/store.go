@@ -106,6 +106,9 @@ func (s *Store) load(name string, into any) error {
 	return json.Unmarshal(data, into)
 }
 
+// about is how a file stands; nil where there is none.
+func (s *Store) about(name string) (fs.FileInfo, error) { return os.Stat(filepath.Join(s.dir, name)) }
+
 func (s *Store) save(name string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {

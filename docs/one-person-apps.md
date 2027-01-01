@@ -115,17 +115,34 @@ An iPhone app asks for two things: the public address and a token. From there ev
 
 - Settings, API tokens: *What is the new one for?*, *Make a token*. It is shown once, beside the address, both with a copy button. The list has each token's beginning, its name, when it was last used, and *Stop it*.
 - A token begins with letters of the app's own and `_`, does not run out, and is kept as a hash only. A stopped one ends its open streams at once.
-- It goes with every request as `Authorization: Bearer <token>`. It can do what the app does, except sign in and out, change the passcode or passkeys, and make or stop tokens.
+- It goes with every request as `Authorization: Bearer <token>`. It can do what the app does. What decides who comes in, it does only together with the passcode ([below](#a-token-with-the-passcode)).
 - `/api` and `/demo` work with nothing else open: the owner may have a sign-in in front of the rest. Nothing that `/api` needs is anywhere else, and every route in it checks for itself who asks.
 - A document of the app says, in order, how an iPhone app uses it.
+
+### A token with the passcode
+
+An iPhone app shows and does everything the web app does, the tokens, devices, passkeys and the passcode included. A token alone may lie in a script, or be found by a program, so it is refused there. An app asks for the web app's passcode on its keypad, **each time**, and sends it with that very request:
+
+```json
+{"name": "Pocket on iPhone", "proof": {"passcode": "482615"}}
+```
+
+- It is in the body and nowhere else: not in the address, not in a header. It is taken out before anything else reads the body, and is in no log, answer or file. The app never keeps it.
+- It is good for that request. Nothing is opened for the next one.
+- The token is looked at first, again once the whole request is there and its turn has come, and once more after the passcode was looked at. One that was stopped gets its 401: nothing is done and nothing is counted. A body has a limited time to arrive.
+- Without it: 403, `needs_proof`, and nothing is counted. A wrong one: 403, `wrong_passcode`, never a 401, which is a token's end. It counts with everybody's, and they are looked at one after another, so many at once are no more than five. Then 429, `wait`, whose `wrong` says whether this one had been looked at. A right one begins the count again.
+- What a `GET` keeps from a token is asked for with `POST <address>/read`, because a `GET` has no body.
+- Signing out *here* stops the token that asks, and *everywhere* signs out every browser; tokens go on. The list of tokens marks the one that asks (`this`). Changing the passcode signs nobody out.
+- What makes sense in a browser only stays a browser's (its cookie, its notifications, a new passkey, letting a program in), with the passcode too. A connected program never gets further than it was let, whatever it sends.
+- A test asks every route that a token alone may not use, without a passcode, with a wrong one and with a stopped token. A new route has to be put into one of the two lists.
 
 **`GET /api/v1/instance`** needs no token:
 
 ```json
-{"name": "example", "version": "2.1.0", "api_version": 1, "configured": true}
+{"name": "example", "version": "2.1.0", "api_version": 1, "configured": true, "proof": ["passcode"]}
 ```
 
-`configured` is whether it was set up. An app adds what a client has to know before it has a token, and nothing of the owner's.
+`configured` is whether it was set up, and `proof` what a token may send with a request for what it may not do alone. An app adds what a client has to know before it has a token, and nothing of the owner's.
 
 **Errors** have one shape. `code` is a word to act on, `message` a sentence to show. A 401 means that the token is no good any more. 429 and 503 have `Retry-After`.
 

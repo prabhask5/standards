@@ -1244,8 +1244,8 @@ func (s *Server) macPhoneOff(_ http.ResponseWriter, r *http.Request) (MacPage, e
 
 // macLooks answers with how a session's iPhone looks now, and has more of its pictures come.
 func (s *Server) macLooks(w http.ResponseWriter, r *http.Request) {
-	if !s.signedIn(r) {
-		fail(w, errSignedOut)
+	if err := s.notIn(r); err != nil {
+		fail(w, err)
 		return
 	}
 	s.lines.mu.Lock()

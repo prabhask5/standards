@@ -282,13 +282,13 @@ func (s *Server) phones() Phones {
 func (s *Server) phonesFor(r *http.Request) Phones {
 	out := s.phones()
 	me, err := s.who(r)
-	if err != nil || me.browser == nil {
+	if err != nil || me.id() == "" {
 		return out
 	}
 	s.shelf.mu.Lock()
 	defer s.shelf.mu.Unlock()
 	h, now := &s.shelf.is, time.Now()
-	out.This = h.On[me.browser.ID]
+	out.This = h.On[me.id()]
 	if out.This == "" {
 		return out
 	}
@@ -458,8 +458,8 @@ func (s *Server) phoneList(_ http.ResponseWriter, r *http.Request) (Phones, erro
 }
 
 func (s *Server) phoneIcon(w http.ResponseWriter, r *http.Request) {
-	if !s.signedIn(r) {
-		fail(w, errSignedOut)
+	if err := s.notIn(r); err != nil {
+		fail(w, err)
 		return
 	}
 	id := r.PathValue("id")
@@ -930,6 +930,7 @@ func (s *Server) phonesAgain(ctx context.Context) {
 	}()
 	for {
 		s.tidyApps(time.Now())
+		s.tidyRelay(time.Now())
 		s.watch.state.mu.RLock()
 		b := s.watch.state.Board
 		s.watch.state.mu.RUnlock()

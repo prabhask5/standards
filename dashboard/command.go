@@ -462,8 +462,8 @@ func lasted(seconds float64) string {
 
 // aFile answers with a file that came from a machine: `which` finds its name, what it is, and what it is called.
 func (s *Server) aFile(w http.ResponseWriter, r *http.Request, which func(l *line, n int) (name, kind, called string)) {
-	if !s.signedIn(r) {
-		fail(w, say{status: 401, text: "sign in first"})
+	if err := s.notIn(r); err != nil {
+		fail(w, err)
 		return
 	}
 	n, err := strconv.Atoi(r.PathValue("number"))

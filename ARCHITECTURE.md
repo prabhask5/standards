@@ -471,7 +471,7 @@ From the command and from a chat (`sharing.go`) it is the same requests as from 
 
 ### Setting it up
 
-`standards iphone setup` (`ci/standards_ci/phones.py`) is run once, by the owner, for every app there will ever be. It asks for Apple's API key and the day the membership renews, and tries each before it keeps it. What it makes: the environment `iphone` of this repository, which only the default branch may use, with Apple's keys and the signing key. The second time it asks only for what is missing. The signing key is never made anew by it: a certificate belongs to one key.
+`standards iphone setup` (`ci/standards_ci/phones.py`) is run once, by the owner, for every app there will ever be. It asks for Apple's API key and the day the membership renews, and tries each before it keeps it. What it makes: the environment `iphone` of this repository, which only the default branch may use, with Apple's keys and the signing key. The second time it asks only for what is missing. Last it asks for the key for notifications, which may be left out ([How it reaches an iPhone app](#how-it-reaches-an-iphone-app)): that one goes on to the dashboard, and only its ID says there whether it is another. The signing key is never made anew by it: a certificate belongs to one key.
 
 ### Who believes whom
 
@@ -480,7 +480,8 @@ From the command and from a chat (`sharing.go`) it is the same requests as from 
 | The job `app` of any repository's run | GitHub's word (OIDC): the owner's repository, by standards' `standards.yml` | Hand over an unsigned app of its own. The first one ties an app's id to its repository, by number, so a renamed one keeps it; another repository's is refused, and that run is red |
 | `iphone.yml` | GitHub's word: standards itself, on `main` | Everything under `/hooks/apps/ci` |
 | An iPhone that is being added | An address that is good once, for half an hour | Say its number, model and iOS |
-| An app on an iPhone | The key signed into that version | Ask what is newest, and say what it is |
+| An app on an iPhone | The key signed into that version | Ask what is newest, and say what it is; get an address where it is rung, on an iPhone that is known |
+| The server of an app | An address its app gave it, and the signature of the key the app named | Send a notification to that one app |
 | iOS | A link that ends after ten minutes | Fetch one file |
 | Somebody apps are shared with | The code in the link, and the cookie of the browser whose iPhone answered the profile | See and install the apps that are shared with that iPhone, take it off again, be notified |
 
@@ -668,11 +669,14 @@ A computer without a loader gets the command from [`install.sh`](install.sh): th
 | `queue.go` | What is to be read again: each thing once, by six readers |
 | `github.go` | The GitHub client: App tokens, conditional requests (an unchanged answer costs no quota), artifacts, webhook signatures, the manifest that makes the App |
 | `api.go`, `actions.go` | What the page asks for, and what it can do. Every action is written into `audit.jsonl` with who asked and how it ended |
+| `proof.go` | What a token may do with the passcode beside it |
 | `links.go` | Which of GitHub's addresses the dashboard has a page for: links in descriptions and comments, and `#7` in a title, lead there |
 | `progress.go` | What the jobs of a run that goes on have done so far, steps and tests ([Live results](#live-results)): in memory, for the last 60 runs, and checked against GitHub's keys |
 | `numbers.go` | Tests and metrics, worked out from the records. An index of every test's runs is kept in memory and follows the records, so a search over many thousands of tests is one pass over names, and a page of them is all that leaves |
 | `notify.go` | What is told, and when: five kinds, each at once, collected or never, with quiet hours. What was said and what waits is on the disk, so a restart loses none and two copies on one directory (a new version while the old one still runs) say a thing once |
 | `push.go` | Web Push ([below](#how-it-reaches-a-phone)): which devices ring, and each notification encrypted for each of them |
+| `relay.go`, `apple.go` | How the servers of the owner's iPhone apps ring them while they are closed: the addresses they use, and Apple's push service behind them ([below](#how-it-reaches-an-iphone-app)) |
+| `ringapps.go` | The dashboard's own iPhone app, which is reached that way, and the runs that stand on its lock screen |
 | `reconciler.go` | Whether the reconciler works: told by its webhook, and looked at every now and then where none came |
 | `names.go`, `hub.go` | What changed, by name, and one stream (`/api/v1/live`) for each open page or app. It carries names ("this pull request changed"), not data: whoever listens reads again what it shows. A run that goes on is looked at while somebody listens (`follow`): what a job wrote down, or a webhook that was lost, is said by no webhook |
 | `describe.go`, `openapi.json` | Every route is made with the type it answers (`serve`), and the description of the API is read from those types; a test holds the committed file to it |
@@ -716,7 +720,8 @@ A computer without a loader gets the command from [`install.sh`](install.sh): th
 The page and an app have the same API, `/api/v1`, and it may be open to the internet while everything else has a sign-in in front of it. So:
 
 - *Everything is under `/api/v1`, signing in too*, and each route says who may: anyone, the owner's browser or a token, or the browser alone (`door` in `describe.go`). *Nothing the API needs may lie anywhere else, or it would not be there where only `/api` is open.* A test asks every route as a stranger and with a token.
-- *A token is made by the owner and typed into the app*, beside the address: two things an app asks for, and nothing of what stands in front of the dashboard. What a token may not do is a 403 (`browser_only`) and not a 401, which an app takes for its token's end.
+- *A token is made by the owner and typed into the app*, beside the address: two things an app asks for, and nothing of what stands in front of the dashboard. What a token may not do is a 403 and not a 401, which an app takes for its token's end.
+- *What a token may not do alone, it may with the passcode in that very request* (`proof.go`; `proof` in `about`): who comes in, the iPhones, the Mac's settings. *A token may lie in a script, and an iPhone app has to do all that the page does; a session that a passcode opens would be a second thing to steal.* The door takes the proof out of the body before the route reads it. It looks at the token first, again when the body is there and the try has its turn, and after it: *a request that is held open, or waits, would else outlive its token.* Tries are looked at one after another, under one lock for the page's and the apps', in which the passcode there is is read: *many at once would all have been checked before the first was counted.* What only makes sense in a browser stays `browser_only`. `proof_test.go` has both lists, and a new route behind the door `pages` fails it until it is in one. An agent is refused before any of it.
 - *The description cannot be wrong*: a handler's type is what `openapi.json` says it answers. Lists of words are open in it, because they grow.
 - *Notices are kept whatever the rules in Settings say* (`notices.go`): an app that rings by itself has rules of its own. They are added to a file, line by line, because two containers share the directory during a deployment.
 - *An answer nothing changed in is the same to the byte*, so its `ETag` holds; times that only say "now" are to the minute.
@@ -729,7 +734,7 @@ The dashboard is an MCP server at `/mcp` ([docs/connector.md](docs/connector.md)
 - **Every tool goes through the API itself** (`itself`, `puts` in `mcp.go`), as requests inside the program, with the agent as whoever asks. *So a rule holds for the page, an app and an agent, or for none of them, and the log says which agent it was.*
 - **Six tools, whatever there is to do.** A tool for each action would be sixty, all read by the model in every conversation. `standards_open` says what can be done with that very link now, and `deeds` (`mcp_deeds.go`) is the one table of it: a name, on which links, whether it lasts, and which request it is. `agents_test.go` holds each against the API.
 - **What lasts has a tool of its own**, because chat apps ask before a tool, not before what it is given. The owner's switches are looked at again when it is used: an app that did not notice cannot get past them.
-- **What only a browser may do, no agent may** (the door `pages`), and what GitHub's and other services' keys are for is in no list.
+- **What only a browser may do, no agent may** (the door `pages`), with a passcode either, and what GitHub's and other services' keys are for is in no list.
 - **Getting in is OAuth 2.1 with PKCE**, as claude.ai does it: a program registers itself or names a document that describes it, the owner says yes on a page of the dashboard that names the program and where the answer goes, and the program gets a word that is good for an hour and one that brings the next. Of both only the hash is kept (`agents.json`). A code that comes twice ends what it gave, and so does an old word after its two minutes' grace. Within them it brings the same next one again, however often an answer was lost. Anybody may register, so when there are too many, the oldest that was never let in goes, after ten minutes at the earliest: its owner may be reading the page that asks. *A program can call itself anything, so the page shows the address the answer goes to, which it cannot make up.* An API token opens `/mcp` too, for programs that have no page to open.
 - **A wait is 50 seconds at the most** (`standards_wait`) and says what it waits for: *a chat app gives a tool a minute or less, and a silent one looks broken.*
 - **The rules, skills and documents** an agent reads come from the owner's standards at the commit the repositories call, so a chat without a checkout works by the same ones.
@@ -738,7 +743,7 @@ The dashboard is an MCP server at `/mcp` ([docs/connector.md](docs/connector.md)
 
 `access.json` (`access.go`) has the browsers that are signed in, the tokens and the passkeys, each secret only as its hash, and how often somebody guessed. *It is a file of its own because it is written all day long (when a device was last seen), and `settings.json` has the App's key in it.*
 
-- **Wrong passcodes** count together, whoever sends them, on the disk: five are free, then 30 seconds, doubling to an hour. *The page's API is open to the internet, so an address says nothing, and a count for each would be none.* So a stranger can hold the passcode up for an hour, but never a passkey, a device that is signed in or a token.
+- **Wrong passcodes** count together, whoever sends them, on the disk: five are free, then 30 seconds, doubling to an hour. *The page's API is open to the internet, so an address says nothing, and a count for each would be none.* So a stranger can hold the passcode up for an hour, but never a passkey, a device that is signed in or a token. What cannot be read is a 503 and never a 401, which an app takes for the end of its token. Of two changes of the passcode at once the second is held to what the first one made.
 - **From before**: sessions of `settings.json` are taken over as they come, with nobody signed out. A code that is no passcode of 6 to 12 digits lets its owner in once more (`Choose`), and the page then asks for one; as long as nobody knows the length, the keypad sends after a short pause or with Enter, and has letters.
 - **`RESET_PASSCODE`** is obeyed once and remembered while it stays set, because a container restarts with the same environment.
 - **Passkeys** (`passkey.go`) are WebAuthn with the standard library: the challenge is used once and within five minutes, the origin and the address are compared, the owner has to have been verified, and the counter may not go back. The CBOR reader takes only what authenticators write, and is fuzzed.
@@ -803,6 +808,31 @@ The switch is `PUT /api/v1/settings/merge-anyway` (`anyway.go`; [the ruleset](#t
 - **An address the service no longer knows** (404, 410) is forgotten, and Settings says so on that device. Anything else is tried four times; the service keeps a notification for 12 hours for a phone that is off.
 - **Nothing is asked of the server to show one or to open its page** (`web/sw/worker.ts`): what stands in front of the dashboard may want a new sign-in by then.
 - **The number on the icon** is how many things need the owner, sent with each notification and set right when the app is open.
+
+#### How it reaches an iPhone app
+
+iOS gives Web Push to no native app, and Apple takes a push only from whoever has the key of the app's maker. An app here is signed by its owner and installed from the dashboard, and its server may be anybody's. *With the key in each server, every one of them would have to be set up, and somebody the app is shared with would need the owner's key.* So the key is in the dashboard alone, and the dashboard is **the relay** (`relay.go`): it gives each installed app an address, `/hooks/apps/push/<32 random bytes>`, which is a Web Push endpoint like a browser's.
+
+- **The app asks for its address as it asks for updates**, with the key that was signed into it (`/hooks/apps/u/<app>/push`). It gets one only where standards knows the iPhone (`which`), the app is that iPhone's (`shares`), and the bundle id is one that was signed. All of that is looked at again with every push, so an address ends with the sharing.
+- **The app gives it to its server** beside two keys that it made, and the server seals and signs as for a browser (RFC 8291, 8292). *So a server that has Web Push needs almost nothing new, and neither the relay nor Apple can read what is said.* Around the sealed bytes stand the app's name and "Something new", for the case that the app's notification service cannot open them.
+- **Only one server can use an address**: the one whose public key the app named. The signature has to be for this dashboard, and for a day at the most.
+- **2,800 sealed bytes** are taken, and not a browser's 4,096: they stand as base64 in the 4,096 that Apple takes for everything.
+- **Nothing is queued and nothing is written down.** A push is handed to Apple while its sender waits, twice at the most, 16 at once; then the sender hears how it went, and has its own way to try again. The log has the app, the kind and Apple's reason. `relay.json` has each address as its hash. What does not arrive whole takes none of the 16. **Every answer of the relay has the header `X-Push-Relay`**, by which a server knows it from that of a proxy while the dashboard starts anew: only the relay's own `410` says that an address is no more, and only its own `502` is final.
+- **What an address can do has an end**: 30 in a minute and 600 in an hour, 24 addresses for an app on an iPhone, 2,000 in all. One goes when Apple does not know the iPhone any more, 60 days after the app was opened last, and an activity's with its end.
+- **Live Activities go unsealed**, because iOS draws them without asking the app. The relay looks at their event and hands them on.
+
+**The key** comes from `standards setup iphone`, which may be answered with nothing. It lies among Apple's other keys, and the signing, which alone can read it there, brings it (`bring_push_key`; `/hooks/apps/ci/push-key`), when its ID is another than the dashboard says it has. *So nobody signs in to a server for it, and an ID in a variable shows without the key whether there is something to do.* The dashboard keeps it in `apple-key.json`. `APPLE_PUSH_KEY`, `APPLE_PUSH_KEY_ID` and `APPLE_TEAM_ID` in its environment come before it. Without a key no app gets an address, and everything else is as it was.
+
+`apple.go` is the sender: HTTP/2 alone, one connection for all; a provider token (ES256) that is used for 40 minutes, since Apple takes none older than an hour and wants no new one within 20; always the production address, for previews too.
+
+**The dashboard has an app itself** (`ringapps.go`), and is to it what any server is. It is told what a browser is told, at the same moment and by the same rules in Settings; several collected ones become one of the kinds it wants.
+
+- **An app is its API token.** What it registered lies in `app-phones.json` and goes with the token; it also counts only while the token is there. *A file of its own, because the program before this one writes `access.json` without what it does not know.* A token keeps 4 iPhones and 16 activities, and the dashboard 200 in all.
+- **Its relay may be somebody else's dashboard**, whose address a token's holder gives. So it has to look like one, its name may lead to no address of this machine or a link, and to one at home only within the dashboard's own family of names; that is looked at as it is connected to (`dials`). No redirect is followed, and 15 seconds are for all of it. Its own relay it asks inside the program. Each address has four requests at once of 32 and gives up its place while it waits to be tried again, so one that hangs takes nothing from another. What did not arrive on a lock screen is owed: the end of a run until it is told, a start for ten minutes.
+- **Each address has a worker of its own**, 32 at once: one that hangs holds up no other, and no browser.
+- **A run on the lock screen** (a Live Activity) is looked at every 5 seconds, and only where an app registered for it. What differs is sent, what is only further on every 15 seconds at the most, because iOS gives an app a share of pushes; then the end, which says how it went. By itself the dashboard starts one only for a release: one for each run would be dozens a day. What began before its first look is no news.
+
+`relay_test.go` goes the whole way: an app on an iPhone that standards signed for, a server of somebody's, and an Apple of the tests' own (`apple_test.go`: real HTTP/2, which checks the signature and accepts, refuses, stumbles or says nothing), whose push the phone's keys open.
 
 #### With no signal
 

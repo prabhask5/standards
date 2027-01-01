@@ -531,9 +531,32 @@ def _link(url: str) -> dict:
     return {"link": {"name": re.sub(r"^https://([^/]+).*", r"\1", url), "url": url}} if url else {}
 
 
+def push_key_differs(work: dict) -> bool:
+    """Whether the dashboard's key for notifications is another than `standards setup iphone` was given, by its ID, which is
+    no secret. `own`: the dashboard has one among its own settings. One from before knows of none."""
+    mine = os.environ.get("APPLE_PUSH_KEY_ID", "")
+    if mine and mine == work.get("push_refused"):
+        return False  # (nothing would come of it, for a day: each time takes a Mac)
+    return bool(mine) and work.get("push") not in (None, "own", "" if mine == "none" else mine)
+
+
+def bring_push_key(page: Page) -> None:
+    """The dashboard is who sends notifications (dashboard/relay.go): it gets that one key of Apple's, and no other."""
+    if not push_key_differs(page.call("GET", "work")):
+        return
+    mine, key = os.environ["APPLE_PUSH_KEY_ID"], os.environ.get("APPLE_PUSH_KEY", "")
+    if mine != "none" and not key:
+        print("The key for notifications is not there: `standards setup iphone --again` asks for it.")
+        key = "missing"  # (the dashboard refuses it, and remembers that)
+    said = page.call("POST", "push-key", json.dumps({} if mine == "none" else {"id": mine, "team": os.environ.get("APPLE_TEAM_ID", ""), "key": key}).encode())
+    print("The dashboard did not take the key for notifications." if said.get("refused") else "The dashboard has the key for notifications." if key and mine != "none" else "The dashboard has no key for notifications any more.")
+
+
 def waits(page: Page) -> str:
     """Why the signing has something to do, or nothing: asked every hour, without a Mac and without Apple's keys."""
     work = page.call("GET", "work")
+    if push_key_differs(work):
+        return "the key for notifications is another"
     if any(p["state"] != "ready" for p in work["phones"]):
         return "an iPhone was added"
     if work["wanted"] and work["phones"]:
@@ -584,6 +607,7 @@ def main() -> int:
     folder.chmod(0o700)
     signer = Signer(page, appstore.Apple(*secrets_[:3]), secrets_[3], folder)
     try:
+        bring_push_key(page)
         for wait in WAITS:
             time.sleep(wait)
             signer.failed, signer.events = 0, []

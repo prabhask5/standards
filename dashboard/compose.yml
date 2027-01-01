@@ -11,6 +11,10 @@ services:
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_KEY: ${GITHUB_APP_KEY:-}
       SETUP_KEY: ${SETUP_KEY:-}
+      # Your key for notifications from Apple, where it is not the one that `standards setup iphone` brings (docs/dashboard.md).
+      APPLE_PUSH_KEY: ${APPLE_PUSH_KEY:-}
+      APPLE_PUSH_KEY_ID: ${APPLE_PUSH_KEY_ID:-}
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
       # `RESET_PASSCODE=1 docker compose up -d` takes a forgotten passcode away, once.
       RESET_PASSCODE: ${RESET_PASSCODE:-}
     ports:
