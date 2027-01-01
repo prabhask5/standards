@@ -131,7 +131,7 @@ nonisolated enum RailLines {
   /// A train that runs comes, waits for nobody, and is soon back at the left. `t` in seconds.
   static let round = 15.0
   static func runs(_ t: Double, _ i: Int) -> Double {
-    let u = Numbers.wrap(t + Double(i) * 47 / 9, round)
+    let u = Numbers.wrap(t + 3 + Double(i) * 47 / 9, round)
     // 9 a second up to its signal, then faster and faster, out of the picture
     guard u > 7.2 else { return -56 + u * 9 }
     let w = u - 7.2

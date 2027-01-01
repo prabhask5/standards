@@ -19,12 +19,13 @@ extension Desk {
   /// Why nothing can be asked of the server now.
   var far: String? { dash.canAsk ? nil : dash.whyNot ?? "Your server isn’t answering" }
 
-  /// Presses it. `done` is said above the bar; nil where the page itself shows it.
+  /// Presses it. What it did is said above the bar, unless it is `quiet`: then the page itself shows it.
   func press<A>(
-    _ deed: Deed<A>, sure: Sure? = nil, done: String? = nil, undo: (() -> Void)? = nil,
+    _ deed: Deed<A>, sure: Sure? = nil, quiet: Bool = false, undo: (() -> Void)? = nil,
     then: (@MainActor (A) -> Void)? = nil
   ) {
     if let far { return says(why: far) }
+    let done = quiet ? nil : deed.done
     guard let sure else {
       return begin(deed, done: done, undo: undo, then: then)
     }
@@ -50,7 +51,7 @@ extension Desk {
   ) {
     switch outcome {
     case .done(let answer):
-      if done != nil || then == nil { Feel.play(.success, .bell) }
+      if done != nil { Feel.play(.success, .bell) }
       if let done {
         if let undo {
           said.say(.undo(done, run: { undo() }))
@@ -185,31 +186,30 @@ struct Do<A: Decodable & Sendable>: View {
   var small = false
   var sign: String?
   let deed: Deed<A>
-  let doing: String
-  var done: String?
   var sure: Sure?
   var off: String?
+  var quiet = false
   var undo: (() -> Void)?
   var then: (@MainActor (A) -> Void)?
   @Environment(Desk.self) private var desk
 
   init(
     _ words: String, _ style: Key.Style = .plain, small: Bool = false, sign: String? = nil,
-    _ deed: Deed<A>, _ doing: String, done: String? = nil, sure: Sure? = nil, off: String? = nil,
+    _ deed: Deed<A>, sure: Sure? = nil, off: String? = nil, quiet: Bool = false,
     undo: (() -> Void)? = nil, then: (@MainActor (A) -> Void)? = nil
   ) {
     (self.words, self.style, self.small, self.sign) = (words, style, small, sign)
-    (self.deed, self.doing, self.done, self.sure) = (deed, doing, done, sure)
-    (self.off, self.undo, self.then) = (off, undo, then)
+    (self.deed, self.sure, self.off, self.quiet) = (deed, sure, off, quiet)
+    (self.undo, self.then) = (undo, then)
   }
 
   var body: some View {
     Key(
-      words, style, small: small, sign: sign, doing: doing, works: desk.dash.shows(deed.key),
+      words, style, small: small, sign: sign, doing: deed.doing, works: desk.dash.shows(deed.key),
       off: off ?? desk.far
     ) {
       guard !desk.dash.isAtWork(deed.key) else { return }
-      desk.press(deed, sure: sure, done: done, undo: undo, then: then)
+      desk.press(deed, sure: sure, quiet: quiet, undo: undo, then: then)
     }
   }
 }
@@ -219,20 +219,19 @@ struct Flip<A: Decodable & Sendable>: View {
   let name: String
   let on: Bool
   let deed: (Bool) -> Deed<A>
-  var done: ((Bool) -> String?)?
   /// Asked before it is turned this way.
   var sure: ((Bool) -> Sure?)?
   @Environment(Desk.self) private var desk
   init(
-    _ name: String, _ on: Bool, done: ((Bool) -> String?)? = nil,
-    sure: ((Bool) -> Sure?)? = nil, deed: @escaping (Bool) -> Deed<A>
+    _ name: String, _ on: Bool, sure: ((Bool) -> Sure?)? = nil,
+    deed: @escaping (Bool) -> Deed<A>
   ) {
-    (self.name, self.on, self.done, self.sure, self.deed) = (name, on, done, sure, deed)
+    (self.name, self.on, self.sure, self.deed) = (name, on, sure, deed)
   }
   var body: some View {
     let works = desk.dash.shows(deed(!on).key) || desk.dash.shows(deed(on).key)
     Turn(name, on, works: works, off: desk.far) { new in
-      desk.press(deed(new), sure: sure?(new), done: done?(new), then: { _ in })
+      desk.press(deed(new), sure: sure?(new))
     }
   }
 }
