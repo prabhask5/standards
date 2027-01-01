@@ -19,7 +19,10 @@ struct ConnectPage: View {
   @FocusState private var at: Field?
   private enum Field { case address, token }
   private enum Says: Equatable {
-    case hint(String), asks(String), right(String), wrong(String)
+    case hint(String)
+    case asks(String)
+    case right(String)
+    case wrong(String)
   }
   private let door: Door
   init(door: Door = Door(), opens: @escaping () -> Void) { (self.door, self.opens) = (door, opens) }
@@ -144,7 +147,9 @@ struct ConnectPage: View {
       withAnimation(.easeOut(duration: 0.5)) { away = true }
     } catch {
       guard typed == token else { return }
-      if error.isToken { saysToken = .wrong(error.words) } else {
+      if error.isToken {
+        saysToken = .wrong(error.words)
+      } else {
         saysToken = .hint("Made there under Settings, API tokens.")
         saysAddress = .wrong(error.words)
       }

@@ -52,3 +52,13 @@ dir = "dashboard"
 run = "STANDARDS_MAC=1 go test -run 'TestTheMac$' -timeout 110m -v ."
 devices = ["mac"]
 nightly = "only"
+
+# standards for iPhone: this dashboard, as an app. docs/iphone.md has every key.
+[iphone]
+name = "standards"
+id = "standards"
+opens = ["standards"]
+rights = ["urgent"]
+
+[iphone.asks]
+face-id = "It opens standards when it sees you, if you switch that on."

@@ -68,7 +68,11 @@ struct Day<Item: Identifiable>: Identifiable {
     var out: [(String, [Item])] = []
     for item in items {
       let name = Words.day(at(item))
-      if out.last?.0 == name { out[out.count - 1].1.append(item) } else { out.append((name, [item])) }
+      if out.last?.0 == name {
+        out[out.count - 1].1.append(item)
+      } else {
+        out.append((name, [item]))
+      }
     }
     return out.map { Day(name: $0.0, items: $0.1) }
   }

@@ -15,7 +15,9 @@ extension Machine {
     ["freestyle": "Freestyle", "instabox": "InstaBox"][name] ?? name.capitalized
   }
   static func stands(_ state: String, rests: Date?, held: Date?, number: Int) -> (Lamp, String) {
-    if state == "queued" { return (.queued, number == 1 ? "Next in line" : "Number \(number) in line") }
+    if state == "queued" {
+      return (.queued, number == 1 ? "Next in line" : "Number \(number) in line")
+    }
     if let rests { return (.queued, "Rests until \(Words.clock(rests))") }
     switch state {
     case "waits": return (.queued, "Waiting for GitHub")
@@ -106,7 +108,9 @@ struct MachinesPage: View {
             if let hours = source.hours {
               Status(hours.left < 1 ? .failed : .passed, hours.words)
             } else {
-              Status(source.room ? .passed : .none, source.room ? "Available" : source.why ?? "All in use")
+              Status(
+                source.room ? .passed : .none,
+                source.room ? "Available" : source.why ?? "All in use")
             }
           }
         }
@@ -185,7 +189,9 @@ private struct MachineRow: View {
     let it = machine
     Row(
       it.repo, [[it.what, it.branch].compactMap { $0 }.joined(separator: " · "), line],
-      go: { it.page == false ? desk.safari(it.url) : desk.go(.machine(it.repo, it.run, command: nil)) }
+      go: {
+        it.page == false ? desk.safari(it.url) : desk.go(.machine(it.repo, it.run, command: nil))
+      }
     ) {
       Status(it.stands.0, it.stands.1)
     } end: {
@@ -260,7 +266,8 @@ struct NewMachinePage: View {
       .padding(.horizontal, 20).padding(.bottom, 16)
       Entry(name: "Branch", hint: "main", text: $errand.branch, mono: true)
       Entry(
-        name: "Command", hint: "make fuzz", text: $errand.command, mono: true, lines: 2, wrong: wrong)
+        name: "Command", hint: "make fuzz", text: $errand.command, mono: true, lines: 2,
+        wrong: wrong)
       Text("System").type(14, 620).foregroundStyle(Paint.soft).padding(.horizontal, 20)
         .padding(.bottom, 7)
       Segments([("linux", "Linux"), ("macos", "Mac")], $errand.system).padding(.bottom, 16)
@@ -336,7 +343,8 @@ struct NewMachinePage: View {
     let places = errand.system == "macos" ? room.macos : room.linux
     let source = room.sources.first { "new \($0.name)" == machine }
     if errand.system == "linux", let source {
-      let isPrivate = desk.dash.page(.repos).value?.first { $0.name == errand.repo }?.private ?? false
+      let isPrivate =
+        desk.dash.page(.repos).value?.first { $0.name == errand.repo }?.private ?? false
       if isPrivate, !source.private {
         return "Private repositories do not go to \(source.title). You can allow it in Settings."
       }
@@ -418,7 +426,8 @@ struct MachineView: View {
                 desk.asks(
                   .sheet(
                     .init("What was seen") {
-                      Seen(shot.src, says: shot.path).frame(maxHeight: 560).frame(maxWidth: .infinity)
+                      Seen(shot.src, says: shot.path).frame(maxHeight: 560).frame(
+                        maxWidth: .infinity)
                       CloseKey()
                     }))
               } label: {
@@ -581,7 +590,8 @@ private struct SaveFiles: View {
       Task {
         defer { works = false }
         do {
-          let data = try await desk.dash.data(at: "/api/v1/machines/\(repo)/\(run)/files/\(kept.of)")
+          let data = try await desk.dash.data(
+            at: "/api/v1/machines/\(repo)/\(run)/files/\(kept.of)")
           let name = kept.paths.first?.split(separator: "/").last.map(String.init) ?? "files"
           let file = URL.temporaryDirectory.appending(path: "\(short(repo)) \(name).zip")
           try data.write(to: file, options: .completeFileProtection)

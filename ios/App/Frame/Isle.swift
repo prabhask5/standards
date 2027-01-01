@@ -78,7 +78,8 @@ struct IsleView: View {
       }
     }
     .frame(
-      width: open ? min(screen.width - 24, 420) : 124, height: open ? 76 : 36)
+      width: open ? min(screen.width - 24, 420) : 124, height: open ? 76 : 36
+    )
     .background {
       shape.fill(
         Color(uiColor: Paint.plain(isGlass ? 0x060e0e : 0x000000)).opacity(

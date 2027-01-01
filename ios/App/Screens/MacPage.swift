@@ -3,7 +3,9 @@ import SwiftUI
 
 extension MacPage {
   var stands: (Lamp, String) {
-    if says.checking == true, state != "asleep", state != "off" { return (.running, "Being checked") }
+    if says.checking == true, state != "asleep", state != "off" {
+      return (.running, "Being checked")
+    }
     switch state {
     case "works": return (.running, "At work")
     case "idle": return (.passed, "Awake, nobody uses it")
@@ -75,7 +77,9 @@ struct YourMacPage: View {
     }
     if let wants = it.says.wants, !wants.isEmpty {
       Deck {
-        Status(.due, "The new version asks for \(Words.count(wants.count, "more command", "more commands"))")
+        Status(
+          .due,
+          "The new version asks for \(Words.count(wants.count, "more command", "more commands"))")
         Linked(
           wants.map { "`\($0)`" }.joined(separator: ", ")
             + ". Until you allow it, only what was allowed before can be done."
@@ -145,7 +149,9 @@ struct YourMacPage: View {
         ScrollView(.horizontal) {
           HStack(alignment: .top, spacing: 14) {
             ForEach(it.phones) { phone in
-              Button { opens(phone) } label: {
+              Button {
+                opens(phone)
+              } label: {
                 VStack(alignment: .leading, spacing: 5) {
                   LivePhone(phone: phone).frame(width: 150)
                   Text(phone.repo).type(13.5, 640).foregroundStyle(Paint.ink).lineLimit(1)
@@ -350,7 +356,9 @@ private struct LogRow: View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(alignment: .firstTextBaseline, spacing: 10) {
         Group {
-          if let event { Text(event.text).type(15, 560) } else {
+          if let event {
+            Text(event.text).type(15, 560)
+          } else {
             Text(command?.run ?? waits?.what ?? "").mono(14, 600)
           }
         }
@@ -369,7 +377,8 @@ private struct LogRow: View {
           let went = Self.went(command)
           Status(went.0, went.1)
         } else if let waits {
-          Status(.queued, waits.number == 1 ? "Waits, and is next" : "Waits, number \(waits.number)")
+          Status(
+            .queued, waits.number == 1 ? "Waits, and is next" : "Waits, number \(waits.number)")
         }
       }
     }
@@ -423,7 +432,8 @@ struct MacSettingsPage: View {
       "Your Mac",
       sub: it.flatMap { mac in
         mac.connected
-          ? Text("\(mac.name ?? "A Mac")\(mac.since.map { ", connected \(Say.ago($0))" } ?? "")") : nil
+          ? Text("\(mac.name ?? "A Mac")\(mac.since.map { ", connected \(Say.ago($0))" } ?? "")")
+          : nil
       }, reads: it == nil && page.wrong == nil, again: { await page.read() }
     ) {
       if let it {
@@ -452,7 +462,11 @@ struct MacSettingsPage: View {
         } end: {
           Steps(
             name: "iPhones at once",
-            value: Binding { phones ?? it.set.phones } set: { phones = $0 }, by: 1, within: 1...12
+            value: Binding {
+              phones ?? it.set.phones
+            } set: {
+              phones = $0
+            }, by: 1, within: 1...12
           ) { "\($0)" }
         }
         if let phones, phones != it.set.phones {
@@ -469,7 +483,12 @@ struct MacSettingsPage: View {
           ) {
           } end: {
             Steps(
-              name: "Room on its disk", value: Binding { disk ?? room } set: { disk = $0 }, by: 5,
+              name: "Room on its disk",
+              value: Binding {
+                disk ?? room
+              } set: {
+                disk = $0
+              }, by: 5,
               within: 5...1000
             ) { "\($0) GB" }
           }
@@ -485,14 +504,20 @@ struct MacSettingsPage: View {
         Row("Only when plugged in", ["On battery, what is asked for waits"]) {
         } end: {
           let deed = keep(it) { $0.battery.toggle() }
-          Turn("Only when plugged in", !it.set.battery, works: desk.dash.shows(deed.key), off: desk.far) {
+          Turn(
+            "Only when plugged in", !it.set.battery, works: desk.dash.shows(deed.key), off: desk.far
+          ) {
             _ in desk.press(deed)
           }
         }
       }
       Row(
         "iPhone apps",
-        [says.apps ? "On. They can only be turned off at the Mac" : "Off. They can only be turned on at the Mac"]
+        [
+          says.apps
+            ? "On. They can only be turned off at the Mac"
+            : "Off. They can only be turned on at the Mac"
+        ]
       ) {
       } end: {
         Key("How", small: true) {
@@ -503,7 +528,8 @@ struct MacSettingsPage: View {
                   "This, in the Mac’s Terminal, turns them \(says.apps ? "off. Web apps still work" : "on")."
                 )
                 .type(15, 400).foregroundStyle(Paint.soft)
-                Copied("~/.standards-mac/mac iphone-apps \(says.apps ? "off" : "on")", "Copy the line")
+                Copied(
+                  "~/.standards-mac/mac iphone-apps \(says.apps ? "off" : "on")", "Copy the line")
                 CloseKey()
               }))
         }
@@ -518,7 +544,8 @@ struct MacSettingsPage: View {
             let deed = keep(it) {
               if on { $0.off.append(repo) } else { $0.off.removeAll { $0 == repo } }
             }
-            Turn(repo, on, works: desk.dash.shows(deed.key), off: desk.far) { _ in desk.press(deed) }
+            Turn(repo, on, works: desk.dash.shows(deed.key), off: desk.far) { _ in desk.press(deed)
+            }
           }
         }
       }

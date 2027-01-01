@@ -6,7 +6,8 @@ struct AppsPage: View {
   @Environment(Desk.self) private var desk
   var body: some View {
     let page = desk.dash.page(.phones)
-    Page("iPhone apps", reads: page.value == nil && page.wrong == nil, again: { await page.read() }) {
+    Page("iPhone apps", reads: page.value == nil && page.wrong == nil, again: { await page.read() })
+    {
       if let it = page.value { content(it) } else { NotRead(page: page) }
     }
     .holds(page)
@@ -141,7 +142,9 @@ extension Person {
     case "asks": return (.due, "Has a new iPhone")
     default: break
     }
-    if apps.contains(where: { $0.state == "over" }) { return (.failed, "An app has stopped opening") }
+    if apps.contains(where: { $0.state == "over" }) {
+      return (.failed, "An app has stopped opening")
+    }
     if apps.contains(where: { $0.state == "old" }) { return (.due, "An update is waiting") }
     if apps.contains(where: { $0.state == "signing" }) { return (.running, "Is being signed") }
     if apps.allSatisfy({ $0.state == "none" }) { return (.none, "Nothing installed yet") }
@@ -379,7 +382,8 @@ struct AddPhonePage: View {
         .padding(.horizontal, 14)
       }
       Box {
-        row(0, step, "Allow the profile", "iOS asks whether to download it. Press Allow, then Close.")
+        row(
+          0, step, "Allow the profile", "iOS asks whether to download it. Press Allow, then Close.")
         row(
           1, step, "Install it",
           "In Settings, at the top: Profile Downloaded. Press Install. It tells the iPhone’s number, and takes itself away again."
@@ -400,9 +404,13 @@ struct AddPhonePage: View {
   private func row(_ i: Int, _ step: Int, _ title: String, _ line: String) -> some View {
     // (the first two are one wait: iOS says nothing of either)
     Row("\(i + 1). \(title)", [line]) {
-      if i < step, step != 1 { Status(.passed, "Done") }
-      else if step == 1, i < 2 { Status(.running, "Waiting") }
-      else if i == step { Status(.running, "Goes on by itself") }
+      if i < step, step != 1 {
+        Status(.passed, "Done")
+      } else if step == 1, i < 2 {
+        Status(.running, "Waiting")
+      } else if i == step {
+        Status(.running, "Goes on by itself")
+      }
     }
   }
 }

@@ -62,10 +62,13 @@ extension Desk {
       then?(answer)
     case .needsPasscode: proves(deed, done: done, undo: undo, then: then)
     case .busy, .signedOut: break
-    default: fails(outcome, again: { [weak self] in
-      guard let self else { return }
-      finish(await dash.press(deed), of: deed, done: done, undo: undo, then: then)
-    })
+    default:
+      fails(
+        outcome,
+        again: { [weak self] in
+          guard let self else { return }
+          finish(await dash.press(deed), of: deed, done: done, undo: undo, then: then)
+        })
     }
   }
 
@@ -74,7 +77,8 @@ extension Desk {
     switch outcome {
     case .refused(let why): refused(why, again: again)
     case .moved(let why): refused(why)
-    case .wait(let seconds): refused("Too many wrong tries. Again in \(Say.clock(Double(seconds))).")
+    case .wait(let seconds):
+      refused("Too many wrong tries. Again in \(Say.clock(Double(seconds))).")
     case .late:
       // it is never sent twice by itself: the page was read again, and shows how it stands
       Feel.play(.warning, .stop)
@@ -111,7 +115,10 @@ extension Desk {
     }
   }
 
-  enum NotThat { case wrong, rests(Date) }
+  enum NotThat {
+    case wrong
+    case rests(Date)
+  }
   /// `look` says what was wrong with what was typed, or closes the sheet.
   func prove(_ look: @escaping (_ passcode: String, _ ends: () -> Void) async -> NotThat?) {
     let digits = dash.page(.session).value?.digits ?? 6
@@ -178,7 +185,8 @@ extension Desk {
       let place = Place(path: url.path() + (url.query().map { "?" + $0 } ?? ""))
       if case .missing = place {} else { return go(place) }
     }
-    if url.host() == "github.com", parts.count >= 4, let number = Int(parts[3]), parts[2] == "pull" {
+    if url.host() == "github.com", parts.count >= 4, let number = Int(parts[3]), parts[2] == "pull"
+    {
       return go(.pull("\(parts[0])/\(parts[1])", number))
     }
     if url.host() == "github.com", parts.count >= 5, parts[2] == "actions", parts[3] == "runs",

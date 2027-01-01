@@ -84,6 +84,10 @@ struct Opening: View {
     if film != nil { film = .at(1) }
     ends()
     guard film != nil else { return done() }
-    withAnimation(.easeOut(duration: 0.38)) { fades = true } completion: { done() }
+    withAnimation(.easeOut(duration: 0.38)) {
+      fades = true
+    } completion: {
+      done()
+    }
   }
 }

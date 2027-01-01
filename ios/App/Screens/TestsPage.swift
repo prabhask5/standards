@@ -24,7 +24,9 @@ struct TestsPage: View {
           .submitLabel(.search)
           .accessibilityLabel("Find a test")
         if !find.isEmpty {
-          Button { find = "" } label: {
+          Button {
+            find = ""
+          } label: {
             Image(systemName: "xmark.circle.fill").foregroundStyle(Paint.soft)
               .frame(width: 44, height: 44)
           }
@@ -123,7 +125,9 @@ private struct TestRow: View {
   var body: some View {
     Row(
       test.name,
-      ["\(short(test.repo)), \(test.suite) · \(Say.lasted(test.seconds)) · last ran \(Say.ago(test.last))"],
+      [
+        "\(short(test.repo)), \(test.suite) · \(Say.lasted(test.seconds)) · last ran \(Say.ago(test.last))"
+      ],
       go: { desk.go(.test(test.repo, "\(test.suite)::\(test.id)")) }
     ) { Status(test.lamp, test.words) }
   }
@@ -162,7 +166,8 @@ struct TestPageView: View {
         it?.name ?? test.split(separator: ":").last.map(String.init) ?? test,
         sub: Text(
           it.map {
-            "\(short(repo)), \($0.suite)" + ($0.runs > 0 ? ", usually \(Say.lasted($0.seconds))" : "")
+            "\(short(repo)), \($0.suite)"
+              + ($0.runs > 0 ? ", usually \(Say.lasted($0.seconds))" : "")
           } ?? short(repo)),
         reads: it == nil && page.wrong == nil, again: { await page.read() }
       ) {
@@ -181,16 +186,21 @@ struct TestPageView: View {
           "Since \(Words.date($0.since) ?? $0.since). It runs without deciding, and comes back after \($0.needs) clean runs in a row; it has \($0.clean)."
         } ?? "")
       if it.held != nil {
-        Do("Let it decide again", .hold(false, repo, test: id), undo: { desk.press(.hold(true, repo, test: id)) })
+        Do(
+          "Let it decide again", .hold(false, repo, test: id),
+          undo: { desk.press(.hold(true, repo, test: id)) })
       } else {
-        Do("Quarantine", .hold(true, repo, test: id), undo: { desk.press(.hold(false, repo, test: id)) })
+        Do(
+          "Quarantine", .hold(true, repo, test: id),
+          undo: { desk.press(.hold(false, repo, test: id)) })
       }
     }
     let trail = it.trail ?? []
     if trail.isEmpty {
       Nothing(
-        "None of the runs that are kept has it", "It shows its runs again once one has.")
-        .padding(.top, 22)
+        "None of the runs that are kept has it", "It shows its runs again once one has."
+      )
+      .padding(.top, 22)
     } else {
       Part("Its last \(Words.count(trail.count, "run"))") {
         Box { Trail(marks: trail, at: $at) { desk.go(.run(repo, $0.run)) } }

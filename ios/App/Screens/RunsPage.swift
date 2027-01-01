@@ -44,7 +44,9 @@ struct RunsPage: View {
         NotRead(page: list.page)
       }
     }
-    .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 260 } action: { _, far in
+    .onScrollGeometryChange(for: Bool.self) {
+      $0.contentOffset.y > 260
+    } action: { _, far in
       isReadingOn = far
       held = far ? list?.value : nil
       if !far { desk.isle.take(back: "more runs") }

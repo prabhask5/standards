@@ -37,7 +37,11 @@ struct Sheets: View {
         .glassEffect(
           .regular.tint(Glass.sheet), in: .rect(cornerRadius: 50, style: .continuous)
         )
-        .onGeometryChange(for: Double.self) { $0.size.height } action: { high = max($0, 1) }
+        .onGeometryChange(for: Double.self) {
+          $0.size.height
+        } action: {
+          high = max($0, 1)
+        }
         .padding(8)
         .offset(y: pulled > 0 ? pulled : pulled / 6)
         .gesture(pull)

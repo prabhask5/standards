@@ -45,10 +45,13 @@ struct Root: View {
     }
     .ignoresSafeArea(.keyboard)
     .environment(desk)
-    .environment(\.openURL, OpenURLAction { url in
-      desk.follow(url)
-      return .handled
-    })
+    .environment(
+      \.openURL,
+      OpenURLAction { url in
+        desk.follow(url)
+        return .handled
+      }
+    )
     .statusBarHidden(desk.isle.shown != nil)
     .onReceive(
       NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)

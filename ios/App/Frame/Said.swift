@@ -39,7 +39,8 @@ struct SaidView: View {
     .padding(.horizontal, 16)
     .padding(.bottom, over)
     .animation(
-      said.shown == nil ? .easeIn(duration: 0.22) : Move.message, value: said.shown?.key)
+      said.shown == nil ? .easeIn(duration: 0.22) : Move.message, value: said.shown?.key
+    )
     .ignoresSafeArea()
     .onChange(of: said.shown?.key) {
       pulled = 0

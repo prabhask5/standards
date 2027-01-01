@@ -14,7 +14,9 @@ struct WrittenView: View {
         ForEach(notes) { note in
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("\(note.id)").type(13, 650).foregroundStyle(Paint.soft)
-            VStack(alignment: .leading, spacing: 8) { ForEach(note.blocks) { BlockView(block: $0) } }
+            VStack(alignment: .leading, spacing: 8) {
+              ForEach(note.blocks) { BlockView(block: $0) }
+            }
           }
         }
       }
@@ -55,7 +57,9 @@ private struct BlockView: View {
     case .terms(let terms):
       ForEach(terms) { term in
         VStack(alignment: .leading, spacing: 4) {
-          ForEach(Array(term.names.enumerated()), id: \.offset) { LineView(line: $0.element, weight: 680) }
+          ForEach(Array(term.names.enumerated()), id: \.offset) {
+            LineView(line: $0.element, weight: 680)
+          }
           BlocksView(blocks: term.blocks)
         }
       }
@@ -69,7 +73,8 @@ private struct BlockView: View {
         .background(Paint.sunk, in: .rect(cornerRadius: 14, style: .continuous))
     case .picture(let image): WrittenPicture(image: image)
     case .table(let table): TableView(table: table)
-    case .fold(let title, let blocks, let isOpen): Fold(title: title, blocks: blocks, isOpen: isOpen)
+    case .fold(let title, let blocks, let isOpen):
+      Fold(title: title, blocks: blocks, isOpen: isOpen)
     case .box(_, let blocks):
       BlocksView(blocks: blocks).padding(13)
         .background(Paint.caution.opacity(0.12), in: .rect(cornerRadius: 14, style: .continuous))
@@ -184,7 +189,9 @@ private struct WrittenPicture: View {
           .frame(maxHeight: 420)
           .clipShape(.rect(cornerRadius: 12, style: .continuous))
       } else if let url = URL(string: image.source) {
-        Button { desk.follow(url) } label: {
+        Button {
+          desk.follow(url)
+        } label: {
           Label(image.says.isEmpty ? "A picture at GitHub" : image.says, systemImage: "photo")
             .type(14, 620).foregroundStyle(Paint.link).frame(minHeight: 44)
         }

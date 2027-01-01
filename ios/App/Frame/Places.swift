@@ -47,12 +47,13 @@ enum Place: Hashable {
     case ("apps", 2) where p[1] == "share": self = .share
     case ("apps", 2) where p[1] == "add": self = .addPhone
     case ("apps", 2): self = .person(p[1])
+    case ("apps", 3) where p[1] == "people": self = .person(p[2])
     case ("machines", 2) where p[1] == "new": self = .newMachine
     case ("machines", 4):
       self =
         Int(p[3]).map { .machine(repo, $0, command: asked["command"].flatMap(Int.init)) }
         ?? .missing(path)
-    case ("mac", 1): self = .mac
+    case ("mac", 1), ("machines", 2): self = .mac
     case ("settings", 3) where p[1] == "agents": self = .agent(p[2])
     case ("settings", 3) where p[1] == "machines": self = .source(p[2])
     case ("settings", 2): self = Setting(rawValue: p[1]).map(Place.setting) ?? .missing(path)
@@ -90,9 +91,9 @@ enum Place: Hashable {
     case .repo(let name): "/repos/\(name)"
     case .share: "/apps/share"
     case .addPhone: "/apps/add"
-    case .person(let id): "/apps/\(Self.safe(id))"
+    case .person(let id): "/apps/people/\(Self.safe(id))"
     case .newMachine: "/machines/new"
-    case .mac: "/mac"
+    case .mac: "/machines/mac"
     case .machine(let repo, let n, let command):
       "/machines/\(repo)/\(n)" + (command.map { "?command=\($0)" } ?? "")
     case .setting(let one): "/settings/\(one.rawValue)"
@@ -102,7 +103,8 @@ enum Place: Hashable {
     }
   }
   private static func safe(_ text: String) -> String {
-    text.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_.")))
+    text.addingPercentEncoding(
+      withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_.")))
       ?? text
   }
 

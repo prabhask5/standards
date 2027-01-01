@@ -322,7 +322,8 @@ final class RailWorks {
       texture.getBytes(
         &bytes, bytesPerRow: row,
         from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
-      let how = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+      let how =
+        CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
       guard let space = CGColorSpace(name: CGColorSpace.sRGB),
         let to = CGContext(
           data: &bytes, width: texture.width, height: texture.height, bitsPerComponent: 8,

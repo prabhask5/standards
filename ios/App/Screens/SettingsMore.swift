@@ -64,7 +64,9 @@ struct GitHubPage: View {
     }
   }
   private func heard(_ it: Prefs, _ hooks: Hooks) -> some View {
-    let trouble = hooks.trouble.map { "\($0) Meanwhile GitHub is asked every \(hooks.every) seconds. " }
+    let trouble = hooks.trouble.map {
+      "\($0) Meanwhile GitHub is asked every \(hooks.every) seconds. "
+    }
     let last = hooks.heard.map { "The last webhook came \(Say.ago($0))." }
     return Inset(spacing: 8) {
       Status(

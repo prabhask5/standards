@@ -275,7 +275,8 @@ nonisolated enum RailLines {
   // The film: the line is laid, the signal goes up and clears, the train comes past the lens, and one flies up with it
   // to where Home is seen from. `ms` is its own clock: the whole of it is played in 2.6 s.
   private static func opening(
-    _ ms: Double, _ t: Double, _ home: inout RailEye, _ m: RailMoment, _ high: Double, _ shot: RailShot
+    _ ms: Double, _ t: Double, _ home: inout RailEye, _ m: RailMoment, _ high: Double,
+    _ shot: RailShot
   ) {
     let at = ways[0](0)
     if ms < 2500 {
@@ -371,10 +372,12 @@ nonisolated private enum RailPoints {
       : ok
         ? RailTint.queued
         : state == .failing
-          ? RailTint.failed : state == .waiting ? RailTint.runs : state == .closed ? RailTint.none : RailTint.held
+          ? RailTint.failed
+          : state == .waiting ? RailTint.runs : state == .closed ? RailTint.none : RailTint.held
     shot.signal(
       .moved(-26, -1, 19.5) * .aboutY(-0.6) * .sized(1.2, 1.2, 1.2), up: up,
-      arm: RailTint.mix(RailTint.red, RailTint.green, up), lamp: lamp, lit: 0.6 + 0.4 * sin(m.t * 2.4),
+      arm: RailTint.mix(RailTint.red, RailTint.green, up), lamp: lamp,
+      lit: 0.6 + 0.4 * sin(m.t * 2.4),
       size: 1.2)
     let f = stands ? 1 : clamp((g - 0.14) / 0.86)
     if state != .closed {
@@ -420,7 +423,8 @@ nonisolated private enum RailDoor {
     let up = right > 0 ? Numbers.back(right / 0.22) : 0
     shot.signal(
       .moved(7.2, -1, -40) * .aboutY(0.12) * .sized(-1.5, 1.5, 1.5), up: up,
-      arm: RailTint.mix(RailTint.red, RailTint.green, up), lamp: up > 0.5 ? RailTint.passed : RailTint.failed,
+      arm: RailTint.mix(RailTint.red, RailTint.green, up),
+      lamp: up > 0.5 ? RailTint.passed : RailTint.failed,
       lit: m.wrong > 0 ? 1 : 0.6 + 0.3 * sin(m.t * 2), size: 1.5)
     if m.wrong > 0, m.wrong < 1 {
       for i in 0..<90 {
@@ -490,7 +494,8 @@ nonisolated private enum RailRide {
     let up = 1 - ss(24, 46, x)
     shot.signal(
       .moved(Float(x), -1, -4.6) * .aboutY(-0.55) * .sized(1.15, 1.15, 1.15), up: up,
-      arm: RailTint.mix(RailTint.red, RailTint.green, up), lamp: up > 0.5 ? RailTint.passed : RailTint.failed,
+      arm: RailTint.mix(RailTint.red, RailTint.green, up),
+      lamp: up > 0.5 ? RailTint.passed : RailTint.failed,
       lit: 0.8, size: 1.15)
     shot.train(
       { a in way(a - gone + 14) }, gone, coaches: 3, roll: t * 3.1)
@@ -548,7 +553,9 @@ nonisolated private enum RailEnd {
         if lost {
           g.at(.sized(1.25, 0.9, 0.8)) { $0.ball(0.5, around: 10, rows: 8, .black) }
           g.at(.moved(0.6, 0.42, 0)) { $0.ball(0.32, around: 8, rows: 6, .black) }
-          g.at(.moved(1, 0.4, 0) * .aboutZ(-.pi / 2)) { $0.drum(0.001, 0.1, 0.4, around: 5, .black) }
+          g.at(.moved(1, 0.4, 0) * .aboutZ(-.pi / 2)) {
+            $0.drum(0.001, 0.1, 0.4, around: 5, .black)
+          }
           g.box(0.8, 0.1, 0.4, -0.8, 0.1, 0, .black)
         } else {
           g.at(.moved(0, 1.7, -1) * .aboutX(.pi / 2)) { $0.drum(0.75, 1.15, 17, around: 9, .wood) }
@@ -569,7 +576,8 @@ nonisolated private enum RailEnd {
       let turn = -0.4 + ss(3.6, 3.95, h) * 0.9 - ss(5.0, 5.2, h) * 0.9
       let looks = ss(1.6, 1.7, h) * (1 - ss(1.9, 2, h)) * -0.5
       shot.put(
-        scene.own[0], .moved(v(13, 4.2 + hop * 1.4, 0)) * .aboutY(Float(turn)) * .aboutZ(Float(looks))
+        scene.own[0],
+        .moved(v(13, 4.2 + hop * 1.4, 0)) * .aboutY(Float(turn)) * .aboutZ(Float(looks))
       )
     } else {
       // once it stands, nothing moves but the crown

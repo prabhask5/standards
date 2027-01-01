@@ -265,8 +265,9 @@ nonisolated struct Solids: Sendable {
   // MARK: turned on a lathe
 
   /// Turned about y: a line of (how far out, how high).
-  mutating func turned(_ line: [P2], around: Int, smooth: Bool = false, turn: Float = 0, _ s: RailStuff)
-  {
+  mutating func turned(
+    _ line: [P2], around: Int, smooth: Bool = false, turn: Float = 0, _ s: RailStuff
+  ) {
     let faces = zip(line, line.dropFirst()).map { a, b -> P2 in
       let d = b - a
       let l = (d * d).sum().squareRoot()

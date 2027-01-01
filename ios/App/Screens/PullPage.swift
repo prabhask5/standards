@@ -18,14 +18,17 @@ struct PullPageView: View {
         "It is not here any more",
         "\(short(repo)) #\(number) is not at GitHub, or the dashboard’s App may not see it.")
     } else {
-      let pull = page.value?.pull ?? desk.dash.page(.pulls).value?.first { $0.repo == repo && $0.number == number }
+      let pull =
+        page.value?.pull
+        ?? desk.dash.page(.pulls).value?.first { $0.repo == repo && $0.number == number }
       Page(
         pull?.title ?? "\(short(repo)) #\(number)", sub: pull.map(sub), high: 292,
         reads: pull == nil && page.wrong == nil, more: pull.map(more) ?? [],
         again: { await page.read() }
       ) {
         RailwayPicture(
-          .pull(pull.map { Railway.Pull(Lamp($0.state == "open" ? $0.merge : $0.state)) } ?? .waiting),
+          .pull(
+            pull.map { Railway.Pull(Lamp($0.state == "open" ? $0.merge : $0.state)) } ?? .waiting),
           height: 292, junction: junction)
       } content: {
         if let pull {
@@ -69,7 +72,11 @@ struct PullPageView: View {
     Segments(tabs(it), $tab)
     switch tab {
     case .talk:
-      if let whole = page.value { Talk(pull: it, page: whole) } else { NotRead(page: page).padding(.top, 22) }
+      if let whole = page.value {
+        Talk(pull: it, page: whole)
+      } else {
+        NotRead(page: page).padding(.top, 22)
+      }
     case .ci:
       Group {
         if let run = page.value?.run {
@@ -125,6 +132,7 @@ struct PullPageView: View {
         if !outcome.isDone { throw NotMerged(outcome: outcome) }
       } landed: {
         desk.done("Merged \(it.name).")
+        desk.outside?.merged(it)
       } refused: { error in
         if let error = error as? NotMerged { desk.fails(error.outcome) }
       } locked: {
@@ -309,7 +317,9 @@ private struct ReviewPart: View {
     var body: some View {
       Inset(spacing: 8) {
         HStack {
-          Status(it.state == "open" ? .failed : it.state == "left" ? .left : .fixed, it.state == "open" ? "Open" : nil)
+          Status(
+            it.state == "open" ? .failed : it.state == "left" ? .left : .fixed,
+            it.state == "open" ? "Open" : nil)
           Spacer()
           Text(kind).type(14).foregroundStyle(Paint.soft)
         }
@@ -468,9 +478,11 @@ private struct PullPhoneView: View {
                 GeometryReader { room in
                   Capsule().fill(.white).frame(width: 3)
                     .overlay {
-                      Image(systemName: "arrow.left.and.right").font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.black).frame(width: 34, height: 34)
-                        .background(.white, in: .circle)
+                      Image(systemName: "arrow.left.and.right").font(
+                        .system(size: 13, weight: .bold)
+                      )
+                      .foregroundStyle(.black).frame(width: 34, height: 34)
+                      .background(.white, in: .circle)
                     }
                     .position(x: room.size.width * at, y: room.size.height / 2)
                   Color.clear.contentShape(.rect).gesture(

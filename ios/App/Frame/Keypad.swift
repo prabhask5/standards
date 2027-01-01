@@ -88,7 +88,9 @@ struct Keypad: View {
 
   private func key(_ digit: String) -> some View {
     let barred = typing.rests != nil || off != nil
-    return Button { press(digit) } label: {
+    return Button {
+      press(digit)
+    } label: {
       Text(digit).type(30, 450).frame(width: 76, height: 76).contentShape(.circle)
     }
     .buttonStyle(Pops(most: 1.13))
@@ -131,7 +133,8 @@ struct Keypad: View {
         typing.says = ""
         return
       }
-      typing.says = "Too many wrong tries. Again in \(left / 60):\(String(format: "%02d", left % 60))"
+      typing.says =
+        "Too many wrong tries. Again in \(left / 60):\(String(format: "%02d", left % 60))"
       try? await Task.sleep(for: .seconds(1))
     }
   }

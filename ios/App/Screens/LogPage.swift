@@ -26,7 +26,10 @@ struct LogPage: View {
           .frame(maxWidth: .infinity)
           .accessibilityAddTraits(.isHeader)
         if let text = page.value?.text, !text.isEmpty {
-          ShareLink(item: LogFile(name: "\(short(repo)) \(id) \(name).txt", text: text), preview: SharePreview("\(name), log")) {
+          ShareLink(
+            item: LogFile(name: "\(short(repo)) \(id) \(name).txt", text: text),
+            preview: SharePreview("\(name), log")
+          ) {
             Image(systemName: "square.and.arrow.up").font(.system(size: 18, weight: .semibold))
               .foregroundStyle(Paint.ink).frame(width: 44, height: 44)
           }
@@ -39,7 +42,8 @@ struct LogPage: View {
       .padding(.horizontal, 16).padding(.top, screen.top + 3).padding(.bottom, 10)
       if let log, !log.lines.isEmpty {
         if log.isCut {
-          Foot("Only its end: the log is longer than what GitHub gives out at once.").padding(.bottom, 8)
+          Foot("Only its end: the log is longer than what GitHub gives out at once.").padding(
+            .bottom, 8)
         }
         list(log)
       } else if page.value?.text.isEmpty == true || page.isGone {
@@ -89,7 +93,8 @@ struct LogPage: View {
           .padding(.vertical, 1.5).padding(.trailing, 14)
           .background(
             found.indices.contains(at) && found[at] == line.id
-              ? Paint.caution.opacity(0.35) : found.contains(line.id) ? Paint.caution.opacity(0.14) : .clear)
+              ? Paint.caution.opacity(0.35)
+              : found.contains(line.id) ? Paint.caution.opacity(0.14) : .clear)
         }
       }
       .scrollTargetLayout()

@@ -18,7 +18,8 @@ struct MetricsPage: View {
     ) {
       Pills {
         Pill("Repository", RepoChoices.all(desk), $repo)
-        Pill("How far back", [(7, "Last 7 days"), (30, "Last 30 days"), (84, "Last 12 weeks")], $days)
+        Pill(
+          "How far back", [(7, "Last 7 days"), (30, "Last 30 days"), (84, "Last 12 weeks")], $days)
       }
       Segments([(false, "Charts"), (true, "Numbers")], $asNumbers).padding(.bottom, 16)
       if let it {
@@ -70,7 +71,8 @@ struct MetricsPage: View {
           "Nothing: no download, machine or answer of GitHub had to be asked for twice in this time.",
         words: { Words.count(Int($0), "time") })
       AmountChart(it: it, title: "Machine minutes", says: "Of every run", value: { $0.minutes })
-      AmountChart(it: it, title: "Checks on main", says: "The most a run had", value: { $0.checks ?? 0 })
+      AmountChart(
+        it: it, title: "Checks on main", says: "The most a run had", value: { $0.checks ?? 0 })
     }
     .padding(.top, 12)
   }
@@ -87,7 +89,9 @@ struct Measure: Identifiable {
   var id: String { name }
 
   static func minutes(_ v: Double) -> String {
-    v < 10 ? "\(v.formatted(.number.precision(.fractionLength(1)))) min" : "\(Say.count(Int(v.rounded()))) min"
+    v < 10
+      ? "\(v.formatted(.number.precision(.fractionLength(1)))) min"
+      : "\(Say.count(Int(v.rounded()))) min"
   }
   private static func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
   private static func whole(_ v: Double) -> String { Say.count(Int(v.rounded())) }
@@ -112,7 +116,8 @@ struct Measure: Identifiable {
       name: "Packages from the cache", says: "Of all jobs.", value: \.cached, words: percent,
       down: false),
     Measure(
-      name: "Flaky tests", says: "They failed once, then passed.", value: { $0.flaky }, words: whole),
+      name: "Flaky tests", says: "They failed once, then passed.", value: { $0.flaky }, words: whole
+    ),
     Measure(
       name: "Held up by standards", says: "Runs that no repository could fix.",
       value: { $0.standards }, words: whole),
@@ -148,7 +153,8 @@ private struct Measures: View {
             .frame(maxWidth: .infinity, alignment: .leading)
           Spark(values: it.weeks.map(one.value)).frame(width: 52, height: 22)
           Text(now.map(one.words) ?? "None yet").type(14.5, 680)
-            .foregroundStyle(worse ? Paint.danger : Paint.ink).frame(width: 76, alignment: .trailing)
+            .foregroundStyle(worse ? Paint.danger : Paint.ink).frame(
+              width: 76, alignment: .trailing)
           Text(before.map(one.words) ?? "–").type(14).foregroundStyle(Paint.soft)
             .frame(width: 68, alignment: .trailing)
         }
@@ -225,8 +231,10 @@ private struct Card<Content: View>: View {
       content.padding(.top, 6)
         .mask(alignment: .leading) {
           GeometryReader { room in
-            Rectangle().frame(width: came || calm ? room.size.width + 20 : 0).padding(.vertical, -10)
-              .offset(x: -10)
+            Rectangle().frame(width: came || calm ? room.size.width + 20 : 0).padding(
+              .vertical, -10
+            )
+            .offset(x: -10)
           }
         }
     }
@@ -240,9 +248,9 @@ private struct Card<Content: View>: View {
   }
 }
 
-private extension View {
+extension View {
   /// The colours and lines every chart has.
-  func plain() -> some View {
+  fileprivate func plain() -> some View {
     chartXAxis {
       AxisMarks(values: .automatic(desiredCount: 3)) {
         AxisValueLabel().foregroundStyle(Paint.soft)
@@ -265,13 +273,16 @@ private struct BoardChart: View {
   private struct Cell { var passed = 0, failed = 0, standards = 0 }
   private var days: Int {
     let first = it.runs.map(\.t).min().map { Date(timeIntervalSince1970: Double($0)) } ?? it.until
-    let n = Calendar.current.dateComponents(
-      [.day], from: Calendar.current.startOfDay(for: first),
-      to: Calendar.current.startOfDay(for: it.until)).day ?? 0
+    let n =
+      Calendar.current.dateComponents(
+        [.day], from: Calendar.current.startOfDay(for: first),
+        to: Calendar.current.startOfDay(for: it.until)
+      ).day ?? 0
     return max(7, min(it.days, n + 1))
   }
   private func day(_ i: Int, of all: Int) -> Date {
-    Calendar.current.date(byAdding: .day, value: i - all + 1, to: Calendar.current.startOfDay(for: it.until))
+    Calendar.current.date(
+      byAdding: .day, value: i - all + 1, to: Calendar.current.startOfDay(for: it.until))
       ?? it.until
   }
 
@@ -296,16 +307,21 @@ private struct BoardChart: View {
             for (r, row) in cells.enumerated() {
               let y = 14 + Double(r) * 28
               context.fill(
-                Path(CGRect(x: 0, y: y - 0.5, width: size.width, height: 1)), with: .color(Paint.rule))
+                Path(CGRect(x: 0, y: y - 0.5, width: size.width, height: 1)),
+                with: .color(Paint.rule))
               for (d, cell) in row.enumerated() {
                 let n = cell.passed + cell.failed + cell.standards
                 guard n > 0 else { continue }
                 let radius = min(step * 0.44, 3.2 + min(Double(n), 8) * 0.35)
-                let colour = cell.failed > 0 ? Paint.danger : cell.standards > 0 ? Paint.caution : Paint.clear
+                let colour =
+                  cell.failed > 0 ? Paint.danger : cell.standards > 0 ? Paint.caution : Paint.clear
                 let x = (Double(d) + 0.5) * step
                 context.fill(
-                  Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)),
-                  with: .color(colour.opacity(at == nil || (at?.row == r && at?.day == d) ? 1 : 0.45)))
+                  Path(
+                    ellipseIn: CGRect(
+                      x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)),
+                  with: .color(
+                    colour.opacity(at == nil || (at?.row == r && at?.day == d) ? 1 : 0.45)))
               }
             }
           }
@@ -360,7 +376,8 @@ private struct BoardChart: View {
     guard it.repos.indices.contains(r) else { return "" }
     let cell = cells[r][d]
     let parts = [
-      cell.passed > 0 ? "\(cell.passed) passed" : nil, cell.failed > 0 ? "\(cell.failed) failed" : nil,
+      cell.passed > 0 ? "\(cell.passed) passed" : nil,
+      cell.failed > 0 ? "\(cell.failed) failed" : nil,
       cell.standards > 0 ? "\(cell.standards) held up" : nil,
     ].compactMap { $0 }
     return "\(short(it.repos[r])), \(day(d, of: all).formatted(.dateTime.day().month())): "
@@ -460,7 +477,10 @@ private struct EndsChart: View {
     ) {
       Chart(it.weeks, id: \.start) { week in
         ForEach(
-          [("passed", Double(week.passed)), ("standards", week.standards), ("failed", Double(week.failed))],
+          [
+            ("passed", Double(week.passed)), ("standards", week.standards),
+            ("failed", Double(week.failed)),
+          ],
           id: \.0
         ) { kind, n in
           BarMark(
@@ -532,11 +552,16 @@ private struct TargetsChart: View {
         ForEach(it.tiers, id: \.tier) { tier in
           VStack(alignment: .leading, spacing: 6) {
             HStack {
-              Text(Self.names.indices.contains(tier.tier) ? Self.names[tier.tier] : "Group \(tier.tier)")
-                .type(14, 620).foregroundStyle(Paint.ink)
+              Text(
+                Self.names.indices.contains(tier.tier)
+                  ? Self.names[tier.tier] : "Group \(tier.tier)"
+              )
+              .type(14, 620).foregroundStyle(Paint.ink)
               Spacer()
-              Text("\(Measure.minutes(tier.middle)), target \(Measure.minutes(tier.target))").type(14)
-                .foregroundStyle(Paint.soft)
+              Text("\(Measure.minutes(tier.middle)), target \(Measure.minutes(tier.target))").type(
+                14
+              )
+              .foregroundStyle(Paint.soft)
             }
             GeometryReader { room in
               let most = max(tier.slow, tier.target) * 1.1
@@ -569,7 +594,9 @@ private struct HoursChart: View {
     let most = max(cells.flatMap(\.self).max() ?? 1, 1)
     Card(
       "When runs start", "In your own time; the stronger the colour, the more",
-      tip: at.map { "\(Self.days[$0.day]), \($0.hour):00: \(Words.count(cells[$0.day][$0.hour], "run"))" }
+      tip: at.map {
+        "\(Self.days[$0.day]), \($0.hour):00: \(Words.count(cells[$0.day][$0.hour], "run"))"
+      }
     ) {
       HStack(spacing: 6) {
         VStack(alignment: .leading, spacing: 0) {
@@ -646,7 +673,8 @@ private struct BarsChart: View {
           ForEach(Array(list.enumerated()), id: \.offset) { _, one in
             VStack(alignment: .leading, spacing: 5) {
               HStack {
-                Text(one.repo.map { "\(short($0)), \(one.name)" } ?? one.name).foregroundStyle(Paint.ink)
+                Text(one.repo.map { "\(short($0)), \(one.name)" } ?? one.name).foregroundStyle(
+                  Paint.ink)
                 Spacer()
                 Text(words(one.value)).foregroundStyle(Paint.soft).monospacedDigit()
               }

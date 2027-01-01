@@ -11,7 +11,8 @@ struct HomePage: View {
     let home = page.value
     let watched = home?.repos.filter(\.isWatched) ?? []
     Page(
-      title(home, watched), sub: sub(home, watched).map(Text.init), high: watched.isEmpty && home != nil ? 250 : 330,
+      title(home, watched), sub: sub(home, watched).map(Text.init),
+      high: watched.isEmpty && home != nil ? 250 : 330,
       reads: home == nil && page.wrong == nil, again: { await page.read() }
     ) {
       if home != nil, watched.isEmpty {
@@ -234,6 +235,7 @@ struct MergeKey: View {
       off: pull.isReady ? nil : Say.notYet(pull.merge)
     ) { _ in
       Feel.play(.thud, .lever)
+      desk.outside?.merged(pull)
     }
   }
 }

@@ -96,6 +96,13 @@ final class Desk {
     go(place)
   }
 
+  /// Everything from its beginning: another server, or none.
+  func begins() {
+    (over, choosing) = (nil, nil)
+    ways = [:]
+    replaces(.home)
+  }
+
   /// A page in place of all, without a movement: the steps of the demo.
   func replaces(_ place: Place) {
     root = place.root
@@ -108,7 +115,8 @@ final class Desk {
   private(set) var isSmall = false
   func scrolled(_ id: Int, from: Double, to: Double) {
     guard id == top.id, abs(to - from) > 0.5 else { return }
-    let small = to > from ? to > 60 && (isSmall || to - from > 1) : to < 60 ? false : isSmall && from - to < 2
+    let small =
+      to > from ? to > 60 && (isSmall || to - from > 1) : to < 60 ? false : isSmall && from - to < 2
     if small != isSmall { withAnimation(Move.bar) { isSmall = small } }
   }
   func grows() { if isSmall { withAnimation(Move.bar) { isSmall = false } } }

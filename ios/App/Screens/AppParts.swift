@@ -52,7 +52,9 @@ struct TroubleView: View {
 extension PhoneApp {
   /// How it stands on this iPhone, and the one press that is next.
   var stands: (lamp: Lamp, words: String, act: String?, isMain: Bool) {
-    if let trouble, making == nil, !trouble.again { return (.failed, "It could not be signed", nil, false) }
+    if let trouble, making == nil, !trouble.again {
+      return (.failed, "It could not be signed", nil, false)
+    }
     switch here?.state ?? "none" {
     case "asked": return (.running, "iOS is asked", nil, false)
     case "sending":
@@ -65,7 +67,9 @@ extension PhoneApp {
       if let left, left < 0 { return (.failed, "Does not open any more", "Renew", true) }
       if here?.newer == true { return (.queued, "New version", "Update", true) }
       if let left, left <= 30 {
-        return (.queued, left == 0 ? "The last day" : "\(Words.count(left, "day")) left", "Renew", false)
+        return (
+          .queued, left == 0 ? "The last day" : "\(Words.count(left, "day")) left", "Renew", false
+        )
       }
       return (.passed, "Newest", open == nil ? nil : "Open", false)
     default:
@@ -97,7 +101,9 @@ struct NextKey: View {
     let it = app.stands
     if let act = it.act {
       if act == "Open", let open = app.open {
-        Key("Open", small: small) { if let url = URL(string: open) { UIApplication.shared.open(url) } }
+        Key("Open", small: small) {
+          if let url = URL(string: open) { UIApplication.shared.open(url) }
+        }
       } else {
         InstallKey(act, it.isMain ? .main : .plain, app: app.id, small: small)
       }
@@ -115,18 +121,27 @@ struct PreviewRow: View {
     let here = it.here?.state ?? "none"
     Row(
       withName ? "\(app.name) #\(it.pull)" : it.title,
-      [withName ? "\(it.title) · goes beside \(app.name)" : "#\(it.pull) · goes beside \(app.name)"],
+      [
+        withName ? "\(it.title) · goes beside \(app.name)" : "#\(it.pull) · goes beside \(app.name)"
+      ],
       go: { desk.go(.pull(app.repo, it.pull)) }
     ) {
       AppIcon(app: app, name: app.name, pull: true)
     } state: {
-      if let trouble = it.trouble { Status(.failed, trouble.title) }
-      else if let making = it.making { Status(.running, Words.step(making)) }
-      else if here == "has" { Status(.passed, "On this iPhone") }
-      else { Status(it.ready ? .passed : .none, it.ready ? "Ready" : "Can be tried") }
+      if let trouble = it.trouble {
+        Status(.failed, trouble.title)
+      } else if let making = it.making {
+        Status(.running, Words.step(making))
+      } else if here == "has" {
+        Status(.passed, "On this iPhone")
+      } else {
+        Status(it.ready ? .passed : .none, it.ready ? "Ready" : "Can be tried")
+      }
     } end: {
       if here == "has", it.here?.newer != true, let open = it.open {
-        Key("Open", small: true) { if let url = URL(string: open) { UIApplication.shared.open(url) } }
+        Key("Open", small: true) {
+          if let url = URL(string: open) { UIApplication.shared.open(url) }
+        }
       } else if it.making == nil {
         if it.ready {
           InstallKey("Install", app: app.id, pull: it.pull, small: true)

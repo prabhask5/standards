@@ -52,7 +52,9 @@ struct Key: View {
       action()
     } label: {
       HStack(spacing: 7) {
-        if let sign { Image(systemName: sign).font(.system(size: small ? 13 : 16, weight: .semibold)) }
+        if let sign {
+          Image(systemName: sign).font(.system(size: small ? 13 : 16, weight: .semibold))
+        }
         Text(words).multilineTextAlignment(.center)
       }
       .type(isWord ? 14 : small ? 14.5 : 16, isWord ? 640 : 680)
@@ -579,7 +581,9 @@ struct Steps<Value: Strideable & Comparable>: View where Value.Stride: SignedNum
   }
   private func side(_ sign: String, less: Bool) -> some View {
     let end = less ? value <= within.lowerBound : value >= within.upperBound
-    return Button { step(less) } label: {
+    return Button {
+      step(less)
+    } label: {
       Image(systemName: sign).font(.system(size: 14, weight: .bold)).foregroundStyle(Paint.ink)
         .frame(width: 42, height: 40).contentShape(.rect)
     }
@@ -663,7 +667,9 @@ struct Copied: View {
     HStack(spacing: 8) {
       Text(words).mono(13).foregroundStyle(Paint.ink).lineLimit(2).truncationMode(.middle)
         .frame(maxWidth: .infinity, alignment: .leading)
-      Button { desk.copy(words, secret: secret) } label: {
+      Button {
+        desk.copy(words, secret: secret)
+      } label: {
         Image(systemName: "doc.on.doc").font(.system(size: 16, weight: .semibold))
           .foregroundStyle(Paint.ink).frame(width: 44, height: 44).contentShape(.rect)
       }
@@ -697,7 +703,8 @@ struct Waiting: View {
       ForEach(0..<rows, id: \.self) { i in
         Row(
           ["Something that is read", "A little longer than that one", "One more of them"][i % 3],
-          ["and the line under it"]) { Text("Some state") }
+          ["and the line under it"]
+        ) { Text("Some state") }
       }
     }
     .redacted(reason: .placeholder)

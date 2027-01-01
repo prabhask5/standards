@@ -56,9 +56,11 @@ struct Lever: View {
       if now != .merged { thrown = false }
     }
     .accessibilityRepresentation {
-      Button(done ? "Merged" : works ? "Merging…" : word) { if state == .ready { throwsIt(from: 0) } }
-        .disabled(state != .ready || thrown)
-        .accessibilityHint(why ?? "")
+      Button(done ? "Merged" : works ? "Merging…" : word) {
+        if state == .ready { throwsIt(from: 0) }
+      }
+      .disabled(state != .ready || thrown)
+      .accessibilityHint(why ?? "")
     }
   }
 
@@ -66,7 +68,10 @@ struct Lever: View {
 
   private func plate(_ v: Double, _ way: CGFloat) -> some View {
     let x = CGFloat(v) * way
-    let colour = done ? Paint.merged : state == .locked ? Paint.two(0x66756f, 0x66756f) : Paint.two(0x4cc284, 0x4cc284)
+    let colour =
+      done
+      ? Paint.merged
+      : state == .locked ? Paint.two(0x66756f, 0x66756f) : Paint.two(0x4cc284, 0x4cc284)
     return ZStack(alignment: .leading) {
       if done {
         Paint.merged.opacity(0.32)

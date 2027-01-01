@@ -67,7 +67,9 @@ struct Page<Hero: View, Under: View, Content: View>: View {
     (self.hero, self.under, self.content) = (hero(), under(), content())
   }
 
-  private var goesBack: Bool { !Place.roots.contains(desk.leaves.first { $0.id == leaf }?.place ?? .home) }
+  private var goesBack: Bool {
+    !Place.roots.contains(desk.leaves.first { $0.id == leaf }?.place ?? .home)
+  }
   private var picture: Double { high == 0 ? 0 : type.isAccessibilitySize ? 230 : high }
 
   var body: some View {

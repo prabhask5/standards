@@ -19,7 +19,9 @@ struct StandardsPage: View {
 
   private func sub(_ it: Standing) -> String {
     let n = it.repos.values.reduce(0, +)
-    guard let channel = it.channel else { return "\(Words.count(n, "repository", "repositories")) run it." }
+    guard let channel = it.channel else {
+      return "\(Words.count(n, "repository", "repositories")) run it."
+    }
     return
       "\(Words.count(n, "repository runs", "repositories run")) the version the tag \(channel.tag) points at. "
       + (channel.behind > 0

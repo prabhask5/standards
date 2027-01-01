@@ -376,7 +376,9 @@ struct RailPane: UIViewRepresentable {
         link?.isPaused = true
         return
       }
-      if works.old || ProcessInfo.processInfo.thermalState.rawValue >= 2 { wanted = min(60, wanted) }
+      if works.old || ProcessInfo.processInfo.thermalState.rawValue >= 2 {
+        wanted = min(60, wanted)
+      }
       if wanted != fps, wanted > 0 {
         fps = wanted
         let f = Float(wanted)

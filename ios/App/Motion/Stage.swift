@@ -137,7 +137,8 @@ nonisolated struct RailEye {
 /// What a scene is made of, built once.
 nonisolated struct Scenery: Sendable {
   var solids = Solids()
-  var first = RailPatch(), coach = RailPatch(), wheels = RailPatch(), beam = RailPatch(), post = RailPatch(), arm = RailPatch()
+  var first = RailPatch(), coach = RailPatch(), wheels = RailPatch(), beam = RailPatch(),
+    post = RailPatch(), arm = RailPatch()
   /// Lies there, and throws no shadow.
   var lies = RailPatch()
   /// Stands there, and does.
@@ -195,8 +196,12 @@ nonisolated final class RailShot {
     cells.deallocate()
     puffs.deallocate()
   }
-  var allCells: UnsafeBufferPointer<RailCell> { UnsafeBufferPointer(start: cells, count: cellCount) }
-  var allPuffs: UnsafeBufferPointer<RailPuff> { UnsafeBufferPointer(start: puffs, count: puffCount) }
+  var allCells: UnsafeBufferPointer<RailCell> {
+    UnsafeBufferPointer(start: cells, count: cellCount)
+  }
+  var allPuffs: UnsafeBufferPointer<RailPuff> {
+    UnsafeBufferPointer(start: puffs, count: puffCount)
+  }
   /// Each light in front of a train.
   private(set) var beams = 0..<0
 

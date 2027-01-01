@@ -107,7 +107,8 @@ struct BigLamp: View {
           let middle = CGPoint(x: size.width / 2, y: size.height / 2)
           for r in stride(from: 5 * k, to: size.width / 2, by: 5 * k) {
             context.stroke(
-              Path(ellipseIn: CGRect(x: middle.x - r, y: middle.y - r, width: 2 * r, height: 2 * r)),
+              Path(
+                ellipseIn: CGRect(x: middle.x - r, y: middle.y - r, width: 2 * r, height: 2 * r)),
               with: .color(.white.opacity(0.17)), lineWidth: 1)
           }
         }
@@ -124,7 +125,8 @@ struct BigLamp: View {
       }
       .frame(width: size, height: size)
       .background {
-        Circle().fill(Paint.ground.mix(with: Paint.two(0x7d8d87, 0x7d8d87), by: 0.4)).padding(-3 * k)
+        Circle().fill(Paint.ground.mix(with: Paint.two(0x7d8d87, 0x7d8d87), by: 0.4)).padding(
+          -3 * k)
       }
       .background { Circle().fill(colour).padding(2 * k).blur(radius: 12 * k) }
       .animation(.easeOut(duration: 0.3), value: lamp)
@@ -261,7 +263,8 @@ private struct ReadsOver: ViewModifier {
   private var light: some View {
     LinearGradient(
       colors: [
-        .clear, scheme == .dark ? Paint.two(0xfff0bd, 0xfff0bd).opacity(0.22) : .white.opacity(0.75),
+        .clear,
+        scheme == .dark ? Paint.two(0xfff0bd, 0xfff0bd).opacity(0.22) : .white.opacity(0.75),
         .clear,
       ], startPoint: .leading, endPoint: .trailing
     )
@@ -334,7 +337,8 @@ struct RunWay: View {
       context.fill(
         Path(CGRect(x: 0, y: 12.5, width: w, height: 2)), with: .color(Paint.rule))
       context.fill(
-        Path(CGRect(x: 0, y: 12.5, width: w * a, height: 2)), with: .color(Paint.soft.opacity(0.55)))
+        Path(CGRect(x: 0, y: 12.5, width: w * a, height: 2)), with: .color(Paint.soft.opacity(0.55))
+      )
       let body = CGRect(x: w * a, y: 2, width: max(5, w * (z - a)), height: 11)
       let shape = UnevenRoundedRectangle(
         topLeadingRadius: 3, bottomLeadingRadius: 3, bottomTrailingRadius: 3, topTrailingRadius: 7)
@@ -391,7 +395,8 @@ struct LineToGo: View {
 struct EndOfLine: View {
   var body: some View {
     Canvas { context, _ in
-      func line(_ points: [(Double, Double)], _ colour: Color, _ wide: Double, dash: [CGFloat] = []) {
+      func line(_ points: [(Double, Double)], _ colour: Color, _ wide: Double, dash: [CGFloat] = [])
+      {
         var p = Path()
         p.addLines(points.map { CGPoint(x: $0.0, y: $0.1) })
         context.stroke(
@@ -406,7 +411,8 @@ struct EndOfLine: View {
         Path(roundedRect: CGRect(x: 110, y: 6, width: 20, height: 11), cornerRadius: 2),
         with: .color(Paint.danger))
       context.fill(
-        Path(CGRect(x: 117, y: 6, width: 6, height: 11)), with: .color(Paint.two(0xfafcfa, 0xfafcfa)))
+        Path(CGRect(x: 117, y: 6, width: 6, height: 11)),
+        with: .color(Paint.two(0xfafcfa, 0xfafcfa)))
     }
     .frame(width: 148, height: 44)
     .accessibilityHidden(true)

@@ -10,19 +10,24 @@ struct RunPage: View {
   var body: some View {
     let page = desk.dash.page(.run(repo, id))
     if page.isGone {
-      Gone("This run is gone", "GitHub keeps a run for some months, and the dashboard as long as GitHub.")
+      Gone(
+        "This run is gone",
+        "GitHub keeps a run for some months, and the dashboard as long as GitHub.")
     } else {
       let run = page.value
       let jobs = run.map(RunJob.all) ?? []
       let lines = Array(jobs.filter { !$0.isNever && !$0.isBefore }.prefix(6))
       Page(
         run?.title ?? "Run", sub: run.map(sub),
-        high: run == nil || lines.isEmpty ? (run == nil ? 290 : 0) : run?.isGoing == true ? 290 : 250,
+        high: run == nil || lines.isEmpty
+          ? (run == nil ? 290 : 0) : run?.isGoing == true ? 290 : 250,
         reads: run == nil && page.wrong == nil, more: run.map(more) ?? [],
         again: { await page.read() }
       ) {
         RailwayPicture(.lines(lines.map(\.line)), height: run?.isGoing == false ? 250 : 290) { i in
-          Button { desk.go(.suite(repo, id, lines[i].name)) } label: {
+          Button {
+            desk.go(.suite(repo, id, lines[i].name))
+          } label: {
             HStack(spacing: 6) {
               LampDot(lamp: lines[i].lamp, size: 8)
               Text(lines[i].name).type(12.5, 650).lineLimit(1)
@@ -53,7 +58,9 @@ struct RunPage: View {
       mode: run.mode, pull: run.pull, checks: run.checks, became: run.pullIs, goes: run.isGoing
     ).lowercased()
     if let pull = run.pull { what = "[\(what)](/pulls/\(repo)/\(pull))" }
-    if let night = run.checks { what = "the check of [the nightly that failed](/runs/\(repo)/\(night))" }
+    if let night = run.checks {
+      what = "the check of [the nightly that failed](/runs/\(repo)/\(night))"
+    }
     return Text(
       Linked.made(
         "[\(short(repo))](/repos/\(repo)), \(what) at `\(run.commit.prefix(7))`, \(Say.ago(run.created))"
@@ -138,7 +145,9 @@ struct RunJob: Identifiable {
     run.jobs.map { job in
       let suites = job.suites ?? []
       let lamp: Lamp =
-        if suites.contains(where: { $0.tests.contains { ["failed", "timed-out"].contains($0.verdict) } }) {
+        if suites.contains(where: {
+          $0.tests.contains { ["failed", "timed-out"].contains($0.verdict) }
+        }) {
           .failed
         } else if suites.contains(where: { $0.steps.contains { !$0.ok } }) {
           .standards
@@ -280,7 +289,9 @@ struct RunBody: View {
 
   @ViewBuilder private func early(_ now: [Tests]) -> some View {
     let known = Set(run.failures.map(\.name))
-    let all = now.flatMap { one in one.broken.filter { !known.contains($0.name) }.map { (one.suite, $0) } }
+    let all = now.flatMap { one in
+      one.broken.filter { !known.contains($0.name) }.map { (one.suite, $0) }
+    }
     if !all.isEmpty {
       Part(
         all.count == 1 ? "One test has failed so far" : "\(all.count) tests have failed so far",
@@ -332,7 +343,9 @@ struct RunBody: View {
 
   private func suite(_ job: RunJob, _ now: [Tests]) -> some View {
     let going = now.first { RunJob.name($0.job) == job.name && !$0.ended }
-    let failed = job.job.suites?.flatMap(\.tests).count { ["failed", "timed-out"].contains($0.verdict) }
+    let failed = job.job.suites?.flatMap(\.tests).count {
+      ["failed", "timed-out"].contains($0.verdict)
+    }
     return Row(
       job.name, [line(job, going)],
       go: job.isNever ? nil : { desk.go(.suite(run.repo, run.id, job.name)) }
@@ -581,7 +594,9 @@ struct SuitePage: View {
           ) { Box { ForEach(Array(now.steps.enumerated()), id: \.offset) { step($0.element) } } }
         }
       } else {
-        Part("The newest tests") { Newest(tests: now.last, count: now.passed + now.failed + now.skipped) }
+        Part("The newest tests") {
+          Newest(tests: now.last, count: now.passed + now.failed + now.skipped)
+        }
       }
     } else if !it.isGoing {
       if tests.isEmpty {
@@ -641,7 +656,9 @@ struct SuitePage: View {
         ? "\(Words.count(ran, "test")) so far"
         : now.doing.isEmpty ? "Getting ready" : "Getting ready: \(now.doing)"
     }
-    guard let began = it.job.started else { return it.isNever ? "It never got a machine" : "Waits for a machine" }
+    guard let began = it.job.started else {
+      return it.isNever ? "It never got a machine" : "Waits for a machine"
+    }
     let long = Say.lasted((it.job.ended ?? .now).timeIntervalSince(began))
     return checks > 0 ? "\(Words.count(checks, "check")) in \(long)" : long
   }
@@ -662,11 +679,13 @@ struct SuitePage: View {
             Status(Lamp(one.test.verdict))
             Text(one.test.name).type(14, 450).lineLimit(1).truncationMode(.middle)
               .frame(maxWidth: .infinity, alignment: .leading)
-            Text(Say.lasted(one.test.seconds)).type(13).foregroundStyle(Paint.soft).monospacedDigit()
+            Text(Say.lasted(one.test.seconds)).type(13).foregroundStyle(Paint.soft)
+              .monospacedDigit()
           }
           .foregroundStyle(Paint.ink)
           .padding(.horizontal, 16).frame(minHeight: 34)
-          .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: -34)), removal: .opacity))
+          .transition(
+            .asymmetric(insertion: .opacity.combined(with: .offset(y: -34)), removal: .opacity))
         }
       }
       .padding(.vertical, 8)

@@ -17,9 +17,13 @@ struct Bar: View {
   var body: some View {
     HStack(spacing: 0) {
       if isSmall {
-        Button { desk.grows() } label: { one(at).frame(width: 82, height: 54) }
-          .buttonStyle(.plain)
-          .accessibilityLabel("Places")
+        Button {
+          desk.grows()
+        } label: {
+          one(at).frame(width: 82, height: 54)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Places")
       } else {
         ForEach(0..<5, id: \.self) { i in
           if i == 4 { more } else { place(i) }
@@ -40,18 +44,24 @@ struct Bar: View {
   }
 
   private func place(_ i: Int) -> some View {
-    Button { desk.turn(to: Place.tabs[i]) } label: { one(i) }
-      .buttonStyle(.plain)
-      .accessibilityShowsLargeContentViewer { Label(names[i], systemImage: signs[i]) }
-      .accessibilityLabel(names[i])
-      .accessibilityValue(says(i))
-      .accessibilityAddTraits(at == i ? .isSelected : [])
+    Button {
+      desk.turn(to: Place.tabs[i])
+    } label: {
+      one(i)
+    }
+    .buttonStyle(.plain)
+    .accessibilityShowsLargeContentViewer { Label(names[i], systemImage: signs[i]) }
+    .accessibilityLabel(names[i])
+    .accessibilityValue(says(i))
+    .accessibilityAddTraits(at == i ? .isSelected : [])
   }
 
   private var more: some View {
     Menu {
       ForEach(Place.more, id: \.self) { place in
-        Button { desk.turn(to: place) } label: {
+        Button {
+          desk.turn(to: place)
+        } label: {
           Label(place.name, systemImage: sign(place))
           if let state = state(place) { Text(state) }
         }

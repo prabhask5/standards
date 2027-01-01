@@ -5,7 +5,9 @@ struct ReposPage: View {
   @Environment(Desk.self) private var desk
   var body: some View {
     let page = desk.dash.page(.repos)
-    Page("Repositories", reads: page.value == nil && page.wrong == nil, again: { await page.read() }) {
+    Page(
+      "Repositories", reads: page.value == nil && page.wrong == nil, again: { await page.read() }
+    ) {
       if let all = page.value {
         let watched = all.filter(\.isWatched)
         let rest = all.filter { !$0.isWatched }
@@ -17,7 +19,10 @@ struct ReposPage: View {
         } else {
           Box {
             ForEach(watched) { repo in
-              Row(short(repo.name), [line(repo), "Pushed \(Say.ago(repo.pushed))"], go: { desk.go(.repo(repo.name)) }) {
+              Row(
+                short(repo.name), [line(repo), "Pushed \(Say.ago(repo.pushed))"],
+                go: { desk.go(.repo(repo.name)) }
+              ) {
                 Flow(spacing: 16, lines: 4) {
                   Status(Lamp(repo.main))
                   if let night = repo.night { Status(night.0, night.1) }
@@ -30,7 +35,9 @@ struct ReposPage: View {
           Part("Without standards") {
             Box {
               ForEach(rest) { repo in
-                Row(short(repo.name), ["Pushed \(Say.ago(repo.pushed))"], go: { desk.safari("https://github.com/\(repo.name)") })
+                Row(
+                  short(repo.name), ["Pushed \(Say.ago(repo.pushed))"],
+                  go: { desk.safari("https://github.com/\(repo.name)") })
               }
             }
           }
@@ -91,7 +98,8 @@ struct RepoPage: View {
         short(name),
         sub: Text(
           Linked.made(
-            "[\(name)](https://github.com/\(name))" + (repo.map { ", pushed \(Say.ago($0.pushed))" } ?? ""))),
+            "[\(name)](https://github.com/\(name))"
+              + (repo.map { ", pushed \(Say.ago($0.pushed))" } ?? ""))),
         reads: repo == nil && page.wrong == nil, more: repo.map(more) ?? [],
         again: { await page.read() }
       ) {
@@ -112,7 +120,8 @@ struct RepoPage: View {
   }
 
   @ViewBuilder private func content(_ it: Repo) -> some View {
-    if let all = desk.dash.page(.phones).value, let app = all.apps.first(where: { $0.repo == name }) {
+    if let all = desk.dash.page(.phones).value, let app = all.apps.first(where: { $0.repo == name })
+    {
       AppSections(app: app, all: all, main: it.default).padding(.top, -22)
     }
     Part("The repository") {
@@ -155,7 +164,8 @@ struct RepoPage: View {
       HStack(spacing: 10) {
         Pill(
           "Which number goes up",
-          [("patch", "Patch"), ("minor", "Minor"), ("major", "Major"), ("pre", "Pre-release")], $kind)
+          [("patch", "Patch"), ("minor", "Minor"), ("major", "Major"), ("pre", "Pre-release")],
+          $kind)
         Do(
           "Release", busy ? .plain : .main, .release(name, kind: kind),
           sure: Sure(
@@ -187,7 +197,8 @@ struct RepoPage: View {
     let open = desk.dash.page(.pulls).value?.filter { $0.repo == name && !$0.draft } ?? []
     guard !open.isEmpty else { return "" }
     let names = open.prefix(3).map(\.title).joined(separator: "; ")
-    return " Not in it, because \(open.count == 1 ? "it is" : "they are") not merged yet: \(names)\(open.count > 3 ? ", and \(open.count - 3) more" : "")."
+    return
+      " Not in it, because \(open.count == 1 ? "it is" : "they are") not merged yet: \(names)\(open.count > 3 ? ", and \(open.count - 3) more" : "")."
   }
 
   // MARK: Its suites
@@ -205,7 +216,9 @@ struct RepoPage: View {
             Pill("Of", refs(it), $ref)
           }
           let (chosen, system) = part(suite)
-          Do("Run it", .main, .suite(name, suite: chosen, system: system, ref: ref.isEmpty ? nil : ref))
+          Do(
+            "Run it", .main,
+            .suite(name, suite: chosen, system: system, ref: ref.isEmpty ? nil : ref))
         }
         ForEach(it.suites) { one in
           Row(
@@ -255,7 +268,8 @@ struct RepoPage: View {
           ? "All \(it.standard.count) are as they should be."
           : "\(it.standard.count - wrong.count) of \(it.standard.count) are as they should be. standards puts settings right by itself; a file comes with a pull request"
             + (pulls.isEmpty
-              ? "." : ": " + pulls.map { "[#\($0)](/pulls/\(name)/\($0))" }.joined(separator: ", ") + ".")
+              ? "."
+              : ": " + pulls.map { "[#\($0)](/pulls/\(name)/\($0))" }.joined(separator: ", ") + ".")
     ) {
       if it.standard.isEmpty {
         Nothing(
@@ -282,7 +296,8 @@ struct RepoPage: View {
           Nothing(
             "It has not run yet", "Its first push or pull request starts a run, which shows here.")
         } else {
-          Box { ForEach(it.runs) { RunRow(run: $0, withRepo: false) } }.animation(Move.gap, value: it)
+          Box { ForEach(it.runs) { RunRow(run: $0, withRepo: false) } }.animation(
+            Move.gap, value: it)
         }
       } else {
         NotRead(page: page, rows: 3)
@@ -307,13 +322,15 @@ private struct AppSections: View {
           HStack(spacing: 15) {
             AppIcon(app: app, name: app.name, size: 84)
             VStack(alignment: .leading, spacing: 4) {
-              Text([app.name, app.newest?.version].compactMap { $0 }.joined(separator: " ")).type(19, 740)
+              Text([app.name, app.newest?.version].compactMap { $0 }.joined(separator: " ")).type(
+                19, 740)
               Text(
                 app.newest.map { $0.notes?.first ?? "Released \(Words.date($0.released))" }
                   ?? "Its first version comes with the first merge that has an app in it."
               )
               .type(14.5, 400).foregroundStyle(Paint.soft)
-              Status(app.stands.lamp, all.phones.isEmpty ? "No iPhone is added yet" : app.stands.words)
+              Status(
+                app.stands.lamp, all.phones.isEmpty ? "No iPhone is added yet" : app.stands.words)
             }
           }
           if all.phones.isEmpty {
@@ -383,7 +400,9 @@ private struct AppSections: View {
   private func versions(_ newest: AppVersion) -> some View {
     Part("Versions") {
       Box {
-        Row(newest.version, (newest.notes ?? ["Nothing was said of it"]) + [Say.ago(newest.released)]) {
+        Row(
+          newest.version, (newest.notes ?? ["Nothing was said of it"]) + [Say.ago(newest.released)]
+        ) {
           Status(.passed, "Newest")
         } end: {
           Do(
