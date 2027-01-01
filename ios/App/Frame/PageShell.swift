@@ -15,6 +15,17 @@ extension EnvironmentValues {
   @Entry var seen = true
 }
 
+/// What the round button at a page's right has.
+struct PageChoice: Identifiable {
+  let words: String
+  let sign: String
+  let act: () -> Void
+  var id: String { words }
+  init(_ words: String, _ sign: String, act: @escaping () -> Void) {
+    (self.words, self.sign, self.act) = (words, sign, act)
+  }
+}
+
 /// A page: what stands at its top, its title on the picture's lower edge, and its parts. It scrolls; its title goes
 /// into the bar at the top, and the bar at the bottom gets small.
 struct Page<Hero: View, Under: View, Content: View>: View {
@@ -27,20 +38,10 @@ struct Page<Hero: View, Under: View, Content: View>: View {
   /// Pulled down, it is read again.
   var again: (() async -> Void)?
   /// What the round button at the right has.
-  var more: [Choice] = []
+  var more: [PageChoice] = []
   let hero: Hero
   let under: Under
   let content: Content
-
-  struct Choice: Identifiable {
-    let words: String
-    let sign: String
-    let act: () -> Void
-    var id: String { words }
-    init(_ words: String, _ sign: String, act: @escaping () -> Void) {
-      (self.words, self.sign, self.act) = (words, sign, act)
-    }
-  }
 
   @Environment(Desk.self) private var desk
   @Environment(\.leaf) private var leaf
@@ -53,7 +54,7 @@ struct Page<Hero: View, Under: View, Content: View>: View {
 
   init(
     _ title: String, sub: Text? = nil, high: Double = 0, reads: Bool = false,
-    more: [Choice] = [], again: (() async -> Void)? = nil,
+    more: [PageChoice] = [], again: (() async -> Void)? = nil,
     @ViewBuilder hero: () -> Hero, @ViewBuilder under: () -> Under,
     @ViewBuilder content: () -> Content
   ) {
@@ -167,7 +168,7 @@ struct Page<Hero: View, Under: View, Content: View>: View {
 
 extension Page where Hero == EmptyView {
   init(
-    _ title: String, sub: Text? = nil, reads: Bool = false, more: [Choice] = [],
+    _ title: String, sub: Text? = nil, reads: Bool = false, more: [PageChoice] = [],
     again: (() async -> Void)? = nil, @ViewBuilder under: () -> Under,
     @ViewBuilder content: () -> Content
   ) {
@@ -178,7 +179,7 @@ extension Page where Hero == EmptyView {
 }
 extension Page where Hero == EmptyView, Under == EmptyView {
   init(
-    _ title: String, sub: Text? = nil, reads: Bool = false, more: [Choice] = [],
+    _ title: String, sub: Text? = nil, reads: Bool = false, more: [PageChoice] = [],
     again: (() async -> Void)? = nil, @ViewBuilder content: () -> Content
   ) {
     self.init(
@@ -188,7 +189,7 @@ extension Page where Hero == EmptyView, Under == EmptyView {
 }
 extension Page where Under == EmptyView {
   init(
-    _ title: String, sub: Text? = nil, high: Double, reads: Bool = false, more: [Choice] = [],
+    _ title: String, sub: Text? = nil, high: Double, reads: Bool = false, more: [PageChoice] = [],
     again: (() async -> Void)? = nil, @ViewBuilder hero: () -> Hero,
     @ViewBuilder content: () -> Content
   ) {
