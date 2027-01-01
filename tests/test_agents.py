@@ -305,7 +305,7 @@ class Review(Checkout):
         main = write("theirs")
         git(self.root, "update-ref", "refs/remotes/origin/main", main)
         git(self.root, "switch", "-q", "change")
-        subprocess.run(["git", "merge", "-q", "main"], cwd=self.root, capture_output=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "main"], cwd=self.root, capture_output=True)
         text = (self.root / "c.py").read_text()
         self.assertIn("<<<<<<<", text)
         (self.root / "c.py").write_text("".join(x for x in text.splitlines(True) if x[:7] not in ("<<<<<<<", "=======", ">>>>>>>")))
