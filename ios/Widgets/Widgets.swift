@@ -24,7 +24,11 @@ nonisolated struct Moment2: TimelineEntry {
 nonisolated struct Provider: TimelineProvider {
   func placeholder(in context: Context) -> Moment2 { Moment2(date: .now, it: nil) }
   func getSnapshot(in context: Context, completion: @escaping (Moment2) -> Void) {
-    completion(Moment2(date: .now, it: Glance.kept(in: Standards.shared)))
+    var it = Glance.kept(in: Standards.shared)
+    #if STEPS
+      if it == nil, context.isPreview { it = .invented }
+    #endif
+    completion(Moment2(date: .now, it: it))
   }
   func getTimeline(
     in context: Context, completion: @escaping @Sendable (Timeline<Moment2>) -> Void
@@ -230,3 +234,23 @@ struct OpenControl: ControlWidget {
     .displayName("Open standards")
   }
 }
+
+#if STEPS
+  extension Glance {
+    /// What iOS' list of widgets shows in a build for trying, before there is a connection.
+    fileprivate nonisolated static var invented: Glance? {
+      let words = """
+        {"at": \(Date.now.timeIntervalSinceReferenceDate), "needed": 3, "going": 1, "needs": [
+        {"id": "1", "kind": "red", "repo": "alex/lantern", "title": "Main is red",
+         "text": "The last run on the default branch failed.", "link": "/runs/alex/lantern/7670", "isReady": false},
+        {"id": "2", "kind": "merge", "repo": "alex/harbor", "title": "Retries wait longer each time",
+         "text": "Everything passed.", "link": "/pulls/alex/harbor/41", "pull": 41, "commit": "34a5e13", "isReady": true},
+        {"id": "3", "kind": "person", "repo": "", "title": "Kim has a new iPhone",
+         "text": "Their iPhone 18 Pro waits until you allow it.", "link": "/apps/people/person-2", "isReady": false}],
+        "mains": [{"repo": "alex/atlas", "state": "passed"}, {"repo": "alex/lantern", "state": "failed"},
+        {"repo": "alex/harbor", "state": "passed"}, {"repo": "alex/standards", "state": ""}]}
+        """
+      return try? JSONDecoder().decode(Glance.self, from: Data(words.utf8))
+    }
+  }
+#endif
