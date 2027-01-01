@@ -22,7 +22,7 @@ With a sign-in in front of the dashboard, such as Cloudflare Access, `/mcp`, `/o
 
 Both switches are on when you connect, and each can be turned off, then or later under **Settings → Connected agents**. There you also see when an agent last did something. **Disconnect** ends its access at once.
 
-**What no agent can do**, whatever is switched on: change the passcode, passkeys, devices, API tokens or connected agents, who may write to your repositories, connect a Mac, or allow it more. Those need your browser.
+**What no agent can do**, whatever is switched on: change the passcode, passkeys, devices, API tokens or connected agents, who may write to your repositories, [merge without a review](../ARCHITECTURE.md#the-review) or turn that off, connect a Mac, or allow it more. Those need your browser.
 
 Everything an agent does is in the dashboard's log, with its name. A merge is refused where something of the change failed, for an agent as for you.
 

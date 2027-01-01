@@ -492,7 +492,7 @@ public actor Shelf {
       .union((holding.waiting + holding.landed.map(\.change)).flatMap { $0.touches.map(\.table) })
     // (before the file: if the app ended in between, what waits in them would come back to whoever signs in next)
     for one in aside {
-      try FileManager.default.removeItem(at: one.file)
+      do { try FileManager.default.removeItem(at: one.file) } catch CocoaError.fileNoSuchFile {}
       aside.removeAll { $0 == one }
     }
     Self.syncFolder(of: file)

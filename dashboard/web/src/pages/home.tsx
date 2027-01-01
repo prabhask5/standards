@@ -29,6 +29,7 @@ const KIND: Record<Need["kind"], string> = {
   app: "ready",
   renew: "none",
   person: "due",
+  review: "due",
 };
 
 function headline(needs: number, first: boolean): string {
@@ -125,7 +126,7 @@ export function HomePage() {
                   </Act>
                 ) : (
                   <Link to={n.link} class="button">
-                    {n.kind === "standards" ? "Decide" : "See what failed"}
+                    {n.kind === "standards" || n.kind === "review" ? "Decide" : "See what failed"}
                   </Link>
                 )
               }

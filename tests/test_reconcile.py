@@ -286,14 +286,16 @@ class Gate(unittest.TestCase):
             return reconcile.dashboard_gate(gh, address, sleep=lambda s: None), asked
 
     def test_only_a_dashboard_that_answers_counts(self):
-        self.assertEqual(self.ask(), ((42, {"kim/x"}), ["https://ci.example.com/hooks/gate"]))
-        self.assertEqual(self.ask(answers=(OSError("down"), b"ok"))[0], (42, {"kim/x"}), "it was being updated")
+        self.assertEqual(self.ask(), ((42, {"kim/x"}, False), ["https://ci.example.com/hooks/gate"]))
+        self.assertEqual(self.ask(answers=(OSError("down"), b"ok"))[0], (42, {"kim/x"}, False), "it was being updated")
         self.assertIsNone(self.ask(answers=(OSError("down"),))[0])
         self.assertIsNone(self.ask(answers=(b"<!doctype html>",))[0], "a sign-in in front of it")
         for more in ({"value": ""}, {"address": ""}, {"value": '{"app": 42, "repos": []}'}):
             self.assertEqual(self.ask(**more), (None, []), more)
-        with self.assertRaises(reconcile.Trouble):
-            self.ask(value="[]")
+        self.assertEqual(self.ask(value='{"app": 42, "repos": ["kim/x"], "review": true}')[0], (42, {"kim/x"}, True))
+        for wrong in ("[]", '{"app": 42, "repos": ["kim/x"], "review": "yes"}'):
+            with self.assertRaises(reconcile.Trouble):
+                self.ask(value=wrong)
 
     def rule(self, gate, refuses=False):
         class Refusing(FakeGitHub):
@@ -311,14 +313,18 @@ class Gate(unittest.TestCase):
     def test_the_rule(self):
         job, dash = [{"context": "ci / required", "integration_id": 15368}], [{"context": "standards / required", "integration_id": 42}]
         self.assertEqual(self.rule(None), [job])
-        self.assertEqual(self.rule((42, {"kim/x"})), [dash])
-        self.assertEqual(self.rule((42, {"kim/another"})), [job])
-        self.assertEqual(self.rule((42, {"kim/x"}), refuses=True), [dash, job], "the App is not installed there")
+        self.assertEqual(self.rule((42, {"kim/x"}, False)), [dash])
+        self.assertEqual(self.rule((42, {"kim/another"}, True)), [job], "nobody says there that it was reviewed")
+        both = [*dash, {"context": "standards / review", "integration_id": 42}]
+        self.assertEqual(self.rule((42, {"kim/x"}, True)), [both])
+        self.assertEqual(self.rule((42, {"kim/x"}, True), refuses=True), [both, job])
+        self.assertEqual(self.rule((42, {"kim/x"}, False), refuses=True), [dash, job], "the App is not installed there")
 
     def test_the_two_programs_name_the_check_alike(self):
         said = (ROOT / "dashboard/gate.go").read_text()
         for word in (STD["ruleset"]["dashboard_check"], reconcile.GATE):
             self.assertIn(f'"{word}"', said)
+        self.assertIn(f'"{STD["ruleset"]["review_check"]}"', (ROOT / "dashboard/review.go").read_text())
 
 
 class Gone(unittest.TestCase):

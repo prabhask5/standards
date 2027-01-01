@@ -167,11 +167,16 @@ def close_issue(repo: str, number: int, why: str) -> None:
     call("PATCH", f"repos/{repo}/issues/{number}", {"state": "closed"})
 
 
-def upsert_comment(repo: str, number: int, mark: str, body: str) -> None:
-    """The one comment with this mark on a pull request: changed in place, made when there is none."""
-    for c in every(f"repos/{repo}/issues/{number}/comments"):
-        if c["body"].startswith(mark):
-            if c["body"] != body:
-                call("PATCH", f"repos/{repo}/issues/comments/{c['id']}", {"body": body})
-            return
+OURS = ("OWNER", "MEMBER", "COLLABORATOR")  # (a stranger may write what looks like one of ours)
+
+
+def upsert_comment(repo: str, number: int, mark: str, body: str, bots: bool = True) -> None:
+    """The one comment with this mark on a pull request: changed in place, made when there is none. Of two, which two
+    machines made at the same moment, it is the newer: that is the one the dashboard reads."""
+    mine = [c for c in every(f"repos/{repo}/issues/{number}/comments")
+            if c["body"].startswith(mark) and (c.get("author_association", "OWNER") in OURS or (bots and c.get("user", {}).get("type") == "Bot"))]
+    if mine:
+        if mine[-1]["body"] != body:
+            call("PATCH", f"repos/{repo}/issues/comments/{mine[-1]['id']}", {"body": body})
+        return
     call("POST", f"repos/{repo}/issues/{number}/comments", {"body": body})

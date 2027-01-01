@@ -1,0 +1,30 @@
+{
+  "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/DerivedSources\/test_anchor.swift" : {
+    "const-values" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/test_anchor.swiftconstvalues",
+    "dependencies" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/test_anchor.d",
+    "diagnostics" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/test_anchor.dia",
+    "object" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/test_anchor.o",
+    "swift-dependencies" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/test_anchor.swiftdeps"
+  },
+  "\/home\/claude\/push\/standards-iphone\/iphone\/Tests\/Wire\/ChaosTests.swift" : {
+    "const-values" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/ChaosTests.swiftconstvalues",
+    "dependencies" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/ChaosTests.d",
+    "diagnostics" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/ChaosTests.dia",
+    "object" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/ChaosTests.o",
+    "swift-dependencies" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/ChaosTests.swiftdeps"
+  },
+  "\/home\/claude\/push\/standards-iphone\/iphone\/Tests\/Wire\/ConnectionTests.swift" : {
+    "const-values" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/ConnectionTests.swiftconstvalues",
+    "dependencies" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/ConnectionTests.d",
+    "diagnostics" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/ConnectionTests.dia",
+    "object" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/ConnectionTests.o",
+    "swift-dependencies" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/ConnectionTests.swiftdeps"
+  },
+  "\/home\/claude\/push\/standards-iphone\/iphone\/Tests\/Wire\/Fakes.swift" : {
+    "const-values" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/Fakes.swiftconstvalues",
+    "dependencies" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/Fakes.d",
+    "diagnostics" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/Fakes.dia",
+    "object" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/Fakes.o",
+    "swift-dependencies" : "\/home\/claude\/push\/standards-iphone\/iphone\/.build\/out\/Intermediates.noindex\/Wire.build\/Debug-linux-x86_64\/WireTests-p.build\/Objects-normal\/x86_64\/Fakes.swiftdeps"
+  }
+}

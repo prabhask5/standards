@@ -537,6 +537,7 @@ func TestAnAgentTurnsBothSwitchesOfUpdates(t *testing.T) {
 		AutoPatch   *bool           `json:"auto_patch,omitempty"`
 		AutoMinor   *bool           `json:"auto_minor,omitempty"`
 		MergeAnyway *bool           `json:"merge_anyway,omitempty"`
+		Review      *bool           `json:"review,omitempty"`
 		Updates     *string         `json:"updates,omitempty"`
 	}{AutoPatch: &no, AutoMinor: &yes}
 	for _, d := range deeds {

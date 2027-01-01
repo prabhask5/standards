@@ -304,6 +304,20 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
     #expect(!FileManager.default.fileExists(atPath: at.appendingPathExtension("newer").path))
   }
 
+  @Test func whatLayAsideMayBeGoneAlready() async throws {
+    let shelf = try Shelf.open(at: file)
+    try await shelf.did(Self.edit("1", "a", ["n": 1]))
+    let at = try restarted(file)
+    var data = try Data(contentsOf: at)
+    data[Shelf.mark.count - 1] = 2
+    try data.write(to: at.appendingPathExtension("newer"))
+    let found = try Shelf.open(at: at)
+    for one in await found.aside { try FileManager.default.removeItem(at: one.file) }
+    try await found.clear()
+    #expect(await found.now.waiting.isEmpty)
+    #expect(await found.aside.isEmpty)
+  }
+
   @Test func aRowThatIsOnlyNeededIsNotMade() async throws {
     let shelf = try Shelf.open(at: file)
     try await shelf.did(Self.edit("1", "a", [:]))

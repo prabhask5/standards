@@ -27,15 +27,15 @@ func (w *Watcher) take(kind string, body []byte) error {
 			Number int       `json:"number"`
 			Pull   *struct{} `json:"pull_request"`
 		} `json:"issue"`
+		Comment *struct {
+			Body string `json:"body"`
+		} `json:"comment"`
 		Check *struct {
 			ghCheck
 			SHA string `json:"head_sha"`
 		} `json:"check_run"`
 		Job *ghJob `json:"workflow_job"`
 		Run *ghRun `json:"workflow_run"`
-		SHA string `json:"sha"` // of a status
-		At  string `json:"context"`
-		Is  string `json:"state"`
 		Ref string `json:"ref"` // of a push
 	}
 	if err := json.Unmarshal(body, &e); err != nil {
@@ -79,6 +79,9 @@ func (w *Watcher) take(kind string, body []byte) error {
 		w.poke(pullKey(repo, g.Number))
 	case e.Issue != nil && e.Issue.Pull != nil:
 		w.twice("pull:" + pullKey(repo, e.Issue.Number))
+		if e.Comment != nil && strings.HasPrefix(e.Comment.Body, reviewMark) {
+			w.poke(pullKey(repo, e.Issue.Number))
+		}
 	case e.Run != nil:
 		if strings.HasPrefix(e.Run.Path, ciFile) {
 			w.sawRun(repo, branch, *e.Run)
@@ -90,10 +93,7 @@ func (w *Watcher) take(kind string, body []byte) error {
 		w.sawJob(repo, *e.Job)
 	case e.Check != nil:
 		w.sawCheck(repo, e.Check.SHA, e.Check.ghCheck)
-	case kind == "status":
-		if e.At == reviewContext {
-			w.change(repo, e.SHA, func(p *Pull) { p.Review = reviewWord(e.Is) })
-		}
+	case kind == "status": // (what matters here is said in checks)
 	case kind == "push":
 		if repo == w.whose() { // its main moved, or the tag every repository follows
 			w.twice("standards")
@@ -122,7 +122,7 @@ func (w *Watcher) sawPull(repo string, g ghPull) {
 			return // webhooks do not always come in order
 		}
 		if was.Commit == p.Commit {
-			p.Checks, p.Review = was.Checks, was.Review
+			p.Checks, p.Review, p.Findings = was.Checks, was.Review, was.Findings
 			if p.How == "" || p.How == "unknown" {
 				p.How = was.How
 			}

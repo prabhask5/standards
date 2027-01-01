@@ -160,6 +160,7 @@ func (w *Watcher) tend(ctx context.Context) {
 		w.closed(ctx)
 		w.unfinished(ctx, time.Now())
 		w.waited()
+		w.overdue(time.Now())
 	}
 }
 
@@ -322,7 +323,11 @@ func (s *Server) keepGate(ctx context.Context) {
 		s.watch.state.mu.RUnlock()
 		slices.Sort(repos)
 	}
-	value, err := json.Marshal(map[string]any{"app": v.App.ID, "repos": repos})
+	said := map[string]any{"app": v.App.ID, "repos": repos}
+	if v.Review {
+		said["review"] = true // the rules ask for the App's word on that, too (review.go)
+	}
+	value, err := json.Marshal(said)
 	if err != nil || v.Gate == string(value) || v.Gate == "" && len(repos) == 0 {
 		return
 	}

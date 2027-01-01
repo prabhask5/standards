@@ -1,0 +1,4 @@
+module Wire {
+header "Wire-Swift.h"
+export *
+}

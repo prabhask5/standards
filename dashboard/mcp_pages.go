@@ -376,6 +376,8 @@ func (a *agentAsk) repoLine(r Repo) string {
 	return out + " " + a.at("/repos/"+r.Name)
 }
 
+const howToReview = "What is left: in a checkout of it, `standards review` says how many fresh agents to start and what to give each. Go through what they find, then `standards wait` puts it on the pull request. It cannot be merged before that, and only the person can decide otherwise, on the dashboard. Without a shell, standards_read with what=review has what they look for."
+
 func (a *agentAsk) showPull(p spot) (string, error) {
 	var x PullPage
 	if err := a.get("pulls/"+p.repo+"/"+p.id, &x); err != nil {
@@ -386,12 +388,31 @@ func (a *agentAsk) showPull(p spot) (string, error) {
 	b.say("%s by %s, %s into %s, at commit %s. %d files, +%d −%d. Opened %s, changed %s.", inWords(q.State), q.Author, q.Branch, q.Base, q.Commit, q.Files, q.Added, q.Removed, ago(q.Created), ago(q.Updated))
 	b.say("Here: %s\nGitHub: %s", a.at(p.path()), q.URL)
 	if q.State == "open" {
-		b.say("CI: %s. Merging: %s. Agent's review: %s.", inWords(q.CI), cmp.Or(words.NotYet[q.Merge], inWords(q.Merge)), inWords(q.Review))
+		b.say("CI: %s. Merging: %s. Review by fresh agents: %s.", inWords(q.CI), cmp.Or(words.NotYet[q.Merge], inWords(q.Merge)), map[string]string{"none": "Not asked for", "open": openFindings(q.Findings)}[q.Review]+map[bool]string{true: inWords(q.Review)}[q.Review == "due" || q.Review == "reviewed"])
+		if q.Review == "due" || q.Review == "open" {
+			b.say("%s", howToReview)
+		}
 		for _, c := range q.Checks {
 			b.say("- %s", slim(c))
 		}
 	}
 	b.say("\n## Description\n\n%s", cmp.Or(plainText(x.Body), "None."))
+	if r := x.Review; r != nil {
+		b.say("\n## Review by fresh agents (%d, %s), %s\n\n%s\n%s%s", max(1, r.Agents), r.Agent, ago(r.At), r.Summary, r.Did, map[bool]string{false: "\nIt is of an earlier commit, " + r.Commit + "."}[r.Current]+map[bool]string{true: "\nIt does not count: " + r.Why + "."}[r.Current && r.Is == "due" && r.Why != ""])
+		for _, f := range r.Findings {
+			at := ""
+			switch {
+			case f.File != "" && f.Line > 0:
+				at = fmt.Sprintf(" (%s:%d)", f.File, f.Line)
+			case f.File != "":
+				at = " (" + f.File + ")"
+			}
+			b.say("- %s, %s: %s%s %s %s", f.State, cmp.Or(f.Severity, "note"), f.Text, at, f.How, f.Why)
+			if f.Picture != "" {
+				a.looks(f.Text, f.Picture)
+			}
+		}
+	}
 	if x.Run != nil {
 		b.say("\n## CI, %s\n", a.at(spot{kind: "run", repo: q.Repo, id: itoa(x.Run.ID)}.path()))
 		a.sayRun(b, x.Run)
@@ -822,6 +843,16 @@ func (a *agentAsk) read() (string, error) {
 	case "rules":
 		text, err := a.s.kitFile(a.ctx, "agents/RULES.md")
 		return part(text, a.in.From, "The rules"), err
+	case "review":
+		all := []string{}
+		for _, of := range []string{"code", "use", "design"} {
+			text, err := a.s.kitFile(a.ctx, "agents/review/"+of+".md")
+			if err != nil {
+				return "", err
+			}
+			all = append(all, text)
+		}
+		return part(strings.Join(all, "\n"), a.in.From, "What reviewers look for"), nil
 	case "skill", "doc":
 		path := map[string]string{"skill": "agents/skills/" + of + "/SKILL.md", "doc": "docs/" + strings.TrimSuffix(of, ".md") + ".md"}[what]
 		if !regexp.MustCompile(`^[\w.-]+$`).MatchString(of) || strings.Contains(of, "..") {

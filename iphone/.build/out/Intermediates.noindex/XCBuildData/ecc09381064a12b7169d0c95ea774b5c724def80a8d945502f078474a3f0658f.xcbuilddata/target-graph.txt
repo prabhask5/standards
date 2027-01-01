@@ -1,0 +1,13 @@
+Target dependency graph (5 targets)
+Target 'AllIncludingTests' in project 'Aggregate'
+➜ Explicit dependency on target 'WireTests-product' in project 'Wire'
+➜ Explicit dependency on target 'WireTests-test-runner' in project 'Wire'
+➜ Explicit dependency on target 'Wire-product' in project 'Wire'
+➜ Explicit dependency on target 'Wire' in project 'Wire'
+Target 'Wire-product' in project 'Wire'
+➜ Explicit dependency on target 'Wire' in project 'Wire'
+Target 'WireTests-test-runner' in project 'Wire'
+➜ Explicit dependency on target 'WireTests-product' in project 'Wire'
+Target 'WireTests-product' in project 'Wire'
+➜ Explicit dependency on target 'Wire' in project 'Wire'
+Target 'Wire' in project 'Wire' (no dependencies)
