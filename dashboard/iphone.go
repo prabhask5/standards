@@ -458,8 +458,8 @@ func (s *Server) phoneList(_ http.ResponseWriter, r *http.Request) (Phones, erro
 }
 
 func (s *Server) phoneIcon(w http.ResponseWriter, r *http.Request) {
-	if !s.signedIn(r) {
-		fail(w, errSignedOut)
+	if err := s.notIn(r); err != nil {
+		fail(w, err)
 		return
 	}
 	id := r.PathValue("id")

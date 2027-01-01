@@ -341,9 +341,10 @@ class Signing(unittest.TestCase):
                 (None, "PUSH123456", "FAKE-key", False, None),  # a dashboard from before
                 ("", "", "", False, None), ("", "none", "", False, None), ("own", "PUSH123456", "FAKE-key", False, None),
                 ("", "PUSH123456", "FAKE-key", True, {"id": "PUSH123456", "team": "TEAM123456", "key": "FAKE-key"}), ("PUSH123456", "PUSH123456", "FAKE-key", False, None),
-                ("OLD1234567", "PUSH123456", "FAKE-key", True, {"id": "PUSH123456", "team": "TEAM123456", "key": "FAKE-key"}), ("PUSH123456", "none", "", True, {}), ("", "PUSH123456", "", True, None),
+                ("OLD1234567", "PUSH123456", "FAKE-key", True, {"id": "PUSH123456", "team": "TEAM123456", "key": "FAKE-key"}), ("PUSH123456", "none", "", True, {}), ("", "PUSH123456", "", True, {"id": "PUSH123456", "team": "TEAM123456", "key": "missing"}),
+                ("refused", "PUSH123456", "FAKE-key", False, None),  # it came, and was none: not every hour
             ):
-                self.page.work["push"] = has
+                self.page.work.update(push="" if has == "refused" else has, push_refused="PUSH123456" if has == "refused" else "")
                 got.clear()
                 with mock.patch.dict(os.environ, {"APPLE_PUSH_KEY_ID": mine, "APPLE_PUSH_KEY": key, "APPLE_TEAM_ID": "TEAM123456"}):
                     self.assertEqual(bool(signing.looks(self.page, True)), due, (has, mine))

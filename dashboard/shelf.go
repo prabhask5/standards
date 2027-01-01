@@ -802,7 +802,7 @@ func (s *Server) appsWork() some {
 		}
 		apps = append(apps, some{"id": a.ID, "number": a.Number, "repo": a.Repo, "name": a.Name, "ended": a.Ended, "builds": a.Builds, "built": built, "versions": versions, "previews": previews, "phones": h.phonesOf(a.ID), "mine": mine})
 	}
-	return some{"apple": h.Apple, "push": s.notify.apple.called(), "phones": phones, "wanted": wanted, "apps": apps}
+	return some{"apple": h.Apple, "push": s.notify.apple.called(), "push_refused": s.notify.apple.refusal(), "phones": phones, "wanted": wanted, "apps": apps}
 }
 
 func notNil[T any](x []T) []T {

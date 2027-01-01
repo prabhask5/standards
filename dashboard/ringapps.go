@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -79,6 +80,20 @@ func (s *Store) appPlaces(kind string) []AppPlace {
 		}
 	}
 	return out
+}
+
+// hasApp says whether an app still takes what goes to its address: its token may have been stopped since, or it wants none
+// any more. What cannot be read is not said to be over.
+func (s *Store) hasApp(to AppPlace) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var all []AppPlace
+	a, err := s.access()
+	if err := errors.Join(err, s.load(placesFile, &all)); err != nil {
+		return true
+	}
+	return slices.ContainsFunc(a.Tokens, func(t Token) bool { return t.ID == to.App }) &&
+		slices.ContainsFunc(all, func(p AppPlace) bool { return p.Endpoint == to.Endpoint && p.App == to.App })
 }
 
 // changeApps applies one change, and forgets what is over: activities by their age, and all of a token that was stopped.
@@ -317,19 +332,58 @@ type Apps struct {
 	tests sync.Mutex
 	last  map[string]time.Time
 
-	// What was sent last to each activity, and what went on at the last look (nil before the first).
+	line  sync.Mutex
+	lanes map[string]*pushLane // what is on its way to each address, and waits for that
+
+	// What was sent last to each activity, the starts that are owed, and what went on at the last look (nil before the
+	// first). `looks` is held for a look, `story` for what becomes of what it sent.
 	looks sync.Mutex
-	sent  map[string]shown
+	story sync.Mutex
+	sent  map[string]*shown
+	owed  map[string]*owedStart
 	known map[string]bool
 }
 
+// shown is what was sent last to an activity, and what became of that.
 type shown struct {
-	is Activity
-	at time.Time
+	event  string
+	is     Activity
+	at     time.Time
+	n      int // counts what is sent: only the last one's answer says how it stands
+	going  bool
+	there  bool      // it arrived
+	before time.Time // after one that did not: nothing is sent again before
 }
 
+// owedStart is a run that an app is to show, until it does or that is no news any more.
+type owedStart struct {
+	until, before time.Time
+	going, there  bool
+}
+
+// AppSend is a push to one address. `about`: a newer one of the same takes its place while it waits.
+type AppSend struct {
+	to    AppPlace
+	p     AppPush
+	about string
+	done  func(error) // what became of it; nil: nobody asks
+}
+
+// pushLane is what goes to one address: what waits there takes nothing from another.
+type pushLane struct {
+	waiting []AppSend
+	running int
+}
+
+const (
+	appAtOnce     = 4  // requests to one address
+	appWaits      = 50 // pushes that wait for one
+	activityAgain = 30 * time.Second
+	startLasts    = 10 * time.Minute // a start that did not arrive is no news after that
+)
+
 func newApps(address string) *Apps {
-	return &Apps{slots: make(chan struct{}, appsAtOnce), last: map[string]time.Time{}, sent: map[string]shown{}, client: &http.Client{
+	return &Apps{slots: make(chan struct{}, appsAtOnce), last: map[string]time.Time{}, sent: map[string]*shown{}, owed: map[string]*owedStart{}, lanes: map[string]*pushLane{}, client: &http.Client{
 		Timeout:       appPatience,
 		Transport:     &http.Transport{DialContext: dials(address), TLSHandshakeTimeout: appPatience, MaxResponseHeaderBytes: 64 << 10, IdleConnTimeout: time.Minute, ForceAttemptHTTP2: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -461,7 +515,8 @@ func pushTopic(thing string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:18])
 }
 
-// toApp hands one to the relay of an app, and again where it stumbles or says nothing. errPushGone: the address is no more.
+// toApp hands one to the relay of an app, and again where it stumbles or says nothing, as long as the app is registered.
+// errPushGone: the address is no more. errOut: nobody wants it any more.
 func (n *Notifier) toApp(ctx context.Context, to AppPlace, p AppPush, tries int) error {
 	body, kind := asJSON(p.says), "application/json"
 	if to.Kind == "device" {
@@ -472,13 +527,13 @@ func (n *Notifier) toApp(ctx context.Context, to AppPlace, p AppPush, tries int)
 		body, kind = sealed, "application/octet-stream"
 	}
 	until := time.Now().Add(p.lasts)
-	var last error
+	last := errors.New("too many others are still on their way")
 	pause := n.pause
 	for try := range tries {
 		if try > 0 {
 			select {
 			case <-ctx.Done():
-				return errors.Join(last, ctx.Err())
+				return last
 			case <-time.After(pause):
 			}
 			if time.Now().After(until) {
@@ -486,32 +541,27 @@ func (n *Notifier) toApp(ctx context.Context, to AppPlace, p AppPush, tries int)
 			}
 		}
 		pause = n.pause << (2 * try)
-		proof, err := n.proof(to.Endpoint, time.Now())
-		if err != nil {
-			return err
+		select { // (not while it waits to be tried again: others have the place then)
+		case <-ctx.Done():
+			return last
+		case n.apps.slots <- struct{}{}:
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, to.Endpoint, bytes.NewReader(body))
-		if err != nil {
-			return errPushGone
+		if !n.store.hasApp(to) {
+			<-n.apps.slots
+			return errOut
 		}
-		for k, v := range map[string]string{"Authorization": proof, "Content-Type": kind, "TTL": strconv.Itoa(max(0, int(time.Until(until).Seconds()))), "Urgency": map[bool]string{true: "high", false: "normal"}[p.loud]} {
-			req.Header.Set(k, v)
-		}
-		if to.Kind == "device" {
-			req.Header.Set("Content-Encoding", "aes128gcm")
-		}
-		if p.topic != "" {
-			req.Header.Set("Topic", p.topic)
-		}
-		status, after, err := n.askRelay(req)
-		if err != nil {
-			last = errors.New("the relay of the app cannot be reached") // (what Go says names the address)
-			continue
-		}
+		own, status, after, err := n.asks(ctx, to, p, body, kind, until)
+		<-n.apps.slots
 		switch {
+		case err != nil:
+			last = err
+			continue
+		case !own: // a proxy's, while the dashboard starts anew: nobody is gone, and nothing is final
+			last = fmt.Errorf("something before the relay of the app answered %d", status)
+			continue
 		case status/100 == 2:
 			return nil
-		case status == http.StatusNotFound || status == http.StatusGone:
+		case status == http.StatusGone:
 			return errPushGone
 		}
 		last = fmt.Errorf("the relay of the app answered %d", status)
@@ -523,48 +573,112 @@ func (n *Notifier) toApp(ctx context.Context, to AppPlace, p AppPush, tries int)
 	return last
 }
 
-// askRelay asks it, and reads no more than how it went. The relay of this very dashboard is asked without the way out and in
-// again, which some networks have not.
-func (n *Notifier) askRelay(req *http.Request) (status int, after time.Duration, err error) {
+var errOut = errors.New("the app wants none any more")
+
+// asks is one request, and whether the answer is the relay's own.
+func (n *Notifier) asks(ctx context.Context, to AppPlace, p AppPush, body []byte, kind string, until time.Time) (own bool, status int, after time.Duration, err error) {
+	proof, err := n.proof(to.Endpoint, time.Now())
+	if err != nil {
+		return false, 0, 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to.Endpoint, bytes.NewReader(body))
+	if err != nil {
+		return false, 0, 0, errors.New("its address is none")
+	}
+	for k, v := range map[string]string{"Authorization": proof, "Content-Type": kind, "TTL": strconv.Itoa(max(0, int(time.Until(until).Seconds()))), "Urgency": map[bool]string{true: "high", false: "normal"}[p.loud]} {
+		req.Header.Set(k, v)
+	}
+	if to.Kind == "device" {
+		req.Header.Set("Content-Encoding", "aes128gcm")
+	}
+	if p.topic != "" {
+		req.Header.Set("Topic", p.topic)
+	}
+	// The relay of this very dashboard is asked without the way out and in again, which some networks have not.
 	var head http.Header
-	if n.itself != nil && strings.HasPrefix(req.URL.String(), n.address+hooksOfTheApp+"/push/") {
+	if n.itself != nil && strings.HasPrefix(to.Endpoint, n.address+hooksOfTheApp+"/push/") {
 		out := httptest.NewRecorder()
 		n.itself.ServeHTTP(out, req)
 		status, head = out.Code, out.Header()
 	} else {
 		res, err := n.apps.client.Do(req)
 		if err != nil {
-			return 0, 0, err
+			return false, 0, 0, errors.New("the relay of the app cannot be reached") // (what Go says names the address)
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 		_ = res.Body.Close()
 		status, head = res.StatusCode, res.Header
 	}
 	wait, _ := strconv.Atoi(head.Get("Retry-After"))
-	return status, time.Duration(max(0, wait)) * time.Second, nil
+	return head.Get(itsOwn) != "", status, time.Duration(max(0, wait)) * time.Second, nil
 }
 
-// behind sends one in the background: an iPhone that takes long holds up no other, and no browser.
-func (n *Notifier) behind(to AppPlace, p AppPush) {
-	select {
-	case n.apps.slots <- struct{}{}:
-	default:
-		slog.Warn("a push did not reach an iPhone app", "app", to.name, "error", "too many others are still on their way")
-		return
+// behind sends one in the background: an iPhone that takes long holds up no other, and no browser. `ordered`: after what
+// was sent there before.
+func (n *Notifier) behind(x AppSend, ordered bool) {
+	key, most := x.to.Endpoint, appAtOnce
+	if ordered {
+		key, most = key+" in order", 1
 	}
-	n.sends.Go(func() {
-		defer func() { <-n.apps.slots }()
-		ctx, done := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer done()
-		err := n.toApp(ctx, to, p, pushTries)
-		if err == nil {
+	var left []AppSend
+	n.apps.line.Lock()
+	l := n.apps.lanes[key]
+	if l == nil {
+		l = &pushLane{}
+		n.apps.lanes[key] = l
+	}
+	l.waiting = slices.DeleteFunc(l.waiting, func(o AppSend) bool {
+		if o.about != x.about {
+			return false
+		}
+		left = append(left, o)
+		return true
+	})
+	if len(l.waiting) >= appWaits {
+		left = append(left, l.waiting[0])
+		l.waiting = slices.Delete(l.waiting, 0, 1)
+		slog.Warn("a push did not reach an iPhone app", "app", x.to.name, "error", "too many newer ones wait")
+	}
+	l.waiting = append(l.waiting, x)
+	if l.running < most {
+		l.running++
+		n.sends.Go(func() { n.runs(key, l) })
+	}
+	n.apps.line.Unlock()
+	for _, o := range left {
+		if o.done != nil {
+			o.done(errOut)
+		}
+	}
+}
+
+// runs sends what waits for an address until nothing does.
+func (n *Notifier) runs(key string, l *pushLane) {
+	for {
+		n.apps.line.Lock()
+		if len(l.waiting) == 0 {
+			if l.running--; l.running == 0 {
+				delete(n.apps.lanes, key)
+			}
+			n.apps.line.Unlock()
 			return
 		}
-		slog.Warn("a push did not reach an iPhone app", "app", to.name, "error", err)
-		if errors.Is(err, errPushGone) {
-			n.store.forgetApp(to.Endpoint)
+		x := l.waiting[0]
+		l.waiting = slices.Delete(l.waiting, 0, 1)
+		n.apps.line.Unlock()
+		ctx, done := context.WithTimeout(context.Background(), 10*time.Minute)
+		err := n.toApp(ctx, x.to, x.p, pushTries)
+		done()
+		if err != nil && !errors.Is(err, errOut) {
+			slog.Warn("a push did not reach an iPhone app", "app", x.to.name, "error", err)
 		}
-	})
+		if errors.Is(err, errPushGone) {
+			n.store.forgetApp(x.to.Endpoint)
+		}
+		if x.done != nil {
+			x.done(err)
+		}
+	}
 }
 
 // ringApps gives what is told to every iPhone app, each what it wants of it: one thing, or several in one.
@@ -572,7 +686,8 @@ func (n *Notifier) ringApps(held []Notice) {
 	for _, to := range n.store.appPlaces("device") {
 		mine := slices.DeleteFunc(slices.Clone(held), func(x Notice) bool { return !to.wants(x.Kind) })
 		if len(mine) > 0 {
-			n.behind(to, n.appAlert(asOne(mine)))
+			x := asOne(mine)
+			n.behind(AppSend{to: to, p: n.appAlert(x), about: cmp.Or(x.Thing, x.Link)}, false)
 		}
 	}
 }
@@ -622,7 +737,10 @@ func (s *Server) lookActivities(now time.Time) {
 	defer n.apps.looks.Unlock()
 	on, starters := s.store.appPlaces("activity"), s.store.appPlaces("activity_start")
 	if len(on)+len(starters) == 0 {
+		n.apps.story.Lock()
 		clear(n.apps.sent)
+		clear(n.apps.owed)
+		n.apps.story.Unlock()
 		n.apps.known = nil
 		return
 	}
@@ -635,44 +753,18 @@ func (s *Server) lookActivities(now time.Time) {
 	}
 	s.watch.state.mu.RUnlock()
 
-	send := func(to AppPlace, event string, a Activity, calm bool) {
-		aps := obj{"timestamp": now.Unix(), "event": event, "content-state": a.content(now)}
-		switch event {
-		case "start":
-			aps["attributes-type"] = "StandardsActivityAttributes"
-			aps["attributes"] = obj{"what": "run", "about": a.about, "url": a.url}
-			aps["alert"] = obj{"title": a.title, "body": a.text}
-		case "end": // how it went can be read for a while; what nobody knows any more goes at once
-			aps["dismissal-date"] = now.Unix()
-			if a.state != "ended" {
-				aps["dismissal-date"] = now.Add(5 * time.Minute).Unix()
-			}
-		}
-		n.behind(to, AppPush{says: obj{"aps": aps}, loud: !calm, lasts: 10 * time.Minute})
-	}
 	there := map[string]bool{}
 	for _, to := range on {
-		there[to.App+to.About] = true
-		r, known := runs[to.About]
-		if !known || !r.goesOn() {
-			a := Activity{about: to.About, state: "ended", title: "standards"}
-			if known {
-				a = s.activityOf(r)
-			}
-			send(to, "end", a, false)
-			s.store.forgetApp(to.Endpoint)
-			delete(n.apps.sent, to.Endpoint)
-			continue
-		}
-		a, was := s.activityOf(r), n.apps.sent[to.Endpoint]
-		calm := was.is.state == a.state && was.is.title == a.title
-		if was.is == a || calm && now.Sub(was.at) < activityCalm {
-			continue
-		}
-		send(to, "update", a, calm)
-		n.apps.sent[to.Endpoint] = shown{a, now}
+		there[to.Endpoint], there[to.App+to.About] = true, true
+		s.showActivity(to, runs, now)
 	}
 	known, first := map[string]bool{}, n.apps.known == nil
+	n.apps.story.Lock()
+	for endpoint := range n.apps.sent {
+		if !there[endpoint] {
+			delete(n.apps.sent, endpoint)
+		}
+	}
 	for about, r := range runs {
 		if r.Mode != "release" || !r.goesOn() {
 			continue
@@ -682,10 +774,103 @@ func (s *Server) lookActivities(now time.Time) {
 			continue
 		}
 		for _, to := range starters {
-			if to.wants("run") && !there[to.App+about] {
-				send(to, "start", s.activityOf(r), false)
+			if to.wants("run") {
+				n.apps.owed[to.Endpoint+" "+about] = &owedStart{until: now.Add(startLasts)}
 			}
 		}
 	}
+	n.apps.story.Unlock()
 	n.apps.known = known
+	s.startActivities(starters, runs, there, now)
+}
+
+func (n *Notifier) sendActivity(to AppPlace, event string, a Activity, calm bool, now time.Time, done func(error)) {
+	aps := obj{"timestamp": now.Unix(), "event": event, "content-state": a.content(now)}
+	switch event {
+	case "start":
+		aps["attributes-type"] = "StandardsActivityAttributes"
+		aps["attributes"] = obj{"what": "run", "about": a.about, "url": a.url}
+		aps["alert"] = obj{"title": a.title, "body": a.text}
+	case "end": // how it went can be read for a while; what nobody knows any more goes at once
+		aps["dismissal-date"] = now.Unix()
+		if a.state != "ended" {
+			aps["dismissal-date"] = now.Add(5 * time.Minute).Unix()
+		}
+	}
+	n.behind(AppSend{to: to, p: AppPush{says: obj{"aps": aps}, loud: !calm, lasts: 10 * time.Minute}, about: a.about, done: done}, true)
+}
+
+// showActivity sends an activity how its run stands, where that is not what it has. The registration goes once the end
+// arrived: until then that is owed, or it would say for hours that it runs.
+func (s *Server) showActivity(to AppPlace, runs map[string]Run, now time.Time) {
+	n := s.notify
+	r, known := runs[to.About]
+	event, a := "update", Activity{about: to.About, state: "ended", title: "standards"}
+	if known {
+		a = s.activityOf(r)
+	}
+	if !known || !r.goesOn() {
+		event = "end"
+	}
+	n.apps.story.Lock()
+	was := n.apps.sent[to.Endpoint]
+	if was == nil {
+		was = &shown{}
+		n.apps.sent[to.Endpoint] = was
+	}
+	same := was.event == event && was.is == a
+	calm := was.event == event && was.is.state == a.state && was.is.title == a.title
+	if same && (was.going || was.there) || !was.going && now.Before(was.before) || calm && !same && now.Sub(was.at) < activityCalm {
+		n.apps.story.Unlock()
+		return
+	}
+	was.event, was.is, was.at, was.going, was.there = event, a, now, true, false
+	was.n++
+	sent := was.n
+	n.apps.story.Unlock()
+	n.sendActivity(to, event, a, calm, now, func(err error) {
+		if err == nil && event == "end" {
+			s.store.forgetApp(to.Endpoint)
+		}
+		n.apps.story.Lock()
+		defer n.apps.story.Unlock()
+		if was.n == sent {
+			was.going, was.there, was.before = false, err == nil, now.Add(activityAgain)
+			if err == nil {
+				was.before = time.Time{}
+			}
+		}
+	})
+}
+
+// startActivities has the apps show what began, and again where that did not arrive.
+func (s *Server) startActivities(starters []AppPlace, runs map[string]Run, there map[string]bool, now time.Time) {
+	n := s.notify
+	type start struct {
+		to   AppPlace
+		a    Activity
+		owed *owedStart
+	}
+	var all []start
+	n.apps.story.Lock()
+	for key, owed := range n.apps.owed {
+		endpoint, about, _ := strings.Cut(key, " ")
+		r, known := runs[about]
+		i := slices.IndexFunc(starters, func(p AppPlace) bool { return p.Endpoint == endpoint })
+		switch {
+		case i < 0 || !known || !r.goesOn() || owed.there || there[starters[i].App+about] || now.After(owed.until):
+			delete(n.apps.owed, key)
+		case !owed.going && !now.Before(owed.before):
+			owed.going = true
+			all = append(all, start{starters[i], s.activityOf(r), owed})
+		}
+	}
+	n.apps.story.Unlock()
+	for _, x := range all {
+		n.sendActivity(x.to, "start", x.a, false, now, func(err error) {
+			n.apps.story.Lock()
+			defer n.apps.story.Unlock()
+			x.owed.going, x.owed.there, x.owed.before = false, err == nil, now.Add(activityAgain)
+		})
+	}
 }

@@ -533,6 +533,8 @@ def push_key_differs(work: dict) -> bool:
     """Whether the dashboard's key for notifications is another than `standards setup iphone` was given, by its ID, which is
     no secret. `own`: the dashboard has one among its own settings. One from before knows of none."""
     mine = os.environ.get("APPLE_PUSH_KEY_ID", "")
+    if mine and mine == work.get("push_refused"):
+        return False  # (nothing would come of it, for a day: each time takes a Mac)
     return bool(mine) and work.get("push") not in (None, "own", "" if mine == "none" else mine)
 
 
@@ -543,7 +545,7 @@ def bring_push_key(page: Page) -> None:
     mine, key = os.environ["APPLE_PUSH_KEY_ID"], os.environ.get("APPLE_PUSH_KEY", "")
     if mine != "none" and not key:
         print("The key for notifications is not there: `standards setup iphone --again` asks for it.")
-        return
+        key = "missing"  # (the dashboard refuses it, and remembers that)
     said = page.call("POST", "push-key", json.dumps({} if mine == "none" else {"id": mine, "team": os.environ.get("APPLE_TEAM_ID", ""), "key": key}).encode())
     print("The dashboard did not take the key for notifications." if said.get("refused") else "The dashboard has the key for notifications." if key and mine != "none" else "The dashboard has no key for notifications any more.")
 

@@ -273,10 +273,23 @@ func (s *Server) whoBefore(r *http.Request, mark string, now time.Time) (who, er
 	return who{browser: &b}, s.store.Change(func(v *Settings) error { delete(v.Sessions, mark); return nil })
 }
 
-func (s *Server) signedIn(r *http.Request) bool {
+func (s *Server) signedIn(r *http.Request) bool { return s.notIn(r) == nil }
+
+// notIn says why whoever asks may not: they are not signed in, or that cannot be looked up now. The second is no 401: an app
+// forgets a token that is refused.
+func (s *Server) notIn(r *http.Request) error {
 	w, err := s.who(r)
-	return err == nil && w.in()
+	switch {
+	case err != nil:
+		slog.Error("who asks cannot be looked up", "error", err)
+		return errUntold
+	case !w.in():
+		return errSignedOut
+	}
+	return nil
 }
+
+var errUntold = say{503, "The dashboard cannot look up who you are right now. Try again in a moment.", 5}
 
 // first says in the log how to set a passcode, until there is one. With RESET_PASSCODE the one there is goes, once: a
 // setting that is left there does nothing at the next start.
@@ -361,42 +374,43 @@ func (s *Server) tooMany() error {
 
 // right looks at a passcode, and counts one that is wrong.
 func (s *Server) right(code string) error {
-	_, err := s.look(code, func() bool { return true })
+	_, _, err := s.look(code, func() error { return nil })
 	return err
 }
 
 // look is the same, and says whether it was looked at: while everybody waits, it is not. `still` says whether whoever sent it
 // may still ask, right before and right after: a try takes its time, and waits for those before it. The passcode there is is
 // read when its turn has come, too: the one before it opens nothing any more.
-func (s *Server) look(code string, still func() bool) (looked bool, err error) {
+// `held` is that one, as it is kept: what is done by it may hold on to that.
+func (s *Server) look(code string, still func() error) (held string, looked bool, err error) {
 	s.guard.one.Lock()
 	defer s.guard.one.Unlock()
-	if !still() {
-		return false, errSignedOut
+	if err := still(); err != nil {
+		return "", false, err
 	}
 	v, err := s.store.Settings()
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	if v.Passcode == "" {
-		return false, errNoPasscode
+		return "", false, errNoPasscode
 	}
 	if err := s.tooMany(); err != nil {
-		return false, err
+		return "", false, err
 	}
 	is := checkPasscode(v.Passcode, code)
-	if !still() {
-		return true, errSignedOut
+	if err := still(); err != nil {
+		return "", true, err
 	}
 	if !is {
 		s.guard.failed()
 		if err := s.tooMany(); err != nil {
-			return true, err
+			return "", true, err
 		}
-		return true, errWrong
+		return "", true, errWrong
 	}
 	s.guard.passed()
-	return true, nil
+	return v.Passcode, true, nil
 }
 
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) (Session, error) {
@@ -555,15 +569,19 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) (Session, error)
 	if err != nil {
 		return Session{}, err
 	}
+	had, late := v.Passcode, error(errHasPasscode) // two at once: the first one counts
 	switch {
 	case who.token != nil: // it proved that it may, with the one there is (proof.go)
+		had, _ = r.Context().Value(provenWith{}).(string)
+		late = errNotThatOne // (what it proved that with is the wrong one by now)
 	case v.Passcode != "" && who.browser == nil:
 		return Session{}, errHasPasscode
 	case v.Passcode != "" && a.Choose: // it was asked for a moment ago, when it let the owner in this once
 	case v.Passcode != "":
-		if err := s.right(in.Now); err != nil {
+		if had, _, err = s.look(in.Now, func() error { return s.notIn(r) }); err != nil {
 			return Session{}, err
 		}
+		late = errWrong
 	case who.browser == nil && in.Key != v.SetupKey:
 		s.guard.failed()
 		return Session{}, errKey
@@ -572,10 +590,18 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request) (Session, error)
 	if err != nil {
 		return Session{}, err
 	}
-	had := v.Passcode
 	err = s.store.Change(func(v *Settings) error {
+		// The hash took its time: whoever asks may have been shut out, and another have been first.
+		a, err := s.store.access()
+		if err != nil {
+			return err
+		}
+		if who.token != nil && !slices.ContainsFunc(a.Tokens, func(t Token) bool { return t.ID == who.token.ID }) ||
+			who.browser != nil && !slices.ContainsFunc(a.Browsers, func(b Browser) bool { return b.ID == who.browser.ID }) {
+			return errSignedOut
+		}
 		if v.Passcode != had {
-			return errHasPasscode // two at once: the first one counts
+			return late
 		}
 		v.Passcode, v.SetupKey = hash, ""
 		return nil

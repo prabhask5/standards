@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -39,6 +40,10 @@ const (
 	activityOver  = 12 * time.Hour   // iOS ends an activity after 8 hours, and takes it off 4 later
 )
 
+// itsOwn is on every answer of the relay. Without it an answer is of something in between, as a proxy's 404 or 502 while the
+// dashboard starts anew, and whoever sends tries again.
+const itsOwn = "X-Push-Relay"
+
 // relayOf is what one app on one iPhone may have of a kind, the oldest going first.
 var relayOf = map[string]int{"device": 4, "activity_start": 4, "activity": 16}
 
@@ -60,6 +65,7 @@ type relayPlace struct {
 type relay struct {
 	mu     sync.Mutex
 	loaded bool
+	from   fs.FileInfo // of the file they were read from: the dashboard before this one writes it, too, while both run
 	all    []relayPlace
 	sent   map[string][]time.Time // by address, and by who asks for one
 	slots  chan struct{}
@@ -69,16 +75,29 @@ func (s *Server) relayed(change func(*relay) bool) error {
 	r := &s.relay
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.loaded {
-		if err := s.store.load(relayFile, &r.all); err != nil {
+	now, _ := s.store.about(relayFile)
+	if !r.loaded || !sameFile(now, r.from) {
+		var all []relayPlace
+		if err := s.store.load(relayFile, &all); err != nil {
 			return err
 		}
-		r.loaded, r.sent, r.slots = true, map[string][]time.Time{}, make(chan struct{}, relayAtOnce)
+		if r.all, r.from = all, now; !r.loaded {
+			r.loaded, r.sent, r.slots = true, map[string][]time.Time{}, make(chan struct{}, relayAtOnce)
+		}
 	}
 	if !change(r) {
 		return nil
 	}
-	return s.store.save(relayFile, r.all)
+	err := s.store.save(relayFile, r.all)
+	r.from, _ = s.store.about(relayFile)
+	return err
+}
+
+func sameFile(a, b fs.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
 // tooOften says for how long there have been too many, or counts one more.
@@ -373,6 +392,7 @@ func (s *Server) signedFor(said, sender string, now time.Time) int {
 
 // relayTakes hands on what a server says to its app, and answers when Apple has. Nothing of it is kept, and nothing waits.
 func (s *Server) relayTakes(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(itsOwn, "1")
 	now, print := time.Now(), fingerprint(r.PathValue("key"))
 	var to relayPlace
 	found, wait := false, time.Duration(0)
@@ -411,13 +431,6 @@ func (s *Server) relayTakes(w http.ResponseWriter, r *http.Request) {
 		plain(w, 429, "too many")
 		return
 	}
-	select {
-	case s.relay.slots <- struct{}{}:
-		defer func() { <-s.relay.slots }()
-	default:
-		s.later(w, 5*time.Second)
-		return
-	}
 	body, err := inTime(w, r, appleMost)
 	if errors.As(err, new(*http.MaxBytesError)) {
 		plain(w, 413, "too long")
@@ -430,6 +443,13 @@ func (s *Server) relayTakes(w http.ResponseWriter, r *http.Request) {
 	push, status, why := to.push(name, r.Header, body, now)
 	if status != 0 {
 		plain(w, status, why)
+		return
+	}
+	select { // (once it is there: what does not arrive takes no place)
+	case s.relay.slots <- struct{}{}:
+		defer func() { <-s.relay.slots }()
+	default:
+		s.later(w, 5*time.Second)
 		return
 	}
 	ctx, done := context.WithTimeout(r.Context(), relayPatience)
@@ -466,7 +486,10 @@ func (s *Server) relayMay(to relayPlace) (name string, may bool) {
 	defer s.shelf.mu.Unlock()
 	h := &s.shelf.is
 	a, p := h.app(to.App), h.phone(to.Phone)
-	if a == nil || p == nil || h.Devices[to.Device] != to.Phone || !h.shares(to.App, to.Phone) || to.Pull > 0 && p.Guest {
+	// (what an app calls its iPhone is another for each app's maker, and for a preview: that the shelf knows it by another
+	// one now says nothing. That it knows another iPhone by this one does)
+	other, known := h.Devices[to.Device]
+	if a == nil || p == nil || known && other != to.Phone || !h.shares(to.App, to.Phone) || to.Pull > 0 && p.Guest {
 		return "", false
 	}
 	if name = a.Name; to.Pull > 0 {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
@@ -8,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -15,8 +17,10 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -654,6 +658,205 @@ func TestARelayThatHangsHoldsUpNoOther(t *testing.T) {
 	}
 }
 
+// behindAProxy is somebody's relay that answers what it is told to, as itself or as the proxy before it.
+func behindAProxy(t *testing.T, n *Notifier) (asked *atomic.Int32, answers chan string) {
+	n.pause = 10 * time.Millisecond
+	asked, answers = new(atomic.Int32), make(chan string, 20)
+	somebodysRelay(t, n, func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body) // (a server notices that somebody left only once it read what they sent)
+		code := "201 own"
+		select {
+		case code = <-answers:
+		default:
+		}
+		if code == "hangs" {
+			<-r.Context().Done()
+			return
+		}
+		status, own, _ := strings.Cut(code, " ")
+		if own != "" {
+			w.Header().Set(itsOwn, "1")
+		}
+		w.WriteHeader(must(strconv.Atoi(status)))
+	})
+	return asked, answers
+}
+
+const theirRelay = "https://their.example.org/hooks/apps/push/"
+
+// What a proxy says while a dashboard starts anew is not the relay's: nobody is forgotten, and nothing is final.
+func TestAProxyForgetsNobody(t *testing.T) {
+	w := signedIn(t)
+	n := w.s.notify
+	asked, answers := behindAProxy(t, n)
+	a, phone := w.letIn(), w.harborOn("vendor-1")
+	register := func() {
+		a.gets(200, "POST", "push/app", M{"endpoint": theirRelay + random(32), "keys": phone.keys()}, "true")
+	}
+	register()
+	for i, c := range []struct {
+		says         string
+		asked, stays int
+	}{{"404,410,502", 4, 1}, {"200", 2, 1}, {"502 own", 1, 1}, {"404 own", 1, 1}, {"503 own", 2, 1}, {"410 own", 1, 0}} {
+		asked.Store(0)
+		for _, says := range strings.Split(c.says, ",") {
+			answers <- says
+		}
+		n.main(Run{Repo: "alex/lantern", ID: int64(i + 1), State: "failed"}, "passed")
+		n.sends.Wait()
+		if got, left := int(asked.Load()), len(w.s.store.appPlaces("device")); got != c.asked || left != c.stays {
+			t.Errorf("%s: it was asked %d times, and %d are left", c.says, got, left)
+		}
+	}
+}
+
+// One that hangs has a few places at once, and another rings for everything. Nobody is asked again for an app that is out.
+func TestAnAddressThatHangsTakesNoPlaceOfAnother(t *testing.T) {
+	w := signedIn(t)
+	n := w.s.notify
+	apple := withApple(t, n)
+	n.apps.client.Timeout = 2 * time.Second
+	_ = w.s.relayed(func(r *relay) bool { return false })
+	asked, answers := behindAProxy(t, n)
+	a, phone := w.letIn(), w.harborOn("vendor-1")
+	a.gets(200, "POST", "push/app", M{"endpoint": theirRelay + random(32), "keys": phone.keys()}, "true")
+	phone.registers(a, "device", phoneA, nil)
+	for range 20 {
+		answers <- "hangs"
+	}
+	for i := range 25 {
+		n.main(Run{Repo: "alex/r" + itoa(int64(i)), ID: int64(i + 1), State: "failed"}, "passed")
+		w.eventually("the other one rings", func() bool { return len(apple.by(phoneA)) == i+1 })
+	}
+	if got := asked.Load(); got != appAtOnce {
+		t.Errorf("%d are on their way to the one that hangs", got)
+	}
+	w.must(200, "DELETE", "tokens/"+a.id, nil, "")
+	n.sends.Wait()
+	if got := asked.Load(); got != appAtOnce {
+		t.Errorf("it was asked %d times after its token was stopped", got-appAtOnce)
+	}
+}
+
+// A preview, and another maker's app, call the same iPhone something else. And what does not arrive takes no place.
+func TestAnAddressOutlivesAPreviewAndWhatDoesNotArrive(t *testing.T) {
+	w := signedIn(t)
+	withApple(t, w.s.notify)
+	server, sender := anotherServer(t)
+	a := w.harborOn("vendor-1")
+	at := a.address(sender, nil)
+	again := func(what string) {
+		t.Helper()
+		if code, head := w.sends(server, at, sealedFor(a, "{}"), nil); code != 201 || head.Get(itsOwn) == "" {
+			t.Errorf("%s: %d %v", what, code, head)
+		}
+	}
+	if err := w.s.shelves(func(h *shelf) error { h.names("vendor-of-a-preview", "phone-1"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	again("a preview was opened")
+	if err := w.s.shelves(func(h *shelf) error { h.names("vendor-1", "phone-1"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	again("the app was opened after it")
+
+	host := strings.TrimPrefix(w.web.URL, "http://")
+	_, path, _ := strings.Cut(strings.TrimPrefix(at, "https://"), "/")
+	for range relayAtOnce {
+		c := must(net.Dial("tcp", host))
+		t.Cleanup(func() { _ = c.Close() })
+		_, _ = fmt.Fprintf(c, "POST /%s HTTP/1.1\r\nHost: x\r\nAuthorization: %s\r\nContent-Encoding: aes128gcm\r\nTTL: 60\r\nContent-Length: 200\r\n\r\nx", path, must(server.proof(at, time.Now())))
+	}
+	time.Sleep(200 * time.Millisecond)
+	again("sixteen began and say no more")
+
+	// The dashboard before this one writes the same file, while both run.
+	mine := must(w.s.store.read(relayFile))
+	if err := w.s.store.write(relayFile, []byte("[]")); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := w.sends(server, at, sealedFor(a, "{}"), nil); code != 410 {
+		t.Errorf("what the other one forgot was answered %d", code)
+	}
+	if err := w.s.store.write(relayFile, mine); err != nil {
+		t.Fatal(err)
+	}
+	again("what the other one wrote")
+}
+
+// What did not arrive on a lock screen is owed: a start while it is news, and the end until it is told.
+func TestWhatAnActivityWasNotToldIsOwed(t *testing.T) {
+	w := signedIn(t)
+	n := w.s.notify
+	_, answers := behindAProxy(t, n)
+	var mu sync.Mutex
+	var got []string
+	a := w.letIn()
+	n.apps.client.Transport = spy{n.apps.client.Transport, func(event string) { mu.Lock(); defer mu.Unlock(); got = append(got, event) }}
+	came := func() string { mu.Lock(); defer mu.Unlock(); out := strings.Join(got, " "); got = nil; return out }
+	run := Run{Repo: "alex/harbor", ID: 901, Mode: "release", State: "running", Title: "Release", Started: time.Now()}
+	puts := func() {
+		w.s.watch.state.mu.Lock()
+		defer w.s.watch.state.mu.Unlock()
+		w.s.watch.state.Runs[run.Repo] = []Run{run}
+	}
+	now := time.Now()
+	look := func(later time.Duration) { now = now.Add(later); w.s.lookActivities(now); n.sends.Wait() }
+	never := func() {
+		for range pushTries {
+			answers <- "503 own"
+		}
+	}
+	a.gets(200, "POST", "push/app", M{"endpoint": theirRelay + random(32), "kind": "activity_start"}, "true")
+	look(0)
+	never()
+	puts()
+	look(time.Second)
+	look(time.Second)
+	if is := came(); is != "start start start start" {
+		t.Errorf("at first came %s", is)
+	}
+	look(31 * time.Second)
+	look(31 * time.Second)
+	if is := came(); is != "start" {
+		t.Errorf("then came %q", is)
+	}
+	a.gets(200, "POST", "push/app", M{"endpoint": theirRelay + random(32), "kind": "activity", "about": "run:alex/harbor/901"}, "true")
+	look(time.Second)
+	run.State, run.Ended = "passed", now
+	puts()
+	never()
+	look(time.Second)
+	if is := came(); is != "update end end end end" || len(w.s.store.appPlaces("activity")) != 1 {
+		t.Errorf("at the end came %s", is)
+	}
+	look(31 * time.Second)
+	look(31 * time.Second)
+	if is := came(); is != "end" || len(w.s.store.appPlaces("activity")) != 0 {
+		t.Errorf("and then %q", is)
+	}
+}
+
+// spy tells what goes to an activity.
+type spy struct {
+	to  http.RoundTripper
+	say func(event string)
+}
+
+func (s spy) RoundTrip(r *http.Request) (*http.Response, error) {
+	body := must(io.ReadAll(r.Body))
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var said struct {
+		APS struct {
+			Event string `json:"event"`
+		} `json:"aps"`
+	}
+	_ = json.Unmarshal(body, &said)
+	s.say(said.APS.Event)
+	return s.to.RoundTrip(r)
+}
+
 // The address comes from a token's holder: it leads to nothing of this machine, and is not followed anywhere.
 func TestARelayIsNoWayIn(t *testing.T) {
 	for at, may := range map[string][2]bool{ // for a stranger's name, and for one of the family
@@ -690,7 +893,7 @@ func TestARelayIsNoWayIn(t *testing.T) {
 	})
 	a, phone := w.letIn(), w.harborOn("vendor-1")
 	a.gets(200, "POST", "push/app", M{"endpoint": "https://their.example.org/hooks/apps/push/" + random(32), "keys": phone.keys()}, "true")
-	a.gets(200, "POST", "push/app/test", nil, `{"sent":0,"failed":1,"removed":0,"error":"The relay of the app answered 307."}`)
+	a.gets(200, "POST", "push/app/test", nil, `{"sent":0,"failed":1,"removed":0,"error":"Something before the relay of the app answered 307."}`)
 	if asked != 1 {
 		t.Errorf("it was asked %d times", asked)
 	}

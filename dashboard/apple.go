@@ -84,7 +84,11 @@ type Apple struct {
 	is    *AppleKey // nil: nothing is sent
 	own   bool      // it is one of this server's settings, and `standards setup iphone` does not change it
 	proof string
-	made  time.Time
+
+	refused   string // the ID of the last one that came and was none
+	refusedAt time.Time
+
+	made time.Time
 }
 
 // key is the one there is now, or nil.
@@ -106,6 +110,21 @@ func (a *Apple) called() string {
 		return ""
 	}
 	return a.is.ID
+}
+
+func (a *Apple) refuses(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refused, a.refusedAt = id, time.Now()
+}
+
+func (a *Apple) refusal() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if time.Since(a.refusedAt) > 24*time.Hour { // (it may have been given again, by the same name)
+		return ""
+	}
+	return a.refused
 }
 
 // takes has another take its place, or none.
@@ -186,12 +205,14 @@ func (s *Server) appleKeyComes(in AppleKept) error {
 	if a.own {
 		return errors.New("this dashboard has a key among its own settings")
 	}
+	a.refuses("")
 	if in.Key == "" {
 		a.takes(nil)
 		return s.store.save(appleFile, AppleKept{})
 	}
 	key, err := readAppleKey(in.ID, in.Team, in.Key)
 	if err != nil {
+		a.refuses(in.ID) // (the signing need not come with it every hour)
 		return err
 	}
 	if err := s.store.save(appleFile, in); err != nil {

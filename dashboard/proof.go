@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -54,7 +55,7 @@ func (s *Server) proven(r *http.Request) error {
 		rest = nil
 	}
 	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(rest)), int64(len(rest))
-	looked, err := s.look(*proof.Passcode, func() bool { return s.signedIn(r) })
+	held, looked, err := s.look(*proof.Passcode, func() error { return s.notIn(r) })
 	if wait, is := err.(say); is && wait.status == http.StatusTooManyRequests {
 		return heldBack{wait, looked}
 	}
@@ -65,8 +66,12 @@ func (s *Server) proven(r *http.Request) error {
 		return err
 	}
 	s.learn(*proof.Passcode)
+	*r = *r.WithContext(context.WithValue(r.Context(), provenWith{}, held))
 	return nil
 }
+
+// provenWith is the passcode as it was kept when a token proved with it that it may.
+type provenWith struct{}
 
 // id is what a browser or an app is known by, where something is kept for it.
 func (w who) id() string {

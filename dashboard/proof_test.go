@@ -241,7 +241,12 @@ func TestATokenThatIsStoppedOnTheWayDoesNothing(t *testing.T) {
 		}
 		// Or while it is looked at.
 		turns := 0
-		looked, err := w.s.look(code, func() bool { turns++; return turns == 1 })
+		_, looked, err := w.s.look(code, func() error {
+			if turns++; turns > 1 {
+				return errSignedOut
+			}
+			return nil
+		})
 		if !looked || !errors.Is(err, errSignedOut) || w.tries() != 0 {
 			t.Errorf("one that was looked at: %v, and %d tries", err, w.tries())
 		}
@@ -278,6 +283,83 @@ func TestATryThatWaitedIsHeldToTheNewPasscode(t *testing.T) {
 	if w.tries() != was {
 		t.Error("a try at a passcode that is not there is counted")
 	}
+}
+
+// Two changes at once are one after the other, and what proved the second is the wrong one by then. Who is shut out within
+// the slow part changes nothing.
+func TestThePasscodeIsChangedByOneAtATime(t *testing.T) {
+	w := signedIn(t)
+	a, page := w.app("Pocket"), w.app("another")
+	now := thePasscode
+	for range 3 {
+		news := [2]string{"15937284", "26048395"}
+		if slices.Contains(news[:], now) {
+			news = [2]string{"37159406", "48260517"}
+		}
+		var codes [2]int
+		var said [2]string
+		var all sync.WaitGroup
+		for i, code := range news {
+			all.Go(func() {
+				codes[i], _, said[i] = a.send("PUT", "passcode", proving(now, M{"passcode": code}), "", nil)
+			})
+		}
+		all.Wait()
+		won := slices.Index(codes[:], 200)
+		if won < 0 || codes[1-won] != 403 || !strings.Contains(said[1-won], `"wrong_passcode"`) {
+			t.Fatalf("%v %v", codes, said)
+		}
+		now = news[won]
+		page.gets(200, "POST", "passcode/check", proving(now, nil), "true")
+	}
+	began := time.Now()
+	page.gets(200, "PUT", "passcode", proving(now, M{"passcode": now}), "")
+	takes, late := time.Since(began), 0
+	for i := range 10 {
+		x := w.app("Pocket")
+		var code int
+		var ended time.Time
+		over := make(chan struct{})
+		go func() {
+			defer close(over)
+			code, _, _ = x.send("PUT", "passcode", proving(now, M{"passcode": now}), "", nil)
+			ended = time.Now()
+		}()
+		time.Sleep(takes * time.Duration(i) / 10)
+		if _, err := w.s.stop(x.id); err != nil {
+			t.Error(err)
+		}
+		stopped := time.Now()
+		<-over
+		if ended.Sub(stopped) < takes/10 { // (it may have been done before)
+			continue
+		}
+		if late++; code != 401 {
+			t.Errorf("stopped after %d/10 of it, it was answered %d", i, code)
+		}
+	}
+	if late < 3 {
+		t.Errorf("only %d were stopped in time", late)
+	}
+}
+
+// What cannot be read says nothing of who is in: an app forgets a token that is refused.
+func TestWhatCannotBeLookedUpIsNoRefusal(t *testing.T) {
+	w := signedIn(t)
+	a := w.app("Pocket")
+	kept := must(w.s.store.read("access.json"))
+	if err := w.s.store.write("access.json", []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][2]string{{"GET", "mac"}, {"POST", "tokens/read"}, {"PUT", "passcode"}} {
+		if code, head, said := a.send(c[0], c[1], proving(thePasscode, M{"passcode": "15937284"}), "", nil); code != 503 || head.Get("Retry-After") == "" {
+			t.Errorf("%v was answered %d %s", c, code, said)
+		}
+	}
+	if err := w.s.store.write("access.json", kept); err != nil {
+		t.Fatal(err)
+	}
+	a.gets(200, "POST", "tokens/read", proving(thePasscode, nil), "Pocket")
 }
 
 func TestATokenWithThePasscodeDoesWhatABrowserDoes(t *testing.T) {

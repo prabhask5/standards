@@ -134,8 +134,8 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/notices", about{id: "notices", says: "What is worth telling the owner, oldest first: for an app's own pushes. The event `notice` says that there is another.",
 		asks: []param{{name: "after", says: "Only those after this one: `last` of the answer before.", number: true}}}, s.noticeList)
 	m.HandleFunc("GET /api/v1/live", func(w http.ResponseWriter, r *http.Request) {
-		if !s.signedIn(r) {
-			fail(w, errSignedOut)
+		if err := s.notIn(r); err != nil {
+			fail(w, err)
 			return
 		}
 		s.hub.serve(w, r, func() bool { return s.signedIn(r) })
@@ -252,7 +252,7 @@ func plain(w http.ResponseWriter, status int, text string) {
 
 // bodyLasts is how long a body may take to arrive. Who asks is looked at once it is there, and a request that is held open
 // for hours is no way around that.
-const bodyLasts = 30 * time.Second
+const bodyLasts = 10 * time.Second
 
 // inTime reads a body of at most so many bytes, in its time. What comes after it, a stream for hours, has as long as it takes.
 func inTime(w http.ResponseWriter, r *http.Request, most int64) ([]byte, error) {
@@ -358,9 +358,11 @@ func (s *Server) json(h handler, d door, a about) http.Handler {
 			fail(w, say{403, "This request came from another site.", 0})
 			return
 		}
-		if d != open && !s.signedIn(r) {
-			fail(w, errSignedOut)
-			return
+		if d != open {
+			if err := s.notIn(r); err != nil {
+				fail(w, err)
+				return
+			}
 		}
 		// (not a 401: an app would take that for the end of its token. What is open to change is the way in.)
 		word, cookie := token(r)
@@ -379,9 +381,11 @@ func (s *Server) json(h handler, d door, a about) http.Handler {
 			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 			// Whoever asks may have been shut out while it came. (Where the door is open to anyone, a token that was stopped
 			// comes this far.)
-			if (d != open || kept) && !s.signedIn(r) {
-				fail(w, errSignedOut)
-				return
+			if d != open || kept {
+				if err := s.notIn(r); err != nil {
+					fail(w, err)
+					return
+				}
 			}
 		}
 		if kept {
