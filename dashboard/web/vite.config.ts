@@ -12,7 +12,8 @@ const worker = (): Plugin => ({
       const ours = it.type === "chunk" || /\.(css|woff2)$/.test(file);
       if (file !== "index.html") files.push([file, /\/demo\/|\/demo-/.test(from + file) ? "demo" : ours ? "all" : "rare"]);
     }
-    for (const file of ["icons/tab-day.svg", "icons/tab-night.svg", "icons/any-192.png", "badge.png"]) files.push([file, "all"]);
+    for (const file of ["first.js", "icons/tab-day.svg", "icons/tab-night.svg", "icons/any-192.png", "badge.png"])
+      files.push([file, "all"]);
     const { code } = await transformWithOxc(readFileSync("sw/worker.ts", "utf8"), "worker.ts");
     this.emitFile({
       type: "asset",

@@ -68,7 +68,7 @@ class Bad(Exception):
 
 
 BLIND = "no translation object"  # (what AXe says of an iPhone that is on and does not say what is on its screen)
-SAYS_NOTHING = "the iPhone is on, but does not say what is on its screen. Started again it mostly does: `iphone off`, then `iphone on`"
+SAYS_NOTHING = "the iPhone is on, but does not say what is on its screen. Started again it mostly does: leave it alone for ten minutes, which turns it off, then `iphone on`"
 
 
 class Blind(Bad):
@@ -1367,7 +1367,8 @@ class Session:
     # -- the iPhone
 
     def turn_on(self):
-        if self.on:
+        # (macOS may have turned it off meanwhile, or the owner did: what is remembered of it is asked for again.)
+        if self.on and any(d["udid"] == self.udid and d["state"] != "Shutdown" for all_ in json.loads(sim("list", "-j", "devices"))["devices"].values() for d in all_):
             self.used = time.time()
             return ""
         text = ""

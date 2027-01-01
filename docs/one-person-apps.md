@@ -86,12 +86,16 @@ All the demo has of its own (the sign, the list, the bar) lies over the page and
 | *Passcode* | Change it, how soon it asks, passkeys |
 | *Devices* | Each with when it was last seen; *Sign out* on each, *Sign out here*, *Sign out everywhere* |
 | *API tokens* | [Below](#api-tokens) |
+| *Notifications* | Only in an app that sends some: [below](#what-rings) |
 | *Connection* | Only with a database of the owner's: where it is, and what goes there |
 | *Demo mode* | With *Open* |
 | *About* | The version, with links to the API's description and the source |
 
 - What an app has of its own keeps its place among them.
 - The `/` key goes to the page's search field, where there is one.
+
+<a id="what-rings"></a>
+**Notifications.** The first row is *On this device*, a switch that turns all of them on or off here, whatever is chosen below it. While it is on, *Send a test* sends one to this device alone, at once, and says when the push service refuses it. The kinds, if there are several, come after that and count for every device.
 
 **Asking first.** What cannot be undone asks in a window, from the bottom of a phone and in the middle of a computer: the question, one line about what happens, a red button with the action's own verb, and *Stay*. Signing out another device, signing out everywhere and stopping a token are among it. What can be undone does not ask: it is done, and *Undo* shows.
 
@@ -149,7 +153,7 @@ data: {"names": ["run:alex/atlas/123"]}
 ## Messages
 
 - One build: a solid box above the bar at the bottom, as wide as the page less its margins, 420 px on a computer; a button at the right if there is something to do.
-- 4 seconds; 6 with *Undo*, and a thin line that runs out. One that has something to do stays until it is done or put away. One at a time: the next waits.
+- 4 seconds; 6 with *Undo*, and a thin line that runs out. It never lies over a sheet or the box that is written in: it stands above them. One that has something to do stays until it is done or put away. One at a time: the next waits.
 
 | When | What it says | Button |
 |---|---|---|
@@ -192,11 +196,13 @@ For both:
 - **An answer has a limit**: 30 seconds to read something, 90 to do something. After that the server isn't answering, and of something that was to be done it says *No answer yet.* *It may be done all the same. Look before you try again.*
 - **What is sent is what was changed**, not everything the page has: another device may have changed the rest since.
 - **Nothing lies over what can be pressed.** A message waits behind a menu that is open. Whatever one types in has letters of 16 px or more, or Safari on an iPhone zooms the page to it.
+- **One size, and upright.** No finger zooms an app, neither with two taps nor with two fingers, in a browser or from the Home Screen: the page says so (`maximum-scale=1, user-scalable=no`), and because Safari does not listen to that, `touch-action: pan-x pan-y` stands on every element (what scrolls does not take it from what is around it). What is dragged says `none` or `pan-y` itself; `auto` and `manipulation` stand nowhere. A computer's own zoom goes on working. A phone shows an app upright only: the manifest says `portrait`, and because an iPhone does not listen to that, a phone on its side shows *Turn your phone upright* and nothing else, on the app's own ground, and finds the app as it was. A test looks at every element, and turns the phone.
 - **Tests use the app like that**, and in Safari's own engine: twice, too early, on two devices, with a server that is slow, refuses, or never answers.
 
 ## Opening, loading, and when a page isn't there
 
 - **Opening**: a film of the app's own, about 2.6 seconds, drawn from the time alone. Only when the app is started, not when a tab or a link comes back to it. A tap or a key skips it; with Reduce Motion there is none. The page behind it is ready as early as without it, and never waits for it.
+- **From the tap to the film there is no other colour.** The page's first frame has the ground the film begins on, before any file of the app is there. A film drawn by a worker keeps that ground under it for its first moments: what a worker has drawn is not shown yet. An app that has launch pictures paints their ground for some frames before anything else is in the page, because iOS takes the picture away as soon as there is something and shows black until that is painted.
 - **Loading has two steps.** While the whole app is not ready, after the opening: a wide animation in the middle. Then the shape of the page that comes, with no spinner.
 - **No moment is empty.** The shape is there in the same frame as the page, and melts into what comes: the one goes while the other is drawn under it. Nothing else on the page moves, dims or comes again for that, at that moment or a second later. A shorter tab doesn't move the page. A test looks at every frame, with slow answers and in Safari's engine.
 - **Another choice changes what it is about and nothing else.** A time, a filter, a tab: what is there stays until the answer is, then only that part changes, in one movement. Nothing around it moves, and where the choices stand is the screen's width to say, never which one is chosen.

@@ -3,6 +3,7 @@
   "short_name": "standards demo",
   "start_url": "/demo",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#e9edeb",
   "theme_color": "#143a34",
   "icons": [
