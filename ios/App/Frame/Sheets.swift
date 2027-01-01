@@ -75,13 +75,13 @@ struct Sheets: View {
     case .sure(let it):
       VStack(alignment: .leading, spacing: 18) {
         SheetWords(it.title, it.line)
-        VStack(spacing: 10) {
+        Keys {
           Button {
             Feel.play(.thud, .lever)
             desk.closes()
             it.yes()
           } label: {
-            Text(it.verb).type(16, 680).foregroundStyle(.white)
+            Text(it.verb).type(16, 680).foregroundStyle(.white).padding(.horizontal, 10)
               .frame(maxWidth: .infinity, minHeight: 54).background(Paint.sure, in: .capsule)
           }
           .buttonStyle(Pops(most: 1.035))
