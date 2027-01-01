@@ -128,8 +128,8 @@ private struct TestRow: View {
       [
         "\(short(test.repo)), \(test.suite) · \(Say.lasted(test.seconds)) · last ran \(Say.ago(test.last))"
       ],
-      go: { desk.go(.test(test.repo, "\(test.suite)::\(test.id)")) }
-    ) { Status(test.lamp, test.words) }
+      go: { desk.go(.test(test.repo, "\(test.suite)::\(test.id)")) },
+      state: { Status(test.lamp, test.words) })
   }
 }
 

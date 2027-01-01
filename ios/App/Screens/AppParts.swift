@@ -124,31 +124,33 @@ struct PreviewRow: View {
       [
         withName ? "\(it.title) · goes beside \(app.name)" : "#\(it.pull) · goes beside \(app.name)"
       ],
-      go: { desk.go(.pull(app.repo, it.pull)) }
-    ) {
-      AppIcon(app: app, name: app.name, pull: true)
-    } state: {
-      if let trouble = it.trouble {
-        Status(.failed, trouble.title)
-      } else if let making = it.making {
-        Status(.running, Words.step(making))
-      } else if here == "has" {
-        Status(.passed, "On this iPhone")
-      } else {
-        Status(it.ready ? .passed : .none, it.ready ? "Ready" : "Can be tried")
-      }
-    } end: {
-      if here == "has", it.here?.newer != true, let open = it.open {
-        Key("Open", small: true) {
-          if let url = URL(string: open) { UIApplication.shared.open(url) }
-        }
-      } else if it.making == nil {
-        if it.ready {
-          InstallKey("Install", app: app.id, pull: it.pull, small: true)
+      go: { desk.go(.pull(app.repo, it.pull)) },
+      lead: {
+        AppIcon(app: app, name: app.name, pull: true)
+      },
+      state: {
+        if let trouble = it.trouble {
+          Status(.failed, trouble.title)
+        } else if let making = it.making {
+          Status(.running, Words.step(making))
+        } else if here == "has" {
+          Status(.passed, "On this iPhone")
         } else {
-          Do("Try it", small: true, .tryIt(app: app.id, pull: it.pull))
+          Status(it.ready ? .passed : .none, it.ready ? "Ready" : "Can be tried")
         }
-      }
-    }
+      },
+      end: {
+        if here == "has", it.here?.newer != true, let open = it.open {
+          Key("Open", small: true) {
+            if let url = URL(string: open) { UIApplication.shared.open(url) }
+          }
+        } else if it.making == nil {
+          if it.ready {
+            InstallKey("Install", app: app.id, pull: it.pull, small: true)
+          } else {
+            Do("Try it", small: true, .tryIt(app: app.id, pull: it.pull))
+          }
+        }
+      })
   }
 }

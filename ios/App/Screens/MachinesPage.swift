@@ -191,12 +191,13 @@ private struct MachineRow: View {
       it.repo, [[it.what, it.branch].compactMap { $0 }.joined(separator: " · "), line],
       go: {
         it.page == false ? desk.safari(it.url) : desk.go(.machine(it.repo, it.run, command: nil))
-      }
-    ) {
-      Status(it.stands.0, it.stands.1)
-    } end: {
-      if it.state != "ended" { StopMachine(repo: it.repo, run: it.run, state: it.state) }
-    }
+      },
+      state: {
+        Status(it.stands.0, it.stands.1)
+      },
+      end: {
+        if it.state != "ended" { StopMachine(repo: it.repo, run: it.run, state: it.state) }
+      })
   }
   private var line: String {
     let it = machine

@@ -122,10 +122,10 @@ struct RunRow: View {
             mode: run.mode, pull: run.pull, checks: run.checks, became: run.pullIs,
             goes: run.isGoing),
         line,
-      ], go: { desk.go(.run(run.repo, run.id)) }
-    ) {
-      Status(Words.lamp(run), Words.failed(run.failed, run.ours))
-    }
+      ], go: { desk.go(.run(run.repo, run.id)) },
+      state: {
+        Status(Words.lamp(run), Words.failed(run.failed, run.ours))
+      })
   }
   private var line: String {
     if run.state == "queued" { return "Asked for \(Say.ago(run.created)), not started yet" }
