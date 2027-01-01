@@ -56,12 +56,14 @@ public struct Shared: Vault {
   }
 
   /// The keychain outlives an app that is deleted. One that is installed again begins with nothing, as it does with
-  /// everything else.
+  /// everything else. A file says that this app was here before: after a restart iOS may wake an app before the iPhone
+  /// is unlocked, and its settings then read as empty. Whether a file is there can be told at any time.
   private static func forgetWhatWasDeleted() {
-    let known = "standards.shared.known"
-    guard Bundle.main.bundleURL.pathExtension == "app", !UserDefaults.standard.bool(forKey: known)
-    else { return }
-    SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
-    UserDefaults.standard.set(true, forKey: known)
+    guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+    FirstStart.only(unless: .applicationSupportDirectory.appending(path: "standards.shared.known"))
+    {
+      SecItemDelete(
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+    }
   }
 }
