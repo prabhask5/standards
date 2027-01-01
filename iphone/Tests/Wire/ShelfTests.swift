@@ -777,6 +777,8 @@ func restarted(_ file: URL, cut: Int? = nil) throws -> URL {
     open.yield()
     await old.ended()
     #expect(await shelf.now.waiting.map(\.id) == ["1"])
+    try await shelf.settle("1", .taken, in: UUID())  // (the shelf minds it too, whoever asks)
+    #expect(await shelf.now.waiting.map(\.id) == ["1"])
   }
 
   @Test(.timeLimit(.minutes(1))) func whatFollowsOneThatWasLeftOutIsSentAgainAfterIt() async throws
