@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -688,15 +689,19 @@ func (s *Server) lineStands(w http.ResponseWriter, r *http.Request, l *line) {
 			}
 		}
 	}
-	hinders := ""
+	hinders, more := "", map[string]any{}
 	if l.mine {
 		s.mac.mu.Lock()
+		// (what a session was told when it began may be days old: the owner has turned iPhone apps on since)
+		more = map[string]any{"apps": s.mac.is.Says.Apps, "list": s.mac.is.Says.List}
 		if hinders = "No Mac is connected any more"; s.mac.connected() {
 			hinders = s.macWhy(macWork{l, &work{Work: Work{Do: "mac", Args: []string{"iphone", "on"}}}}, time.Now())
 		}
 		s.mac.mu.Unlock()
 	}
-	sent(w, map[string]any{"hinders": hinders, "stands": l.stands, "is": now(), "repository": l.repo, "system": l.system, "run": l.run, "began": l.began, "on": l.away, "title": l.title(), "asleep": l.asleep, "going": going, "commands": commands, "place": s.placeOf(l)})
+	said := map[string]any{"hinders": hinders, "stands": l.stands, "is": now(), "repository": l.repo, "system": l.system, "run": l.run, "began": l.began, "on": l.away, "title": l.title(), "asleep": l.asleep, "going": going, "commands": commands, "place": s.placeOf(l)}
+	maps.Copy(said, more)
+	sent(w, said)
 }
 
 func (s *Server) lineEnd(w http.ResponseWriter, _ *http.Request, l *line) {

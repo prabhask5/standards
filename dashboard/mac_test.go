@@ -194,6 +194,15 @@ func TestWhatIsStoppedWhileItWaitsNeverBegins(t *testing.T) {
 	if w.line("GET", "/hooks/machines/"+id, secret, nil, &stands); !strings.Contains(stands.Hinders, "on battery") {
 		t.Errorf("whoever asks whether it is there hears %q", stands.Hinders)
 	}
+	b.says.Apps = true // its owner turned them on after the session began
+	b.next()
+	var now struct {
+		Apps bool
+		List []string
+	}
+	if w.line("GET", "/hooks/machines/"+id, secret, nil, &now); !now.Apps || len(now.List) != len(b.says.List) {
+		t.Errorf("whoever asks how it stands now hears %+v", now)
+	}
 	n, _ := w.wants(id, secret, "iphone", "on")
 	other, _ := w.wants(id, secret, "iphone", "open", "http://localhost:3000")
 	w.wants(id, secret, "npm", "test")

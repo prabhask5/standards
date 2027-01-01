@@ -270,6 +270,8 @@ def dress(at: Path, app: iphone.App, what: dict) -> dict[Path, str]:
     """Writes who it is into the app and each of its parts: {the bundle: its name at Apple}. A preview always gets a
     preview's name here, whatever it was built as."""
     preview = bool(what.get("pull"))
+    if not preview:  # a version built before `released` left them out, which comes back or is signed anew
+        (at / "steps.json").unlink(missing_ok=True)
     names = {}
     for bundle in [at, *sorted((at / "PlugIns").glob("*.appex"))]:
         part = "" if bundle == at else bundle.stem

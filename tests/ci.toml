@@ -25,6 +25,10 @@ files = ["build/playwright/node_modules/.bin/playwright"]
 [suite.python-unit]
 needs = ["build:playwright"]
 
+# The module `Wire`, which every iPhone app gets to talk with its server (docs/iphone.md), as Linux runs it.
+[suite.wire]
+run = "swift format lint --strict --recursive iphone templates/iphone && swift test --package-path iphone --scratch-path build/wire"
+
 # The three agents themselves, their newest versions, with a stand-in for their model: each is told the start lines.
 [build.agents]
 fetch = "npm install --silent --no-audit --no-fund --prefix build/agents @anthropic-ai/claude-code@latest @openai/codex@latest opencode-ai@latest"

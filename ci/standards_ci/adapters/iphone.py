@@ -31,12 +31,16 @@ def work(ctx: Context) -> Path:
     return Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / f"standards-iphone-{iphone.uid(str(ctx.root))[:8].lower()}"
 
 
+def preview() -> bool:
+    return os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+
+
 def app(ctx: Context) -> tuple[iphone.App, Path]:
     """The app, and the folder its project was made in for this runner."""
     key = str(ctx.root)
     if key not in _made:
         found, at = config.load(ctx.root).iphone, work(ctx) / "made"
-        iphone.write(found, at, preview=os.environ.get("GITHUB_EVENT_NAME") == "pull_request")
+        iphone.write(found, at, preview=preview())
         _made[key] = (found, at)
     return _made[key]
 
@@ -80,7 +84,15 @@ def lint(ctx: Context, only: list[str] | None = None) -> Outcome:
             asked += [f"{f.relative_to(ctx.root)}:{n}: error: iOS ends an app that asks for this without saying why: give [iphone.asks] {what} in tests/ci.toml a sentence"
                       for what, use in APIS.items() if what not in found.asks and re.search(use, line.partition("//")[0])]
     tests.append(_check("what iOS asks the owner has a reason", "\n".join(asked)))
-    places = ("App", "Core", *iphone.PARTS, "Tests/Core", "Tests/App", "Tests/Screens")
+    open_ = []
+    for f in sorted(f for p in ("App", "Shared", *iphone.PARTS) for f in (ctx.root / "ios" / p).rglob("*.swift")):
+        mine = f.is_relative_to(ctx.root / "ios/App/Demo")
+        lines = iphone.shown_to_all(f.read_text(errors="replace"), re.compile("." if mine else r"\bStandards\s*\.\s*(demo|steps|leaveDemo)\b"))
+        open_ += [f"{f.relative_to(ctx.root)}:{n}: error: this would be in the app people install: put it in `#if STEPS`" for n in lines[:1]]
+    open_ += [f"{f.relative_to(ctx.root)} cannot be looked for in the app that is built: a picture of the steps is a file of its own, not in an asset catalog"
+              for f in sorted((ctx.root / "ios/App/Demo").rglob("*.xcassets"))]
+    tests.append(_check("the steps are in no app people install", "\n".join(open_)))
+    places = ("App", "Core", "Shared", *iphone.PARTS, "Tests/Core", "Tests/App", "Tests/Screens")
     lost = [str(f.relative_to(ctx.root)) for f in sorted((ctx.root / "ios").rglob("*.swift")) if not any(f.is_relative_to(ctx.root / "ios" / p) for p in places)]
     tests.append(_check("every file is in a part of the app", "\n".join(f"{f}:1: error: nothing builds this file: ios/ has {', '.join(places)}" for f in lost)))
     return Outcome(tests)
@@ -194,7 +206,14 @@ def build(ctx: Context, only: list[str] | None = None) -> Outcome:
     missing = sorted(set(found.parts) - set(parts))
     hand_over(ctx, found, out)
     return Outcome([Test("release", "builds as it is released", seconds),
-                    _check("its widgets, share and notifications are in it", "".join(f"{m} was not built into the app\n" for m in missing))])
+                    _check("its widgets, share and notifications are in it", "".join(f"{m} was not built into the app\n" for m in missing)),
+                    *([] if preview() else [_check("nothing of its demo is in it", left(ctx, out))])])
+
+
+def left(ctx: Context, out: Path) -> str:
+    """The files of the demo that are in an app people install, where they are not to be."""
+    there = {f.name for f in out.rglob("*")}  # (Xcode puts what is in a folder beside everything else)
+    return "".join(f"{f.relative_to(ctx.root)} is in the app that is released\n" for f in iphone.of_the_steps(ctx.root) if f.name in there)
 
 
 def hand_over(ctx: Context, found: iphone.App, out: Path) -> None:

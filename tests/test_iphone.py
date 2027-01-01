@@ -194,6 +194,98 @@ class Made(unittest.TestCase):
             for part in ("App", "Widgets", "Share", "Notifications"):
                 self.assertTrue((Path(d) / f"made/{part}.plist").is_file())
 
+    def settings(self, app, preview=False):
+        """What each target is built with, for the tests and for whoever installs it."""
+        with tempfile.TemporaryDirectory() as d:
+            objects = plistlib.loads((iphone.write(app, Path(d) / "made", preview=preview) / "project.pbxproj").read_bytes())["objects"]
+        out = {}
+        for o in objects.values():
+            if o["isa"] == "PBXNativeTarget":
+                out[o["name"]] = {objects[c]["name"]: objects[c]["buildSettings"] for c in objects[o["buildConfigurationList"]]["buildConfigurations"]}
+                out[o["name"]]["folders"] = [(g, objects[g]["path"]) for g in o.get("fileSystemSynchronizedGroups", [])]
+        return out
+
+    def test_the_steps_are_in_tests_and_previews_and_not_in_what_is_installed(self):
+        app = self.app()
+        (app.ios / "App/Demo/pictures/old").mkdir(parents=True)
+        (app.ios / "App/Demo/pictures/old/fern.png").write_bytes(b"")
+        for part, there in self.settings(app).items():  # one file of Shared is the same in all of them
+            if part in ("App", "Widgets", "Share", "Notifications"):
+                self.assertEqual([("STEPS" in there[c]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"]) for c in ("Debug", "Release")], [True, False], part)
+                self.assertIn("STEPS", self.settings(app, preview=True)[part]["Release"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"])
+        built = self.settings(app)["App"]
+        self.assertIn("STEPS", built["Debug"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"])
+        self.assertNotIn("EXCLUDED_SOURCE_FILE_NAMES", built["Debug"])
+        self.assertNotIn("STEPS", built["Release"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"])
+        self.assertEqual(built["Release"]["EXCLUDED_SOURCE_FILE_NAMES"], ["*/App/Demo/pictures/old/fern.png", "*/App/Demo/steps.json"])
+        tried = self.settings(app, preview=True)["App"]["Release"]
+        self.assertIn("STEPS", tried["SWIFT_ACTIVE_COMPILATION_CONDITIONS"])
+        self.assertNotIn("EXCLUDED_SOURCE_FILE_NAMES", tried)
+
+    def test_a_file_of_the_demo_in_a_released_app_is_named(self):
+        ctx = mock.Mock(root=self.app().root)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(adapter.left(ctx, Path(d)), "")
+            (ctx.root / "ios/App/Demo/pictures").mkdir()
+            for name in ("steps.json", "pictures/fern.png"):
+                (ctx.root / "ios/App/Demo" / name).touch()
+                (Path(d) / Path(name).name).write_text("[]")
+                said = adapter._check("it", adapter.left(ctx, Path(d)))
+                self.assertEqual((said.verdict, f"ios/App/Demo/{name}" in said.output), ("failed", True))
+
+    def test_the_module_knows_the_steps_where_the_app_does(self):
+        app = self.app()
+        with tempfile.TemporaryDirectory() as d:
+            for preview, wanted in ((False, '.define("STEPS", .when(configuration: .debug))'), (True, '.define("STEPS")')):
+                iphone.write(app, Path(d) / "made", preview=preview)
+                line = next(x for x in (Path(d) / "made/Kit/Package.swift").read_text().splitlines() if 'name: "Standards", dep' in x)
+                self.assertIn(wanted + "]", line)
+
+    def test_which_lines_everybody_gets(self):
+        text = """import SwiftUI  // Standards.demo
+#if STEPS
+  let a = Standards.demo
+  #if os(iOS)
+    let b = Standards.demo
+  #endif
+#else
+  let c = Standards.demo
+#endif
+/* let d = Standards.demo
+*/
+#if !STEPS
+  let e = Standards.demo
+#elseif STEPS && DEBUG
+  let f = Standards.demo
+#endif
+let g = Standards.steps
+"""
+        self.assertEqual(iphone.shown_to_all(text, re.compile(r"Standards\.(demo|steps)")), [8, 13, 17])
+
+    def test_only_a_build_for_the_tests_may_ask_a_server_without_a_certificate(self):
+        app = self.app()
+        built = self.settings(app)
+        self.assertEqual([built[t][c]["INFOPLIST_FILE"] for t in ("App", "Share") for c in ("Debug", "Release")], ["App-Debug.plist", "App.plist", "Share-Debug.plist", "Share.plist"])
+        with tempfile.TemporaryDirectory() as d:
+            iphone.write(app, Path(d) / "made")
+            read = lambda name: plistlib.loads((Path(d) / "made" / name).read_bytes())
+            for part in ("App", "Widgets", "Share", "Notifications"):
+                self.assertEqual(read(f"{part}-Debug.plist").pop("NSAppTransportSecurity"), {"NSAllowsLocalNetworking": True})
+                self.assertNotIn("NSAppTransportSecurity", read(f"{part}.plist"))
+        self.assertIs(iphone.info(app)["CADisableMinimumFrameDurationOnPhone"], True)
+
+    def test_what_the_app_and_its_parts_share_is_one_folder_of_each(self):
+        app = self.app()
+        self.assertEqual(len(self.settings(app)["Widgets"]["folders"]), 1)
+        (app.ios / "Shared").mkdir()
+        (app.ios / "Shared/Colours.swift").write_text("import SwiftUI\n")
+        for preview in (False, True):
+            built = self.settings(app, preview)
+            shared = {built[t]["folders"][-1] for t in ("App", "Widgets", "Share", "Notifications")}
+            self.assertEqual(len(shared), 1, shared)
+            self.assertTrue(next(iter(shared))[1].endswith("ios/Shared"))
+            self.assertEqual(len(built["AppTests"]["folders"]), 1)
+
     def names(self, o):
         """What looks like the name of another object."""
         for v in o.values():
@@ -237,6 +329,9 @@ class OnLinux(unittest.TestCase):
 
     def test_a_new_app_passes(self):
         root = made(self, ["Widgets", "Share", "Notifications"])
+        (root / "ios/Shared").mkdir()
+        (root / "ios/Shared/Colours.swift").write_text("import SwiftUI\n\nlet leaf = Color.green\n")
+        (root / "ios/Core/Server.swift").write_text("import Wire\n\npublic func server(_ typed: String) throws -> Address { try Address(typed: typed) }\n")
         for name in ("iphone-lint", "iphone-core"):
             r = self.run_(root, name)
             self.assertEqual(job.state(r), "passed", r)
@@ -258,8 +353,12 @@ class OnLinux(unittest.TestCase):
         (root / "ios/App/Place.swift").write_text("import CoreLocation\n\nlet place = CLLocationManager()\n")
         (root / "ios/Other").mkdir()
         (root / "ios/Other/Lost.swift").write_text("let lost = 1\n")
+        demo = root / "ios/App/Demo/Demo.swift"
+        demo.write_text(demo.read_text() + "\nlet invented = 1\n")
         failed = {t["name"]: t for t in self.run_(root, "iphone-lint")["tests"] if t["verdict"] == "failed"}
-        self.assertEqual(sorted(failed), ["every file is in a part of the app", "what iOS asks the owner has a reason"])
+        self.assertEqual(sorted(failed), ["every file is in a part of the app", "the steps are in no app people install", "what iOS asks the owner has a reason"])
+        steps = failed["the steps are in no app people install"]
+        self.assertEqual((steps["file"], steps["line"]), ("ios/App/Demo/Demo.swift", len(demo.read_text().splitlines())))
         self.assertEqual((failed["what iOS asks the owner has a reason"]["file"], failed["what iOS asks the owner has a reason"]["line"]), ("ios/App/Place.swift", 3))
 
 

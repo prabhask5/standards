@@ -14,7 +14,7 @@ It asks for a name and a colour for the icon; `--name`, `--id`, `--colour` and `
 ## From a merge to your iPhone
 
 - **A merge that changes the app is its next version**, `1.N.0`, once `main` is green, and a push says that it is ready. You install it from *iPhone apps* on [your dashboard](dashboard.md), two presses after the push; what is in the app stays. On a computer, *Send to my iPhone* sends it there.
-- **A pull request can be tried** from its page on the dashboard or from the app's: "Notes #41" goes beside Notes, with a band on its icon, and with nothing of yours in it.
+- **A pull request can be tried** from its page on the dashboard or from the app's: "Notes #41" goes beside Notes, with a band on its icon, at the first of its [steps](#the-steps), and with nothing of yours in it.
 - **An earlier version comes out again** as the next `1.N.P`, from the list of its versions on the dashboard.
 - **A signature lasts a year.** 45 days before its end the same version is signed again; from 30 days before, pushes say that it can be installed.
 
@@ -37,7 +37,7 @@ standards iphone unshare Sam --apps lamp        # one app; without --apps all of
 - **Apple takes 100 iPhones a year**, yours included. One that is gone counts until Apple's year is over, so the dashboard shows how many are used. A new one can take Apple up to a few days.
 - **What you see of them**: the version they have and when they last opened it. Nothing of what is in it.
 - **What they see**: your first name, each app's name and icon, its repository's description and what is new in it, which are the titles of its pull requests. Of a private repository too. Inside the app's file, whoever knows where to look finds the numbers Apple has for the iPhones that version was signed for: that is how Apple does it for every app outside the App Store. They open nothing.
-- **What a shared app shows first is the app's own**: its demo, or a server of their own to sign in to. It never holds an address, a key or data of yours: whoever has the app can read all that is in it.
+- **What a shared app shows first is the app's own**: where it asks for a server of theirs, or, without one, the app itself. Its [steps](#the-steps) are not in it. It never holds an address, a key or data of yours: whoever has the app can read all that is in it.
 
 The page they get can be tried in every state at `/get/demo` of your dashboard.
 
@@ -46,10 +46,11 @@ The page they get can be tried in every state at `/get/demo` of your dashboard.
 ```
 ios/
   App/             the app: SwiftUI, screens, pictures
-    Demo/          steps.json, every step of its demo, and what shows them
+    Demo/          steps.json, every screen and state on invented data, and what shows them: never in what you install
     Icon.icon      its icon, as Icon Composer saves it
   Core/            what has no screen: data, sync, rules. Built on Linux too, in seconds
-  Widgets/         widgets and Live Activities
+  Shared/          what the app and its widgets both show: colours, fonts, a Live Activity, an intent
+  Widgets/         widgets, controls and Live Activities
   Share/           "Share to …"
   Notifications/   changes a push before it is shown
   Tests/
@@ -63,6 +64,8 @@ Only `App/` has to be there. A part exists when its folder has a Swift file. No 
 - **Swift 6** with strict concurrency, warnings are errors. In `App`, `Widgets`, `Share` and `Notifications` everything is on the main actor unless it says otherwise; in `Core` and in the tests nothing is, so a test that touches the app says `@MainActor`. A class that iOS calls from elsewhere, as it does a notification service, begins with `nonisolated`.
 - **iPhone only, iOS 27 or newer.**
 - `Core` is a module: `import Core`, and what the app uses of it is `public`. It has no SwiftUI and no UIKit.
+- `Shared` is no module: the app and each of its parts build it, so what is in it is written once and imported nowhere. Files other than Swift (a font) are in each of them too. What iOS reads from elsewhere, as it does the attributes of a Live Activity, begins with `nonisolated`.
+- **Shaders** are `.metal` files in `App/`.
 - `Share/` has a class `Share`, `Notifications/` a class `Notifications`: iOS starts them by that name.
 - **The format** is `swift format`'s own, or your `ios/.swift-format`.
 
@@ -117,7 +120,7 @@ Pushes, Live Activities and widgets are ready for every app without a word.
 
 | Suite | On | What it shows |
 |---|---|---|
-| `iphone-lint` | Linux | The format; a reason for what iOS asks; no file that nothing builds |
+| `iphone-lint` | Linux | The format; a reason for what iOS asks; no file that nothing builds; no step in what people install |
 | `iphone-core` | Linux | `Core/` builds, and `Tests/Core` pass |
 | `iphone-build` | Mac | It builds as it is released |
 | `iphone-unit` | Mac | `Tests/App` |
@@ -127,13 +130,14 @@ Pushes, Live Activities and widgets are ready for every app without a word.
 
 They run when `ios/` or `[iphone]` changed, all of them on one Mac. `standards run iphone-core` runs on Linux with Swift; `standards run iphone-look empty --on ci` sends your checkout to a Mac, here for one step. `standards check` runs the first two.
 
-## The demo
+## The steps
 
-Every app opens without a server, on invented data, for the tests, the pictures and the previews.
+Every app opens without a server, on invented data, for the tests, the pictures and the previews. **What you install has none of it**: not the code, not the files, and no way there.
 
 - `ios/App/Demo/steps.json` lists every screen and state: `[{"id": "empty", "name": "Nothing yet"}]`. An `id` is small letters, digits and dashes. A new screen or state gets a line there in the same pull request.
 - `-demo <id>` opens the app at that step, and `-still` lets nothing move: no animation, no clock that runs, no blinking. The data is the same each time, dates too.
 - A menu *Show…* jumps to each step.
+- **All of its code stands in `#if STEPS`**, in `App/Demo` and where the app asks for `Standards.demo`. `STEPS` is set in what is built for the simulator and in a pull request's preview. In the version that `main` makes, for you and for whoever you share it with, that code does not exist, `Standards.demo` is nil, and the other files of `App/Demo` are left out, those in its folders too. `iphone-lint` finds code of the steps outside `#if STEPS`, and `iphone-build` a file of theirs in the app. A picture there is a file of its own, in no asset catalog.
 
 ## The module `Standards`
 
@@ -143,8 +147,8 @@ Every app opens without a server, on invented data, for the tests, the pictures 
 Standards.version          // "1.5.0"; "0.0.0" before it is signed
 Standards.build            // higher at each signing
 Standards.preview          // the pull request's number in a preview, or nil
-Standards.demo             // the step to open with, or nil. A preview opens in the demo until leaveDemo()
-Standards.steps            // Demo/steps.json
+Standards.demo             // the step to open with, or nil: only in `#if STEPS`. A preview opens at the first until leaveDemo()
+Standards.steps            // Demo/steps.json; none in what you install
 Standards.still            // nothing may move
 
 Standards.shared.data(for: "session")          // Data?
@@ -174,6 +178,42 @@ Updates.shared.pretend(newer: …, runsOut: …, closed: …)   // for the demo:
 ```
 
 `check()` asks at most once an hour, and at each opening where the app is shared with somebody. It does nothing without a connection. An app that `standards iphone new` made before there was `closed` needs that one view added before you [share it](#sharing-an-app).
+
+## The module `Wire`
+
+`import Wire` in the app, its parts and `Core`, on Linux too. It is for an app with a server that keeps to [Apps for one person](one-person-apps.md#api-tokens); an app that does not import it has nothing of it.
+
+```swift
+let mine = Account(address: try Address(typed: "notes.example.com"), token: token)
+mine.keep(in: Standards.shared)                       // the app, its widgets and its share sheet have it
+let server = Connection(address: mine.address, token: mine.token, transport: Network())
+try await server.instance(of: "Notes")                // it is that app's server, or why not
+try await server.read("notes", as: [Note].self)       // 30 seconds at most; `act` has 90
+```
+
+| | |
+|---|---|
+| `Address`, `Account`, `Vault` | What was typed becomes one address: https, or http for this computer alone. Both together, in the shared keychain; the token is in no print and no crash report |
+| `Connection`, `Trouble`, `Network` | Every request with the token, and what went wrong by what the app does about it: no signal, no answer, *it may be done all the same*, stopped token, wait so long, refused. No redirect is followed, and nothing is cached |
+| `Live`, `Reach` | The one stream: back after 1 to 30 seconds, dead after 45 of silence, let go after 30 out of sight; and what to say of it, not at the first failure |
+| `Shelf`, `Outbox` | For an app that keeps things: rows as the server has them, over them what was done here, field by field, in a file that loses nothing when the app ends; and what sends it in order |
+| `LastState` | For an app that runs things: the last answers, in no backup, gone with the token |
+| `Presses`, `JustCame`, `Messages` | Twice is once; a wait shows from 120 ms on; one message at a time, 4 seconds, 6 with *Undo* |
+
+**The shelf's file has one shelf.** `Shelf.open(at:)` gives the one there is, wherever in the app it is asked for, and refuses a second process (`Wrong.inUse`). Widgets, share sheets and intents use `Standards.shared` or ask the server, never the shelf. What the app has to answer for:
+
+| | |
+|---|---|
+| `Wrong.newer(waiting:refused:)` | A newer version of the app wrote the file, and this one was put back. The file is as it was, and every opening says so: tell the owner, with what waits in it and what was refused. `Shelf.putAside(at:)` goes on without it, and what waited comes back once the app can read it |
+| `shelf.aside` | Files that lie beside it, at every opening: a `newer` one that was put aside, with what waits in it, or one that was `damaged`, of which everything that could be read is on the shelf. After damage there are no marks: pull anew |
+| `Wrong.sameID` | Another change has that id. Each change gets its own, for ever |
+| `outbox.state`, `states()` | `held` has each change the server cannot take now, though it answers: since when, how often, its last answer, and what waits behind it. It is kept and tried again for ever: show it as *kept, not taken yet* |
+| `shelf.outbox(most:send:drained:)` | What sends, for who is signed in now. There is one: asked again, it is the same, with the `send` it was made with, which reads the token each time. `drained` is given what its pull hands to each `Arrival`. After a stopped token it waits until `signedIn()` says that there is a new one. It ends with `clear()`, and never sees a change of whoever comes after |
+| `shelf.clear()` | Signed out: nothing stays, also not what lies aside. `stop()` the outbox before it, and ask for a new one after |
+
+Changes to one row go in their order. A change that needs a row it does not change (the place of a thought) names it in its touches, with no fields.
+
+A server on this computer (`http://localhost:3000`) can be asked by what is built for the simulator, and not by what you install.
 
 ## What its server has to do
 
