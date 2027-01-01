@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Coming } from "./coming";
 import { ICONS } from "./icons";
 import { still } from "./motion";
+import { WIDE } from "./width";
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 export const LEAST = 6;
@@ -162,7 +163,6 @@ export function Keypad({
   );
 }
 
-const WIDE = window.matchMedia("(min-width: 900px)");
 /** Whether there is room for the picture beside the keys. */
 function useWide(): boolean {
   const [now, setNow] = useState(WIDE.matches);
