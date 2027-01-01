@@ -680,7 +680,7 @@ struct Output: View {
 }
 
 /// A page's own shape while it is read for the first time: words as bars.
-struct Shape6: View {
+struct Waiting: View {
   var rows = 5
   var body: some View {
     Box {

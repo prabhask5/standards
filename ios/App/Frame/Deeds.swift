@@ -1,0 +1,265 @@
+import Core
+import SwiftUI
+import Wire
+
+// How something is pressed: asked first where nothing takes it back, with the passcode where it needs one, waited for,
+// and then said what came of it.
+
+/// A question before it is done.
+struct Sure {
+  let title: String
+  let line: String
+  let verb: String
+  init(_ title: String, _ line: String, _ verb: String) {
+    (self.title, self.line, self.verb) = (title, line, verb)
+  }
+}
+
+extension Desk {
+  /// Why nothing can be asked of the server now.
+  var far: String? { dash.canAsk ? nil : dash.whyNot ?? "Your server isn’t answering" }
+
+  /// Presses it. `done` is said above the bar; nil where the page itself shows it.
+  func press<A>(
+    _ deed: Deed<A>, sure: Sure? = nil, done: String? = nil, undo: (() -> Void)? = nil,
+    then: (@MainActor (A) -> Void)? = nil
+  ) {
+    if let far { return says(why: far) }
+    guard let sure else {
+      return begin(deed, done: done, undo: undo, then: then)
+    }
+    asks(sure.title, sure.line, sure.verb) { [weak self] in
+      self?.begin(deed, done: done, undo: undo, then: then)
+    }
+  }
+
+  private func begin<A>(
+    _ deed: Deed<A>, done: String?, undo: (() -> Void)?, then: (@MainActor (A) -> Void)?
+  ) {
+    if deed.needsPasscode, deed.passcode == nil {
+      return proves(deed, done: done, undo: undo, then: then)
+    }
+    Task {
+      finish(await dash.press(deed), of: deed, done: done, undo: undo, then: then)
+    }
+  }
+
+  private func finish<A>(
+    _ outcome: Outcome<A>, of deed: Deed<A>, done: String?, undo: (() -> Void)?,
+    then: (@MainActor (A) -> Void)?
+  ) {
+    switch outcome {
+    case .done(let answer):
+      if done != nil || then == nil { Feel.play(.success, .bell) }
+      if let done {
+        if let undo {
+          said.say(.undo(done, run: { undo() }))
+        } else {
+          self.done(done)
+        }
+      }
+      then?(answer)
+    case .needsPasscode: proves(deed, done: done, undo: undo, then: then)
+    case .busy, .signedOut: break
+    default: fails(outcome, again: { [weak self] in
+      guard let self else { return }
+      finish(await dash.press(deed), of: deed, done: done, undo: undo, then: then)
+    })
+    }
+  }
+
+  /// What is said where it was not done.
+  func fails<A>(_ outcome: Outcome<A>, again: (@MainActor @Sendable () async -> Void)? = nil) {
+    switch outcome {
+    case .refused(let why): refused(why, again: again)
+    case .moved(let why): refused(why)
+    case .wait(let seconds): refused("Too many wrong tries. Again in \(Say.clock(Double(seconds))).")
+    case .late:
+      // it is never sent twice by itself: the page was read again, and shows how it stands
+      Feel.play(.warning, .stop)
+      said.say(
+        .stays(
+          "No answer yet.", about: "It may be done all the same. Look before you try again.",
+          key: "bad", button: again.map { Messages.Button("Again", run: $0) }))
+    case .noSignal: says(why: "There is no signal")
+    case .notAnswering: says(why: "Your server isn’t answering")
+    case .older:
+      refused(
+        "Your dashboard does not do that for an app yet. Its web page does.",
+        again: { [weak self] in self?.safari(self?.top.place.path ?? "/") })
+    case .wrongPasscode: refused("Not that one.")
+    case .done, .busy, .needsPasscode, .signedOut: break
+    }
+  }
+
+  /// The dashboard's passcode, in a sheet, for this one request. It is sent once and kept nowhere.
+  private func proves<A>(
+    _ deed: Deed<A>, done: String?, undo: (() -> Void)?, then: (@MainActor (A) -> Void)?
+  ) {
+    prove { [weak self] passcode, close in
+      guard let self else { return nil }
+      let outcome = await dash.press(deed.with(passcode: passcode))
+      switch outcome {
+      case .wrongPasscode: return .wrong
+      case .wait(let seconds): return .rests(Date().addingTimeInterval(Double(seconds)))
+      default:
+        close()
+        finish(outcome, of: deed, done: done, undo: undo, then: then)
+        return nil
+      }
+    }
+  }
+
+  enum NotThat { case wrong, rests(Date) }
+  /// `look` says what was wrong with what was typed, or closes the sheet.
+  func prove(_ look: @escaping (_ passcode: String, _ close: () -> Void) async -> NotThat?) {
+    let digits = dash.page(.session).value?.digits ?? 6
+    var mine: Ask?
+    let ask = Ask(
+      "The dashboard’s passcode", "It is asked each time, and not kept on this iPhone.",
+      digits: max(digits, 6)
+    ) { [weak self] typed in
+      guard let self, let ask = mine else { return }
+      let wrong = await look(typed) { self.closes() }
+      switch wrong {
+      case .wrong:
+        Feel.play(.error, .brake)
+        ask.typing.fail()
+      case .rests(let until):
+        Feel.play(.error, .brake)
+        ask.typing.fail("")
+        ask.typing.rests = until
+      case nil: mine = nil
+      }
+    }
+    mine = ask
+    asks(.keypad(ask))
+    Task {
+      // how many digits it has may be known only now
+      await dash.page(.session).read()
+      if let digits = dash.page(.session).value?.digits, digits >= 6, ask.typing.count == 0 {
+        ask.typing.digits = digits
+      }
+      if let wait = dash.page(.session).value?.wait, wait > 0 {
+        ask.typing.rests = Date().addingTimeInterval(Double(wait))
+      }
+    }
+  }
+
+  // MARK: Away from the app
+
+  /// A page of the dashboard, or any other address, in Safari.
+  func safari(_ path: String) {
+    guard
+      let url = path.hasPrefix("/")
+        ? dash.address.flatMap { URL(string: "https://\($0.host)\(path)") } : URL(string: path),
+      ["https", "http", "itms-services"].contains(url.scheme ?? "")
+    else { return }
+    UIApplication.shared.open(url)
+  }
+
+  /// Whatever a text links to: a page of the app where there is one, else Safari.
+  func follow(_ url: URL) {
+    if url.scheme == nil { return go(Place(path: url.absoluteString)) }
+    let parts = url.pathComponents.filter { $0 != "/" }
+    if url.host() == dash.address?.host {
+      let place = Place(path: url.path() + (url.query().map { "?" + $0 } ?? ""))
+      if case .missing = place {} else { return go(place) }
+    }
+    if url.host() == "github.com", parts.count >= 4, let number = Int(parts[3]), parts[2] == "pull" {
+      return go(.pull("\(parts[0])/\(parts[1])", number))
+    }
+    if url.host() == "github.com", parts.count >= 5, parts[2] == "actions", parts[3] == "runs",
+      let number = Int(parts[4])
+    {
+      return go(.run("\(parts[0])/\(parts[1])", number))
+    }
+    UIApplication.shared.open(url)
+  }
+}
+
+/// A button that does one thing on the server.
+struct Do<A: Decodable & Sendable>: View {
+  let words: String
+  var style = Key.Style.plain
+  var small = false
+  var sign: String?
+  let deed: Deed<A>
+  let doing: String
+  var done: String?
+  var sure: Sure?
+  var off: String?
+  var undo: (() -> Void)?
+  var then: (@MainActor (A) -> Void)?
+  @Environment(Desk.self) private var desk
+
+  init(
+    _ words: String, _ style: Key.Style = .plain, small: Bool = false, sign: String? = nil,
+    _ deed: Deed<A>, _ doing: String, done: String? = nil, sure: Sure? = nil, off: String? = nil,
+    undo: (() -> Void)? = nil, then: (@MainActor (A) -> Void)? = nil
+  ) {
+    (self.words, self.style, self.small, self.sign) = (words, style, small, sign)
+    (self.deed, self.doing, self.done, self.sure) = (deed, doing, done, sure)
+    (self.off, self.undo, self.then) = (off, undo, then)
+  }
+
+  var body: some View {
+    Key(
+      words, style, small: small, sign: sign, doing: doing, works: desk.dash.shows(deed.key),
+      off: off ?? desk.far
+    ) {
+      guard !desk.dash.isAtWork(deed.key) else { return }
+      desk.press(deed, sure: sure, done: done, undo: undo, then: then)
+    }
+  }
+}
+
+/// A switch that asks the server.
+struct Flip<A: Decodable & Sendable>: View {
+  let name: String
+  let on: Bool
+  let deed: (Bool) -> Deed<A>
+  var done: ((Bool) -> String?)?
+  /// Asked before it is turned this way.
+  var sure: ((Bool) -> Sure?)?
+  @Environment(Desk.self) private var desk
+  init(
+    _ name: String, _ on: Bool, done: ((Bool) -> String?)? = nil,
+    sure: ((Bool) -> Sure?)? = nil, deed: @escaping (Bool) -> Deed<A>
+  ) {
+    (self.name, self.on, self.done, self.sure, self.deed) = (name, on, done, sure, deed)
+  }
+  var body: some View {
+    let works = desk.dash.shows(deed(!on).key) || desk.dash.shows(deed(on).key)
+    Turn(name, on, works: works, off: desk.far) { new in
+      desk.press(deed(new), sure: sure?(new), done: done?(new), then: { _ in })
+    }
+  }
+}
+
+// MARK: Reading
+
+extension View {
+  /// The page is shown: what it holds is read, and again as the live line names it.
+  func holds<A>(_ page: Core.Page<A>) -> some View {
+    onAppear { page.hold() }.onDisappear { page.letGo() }
+      .onChange(of: ObjectIdentifier(page)) { page.hold() }
+  }
+}
+
+/// What stands where nothing was read yet: why, and once more. Nothing while it is on its way: `Waiting` is there.
+struct NotRead<A: Decodable & Sendable>: View {
+  let page: Core.Page<A>
+  var rows = 5
+  var body: some View {
+    if let wrong = page.wrong, page.value == nil {
+      VStack(spacing: 14) {
+        Nothing(wrong)
+        Key("Try again", doing: "Asking…", works: page.isReading) { Task { await page.read() } }
+          .padding(.horizontal, 14)
+      }
+    } else if page.value == nil {
+      Waiting(rows: rows)
+    }
+  }
+}
