@@ -224,9 +224,11 @@ private final class Shop {
 
 nonisolated private struct Beat {
   /// In milliseconds: when, and how long. 0 is a tap.
-  var at: Double, long = 0.0
+  var at: Double
+  var long = 0.0
   /// How hard it begins, and how it ends.
-  var hard: Double, ends: Double?
+  var hard: Double
+  var ends: Double? = nil
   var sharp: Double
 }
 

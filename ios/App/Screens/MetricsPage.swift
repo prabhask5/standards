@@ -8,7 +8,7 @@ struct MetricsPage: View {
   @State private var repo = ""
   @State private var days = 30
   @State private var asNumbers = false
-  @State private var list: Filtered<Numbers>?
+  @State private var list: Filtered<Core.Numbers>?
 
   var body: some View {
     let it = list?.value
@@ -52,7 +52,7 @@ struct MetricsPage: View {
     .onChange(of: [repo, "\(days)"]) { list?.turn(to: .metrics(repo: repo, days: days)) }
   }
 
-  @ViewBuilder private func charts(_ it: Numbers) -> some View {
+  @ViewBuilder private func charts(_ it: Core.Numbers) -> some View {
     Measures(it: it)
     LazyVStack(spacing: 12) {
       BoardChart(it: it)
@@ -88,13 +88,13 @@ struct Measure: Identifiable {
   var down = true
   var id: String { name }
 
-  static func minutes(_ v: Double) -> String {
+  nonisolated static func minutes(_ v: Double) -> String {
     v < 10
       ? "\(v.formatted(.number.precision(.fractionLength(1)))) min"
       : "\(Say.count(Int(v.rounded()))) min"
   }
-  private static func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
-  private static func whole(_ v: Double) -> String { Say.count(Int(v.rounded())) }
+  nonisolated private static func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+  nonisolated private static func whole(_ v: Double) -> String { Say.count(Int(v.rounded())) }
 
   static let all = [
     Measure(
@@ -125,7 +125,7 @@ struct Measure: Identifiable {
 }
 
 private struct Measures: View {
-  let it: Numbers
+  let it: Core.Numbers
   @State private var open: String?
   var body: some View {
     Box {
@@ -143,22 +143,13 @@ private struct Measures: View {
     let before = one.value(it.before)
     let change = if let now, let before, before != 0 { (now - before) / before } else { 0.0 }
     let worse = abs(change) >= 0.1 && (one.down ? change > 0 : change < 0)
+    let words = (now: now.map(one.words) ?? "None yet", before: before.map(one.words) ?? "–")
     return Button {
       Feel.play(.tick, .relay)
       withAnimation(Move.gap) { open = open == one.id ? nil : one.id }
     } label: {
       VStack(alignment: .leading, spacing: 4) {
-        HStack(spacing: 8) {
-          Text(one.name).type(14.5, 620).foregroundStyle(Paint.ink).multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          Spark(values: it.weeks.map(one.value)).frame(width: 52, height: 22)
-          Text(now.map(one.words) ?? "None yet").type(14.5, 680)
-            .foregroundStyle(worse ? Paint.danger : Paint.ink).frame(
-              width: 76, alignment: .trailing)
-          Text(before.map(one.words) ?? "–").type(14).foregroundStyle(Paint.soft)
-            .frame(width: 68, alignment: .trailing)
-        }
-        .monospacedDigit().lineLimit(2).minimumScaleFactor(0.8)
+        line(one, words.now, words.before, worse)
         if open == one.id { Text(one.says).type(13.5).foregroundStyle(Paint.soft) }
       }
       .padding(.horizontal, 16).padding(.vertical, 10)
@@ -167,10 +158,19 @@ private struct Measures: View {
     .buttonStyle(Gives())
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(one.name)
-    .accessibilityValue(
-      "\(now.map(one.words) ?? "None yet")\(worse ? ", worse" : ""), before \(before.map(one.words) ?? "none")"
-    )
+    .accessibilityValue("\(words.now)\(worse ? ", worse" : ""), before \(words.before)")
     .accessibilityHint(one.says)
+  }
+  private func line(_ one: Measure, _ now: String, _ before: String, _ worse: Bool) -> some View {
+    HStack(spacing: 8) {
+      Text(one.name).type(14.5, 620).foregroundStyle(Paint.ink).multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Spark(values: it.weeks.map(one.value)).frame(width: 52, height: 22)
+      Text(now).type(14.5, 680).foregroundStyle(worse ? Paint.danger : Paint.ink)
+        .frame(width: 76, alignment: .trailing)
+      Text(before).type(14).foregroundStyle(Paint.soft).frame(width: 68, alignment: .trailing)
+    }
+    .monospacedDigit().lineLimit(2).minimumScaleFactor(0.8)
   }
   private struct Spark: View {
     let values: [Double?]
@@ -266,7 +266,7 @@ extension View {
 }
 
 private struct BoardChart: View {
-  let it: Numbers
+  let it: Core.Numbers
   @Environment(Desk.self) private var desk
   @State private var at: (row: Int, day: Int)?
 
@@ -394,7 +394,7 @@ private struct BoardChart: View {
 }
 
 private struct ScatterChart: View {
-  let it: Numbers
+  let it: Core.Numbers
   @Environment(Desk.self) private var desk
   @State private var at: RunPoint?
   var body: some View {
@@ -464,7 +464,7 @@ private func weekName(_ date: Date, _ step: Int) -> String {
 }
 
 private struct EndsChart: View {
-  let it: Numbers
+  let it: Core.Numbers
   @State private var at: Date?
   var body: some View {
     let week = at.flatMap { at in it.weeks.last { $0.start <= at } }
@@ -500,7 +500,7 @@ private struct EndsChart: View {
 }
 
 private struct BandChart: View {
-  let it: Numbers
+  let it: Core.Numbers
   @State private var at: Date?
   var body: some View {
     let weeks = it.weeks.filter { $0.whole != nil }
@@ -538,7 +538,7 @@ private struct BandChart: View {
 }
 
 private struct TargetsChart: View {
-  let it: Numbers
+  let it: Core.Numbers
   private static let names = [
     "At once", "Lint and unit tests", "Services, browsers, images", "Virtual machines",
   ]
@@ -586,7 +586,7 @@ private struct TargetsChart: View {
 }
 
 private struct HoursChart: View {
-  let it: Numbers
+  let it: Core.Numbers
   @State private var at: (day: Int, hour: Int)?
   private static let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
   var body: some View {
@@ -696,7 +696,7 @@ private struct BarsChart: View {
 }
 
 private struct AmountChart: View {
-  let it: Numbers
+  let it: Core.Numbers
   let title: String
   let says: String
   let value: (Week) -> Double
@@ -726,7 +726,7 @@ private struct AmountChart: View {
 // MARK: The same in numbers
 
 private struct NumbersTable: View {
-  let it: Numbers
+  let it: Core.Numbers
   var body: some View {
     Box {
       ScrollView(.horizontal) {

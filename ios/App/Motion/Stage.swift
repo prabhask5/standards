@@ -25,7 +25,7 @@ nonisolated enum RailTint {
   static let post = linear(0xffd98a)
   static let spark = linear(0xffb45e)
 
-  static func mix(_ a: V3, _ b: V3, _ t: Double) -> V3 { a + (b - a) * Float(Numbers.clamp(t)) }
+  static func mix(_ a: V3, _ b: V3, _ t: Double) -> V3 { a + (b - a) * Float(Count3.clamp(t)) }
 }
 
 /// Night or day.
@@ -256,7 +256,7 @@ nonisolated final class RailShot {
     put(scene.lies, casts: false)
     put(scene.stands)
     for p in scene.lampPosts {
-      puff(p, 4.2, RailTint.post, Numbers.mix(0.12, 0.8, look.glow))
+      puff(p, 4.2, RailTint.post, Count3.mix(0.12, 0.8, look.glow))
     }
     // the same thing of all trains at once
     coaches(scene.first) { $0 == 0 }
@@ -274,17 +274,17 @@ nonisolated final class RailShot {
       let m = place(r, 0)
       for z: Float in [1.35, -1.35] {
         puff(
-          m.place(V3(12.5, 1.8, z)), 5 * Numbers.mix(0.6, 1, look.glow), RailTint.beam,
-          Numbers.clamp(r.on) * Numbers.mix(0.45, 1, look.glow))
+          m.place(V3(12.5, 1.8, z)), 5 * Count3.mix(0.6, 1, look.glow), RailTint.beam,
+          Count3.clamp(r.on) * Count3.mix(0.45, 1, look.glow))
       }
     }
     masts(scene.post) { $0.at }
     masts(scene.arm) { $0.at * .moved(0, 5.5, 0.42) * .aboutZ(Float($0.up * 0.62)) }
     for s in masts {
-      let wide = Numbers.mix(5, 8.4, s.lit) * s.size * Numbers.mix(0.6, 1, look.glow)
+      let wide = Count3.mix(5, 8.4, s.lit) * s.size * Count3.mix(0.6, 1, look.glow)
       puff(
         s.at.place(V3(0, 5.5, 1.3)), wide, s.lamp,
-        Numbers.mix(0.22, 0.62, s.lit) * Numbers.mix(0.6, 1, look.glow))
+        Count3.mix(0.22, 0.62, s.lit) * Count3.mix(0.6, 1, look.glow))
     }
     // last, because they are drawn for themselves
     let from = cellCount

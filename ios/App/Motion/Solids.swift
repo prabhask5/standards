@@ -95,7 +95,7 @@ nonisolated struct RailPatch: Sendable {
   var count = 0
 }
 
-nonisolated enum Numbers {
+nonisolated enum Count3 {
   static func clamp(_ x: Double, _ a: Double = 0, _ b: Double = 1) -> Double { min(b, max(a, x)) }
   static func mix(_ a: Double, _ b: Double, _ t: Double) -> Double { a + (b - a) * t }
   static func ss(_ a: Double, _ b: Double, _ x: Double) -> Double {
@@ -464,7 +464,7 @@ nonisolated extension Solids {
       (off - w / 2 - foot, y - h), (off - w / 2, y), (off + w / 2, y), (off + w / 2 + foot, y - h),
     ]
     func ring(_ i: Int) -> (V3, V3) {
-      let x = Numbers.mix(from, to, Double(i) / Double(n))
+      let x = Count3.mix(from, to, Double(i) / Double(n))
       let p = way(x)
       let d = way(x + 0.2) - p
       return (p, unit3(V3(-d.z, 0, d.x)))
@@ -490,8 +490,8 @@ nonisolated extension Solids {
       let (x, z, k) = (Float(t.0), Float(t.1), Float(t.2))
       let i = Double(i)
       let turn =
-        Mat.aboutX(Float(Numbers.rnd(i))) * .aboutY(Float(Numbers.rnd(i, 2) * 6))
-        * .aboutZ(Float(Numbers.rnd(i, 3)))
+        Mat.aboutX(Float(Count3.rnd(i))) * .aboutY(Float(Count3.rnd(i, 2) * 6))
+        * .aboutZ(Float(Count3.rnd(i, 3)))
       at(.moved(x, 1.9 * k - 0.9 + up, z) * turn * .sized(1.5 * k, 1.7 * k, 1.5 * k)) {
         $0.crystal(.tree)
       }
@@ -513,7 +513,7 @@ nonisolated extension Solids {
         let x = (Double(i) / Double(n) - 0.5) * w
         let z = (Double(j) / Double(n) - 0.5) * d
         let wave = sin(x * 0.05 + 1) * 2.4 + sin(z * 0.07 + x * 0.03) * 2.2
-        let y = -1.15 + hills * flat(x, z) * (wave + Numbers.rnd(Double(all.count)) * 0.7 + 2.6)
+        let y = -1.15 + hills * flat(x, z) * (wave + Count3.rnd(Double(all.count)) * 0.7 + 2.6)
         all.append(V3(Float(x), Float(y), Float(z)))
       }
     }
