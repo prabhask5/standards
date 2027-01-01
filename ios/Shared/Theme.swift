@@ -126,7 +126,9 @@ nonisolated enum Lamp: String, CaseIterable, Sendable {
 @MainActor enum Letters {
   private static var made: [Int: UIFont] = [:]
   private static let base: UIFont? = {
-    guard let file = Bundle.main.url(forResource: "Overpass", withExtension: "ttf"),
+    // (iOS draws widgets and the island in a program of its own, which has no letters that were read from a file)
+    guard Bundle.main.bundleURL.pathExtension != "appex",
+      let file = Bundle.main.url(forResource: "Overpass", withExtension: "ttf"),
       let data = try? Data(contentsOf: file) as CFData,
       let found = CTFontManagerCreateFontDescriptorFromData(data)
     else { return nil }
