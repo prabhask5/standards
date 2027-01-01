@@ -348,7 +348,9 @@ func TestAClientThatReadsOnlyWhatIsNamedMissesNothing(t *testing.T) {
 			w.webhook("check_run", M{"action": "created", "check_run": M{"id": 990500, "name": "ci / unit", "status": "in_progress", "head_sha": w.known("alex/harbor#41").Commit}, "repository": M{"full_name": "alex/harbor"}})
 		}},
 		{"an agent's review", func() {
-			w.webhook("status", M{"sha": w.known("alex/atlas#212").Commit, "context": reviewContext, "state": "success"})
+			commit := w.known("alex/atlas#212").Commit
+			w.fake.Set(func() { w.fake.Said("atlas", 212, commit, "done", "OWNER") })
+			w.webhook("issue_comment", M{"action": "created", "issue": M{"number": 212, "pull_request": M{}}, "comment": M{"body": reviewMark}})
 		}},
 		{"a run begins", func() { w.webhook("workflow_run", ciRun(99001, 1, "queued", nil, nil)) }},
 		{"a run of a pull request begins", func() {

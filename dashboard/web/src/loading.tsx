@@ -29,9 +29,21 @@ const Pressed = ({ w = "6.5rem" }: { w?: string }) => <span class="bone pressed"
 const WIDE = [15, 19, 12, 17, 21, 14, 18, 11, 16, 20];
 const some = (n: number) => Array.from({ length: n }, (_, i) => i);
 
-function Rows({ n, act = false, from = 0, lines = 1 }: { n: number; act?: boolean; from?: number; lines?: number }) {
+function Rows({
+  n,
+  act = false,
+  wide = false,
+  from = 0,
+  lines = 1,
+}: {
+  n: number;
+  act?: boolean;
+  wide?: boolean;
+  from?: number;
+  lines?: number;
+}) {
   return (
-    <ul class="plate entries">
+    <ul class={`plate entries${wide ? " wide-acts" : ""}`}>
       {some(n).map((i) => (
         <li class={`entry ${act ? "has-act" : ""}`} key={i}>
           <div class="what">
@@ -155,7 +167,7 @@ const SHAPES = {
     </>
   ),
   list: () => <Rows n={9} />,
-  pulls: () => <Rows n={5} act />,
+  pulls: () => <Rows n={5} act wide />,
   runs: () => (
     <>
       <section class="day">

@@ -9,7 +9,7 @@ On a developer's machine or an agent's:
     standards run SUITE [TEST …]       one suite, or some of its tests, as CI runs it (--on ci: on GitHub's machines)
     standards machine run -- COMMAND   any command on a machine of GitHub's that stays, with this checkout (--mac: a Mac)
     standards join                     hold this repository to the standard, from a checkout of it
-    standards review                   what to give a fresh agent that reviews the change
+    standards review [PART]            how many fresh agents review the change, and what to give each
     standards suites                   the repository's suites, and what is wrong in tests/ci.toml
     standards tidy [DIR]               remove build output nobody uses, below a folder
     standards agents setup|check       tell the agents of this computer how standards works
@@ -190,8 +190,11 @@ def cmd_review(args) -> int:
     if not base or not why and not review.load(root):
         print("Too small a change for a review: nothing to do.")
         return 0
+    if not why and not args.part:
+        print("The review is done, and nothing is due: `standards wait` puts it on the pull request.")
+        return 0
     review.keep_out(root, make=True)
-    print(review.brief(root, base, head))
+    print(review.brief(root, base, head, args.part) if args.part else review.tells(root, base, head))
     return 0
 
 
@@ -773,6 +776,7 @@ def _options_machine(z) -> None:
 
 
 def _options_review(v) -> None:
+    v.add_argument("part", nargs="?", choices=review.PARTS, help="what to give the agent that looks at this part")
     v.add_argument("--check", action="store_true", help="only say what is still due: the review, the pictures")
 
 
@@ -909,7 +913,7 @@ COMMANDS = [
     ("why", cmd_why, _options_why, "the failures of any run"),
     ("run", cmd_run, _options_run, "one suite as CI runs it"),
     ("machine", cmd_machine, _options_machine, "a machine of GitHub's that stays and runs what you tell it, with this checkout"),
-    ("review", cmd_review, _options_review, "what to give a fresh agent that reviews the change"),
+    ("review", cmd_review, _options_review, "how many fresh agents review the change, and what to give each"),
     ("suites", cmd_suites, None, "the repository's suites"),
     ("hello", cmd_hello, None, ""),
     ("join", lambda args: desk.join(root_of(args.root), args.name), lambda j: j.add_argument("name", nargs="?", default="", metavar="REPOSITORY", help="only to be sure which one is meant"), "hold this repository to the standard: its settings, its CI"),

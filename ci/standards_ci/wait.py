@@ -96,14 +96,14 @@ def noted(repo: str, sha: str, seen: set[int], new: bool = False) -> list[dict]:
 
 def reviewed(root: Path, repo: str, sha: str, out) -> list[str]:
     """Post the review and the pictures that are in the checkout, and say what is still due. A review of another
-    checkout's commit is not looked at, and a sign-in that may not write says so and goes on."""
+    checkout's commit is not looked at, and one that could not be posted is still due: nobody can see it."""
     if not sha.startswith(head(root)[:7]):
         return []
     try:
         return review.post(root, repo, changes.base(root), head(root), out)
     except github.Error as e:
         out(f"The review was not posted: {e}")
-        return []
+        return [f"the review is not on the pull request ({e}): `standards wait` again posts it"]
 
 
 def passed_already(repo: str, sha: str) -> bool:
@@ -134,6 +134,8 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
     out(f"{repo} {sha[:7]}: {run['html_url']}")
     fetches, two, jobs, checks = True, False, [], set()
     due = reviewed(root, repo, sha, out)
+    if due and not now:
+        out("Meanwhile, without waiting for CI (`standards review` says how):\n" + "\n".join(f"- {x}" for x in due))
     while True:
         run = github.get(f"repos/{repo}/actions/runs/{run['id']}")
         done = run["status"] == "completed"
@@ -186,7 +188,7 @@ def follow(root: Path, sha: str | None = None, out=print, now: bool = False) -> 
     if run["conclusion"] == "success" or early:
         if due:
             out("Everything passed, and this is left:\n" + "\n".join(f"- {x}" for x in due)
-                + "\n`standards review` says what to give a fresh agent. `standards wait` again posts the review and the pictures.")
+                + "\n`standards review` says how to have it reviewed. `standards wait` again posts the review and the pictures.")
             return REVIEW
         out("Green: everything passed.")
         return GREEN

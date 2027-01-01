@@ -95,7 +95,10 @@ type Watcher struct {
 	// The jobs of the last runs as webhooks had them, and those runs in the order they came.
 	jobsSeen map[string]map[int64]ghJob
 	jobsOf   []string
-	over     sync.Map // the jobs of runs that ended a while ago, for as long as the program runs: jobsOnce
+	// review.go: what was found out of a commit, and what was said and told of it; those the owner merges at this moment.
+	weighed, letIn sync.Map
+	saying         sync.Mutex
+	over           sync.Map // the jobs of runs that ended a while ago, for as long as the program runs: jobsOnce
 	// gate.go: what was said of a run's gate, under a lock of its own, and the replaced runs that were ended.
 	address string
 	gating  sync.Mutex
@@ -1283,7 +1286,7 @@ type ghCheck struct {
 // rules ask for the one it has now, so such a check says nothing.
 func (w *Watcher) others(g ghCheck) bool {
 	own := w.ownApp()
-	return g.Name == gateCheck && own != 0 && g.App.ID != 0 && g.App.ID != own
+	return (g.Name == gateCheck || g.Name == reviewCheck) && own != 0 && g.App.ID != 0 && g.App.ID != own
 }
 
 func (w *Watcher) ownApp() int64 {
@@ -1295,16 +1298,6 @@ func (w *Watcher) ownApp() int64 {
 
 func checkOf(g ghCheck) Check {
 	return Check{g.ID, g.Name, stateOf(g.Status, g.Conclusion), g.URL, g.Ended}
-}
-
-// The commit status an agent's review leaves.
-const reviewContext = "standards/review"
-
-func reviewWord(state string) string {
-	if state == "success" {
-		return "reviewed"
-	}
-	return "due"
 }
 
 func pullOf(repo string, g ghPull) *Pull {
@@ -1332,12 +1325,12 @@ func (w *Watcher) pull(ctx context.Context, repo string, number int) (*Pull, err
 	w.state.mu.RUnlock()
 	var g ghPull
 	var checks []Check
-	review := "none"
+	var said *Review
 	head := func() error { return w.gh.Get(ctx, "repos/"+repo+"/pulls/"+itoa(int64(number)), &g) }
 	rest := func(commit string) func() error {
 		return func() error {
 			return together(func() (err error) { checks, err = w.checks(ctx, repo, commit); return err },
-				func() error { review = w.review(ctx, repo, commit); return nil })
+				func() (err error) { said, err = w.reviewed(ctx, repo, number); return err })
 		}
 	}
 	if commit != "" {
@@ -1353,8 +1346,18 @@ func (w *Watcher) pull(ctx context.Context, repo string, number int) (*Pull, err
 		}
 	}
 	p := pullOf(repo, g)
-	p.Checks, p.Review = checks, review
-	return w.put(p, asked), nil
+	p.Checks = checks
+	var err error
+	if p.Review, p.Findings, err = w.weigh(ctx, p, said); err != nil {
+		return nil, err
+	}
+	now := w.put(p, asked)
+	go func() {
+		ctx, done := context.WithTimeout(context.Background(), time.Minute)
+		defer done()
+		w.sayReview(ctx, p)
+	}()
+	return now, nil
 }
 
 func (w *Watcher) checks(ctx context.Context, repo, commit string) ([]Check, error) {
@@ -1371,23 +1374,6 @@ func (w *Watcher) checks(ctx context.Context, repo, commit string) ([]Check, err
 	return out, nil
 }
 
-func (w *Watcher) review(ctx context.Context, repo, commit string) string {
-	var said struct {
-		Statuses []struct {
-			Context string `json:"context"`
-			State   string `json:"state"`
-		} `json:"statuses"`
-	}
-	if w.gh.Get(ctx, "repos/"+repo+"/commits/"+commit+"/status", &said) == nil {
-		for _, s := range said.Statuses {
-			if s.Context == reviewContext {
-				return reviewWord(s.State)
-			}
-		}
-	}
-	return "none"
-}
-
 // ready is told once for each commit of a pull request that becomes ready: Dependabot's small updates merge
 // by themselves where the owner chose that (patches.go), and for the rest the owner hears of it.
 func (w *Watcher) ready(p *Pull) {
@@ -1401,6 +1387,9 @@ func (w *Watcher) ready(p *Pull) {
 func (w *Watcher) ci(repo string, p *Pull) string {
 	gate, any := "", false
 	for _, c := range p.Checks {
+		if c.Name == reviewCheck { // (it is no part of CI)
+			continue
+		}
 		if any = true; c.Name == gateCheck {
 			continue
 		}
@@ -1449,9 +1438,13 @@ func mergeWord(p *Pull) string {
 		return "behind"
 	case p.CI == "running": // (a private repository on GitHub's Free plan has no rule that says to wait for it)
 		return "waiting"
+	case p.CI == "passed" && p.Review == "due":
+		return "review"
+	case p.CI == "passed" && p.Review == "open":
+		return "finding"
 	case p.How == "clean" || p.How == "unstable" || p.How == "has_hooks":
 		return "ready"
-	case p.CI == "passed" && (p.How == "" || p.How == "unknown"):
+	case p.CI == "passed" && (p.How == "" || p.How == "unknown" || slices.ContainsFunc(p.Checks, func(c Check) bool { return c.Name == reviewCheck && c.State == "running" })):
 		return "checking"
 	}
 	return "waiting"

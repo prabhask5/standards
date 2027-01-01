@@ -794,11 +794,11 @@ function useGlow(at: { current: HTMLElement | null }) {
 
 const MANY = 60;
 /** A list of them. When one goes, the others close the gap; what is new comes in. */
-export function Entries({ children, hidden }: { children: ComponentChildren; hidden?: boolean }) {
+export function Entries({ children, hidden, wide }: { children: ComponentChildren; hidden?: boolean; wide?: boolean }) {
   const at = useRef<HTMLUListElement>(null);
   useGaps(at);
   return (
-    <ul class="plate entries" ref={at} hidden={hidden}>
+    <ul class={`plate entries${wide ? " wide-acts" : ""}`} ref={at} hidden={hidden}>
       {children}
     </ul>
   );

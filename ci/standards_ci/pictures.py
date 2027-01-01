@@ -20,6 +20,7 @@ from . import changes, github
 
 MARK = "<!-- standards:pictures -->"
 FOLDER, NONE, POSTED = ".qa/pictures", "none.txt", ".posted.json"
+FINDINGS = "findings/"  # what a reviewer took of what is wrong: it is shown beside the finding, and is no picture of the change
 BRANCH = "standards/pictures-"
 MOST, LARGEST = 80, 5_000_000  # pictures, and bytes of one
 PICTURE = re.compile(r"\.(png|jpe?g|webp|gif)$", re.I)
@@ -75,7 +76,7 @@ def none(root: Path) -> str:
 def due(root: Path, base: str | None, head: str) -> str | None:
     """Why pictures are still to be taken, or None."""
     touched = screens(root, base, head) if base else []
-    if not touched or found(root) or none(root):
+    if not touched or any(not n.startswith(FINDINGS) for n in found(root)) or none(root):
         return None
     more = f" and {len(touched) - 1} more" if len(touched) > 1 else ""
     return (f"it changes screens ({touched[0]}{more}) and has no pictures. Take them, look at them, and leave them as "
@@ -84,8 +85,8 @@ def due(root: Path, base: str | None, head: str) -> str | None:
 
 def put(root: Path, repo: str, number: int, files: dict[str, str]) -> str:
     """The commit the pictures are at, on the pull request's own branch for them."""
-    if len(files) > MOST:
-        raise Trouble(f"{len(files)} pictures are more than anybody looks at: leave the {MOST} that show the change")
+    if (many := sum(not n.startswith(FINDINGS) for n in files)) > MOST:
+        raise Trouble(f"{many} pictures are more than anybody looks at: leave the {MOST} that show the change")
     for n in files:
         if (root / FOLDER / n).stat().st_size > LARGEST:
             raise Trouble(f"{n} is larger than {LARGEST // 1_000_000} MB")
@@ -122,7 +123,7 @@ def comment(repo: str, commit: str, files: dict[str, str], head: str) -> str:
     """One table for each screen: phone and computer, by day and by night, a row for each browser."""
     by: dict[str, dict] = {}
     rest: dict[str, list[str]] = {}
-    for name in files:
+    for name in (n for n in files if not n.startswith(FINDINGS)):
         m = VIEW.match(name.rpartition(".")[0])
         if m:
             by.setdefault(m["screen"] or "screen", {})[(m["device"], m["light"], m["browser"])] = name
@@ -144,10 +145,14 @@ def comment(repo: str, commit: str, files: dict[str, str], head: str) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
-def post(root: Path, repo: str, number: int, head: str) -> None:
-    """Put them on the pull request. Nothing where there are none and no word about it."""
-    files, why = found(root), none(root)
+def post(root: Path, repo: str, number: int, head: str) -> str | None:
+    """Put them on the pull request, and say at which commit they lie. Nothing where there are none and no word about it."""
+    files, why, commit = found(root), none(root), None
     if files:
-        github.upsert_comment(repo, number, MARK, comment(repo, put(root, repo, number, files), files, head))
-    elif why:
+        commit = put(root, repo, number, files)
+        if any(not n.startswith(FINDINGS) for n in files):
+            github.upsert_comment(repo, number, MARK, comment(repo, commit, files, head))
+            return commit
+    if why:
         github.upsert_comment(repo, number, MARK, f"{MARK}\n### What it looks like\n\nNo pictures: {why}\n")
+    return commit

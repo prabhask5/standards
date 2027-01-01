@@ -138,10 +138,6 @@ func TestWhatAWebhookSaysIsShownBeforeGitHubIsAsked(t *testing.T) {
 	if got := w.known("alex/atlas#212"); got.CI != "running" {
 		t.Errorf("once it runs again: %s", got.CI)
 	}
-	w.webhook("status", M{"sha": commit, "context": "standards/review", "state": "success"})
-	if got := w.known("alex/atlas#212"); got.Review != "reviewed" {
-		t.Errorf("the review is %s", got.Review)
-	}
 
 	w.webhook("pull_request", M{"action": "closed", "pull_request": w.payload("alex/atlas", 212, M{"state": "closed"})})
 	if got := w.known("alex/atlas#212"); got.Number != 0 {
