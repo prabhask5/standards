@@ -669,9 +669,9 @@ struct SuitePage: View {
 
   /// At most one change each 900 ms goes in, and all rows move by one together.
   private struct Newest: View {
-    let tests: [Seen]
+    let tests: [Core.Seen]
     let count: Int
-    @State private var shown: [(id: Int, test: Seen)] = []
+    @State private var shown: [(id: Int, test: Core.Seen)] = []
     var body: some View {
       VStack(spacing: 0) {
         ForEach(shown, id: \.id) { one in

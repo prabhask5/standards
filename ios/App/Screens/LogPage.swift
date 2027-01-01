@@ -1,5 +1,6 @@
 import Core
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What a job wrote, line by line. It opens at its end. Only the lines on the screen exist.
 struct LogPage: View {

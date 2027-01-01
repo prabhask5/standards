@@ -582,7 +582,7 @@ private struct CommandOutput: View {
 private struct SaveFiles: View {
   let repo: String
   let run: Int
-  let kept: Kept
+  let kept: Core.Kept
   @Environment(Desk.self) private var desk
   @State private var works = false
   var body: some View {

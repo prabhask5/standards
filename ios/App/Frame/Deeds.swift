@@ -259,9 +259,25 @@ struct Flip<A: Decodable & Sendable>: View {
 
 extension View {
   /// The page is shown: what it holds is read, and again as the live line names it.
-  func holds<A>(_ page: Core.Page<A>) -> some View {
-    onAppear { page.hold() }.onDisappear { page.letGo() }
-      .onChange(of: ObjectIdentifier(page)) { page.hold() }
+  func holds<A>(_ page: Core.Page<A>) -> some View { modifier(Holds(page: page)) }
+}
+private struct Holds<A: Decodable & Sendable>: ViewModifier {
+  let page: Core.Page<A>
+  @State private var held: Core.Page<A>?
+  func body(content: Content) -> some View {
+    content
+      .onAppear { take() }
+      .onChange(of: ObjectIdentifier(page)) { take() }
+      .onDisappear {
+        held?.letGo()
+        held = nil
+      }
+  }
+  private func take() {
+    guard held !== page else { return }
+    page.hold()
+    held?.letGo()
+    held = page
   }
 }
 
