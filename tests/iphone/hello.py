@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -42,8 +43,35 @@ def make(root: Path) -> None:
     run = lambda *a: subprocess.run(a, cwd=root, check=True)
     run("git", "init", "-q", "-b", "main")
     run(sys.executable, str(HERE / "ci/standards.py"), "iphone", "new", "--name", "Hello", "--id", "hello", "--with", "widgets,share,notifications")
+    ci = root / "tests/ci.toml"
+    said = ci.read_text(encoding="utf-8")
+    assert said.count("\n[iphone]\n") + said.startswith("[iphone]\n") == 1, "where [iphone] is"
+    ci.write_text(re.sub(r"(?m)^\[iphone\]$", '[iphone]\nlaunch = { day = "#f4efe6", night = "#2b2516" }', said), encoding="utf-8")
+    four_groups(root / "ios/App/Icon.icon")
     run("git", "add", "-A")
     run("git", "-c", "user.name=alex", "-c", "user.email=alex@example.com", "commit", "-qm", "An iPhone app")
+
+
+def four_groups(icon: Path) -> None:
+    """As many as Xcode allows: what a preview puts in front has to find its place."""
+    said = json.loads((icon / "icon.json").read_text(encoding="utf-8"))
+    for n, colour in enumerate(("#ffcc00", "#ff6644", "#66ddaa")):
+        (icon / f"Assets/dot-{n}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><circle cx="{232 + 280 * n}" cy="200" r="90" fill="{colour}"/></svg>', encoding="utf-8")
+        said["groups"].append({"layers": [{"image-name": f"dot-{n}.svg", "name": f"dot-{n}"}], "shadow": {"kind": "neutral", "opacity": 0.5}, "translucency": {"enabled": False, "value": 0.5}})
+    assert len(said["groups"]) == 4, "the icon's groups"
+    (icon / "icon.json").write_text(json.dumps(said, indent=2), encoding="utf-8")
+
+
+def first_frame(app: Path) -> bool:
+    """Xcode took the catalog with the first frame's colour, by day and by night, and the app names it."""
+    folder = Path(tempfile.mkdtemp(dir=os.environ.get("RUNNER_TEMP")))
+    subprocess.run(["ditto", "-xk", app, folder], check=True)
+    built = min((p.parent for p in folder.rglob("Info.plist")), key=lambda p: len(p.parts))
+    names = plistlib.loads((built / "Info.plist").read_bytes()).get("UILaunchScreen", {}).get("UIColorName")
+    has = json.loads(subprocess.run(["xcrun", "assetutil", "--info", built / "Assets.car"], check=True, capture_output=True).stdout)
+    colours = [x for x in has if x.get("AssetType") == "Color" and x.get("Name") == names]
+    print(f"first frame: {names}, {[(x.get('Appearance'), x.get('Color components')) for x in colours]}")
+    return bool(names) and len(colours) == 2
 
 
 def signs(app: Path, out: Path) -> bool:
@@ -104,7 +132,7 @@ def main(only: list[str]) -> int:
     signed = True
     if app and sys.platform == "darwin":
         try:
-            signed = signs(app, out)
+            signed = first_frame(app) and signs(app, out)
         except Exception:
             signed = False
             traceback.print_exc(limit=-3)

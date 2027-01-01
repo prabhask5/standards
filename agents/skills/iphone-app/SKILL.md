@@ -15,7 +15,7 @@ standards iphone new --name Notes --id notes --colour "#2663eb" --with widgets,s
 
 That is a small app that works. Open its pull request before you change much, so that the way to the phone is known to be good. `--id` can never change: ask the person you work for when it is not obvious.
 
-**Never add**: an `.xcodeproj`, an Info.plist, entitlements, a signing setting, fastlane, a workflow, a script that builds. standards refuses the first ones and does the work of the others. What you would have written there is a key of `[iphone]` (`asks`, `background`, `rights`, `opens`, `passkeys`, `packages`); a key that is missing is a gap of standards', to be said in your report.
+**Never add**: an `.xcodeproj`, an Info.plist, entitlements, a signing setting, fastlane, a workflow, a script that builds. standards refuses the first ones and does the work of the others. What you would have written there is a key of `[iphone]` (`asks`, `background`, `rights`, `opens`, `passkeys`, `packages`, `launch`); a key that is missing is a gap of standards', to be said in your report.
 
 ## The loop
 
@@ -60,7 +60,7 @@ You do nothing for this, and there is nothing to add for it.
 
 - **What talks with its server is there already**: `import Wire` ([the module](../../../docs/iphone.md#the-module-wire)). Write no address check, stream, queue, press guard or line of messages of your own; what is missing there is a gap of standards'.
 - **It is the app of its server, not a web page.** Native navigation, sheets and gestures; no web view.
-- **The first screen shows at once**, from what is on the phone. Nothing the finger does waits for the network; a write is kept on the phone first and sent after. `iphone-budgets` measures the start and the scrolling.
+- **The first screen shows at once**, from what is on the phone. The frame before it has the colour it begins on (`launch`), or the start flashes. Nothing the finger does waits for the network; a write is kept on the phone first and sent after. `iphone-budgets` measures the start and the scrolling.
 - **Its server may be newer or older than it.** An answer it does not know is kept as it is, never written over ([what each side owes the other](../../../docs/iphone.md#what-its-server-has-to-do)).
 - **It says itself when it is old** or its signature ends, in its own look (`Updates`), as the new app does already.
 - Text as large as the user set it, VoiceOver names on what has only a symbol, less motion where that is asked for, safe areas, both appearances.

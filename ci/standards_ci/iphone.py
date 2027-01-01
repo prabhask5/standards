@@ -21,7 +21,9 @@ IOS = "27.0"
 TAG = "iphone-v"
 ABOUT = "standards.json"  # in the built app: what signing has to know of it
 STEPS = {"SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) STEPS"}
-KEYS = {"name", "id", "icon", "asks", "background", "passkeys", "rights", "opens", "packages"}
+KEYS = {"name", "id", "icon", "asks", "background", "passkeys", "rights", "opens", "packages", "launch"}
+LAUNCH = ("day", "night")
+LAUNCH_COLOUR = "StandardsLaunch"  # its name in the asset catalog made for it, and in Info.plist
 ID = re.compile(r"^[a-z][a-z0-9-]{1,29}$")
 STEP = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
 
@@ -53,6 +55,7 @@ class App:
     rights: list[str] = field(default_factory=list)
     opens: list[str] = field(default_factory=list)
     packages: dict[str, tuple[str, str]] = field(default_factory=dict)  # product → (address, version)
+    launch: dict[str, str] = field(default_factory=dict)  # day and night → #rrggbb
     root: Path = Path(".")
 
     @property
@@ -120,6 +123,14 @@ def read(table, root: Path | None, problems: list[str]) -> App | None:
             packages[product] = (m[1], m[2])
         else:
             problems.append(f"iphone.packages.{product}: an address and one exact version (\"https://github.com/groue/GRDB.swift 7.8.0\")")
+    launch = table.get("launch")
+    if launch is None:
+        launch = {}
+    elif not isinstance(launch, dict):
+        problems.append('iphone.launch: must be a table of two colours ({ day = "#f4efe6", night = "#2b2516" })')
+    else:
+        problems += [f"iphone.launch.{key}: unknown key" for key in sorted(set(launch) - set(LAUNCH))]
+        problems += [f'iphone.launch.{key}: a colour as "#f4efe6": what fills the first frame by {key}' for key in LAUNCH if not isinstance(launch.get(key), str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", launch[key])]
     icon = table.get("icon", "ios/App/Icon.icon")
     if root is not None:
         if not any((root / "ios/App").rglob("*.swift")):
@@ -131,7 +142,7 @@ def read(table, root: Path | None, problems: list[str]) -> App | None:
         problems += steps(root)[1]
     if len(problems) > before:
         return None
-    return App(name.strip(), id_, icon, asks, background, passkeys, rights, opens, packages, root or Path("."))
+    return App(name.strip(), id_, icon, asks, background, passkeys, rights, opens, packages, launch, root or Path("."))
 
 
 def steps(root: Path) -> tuple[list[dict], list[str]]:
@@ -173,7 +184,7 @@ def info(app: App, part: str = "", tests: bool = False) -> dict:
         out["NSAppTransportSecurity"] = {"NSAllowsLocalNetworking": True}
     if part:
         return {**out, "NSExtension": PARTS[part][1]}
-    out |= {"NSSupportsLiveActivities": True, "NSSupportsLiveActivitiesFrequentUpdates": True, "UILaunchScreen": {}, "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
+    out |= {"NSSupportsLiveActivities": True, "NSSupportsLiveActivitiesFrequentUpdates": True, "UILaunchScreen": {"UIColorName": LAUNCH_COLOUR} if app.launch else {}, "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
             "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False},
             "CADisableMinimumFrameDurationOnPhone": True}  # an iPhone with 120 Hz gives an app's own drawing 60 without it
     for what, why in app.asks.items():
@@ -310,6 +321,7 @@ def project(app: App, at: Path, budgets: bool = True, preview: bool = False) -> 
         target(part, "app-extension", folder(part), {**of(part), **STEPS, "SKIP_INSTALL": "YES", "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"}, [], True, (), installed)
     icon = Path(app.icon)
     beside = [] if (app.root / icon).is_relative_to(app.ios / "App") else [(app.root / icon).parent]
+    beside += [at / "Launch"] if app.launch else []
     target("App", "application", ([at / "App", *shared] if (at / "App").is_dir() else folder("App")) + beside, {**of(""), **STEPS, "ASSETCATALOG_COMPILER_APPICON_NAME": icon.stem, "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks"}, app.parts, True, app.parts, installed)
     tests = {"SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES", "GENERATE_INFOPLIST_FILE": "YES", "PRODUCT_NAME": "$(TARGET_NAME)"}
     if any((app.ios / "Tests/App").rglob("*.swift")):
@@ -346,12 +358,27 @@ BAND = """<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" vie
 
 
 def banded(icon: Path) -> None:
-    """A preview's icon: the app's, with a black band that says PR in front."""
+    """A preview's icon: the app's, with a black band that says PR in front. An icon has four groups at the most, and
+    Xcode refuses a fifth: where the app's has all four, the two at the back become one."""
     (icon / "Assets").mkdir(exist_ok=True)
     (icon / "Assets/standards-band.svg").write_text(BAND)
     said = json.loads((icon / "icon.json").read_text())
     band = {"layers": [{"glass": False, "image-name": "standards-band.svg", "name": "standards-band"}], "shadow": {"kind": "none", "opacity": 0}, "specular": False, "translucency": {"enabled": False, "value": 0}}
-    (icon / "icon.json").write_text(json.dumps({**said, "groups": [band, *said.get("groups", [])]}, indent=2))
+    groups = [g for g in said.get("groups", []) if not g.get("hidden")]
+    if len(groups) > 3:
+        groups[2:] = [{**groups[2], "layers": [x for g in groups[2:] for x in g.get("layers", [])]}]
+    (icon / "icon.json").write_text(json.dumps({**said, "groups": [band, *groups]}, indent=2))
+
+
+def first_frame(app: App, at: Path) -> None:
+    """The asset catalog with the colour iOS shows until the app draws: it takes one from nowhere else."""
+    said = {"info": {"author": "xcode", "version": 1}}
+    of = lambda c: {"color-space": "srgb", "components": {"red": f"0x{c[1:3].upper()}", "green": f"0x{c[3:5].upper()}", "blue": f"0x{c[5:7].upper()}", "alpha": "1.000"}}
+    colours = [{"idiom": "universal", "color": of(app.launch["day"])}, {"idiom": "universal", "appearances": [{"appearance": "luminosity", "value": "dark"}], "color": of(app.launch["night"])}]
+    one = at / f"Launch/Launch.xcassets/{LAUNCH_COLOUR}.colorset"
+    one.mkdir(parents=True)
+    (one.parent / "Contents.json").write_text(json.dumps(said, indent=2))
+    (one / "Contents.json").write_text(json.dumps({"colors": colours, **said}, indent=2))
 
 
 def _words(x):
@@ -366,6 +393,8 @@ def write(app: App, at: Path, preview: bool = False, budgets: bool = True) -> Pa
     if preview and (app.root / app.icon).is_relative_to(app.ios / "App"):
         shutil.copytree(app.ios / "App", at / "App")
         banded(at / "App" / (app.root / app.icon).relative_to(app.ios / "App"))
+    if app.launch:
+        first_frame(app, at)
     kit = at / "Kit"
     kit.mkdir(parents=True)
     tests = app.core and any((app.ios / "Tests/Core").rglob("*.swift"))
@@ -396,7 +425,7 @@ def about(app: App) -> dict:
 
 def digest(app: App) -> str:
     """What the app is built from, in one word."""
-    h = hashlib.sha256(json.dumps([app.name, app.id, app.icon, app.asks, app.background, app.passkeys, app.rights, app.opens, app.packages]).encode())
+    h = hashlib.sha256(json.dumps([app.name, app.id, app.icon, app.asks, app.background, app.passkeys, app.rights, app.opens, app.packages, app.launch]).encode())
     for f in sorted(p for top in {app.ios, app.root / app.icon, KIT / "iphone"} for p in top.rglob("*") if p.is_file()):
         h.update(str(f).encode() + b"\0" + f.read_bytes())
     return h.hexdigest()

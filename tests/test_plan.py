@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ci"))
 from standards_ci import backends  # noqa: E402
 from standards_ci import config  # noqa: E402
 from standards_ci import discover  # noqa: E402
+from standards_ci import iphone  # noqa: E402
 from standards_ci import optimize  # noqa: E402
 from standards_ci import plan  # noqa: E402
 from standards_ci import record  # noqa: E402
@@ -50,7 +51,8 @@ class Keys(unittest.TestCase):
 
     NOW = {"tests/ci.toml": config.TOP_KEYS, "suite": config.SUITE_KEYS, "suite.nightly": config.NIGHTLY_KEYS, "suite.nightly.first": config.NIGHTLY_FIRST,
            "suite.services": config.KNOWN_SERVICES, "build": config.BUILD_KEYS, "release": config.RELEASE_KEYS, "release.when": config.RELEASE_WHEN,
-           "release.packages": config.PACKAGES, "hygiene": config.HYGIENE_KEYS, "hygiene.forbid": config.FORBID_KEYS}
+           "release.packages": config.PACKAGES, "hygiene": config.HYGIENE_KEYS, "hygiene.forbid": config.FORBID_KEYS,
+           "iphone": iphone.KEYS, "iphone.launch": iphone.LAUNCH}
 
     def test_no_key_and_no_value_is_ever_taken_away(self):
         ever = json.loads((ROOT / "tests/keys.json").read_text())
