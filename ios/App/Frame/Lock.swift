@@ -70,8 +70,9 @@ import Wire
     let found = vault.data(for: key).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) }
     kept = found
     // (a keychain that cannot be read is no open door: the app remembers that there was a lock)
-    isBroken = found == nil && UserDefaults.standard.bool(forKey: "\(key).is-on")
-    isLocked = found != nil || isBroken
+    let isLost = found == nil && UserDefaults.standard.bool(forKey: "\(key).is-on")
+    isLocked = found != nil || isLost
+    isBroken = isLost
   }
 
   var isOn: Bool { kept != nil }
