@@ -9,16 +9,16 @@ import Wire
 
 @MainActor @Suite struct FrameTests {
   @Test(arguments: [
-    ("/", Place.home), ("/pulls/alex/harbor/41", .pull("alex/harbor", 41)),
+    ("/", Where.home), ("/pulls/alex/harbor/41", .pull("alex/harbor", 41)),
     ("/runs/alex/atlas/7698", .run("alex/atlas", 7698)), ("/repos/alex/atlas", .repo("alex/atlas")),
     ("/machines/alex/atlas/88?command=3", .machine("alex/atlas", 88, command: 3)),
     ("/tests/alex/atlas?test=e2e%3A%3Amap%20%3E%20zooms", .test("alex/atlas", "e2e::map > zooms")),
     ("/settings/devices", .setting(.devices)), ("/machines/mac", .mac), ("/apps/add", .addPhone),
     ("/apps/people/FAKE1", .person("FAKE1")), ("/nowhere/at/all", .missing("/nowhere/at/all")),
   ])
-  func aPathOpensItsPage(path: String, place: Place) {
-    #expect(Place(path: path) == place)
-    if case .missing = place {} else { #expect(Place(path: place.path) == place) }
+  func aPathOpensItsPage(path: String, place: Where) {
+    #expect(Where(path: path) == place)
+    if case .missing = place {} else { #expect(Where(path: place.path) == place) }
   }
 
   @Test func aPageGoesOverTheOneBeforeAndEachPlaceHasItsOwnWayBack() {

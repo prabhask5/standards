@@ -150,6 +150,9 @@ enum Place: Hashable {
   }
 }
 
+/// For a test, which sees Core's `Place`, too.
+typealias Where = Place
+
 /// `alex/atlas` is `atlas` wherever it is clear whose it is.
 func short(_ repo: String) -> String {
   repo.split(separator: "/").last.map(String.init) ?? repo
