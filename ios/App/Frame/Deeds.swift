@@ -162,10 +162,8 @@ extension Desk {
 
   /// A page of the dashboard, or any other address, in Safari.
   func safari(_ path: String) {
-    guard
-      let url = path.hasPrefix("/")
-        ? dash.address.flatMap { URL(string: path, relativeTo: $0.origin)?.absoluteURL }
-        : URL(string: path),
+    let base = path.hasPrefix("/") ? dash.address?.origin : nil
+    guard let url = URL(string: path, relativeTo: base)?.absoluteURL,
       ["https", "http", "itms-services"].contains(url.scheme ?? "")
     else { return }
     UIApplication.shared.open(url)
