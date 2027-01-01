@@ -1,6 +1,6 @@
 # standards
 
-**CI for all your repositories, without any CI in them.** A repository holds its code and its tests. standards finds the tests, sets up what they need, runs what a change can affect, and says what failed in words you or your coding agent can act on.
+**Everything between a push and a release, for all your repositories, without any of it in them.** A repository holds its code and its tests. standards finds the tests, runs what a change can affect, says what failed in words you or your coding agent can act on, has fresh agents review it, releases it, and puts your iPhone apps on your iPhone. You press, or an agent does, or a chat with Claude.
 
 ```bash
 curl -fsSL https://get.prabhas.io/standards/install.sh | sh
@@ -18,14 +18,26 @@ Three questions, about five minutes, and every repository of yours has one small
 
 **[Try the dashboard](https://ci.prabhas.io/demo)**: everything in the demo is invented, and nothing has to be installed. The dashboard is optional, and the one part that you host.
 
+**Testing**
+
 - **It finds your tests.** Rust, Go, TypeScript and JavaScript, Python, C and C++, Playwright, container images; formatters, linters, vulnerable dependencies, secrets, dead links. What it cannot see (a test needs a database, a release has a `.deb`) goes in one short file, [`tests/ci.toml`](docs/ci-toml.md).
 - **Red means your code or your test.** A download that fails, a registry that is down, a runner that dies: standards tries again, on another machine if need be, and the check waits. It never turns red for something that is not in the repository.
 - **One round, every failure.** One comment on the pull request lists each failed test with its file, line, message, output and the command that runs it alone. `standards wait` prints them in your terminal as they happen.
 - **Fast by itself.** It learns how long each test takes, runs only what a change can affect, splits slow suites over several machines and puts quick ones together on one. Nobody tunes it.
 - **Flaky tests are handled honestly.** A failed test runs once more, alone. If it passes, it is reported as flaky and doesn't block. What fails on `main` though it passed on the pull request with the same code, and a budget anywhere, gets one more try on a new machine; after two flakes in two weeks it is quarantined until it has been clean for twenty runs.
-- **Releases with one button or one command**: binaries, `.deb` and `.rpm`, crates, checksums and attestations. The version is worked out, never typed.
-- **iPhone apps without the App Store.** A folder `ios/` and three lines, and an app is built, tested, photographed, signed and on your iPhone, from your own page, or on the iPhone of somebody you choose. [How](docs/iphone.md).
-- **Made for coding agents.** The rules, skills and hooks that teach an agent the loop come [with it](#for-coding-agents).
+
+**Merging and releasing**
+
+- **[Fresh agents review every change](#for-coding-agents)**, if you switch it on: they read the code, use what was built and look at its screens, and GitHub holds the merge until what they found is dealt with.
+- **Releases with one button or one command**: binaries, `.deb` and `.rpm`, crates, container images, checksums and attestations. The version is worked out, never typed.
+- **[iPhone apps without the App Store](docs/iphone.md).** A folder `ios/` and three lines, and an app is built, tested, photographed, signed and on your iPhone, from your own page. Try what a pull request makes of it beside the real one, go back to an earlier version, or [share it](docs/iphone.md#sharing-an-app) with somebody through one link.
+
+**For agents, and for you from anywhere**
+
+- **[Claude and other chat apps](docs/connector.md) connect to it** over MCP: "this failed, fix it", "merge it once it is green", "send the app to my iPhone". They read every page of the dashboard, and do what you let them.
+- **[Machines](docs/machines.md) that stay**: any command on a large Linux machine or a Mac of GitHub's, with your checkout as it is, and [your own Mac](docs/mac.md) for whatever needs an iPhone, locked down to a short list. For nothing.
+- **Made for coding agents.** The rules, skills and hooks that teach Claude Code, Codex and OpenCode the loop come [with it](#for-coding-agents).
+- **One [dashboard](docs/dashboard.md) for all of it**, on your phone too, with notifications and [an API](docs/iphone-app.md).
 
 **What you need**: a GitHub account, and a Mac or Linux computer with Python 3.11 or newer. No server: jobs run on GitHub's machines, or [on yours](docs/self-hosting.md) if you like. Only the dashboard wants one: a single small container, for amd64 and arm64.
 
@@ -33,7 +45,7 @@ Three questions, about five minutes, and every repository of yours has one small
 
 **Whose it is**: yours. The GitHub App, its key, the settings and the copy of the framework that your repositories call are in your own account. There is no service behind it and nothing is reported to anybody. Your copy reads new versions from this repository, tries them on your repositories first, and takes them by itself or [when you say so](docs/setup.md#the-settings). `standards remove` takes all of it away again.
 
-There is also a **reconciler**, which keeps the settings of every repository you own the same (squash merges, a protected `main`, security features, these workflow files), and an optional **[dashboard](docs/dashboard.md)** for everything after a push.
+There is also a **reconciler**, which keeps the settings of every repository you own the same (squash merges, a protected `main`, security features, these workflow files) and deletes branches nobody needs. `standards join` takes a new repository in.
 
 These are the tools [prabhask5](https://github.com/prabhask5)'s repositories run on. You can see it at work here: [this repository's CI](https://github.com/prabhask5/standards/actions) is standards too.
 
@@ -81,12 +93,15 @@ curl -fsSL https://get.prabhas.io/standards/install.sh | sh
 | Command | What it does |
 |---|---|
 | `standards check` | Before a push: format, lint and the tests your change can affect. `--all` runs every quick suite, `--cover` lists the lines you added that no test runs |
-| `standards wait` | After a push: every failure as soon as it is known. Ends with 0 green, 1 failures, 3 when standards or GitHub could not finish, 4 when only an agent's [review](#for-coding-agents) is missing |
+| `standards review` | How many [fresh agents](#for-coding-agents) review the change, and what to give each |
+| `standards wait` | After a push: every failure as soon as it is known. It posts the review and the pictures of the screens. Ends with 0 green, 1 failures, 3 when standards or GitHub could not finish, 4 when only the review or the pictures are missing |
 | `standards join` | Hold a new repository to the standard, from a checkout of it: its CI, its settings, its LICENSE |
 | `standards why <run>` | The failures of any run, by its number or address |
 | `standards run <suite> [<test>]` | One suite, or one test of it, with the services it needs |
 | `standards run <suite> --on ci` | The same on GitHub's machines, from what is in your checkout now, committed or not: for what your computer cannot run |
 | `standards machine run [--mac] -- <command>` | Any command on [a machine of GitHub's that stays](docs/machines.md), Linux or Mac, with your checkout: its output and exit code as if it ran here |
+| `standards machine run mymac -- iphone …` | An iPhone on [your own Mac](docs/mac.md): open a page or an app there, tap, type, photograph |
+| `standards iphone apps`, `try`, `send`, `back`, `share` | [Your iPhone apps](docs/iphone.md): how far each is, a pull request's to try, your iPhone rung, an earlier version again, somebody you share with |
 | `standards suites` | What was found to test here |
 | `standards release <patch\|minor\|major\|pre>` | [Starts a release](#releases) |
 | `standards setup`, `settings`, `undo`, `update`, `remove` | [Your own standards](docs/setup.md): made, changed with questions, taken back |
@@ -157,7 +172,7 @@ An agent reads the same comment and the same `standards wait` as you. What makes
 - **The rules** ([`agents/RULES.md`](agents/RULES.md)): the loop from the first test to a green pull request, and what never to add to a repository.
 - **Skills**: [`write-tests`](agents/skills/write-tests/SKILL.md) (which tests a change needs, how to prove that a test works, where it goes) [`repo-standards`](agents/skills/repo-standards/SKILL.md) (bring a repository to the standard) and [`standards-repository`](agents/skills/standards-repository/SKILL.md) (make a new one, or have any ship an iPhone app or a package).
 - **A hook** for Claude Code, Codex and OpenCode that refuses whole test suites on the agent's machine, since `standards check` runs what matters and CI runs the rest.
-- **A review by a fresh agent.** `standards review` says what to give an agent that did not write the change; `standards wait` puts what it found on the pull request and says when it is missing.
+- **A review by fresh agents** that did not write the change. `standards review` says how many to start and what to give each: one reads the code, one uses what was built, one looks at every changed screen. `standards wait` puts what they found on the pull request. With **Review before merging** switched on in the dashboard, GitHub merges nothing of more than ten lines of code without it; a bug they found is mended or waits for you, and you alone can say otherwise. No model runs in CI and no key is stored: your own agents do it. [How it works](ARCHITECTURE.md#the-review).
 
 ```bash
 standards setup agents      # adds the kit to Claude Code, Codex and opencode on this machine
@@ -168,7 +183,15 @@ With [devbox](https://github.com/prabhask5/devbox), it is one line of your dotfi
 
 ## The dashboard
 
-An optional page of your own: what waits for you, every pull request with its conversation, changes and CI, live runs, flaky tests and quarantine, how fast CI answers, releases, and pushes to your phone. One small container, on a server of yours: `standards setup dashboard`, or [docs/dashboard.md](docs/dashboard.md). CI never depends on it. Claude and other chat apps can be [connected to it](docs/connector.md): they read its links and do what you let them.
+An optional page of your own, in a browser and on your phone's Home Screen: one small container on a server of yours, with `standards setup dashboard` or [by hand](docs/dashboard.md). CI never depends on it. [The demo](https://ci.prabhas.io/demo) shows every page and state.
+
+- **What needs you**, and nothing else, on the first page and as a notification: a pull request that is ready, a finding that is yours to decide, a red `main`, a failed night or release.
+- **Every pull request** with its review, conversation, changes and live CI: merge, update, close, take back. Dependabot's small updates merge by themselves, if you like.
+- **Runs as they happen**, each test the moment it ends; flaky and quarantined tests; how fast and how reliable CI is, over 12 weeks.
+- **Releases**, and taking one back. **iPhone apps**: install, renew, share. **Machines** and your own Mac, with every command and what it printed.
+- **Settings** of every repository in one place, behind a passcode or a passkey of yours.
+
+**Claude, and whatever speaks MCP, connects to it**: *Settings → Connectors → Add custom connector* in Claude, with your dashboard's address and `/mcp`. You choose whether it may do everyday things (run again, try an app, run a command) and lasting ones (merge, release); everything it does is in the log with its name. [What it can do, and what no agent can](docs/connector.md).
 
 It is one of a kind: self-hosted, for one person, with a demo and an iPhone app. What apps of that kind have in common is written down in [docs/one-person-apps.md](docs/one-person-apps.md), and a repository follows it by saying so in its `CLAUDE.md`. It is no part of the standard.
 

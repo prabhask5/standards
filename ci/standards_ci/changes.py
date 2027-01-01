@@ -11,7 +11,8 @@ HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
 def git(root: Path, *args: str) -> str:
-    got = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, errors="replace")
+    # (a name with a letter outside ASCII comes in quotes and in numbers else)
+    got = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=root, capture_output=True, text=True, errors="replace")
     return got.stdout if got.returncode == 0 else ""
 
 
@@ -38,9 +39,9 @@ def lines(root: Path, since: str) -> dict[str, set[int]]:
     """The lines a change added or altered, by file."""
     out: dict[str, set[int]] = {}
     file = None
-    for line in git(root, "diff", "-U0", "--no-color", since).split("\n"):
+    for line in git(root, "diff", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", since).split("\n"):
         if line.startswith("+++ "):
-            file = line[6:] if line.startswith("+++ b/") else None
+            file = line[6:].rstrip("\t") if line.startswith("+++ b/") else None
         m = HUNK.match(line)
         if m and file:
             start, n = int(m.group(1)), int(m.group(2) or 1)

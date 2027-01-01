@@ -36,6 +36,8 @@ type Settings struct {
 	// AutoMinor does the same with its minor ones, from 1.0 on.
 	AutoMinor bool     `json:"auto_minor"`
 	Silent    []string `json:"silent,omitempty"` // the iPhone apps no push comes about
+	// Review has a pull request merged only once fresh agents have reviewed it (review.go).
+	Review bool `json:"review,omitempty"`
 	// Gate is what the reconciler was last told of the App's check (gate.go).
 	Gate string `json:"gate,omitempty"`
 	// MergeAnyway is nothing until the switch is used, or found on.

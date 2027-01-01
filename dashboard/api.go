@@ -120,6 +120,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/github", about{id: "connectGitHub", says: "The form that has GitHub make the App."}, s.connect)
 	serve(s, m, mine, "POST /api/v1/github", about{id: "useApp", says: "Connects an App that is there already.", takes: KnownApp{}}, s.connectKnown)
 	serve(s, m, mine, "PUT /api/v1/settings/merge-anyway", about{id: "setMergeAnyway", says: "Turns \"Merge anyway\" on or off.", takes: AnywayDo{}}, s.setAnyway)
+	serve(s, m, mine, "PUT /api/v1/settings/review", about{id: "setReview", says: "Whether a pull request is merged only once fresh agents have reviewed it. A token or an agent may turn it on, and only a browser that is signed in turns it off.", takes: ReviewDo{}}, s.setReview)
 	serve(s, m, pages, "GET /api/v1/github/given/{code}", about{id: "givenApp", says: "The App a terminal wants to give the dashboard (`standards setup dashboard`), by the code in its link.", path: codeOf}, s.giveSays)
 	serve(s, m, pages, "POST /api/v1/github/given/{code}", about{id: "takeGivenApp", says: "Lets that terminal give it, or not.", path: codeOf, takes: GiveDo{}}, s.giveSay)
 	m.HandleFunc("GET /setup/github", s.connected)
@@ -148,7 +149,8 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}", about{id: "pullRequest", says: "One, with its description and conversation as GitHub's HTML, and its last run. A link in them to something the dashboard has a page for leads to that page, and a picture that lies in a private repository has an address under `/api/v1/pictures/`, which takes the same token."}, s.pull)
 	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}/files", about{id: "pullFiles", says: "What it changes, file by file."}, s.pullFiles)
 	serve(s, m, mine, "POST /api/v1/pulls/{owner}/{name}/{number}/{action}", about{id: "actOnPull", says: "Does something to it, and answers how it is from then on.", takes: PullDo{}, may: true,
-		path: []param{{name: "action", says: "merge-anyway: nothing of the change failed, but standards or GitHub could not finish.", one: names(pullActions)}}}, s.pullDo)
+		path: []param{{name: "action", says: "merge: everything passed, and where it is asked for fresh agents have reviewed it. merge-anyway: nothing of the change failed, but standards or GitHub could not finish.", one: names(pullActions)}}}, s.pullDo)
+	serve(s, m, pages, "POST /api/v1/pulls/{owner}/{name}/{number}/merge-unreviewed", about{id: "mergeUnreviewed", says: "Merges one that passed though no agent has reviewed it, or though a finding of the review is open. It is the owner's alone.", takes: PullDo{}, may: true}, s.mergeUnreviewed)
 	serve(s, m, mine, "GET /api/v1/runs", about{id: "runs", says: "CI runs, newest first.", asks: []param{ofRepo, {name: "state", says: "Only those that stand like this."}, most("200")}}, s.runList)
 	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}", about{id: "run", says: "One, with its jobs, their suites and tests, and what failed."}, s.run)
 	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}/live", about{id: "runLive", says: "What the jobs of a run that goes on have said so far: the step each is at (`doing`), the `steps` that have ended, and its tests as they end."}, s.runLive)
@@ -670,7 +672,7 @@ func (s *Server) allRuns() []Run {
 
 // Need is one thing that waits for the owner.
 type Need struct {
-	Kind  string    `json:"kind" one:"merge,red,release,nightly,standards,apple,app,renew,person"`
+	Kind  string    `json:"kind" one:"merge,red,release,nightly,standards,apple,app,renew,person,review"`
 	Repo  string    `json:"repo"`
 	Title string    `json:"title"`
 	Text  string    `json:"text"`
@@ -733,6 +735,13 @@ func (s *Server) needs() []Need {
 		}
 	}
 	for _, p := range pulls {
+		if now := time.Now(); p.asks(now) {
+			n := Need{Kind: "review", Repo: p.Repo, Title: p.Title, Text: "It waits for a review", Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), Pull: &p, At: p.passedAt()}
+			if p.Merge == "finding" {
+				n.Text = openFindings(p.Findings)
+			}
+			needs = append(needs, n)
+		}
 		if p.Merge == "ready" || p.Merge == "checking" {
 			needs = append(needs, Need{Kind: "merge", Repo: p.Repo, Title: p.Title, Text: "Everything passed.", Link: fmt.Sprintf("/pulls/%s/%d", p.Repo, p.Number), Pull: &p, At: p.Updated})
 		}
@@ -777,7 +786,7 @@ func (s *Server) known(repo string) (Repo, error) {
 type Said struct {
 	Author string    `json:"author"`
 	Avatar string    `json:"avatar"`
-	Kind   string    `json:"kind" one:"comment,review,line,standards,agent-review"`
+	Kind   string    `json:"kind" one:"comment,review,line,standards"`
 	State  string    `json:"state,omitempty"`
 	Body   string    `json:"body"`
 	File   string    `json:"file,omitempty"`
@@ -793,11 +802,12 @@ type person struct {
 
 // PullPage is all of one pull request but its files.
 type PullPage struct {
-	Pull  *Pull   `json:"pull"`
-	Pulls []int   `json:"pulls,omitempty"` // those its title names that are here too
-	Body  string  `json:"body"`            // GitHub's own HTML, with links to what is here leading here
-	Talk  []Said  `json:"talk"`
-	Run   *Detail `json:"run,omitempty"` // of its last commit
+	Pull   *Pull   `json:"pull"`
+	Pulls  []int   `json:"pulls,omitempty"` // those its title names that are here too
+	Body   string  `json:"body"`            // GitHub's own HTML, with links to what is here leading here
+	Talk   []Said  `json:"talk"`
+	Review *Review `json:"review,omitempty"` // by fresh agents: the last one, whichever commit it is of
+	Run    *Detail `json:"run,omitempty"`    // of its last commit
 }
 
 func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (PullPage, error) {
@@ -820,10 +830,11 @@ func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (PullPage, error) 
 		HTML string `json:"body_html"`
 	}
 	talk := []Said{}
+	var review *Review
 	var run *Detail
 	if err := together(
 		func() error { return s.gh.Get(asHTML(ctx), pullPath(p), &body) },
-		func() (err error) { talk, err = s.conversation(ctx, p); return err },
+		func() (err error) { talk, review, err = s.conversation(ctx, p); return err },
 		func() (err error) {
 			for _, r := range s.watch.runsOf(repo.Name) {
 				if r.Commit == p.Commit && r.State != "cancelled" {
@@ -835,7 +846,7 @@ func (s *Server) pull(_ http.ResponseWriter, r *http.Request) (PullPage, error) 
 		}); err != nil {
 		return PullPage{}, err
 	}
-	return PullPage{p, s.watch.named(p.Repo, p.Title), s.ours(p.URL, body.HTML), talk, run}, nil
+	return PullPage{p, s.watch.named(p.Repo, p.Title), s.ours(p.URL, body.HTML), talk, review, run}, nil
 }
 
 // File is one a pull request changes, as GitHub has it.
@@ -863,7 +874,8 @@ func (s *Server) pullFiles(_ http.ResponseWriter, r *http.Request) ([]File, erro
 	return append([]File{}, files...), err
 }
 
-func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
+func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, *Review, error) {
+	var review *Review
 	type note struct {
 		User  person    `json:"user"`
 		Body  string    `json:"body"`
@@ -871,7 +883,9 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 		State string    `json:"state"`
 		Path  string    `json:"path"`
 		Line  int       `json:"line"`
+		By    string    `json:"author_association"`
 		At    time.Time `json:"created_at"`
+		Last  time.Time `json:"updated_at"`
 		Sent  time.Time `json:"submitted_at"`
 		URL   string    `json:"html_url"`
 	}
@@ -883,15 +897,19 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 		asks = append(asks, func() (err error) { notes[i], err = Pages[note](asHTML(ctx), s.gh, paths[i], "", 300); return err })
 	}
 	if err := together(asks...); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for i, kind := range kinds {
 		for _, n := range notes[i] {
+			if r := reviewIn(n.Body, n.By); r != nil { // it has a place of its own on the page
+				if r.At, r.URL = cmp.Or(n.Last, n.At), n.URL; r.said() {
+					review = r
+				}
+				continue
+			}
 			k, text := kind, n.Body
 			if rest, ok := strings.CutPrefix(text, "<!-- standards:report -->"); ok {
 				k, text = "standards", rest
-			} else if rest, ok := strings.CutPrefix(text, "<!-- standards:review -->"); ok {
-				k, text = "agent-review", rest
 			}
 			if k == "review" && text == "" && n.State == "COMMENTED" {
 				continue // only the frame of its line comments
@@ -904,7 +922,20 @@ func (s *Server) conversation(ctx context.Context, p *Pull) ([]Said, error) {
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Said) int { return a.At.Compare(b.At) })
-	return out, nil
+	if review != nil {
+		var err error
+		if review.Current, err = s.watch.covers(ctx, p.Repo, review.Commit, p.Commit); err != nil {
+			return nil, nil, err
+		}
+		for i := range review.Findings {
+			f := &review.Findings[i]
+			at := pictured.FindStringSubmatch(f.Picture)
+			if f.Picture = ""; at != nil {
+				f.Picture = "/api/v1/pictures/" + p.Repo + "/" + at[1] + "/" + (&url.URL{Path: at[2]}).EscapedPath()
+			}
+		}
+	}
+	return out, review, nil
 }
 
 // Detail is a run with its jobs, what each suite of theirs did, and what failed.
@@ -1299,7 +1330,15 @@ func (s *Server) pullDo(_ http.ResponseWriter, r *http.Request) (*Pull, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = errMoved; in.Commit == "" || in.Commit == p.Commit {
+	by, whoErr := s.who(r)
+	switch {
+	case whoErr != nil:
+		err = whoErr
+	case in.Commit != "" && in.Commit != p.Commit:
+		err = errMoved
+	case r.PathValue("action") == "merge-anyway" && (p.Review == "due" || p.Review == "open") && by.browser == nil:
+		err = errors.New("No fresh agent has reviewed it, or a finding is open: only the owner can merge it so")
+	default:
 		err = act(r.Context(), s, p)
 	}
 	s.done(r, r.PathValue("action"), pullKey(repo.Name, number), err)
@@ -1461,10 +1500,12 @@ type Prefs struct {
 	AutoPatch bool   `json:"auto_patch"`
 	AutoMinor bool   `json:"auto_minor"`
 	// Whether the owner has "Merge anyway" on. It is changed on the dashboard's own page only.
-	MergeAnyway bool   `json:"merge_anyway"`
-	App         string `json:"app"`
-	AppID       int64  `json:"app_id"`
-	Address     string `json:"address"`
+	MergeAnyway bool `json:"merge_anyway"`
+	// Whether a pull request is merged only once fresh agents have reviewed it. It is switched at an address of its own.
+	Review  bool   `json:"review"`
+	App     string `json:"app"`
+	AppID   int64  `json:"app_id"`
+	Address string `json:"address"`
 }
 
 // PrefsDo is what of them somebody changes. Whoever sends all of them, as they were read, may.
@@ -1473,6 +1514,7 @@ type PrefsDo struct {
 	AutoPatch   *bool   `json:"auto_patch,omitempty"`
 	AutoMinor   *bool   `json:"auto_minor,omitempty"`
 	MergeAnyway *bool   `json:"merge_anyway,omitempty"`
+	Review      *bool   `json:"review,omitempty"`
 	App         *string `json:"app,omitempty"`
 	AppID       *int64  `json:"app_id,omitempty"`
 	Address     *string `json:"address,omitempty"`
@@ -1483,7 +1525,7 @@ func (s *Server) settings(_ http.ResponseWriter, _ *http.Request) (Prefs, error)
 	if err != nil {
 		return Prefs{}, err
 	}
-	p := Prefs{Notify: v.Notify, AutoPatch: v.AutoPatch, AutoMinor: v.AutoMinor, Address: s.address}
+	p := Prefs{Notify: v.Notify, AutoPatch: v.AutoPatch, AutoMinor: v.AutoMinor, Review: v.Review, Address: s.address}
 	if v.App != nil {
 		p.App, p.AppID = v.App.Slug, v.App.ID
 		p.MergeAnyway = v.MergeAnyway != nil && v.MergeAnyway.On

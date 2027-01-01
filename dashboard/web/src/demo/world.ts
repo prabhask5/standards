@@ -10,6 +10,7 @@ import {
   type Device,
   type Entry,
   type File,
+  type Finding,
   type Going,
   type Hooks,
   type Job,
@@ -25,6 +26,7 @@ import {
   type PullPage,
   type PullPhone,
   type Repo,
+  type Review,
   type Command,
   type CommandAt,
   type Machine,
@@ -47,6 +49,7 @@ import type { Session } from "../pages/gate";
 import type { Standard } from "../pages/standard";
 import type { Way } from "../push";
 import { dayOf } from "../pages/iphone";
+import { reviewed, said } from "./reviews";
 import raw from "./story.json?raw";
 
 /** A notification, as it goes to a phone (../../../push.go). */
@@ -300,13 +303,35 @@ export class World {
     }
     for (const p of this.past) p.files ||= 2;
     for (const p of this.pulls) this.pages.get(`${p.repo}/${p.number}`)!.pull = p;
-    this.looksAt("alex/atlas/212", "The rows come back in the order the workers finish. Sort them, or collect into slots.");
-    this.looksAt("alex/harbor/41", "Read the whole change and ran it against a queue that refuses: nothing to add.");
+    this.looksAt(
+      "alex/atlas/212",
+      { did: "read the code, used it in 11 ways", summary: "Rows are read on every core. I would merge it once the order is right." },
+      [
+        {
+          kind: "bug",
+          state: "open",
+          text: "The rows come back in the order the workers finish.",
+          file: "src/import.rs",
+          line: 48,
+          how: "A file of 200,000 rows, on four cores.",
+        },
+      ],
+    );
+    this.looksAt(
+      "alex/harbor/41",
+      {
+        agents: 3,
+        did: "read the code, used it in 14 ways, looked at 8 pictures",
+        summary: "Retries wait longer each time. I would merge it.",
+      },
+      reviewed(),
+    );
     this.settings = {
       ...this.got<Prefs>("settings"),
       app: "alex-standards",
       app_id: 1234567,
       merge_anyway: true,
+      review: true,
       address: location.origin,
     };
     // Every repository's rule lets the App through, as the reconciler writes it down.
@@ -332,18 +357,12 @@ export class World {
     if (going) this.play(going, this.passed(going.repo, "pr"), () => this.settled(going), Date.now() - WAITS - PLANS - RUNS / 3);
   }
 
-  /** What an agent wrote that looked at a pull request. */
-  private looksAt(pull: string, says: string): void {
-    const { talk, pull: p } = this.pages.get(pull)!;
-    const at = talk[0]?.at ?? p.updated;
-    talk.splice(1, 0, {
-      author: "github-actions[bot]",
-      avatar: "",
-      kind: "agent-review",
-      body: `<p>${says}</p>`,
-      at,
-      url: `${p.url}#review`,
-    });
+  /** What fresh agents wrote that looked at a pull request. */
+  private looksAt(pull: string, says: Partial<Review>, findings: Finding[]): void {
+    const page = this.pages.get(pull)!;
+    page.review = said(page.pull, says, findings);
+    page.pull.review = page.review.is === "open" ? "open" : "reviewed";
+    page.pull.findings = findings.filter((f) => f.state === "open").length;
   }
 
   /** The suites of an iPhone app, on a run of a repository that has one. */
@@ -757,6 +776,13 @@ export class World {
           throw new No(400, "That is not a private key as GitHub gives it: it begins with -----BEGIN.");
         this.connected = true;
         return { ok: true };
+      case "PUT settings/review": {
+        const on = !!body["on"];
+        this.settings = { ...this.settings, review: on };
+        this.audit = [{ at: ago(0), action: on ? "turn on" : "turn off", target: "Review before merging" }, ...this.audit];
+        this.after(50, () => this.tell("log"));
+        return { ...this.settings, ...this.how.settings };
+      }
       case "PUT settings/merge-anyway": {
         const on = !!body["on"];
         this.settings = { ...this.settings, merge_anyway: on };
@@ -872,6 +898,16 @@ export class World {
     }
     for (const p of this.pulls) {
       const link = `/pulls/${p.repo}/${p.number}`;
+      if (p.merge === "review" || p.merge === "finding")
+        needs.push({
+          kind: "review",
+          repo: p.repo,
+          title: p.title,
+          text: p.merge === "finding" ? "1 finding is open" : "It waits for a review",
+          link,
+          pull: p,
+          at: p.updated,
+        });
       if (p.merge === "ready" || p.merge === "checking")
         needs.push({ kind: "merge", repo: p.repo, title: p.title, text: "Everything passed.", link, pull: p, at: p.updated });
       if (p.merge === "standards")
@@ -1174,6 +1210,7 @@ export class World {
     switch (what) {
       case "merge":
       case "merge-anyway":
+      case "merge-unreviewed":
         leaves("merged");
         this.after(1500, () => this.onMain(repo, p.title));
         break;
@@ -1780,6 +1817,15 @@ export class World {
   compared(repo: string): void {
     this.repo(repo).standard = this.repo("alex/atlas").standard.map(({ name }) => ({ name, ok: true }));
     this.tell(`repo:${repo}`);
+  }
+  /** A pull request waits for its owner: no agent came to review it. */
+  unreviewed(): void {
+    const page = this.pages.get("alex/harbor/41")!;
+    delete page.review;
+    Object.assign(page.pull, { merge: "review", review: "due", findings: 0, updated: ago(65 * 60_000) });
+    const run = page.run && this.details.get(`${page.run.repo}/${page.run.id}`);
+    if (run) run.ended = ago(65 * 60_000);
+    this.tell("all");
   }
   anyway(on: boolean): void {
     this.settings = { ...this.settings, merge_anyway: on };

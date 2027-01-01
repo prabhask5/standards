@@ -330,7 +330,7 @@ func TestAPullRequestWithItsConversationAndChanges(t *testing.T) {
 		Run  *Detail `json:"run"`
 	}
 	w.ask("GET", "pulls/alex/atlas/212", nil, &p)
-	if p.Pull.Merge != "failing" || p.Pull.Review != "due" || p.Run == nil || len(p.Run.Failures) != 1 || !strings.Contains(p.Body, `<a class="issue-link`) {
+	if p.Pull.Merge != "failing" || p.Pull.Review != "none" || p.Run == nil || len(p.Run.Failures) != 1 || !strings.Contains(p.Body, `<a class="issue-link`) {
 		t.Errorf("%+v", p)
 	}
 	var files []map[string]any

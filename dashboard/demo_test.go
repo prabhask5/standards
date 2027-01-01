@@ -178,6 +178,12 @@ func everyPush(t *testing.T) []Pushed {
 		n.send(*macNotice(MacSays{Trouble: "the lock does not hold: code of an app could read a file of yours"}))
 	})
 	next(func() { n.send(*macNotice(MacSays{Wants: []string{"iphone turn"}})) })
+	next(func() {
+		n.unreviewed(&Pull{Repo: "alex/harbor", Number: 43, Commit: "aaa", Merge: "review", Title: "Orders keep their time zone", URL: "https://github.com/alex/harbor/pull/43"})
+	})
+	next(func() {
+		n.unreviewed(&Pull{Repo: "alex/harbor", Number: 44, Commit: "bbb", Merge: "finding", Findings: 1, Title: "Exports can be scheduled", URL: "https://github.com/alex/harbor/pull/44"})
+	})
 	next(func() { n.signedIn(Browser{ID: "two", Name: "Firefox on Windows"}) })
 	next(func() {
 		n.merged(&Pull{Repo: "alex/harbor", Number: 39, Commit: "def", Title: "Bump rustls from 0.23.31 to 0.23.32", URL: "https://github.com/alex/harbor/pull/39"})
@@ -290,6 +296,8 @@ func TestEveryPushShowsWhatKindOfNewsItIs(t *testing.T) {
 		{"✅", "GitHub is read again", "Everything is current.", true},
 		{"❌", "Your Mac does nothing", "The lock does not hold", false},
 		{"⚠️", "A new version may do more on your Mac", "It waits for your yes.", false},
+		{"⚠️", "harbor #43 waits for a review", "Orders keep their time zone: CI passed an hour ago, and nobody has come to review it.", false},
+		{"⚠️", "harbor #44: 1 finding is open", "Exports can be scheduled: it is yours to decide.", false},
 		{"⚠️", "New sign-in", "Firefox on Windows signed in to standards. If that was not you, sign it out in Settings.", false},
 		{"✅", "harbor #39 merged by itself", "Bump rustls from 0.23.31 to 0.23.32", true},
 		{"✅", "Kim opened your link", "Their iPhone 18 Pro is on the list now.", true},

@@ -146,11 +146,13 @@ type Pull struct {
 	Removed int       `json:"removed"`
 	Files   int       `json:"files"`
 	URL     string    `json:"url"`
-	Merge   string    `json:"merge" one:"ready,checking,conflicts,behind,waiting,failing,standards,draft"`
+	Merge   string    `json:"merge" one:"ready,checking,conflicts,behind,waiting,failing,standards,draft,review,finding"`
 	CI      string    `json:"ci" one:"none,running,passed,failed,standards"`
-	Review  string    `json:"review" one:"reviewed,due,none"`
-	Checks  []Check   `json:"checks,omitempty"`
-	How     string    `json:"how,omitempty"` // GitHub's own word on whether it can merge
+	Review  string    `json:"review" one:"reviewed,due,open,none"` // by agents that did not write it (review.go)
+	// Findings of that review are open.
+	Findings int     `json:"findings,omitempty"`
+	Checks   []Check `json:"checks,omitempty"`
+	How      string  `json:"how,omitempty"` // GitHub's own word on whether it can merge
 }
 
 type Check struct {

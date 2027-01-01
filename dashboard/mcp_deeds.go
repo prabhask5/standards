@@ -120,7 +120,7 @@ func init() {
 			return a.get("pulls/"+p.repo+"/"+p.id+"/iphone", &x) == nil && x.App != nil
 		}},
 		pullDeed("reopen", "opens it again", false, func(p Pull) bool { return p.State == "closed" }),
-		pullDeed("merge", "merges it, where everything passed. with: commit", true, isOpen),
+		pullDeed("merge", "merges it, where everything passed and fresh agents have reviewed it. with: commit", true, isOpen),
 		pullDeed("merge-anyway", "merges it although standards or GitHub could not finish; refused where something of the change failed. with: commit", true, func(p Pull) bool { return p.Merge == "standards" }),
 		pullDeed("close", "closes it without merging", true, isOpen),
 		pullDeed("delete-branch", "deletes its branch", true, func(p Pull) bool { return p.State != "open" }),
@@ -230,13 +230,15 @@ func init() {
 			var x Standard
 			return a.get("standard", &x) == nil && x.Newer != ""
 		}},
-		{"change", "changes settings, one of these at a time. with: settings {auto_patch, auto_minor, merge_anyway, notify, updates}", []string{"settings"}, true, func(a *agentAsk, _ spot) (string, string, any, error) {
+		{"change", "changes settings, one of these at a time. with: settings {auto_patch, auto_minor, merge_anyway, review (on only), notify, updates}", []string{"settings"}, true, func(a *agentAsk, _ spot) (string, string, any, error) {
 			x := a.in.With.Settings
 			switch {
 			case x == nil:
 				return needs("settings")
 			case x.MergeAnyway != nil:
 				return http.MethodPut, "settings/merge-anyway", AnywayDo{On: x.MergeAnyway}, nil
+			case x.Review != nil:
+				return http.MethodPut, "settings/review", ReviewDo{On: x.Review}, nil
 			case x.Updates != nil:
 				return http.MethodPut, "standard", StandardDo{Updates: x.Updates}, nil
 			}

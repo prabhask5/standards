@@ -67,6 +67,14 @@ const inHeld =
       .flatMap((x) => [...x.querySelectorAll<HTMLElement>("button.setting")])
       .find((b) => b.textContent?.startsWith(repo));
 const back: Part = narrow ? { tap: ".back" } : { then: () => history.back() };
+/** A button in the part of a page below a heading. */
+const below =
+  (title: string, button: string): Find =>
+  () =>
+    [...document.querySelectorAll<HTMLElement>("main section")]
+      .filter((x) => x.querySelector("h2")?.textContent === title)
+      .flatMap((x) => [...x.querySelectorAll<HTMLElement>("button")])
+      .find((b) => b.textContent === button && !b.closest("dialog"));
 /** To one of the places: on a phone some of them are behind More. */
 const place = (name: RegExp): Part => ({ tap: name, among: narrow ? ".bar" : ".rail" });
 const more = (name: string): Part[] => (narrow ? [{ tap: "More" }, { tap: name, among: ".sheet" }] : [place(new RegExp(`^${name}`))]);
@@ -354,9 +362,8 @@ export const journeys = (): Journey[] => [
       { says: "GitHub starts nothing for it, and it says why.", do: [back, open("GitHub is still working out")] },
       {
         says: "GitHub is still working out whether it can be merged.",
-        do: [back, open("Ready, and its review is due")],
+        do: [back, open("A draft")],
       },
-      { says: "It could be merged, but no agent has looked at it yet.", do: [back, open("A draft")] },
       { part: "A draft", says: "A draft cannot be merged. This one is given up.", do: { tap: "Close" } },
       { says: "What can be undone does not ask. For a moment there is Undo.", do: { tap: "Undo", soon: true } },
       { says: "It is open again. And closed for good.", do: { tap: "Close" } },
@@ -384,7 +391,7 @@ export const journeys = (): Journey[] => [
                   "GitHub: At least 1 approving review is required by reviewers with write access. The base branch requires all commits to be signed, and one of them is not.",
               }),
           },
-          { tap: its("Ready, and reviewed by an agent", "Merge") },
+          { tap: its("Ready, and reviewed by agents", "Merge") },
         ],
       },
       {
@@ -393,6 +400,58 @@ export const journeys = (): Journey[] => [
         do: [mend, { tap: "Try again" }],
       },
       { says: "Then it goes, and the list closes the gap." },
+    ],
+  },
+  {
+    id: "review",
+    name: "Before it is merged",
+    says: "Fresh agents look at every change first.",
+    to: "/pulls",
+    first: (w) => {
+      pulls(w);
+      w.be({ each: true });
+    },
+    steps: [
+      {
+        part: "Reviewed",
+        says: "Agents that did not write it have read it, used it and looked at it.",
+        do: open("Ready, and reviewed by agents"),
+      },
+      { says: "What they found is on top: what was mended, and what was left and why.", do: see(".finding img") },
+      { says: "What is wrong with a screen comes with its picture.", do: [back, open("Nobody has reviewed it yet")] },
+      { part: "Nobody came", says: "CI passed, and no review came. GitHub lets nobody merge it.", do: { tap: "Merge without a review" } },
+      { says: "Only you can, and it asks.", do: [{ tap: "Stay" }, back, open("Reviewed, and changed since")] },
+      { says: "A review of an earlier commit does not count for what came since.", do: { tap: "Merge without a review" } },
+      { says: "This time it goes in.", do: { tap: "Merge without a review" } },
+      { says: "Merged, and written into the log.", do: [back, open("Something was found")] },
+      {
+        part: "Yours to decide",
+        says: "An agent may not leave a bug. It mends it, or asks you.",
+        do: { tap: "Merge with 1 finding open" },
+      },
+      { says: "It can go in as it is.", do: [{ tap: "Stay" }, back, open("Two findings are open")] },
+      { says: "Two of them, found by one agent.", do: { tap: "Merge with 2 findings open" } },
+      {
+        says: "It says that they are not mended.",
+        do: [
+          { tap: "Stay" },
+          {
+            then: (w) => {
+              w.be({});
+              w.unreviewed();
+            },
+          },
+          rings("harbor #44: 1 finding is open"),
+        ],
+      },
+      { says: "What waits for you is said once: a finding at once,", do: [hush, rings("harbor #43 waits for a review")] },
+      { says: "and no review when CI passed an hour ago.", do: [hush, HOME] },
+      { part: "On Home", says: "Only what waits for you comes to Home.", do: { tap: its("Retries wait longer", "Decide") } },
+      { says: "Decide leads to it.", do: [...more("Settings"), setting("Merging by itself")] },
+      { part: "The switch", says: "All of it can be turned off, by you alone.", do: { tap: below("Review before merging", "Turn off") } },
+      { says: "It asks, because then nobody but its author has seen a change.", do: { tap: "Turn off" } },
+      { says: "Off, everywhere.", do: { tap: below("Review before merging", "Turn on") } },
+      { says: "And on again." },
     ],
   },
   {
@@ -2148,7 +2207,7 @@ export const journeys = (): Journey[] => [
       { part: "Merging by itself", says: "Patches of dependencies merge themselves from now on.", do: setting("Minor updates") },
       { says: "Minor updates too, if you like. Larger ones wait for you.", do: rings("harbor #39 merged by itself") },
       { says: "Each is told, without a sound.", do: [hush, see(heading("Merge anyway"))] },
-      { says: "Turning this off only makes main safer, so it does not ask.", do: { tap: "Turn off" } },
+      { says: "Turning this off only makes main safer, so it does not ask.", do: { tap: below("Merge anyway", "Turn off") } },
       { says: "One repository after the other.", plays: true },
       { says: "Off, everywhere.", do: [back, setting("API tokens")] },
       {

@@ -56,6 +56,8 @@ github_actions_app_id = 15368            # the check must come from GitHub Actio
 # Where the dashboard is up and its App may write checks, its check instead, which says the same without waiting for a
 # machine (ARCHITECTURE.md § The gate).
 dashboard_check = "standards / required"
+# And its word that fresh agents have reviewed the change, where that is on in its Settings (ARCHITECTURE.md § The review).
+review_check = "standards / review"
 # Rulesets these replace (made by hand before the standard existed); removed when found.
 replaces = ["main", "main: CI must pass"]
 # Classic branch protection on the default branch is removed too (the ruleset replaces it).
