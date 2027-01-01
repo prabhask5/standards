@@ -162,7 +162,7 @@
         "add-iphone": at("/apps/add"), "machines": at("/machines"),
         "machine": at("/machines/alex/atlas/8000"), "new-machine": at("/machines/new"),
         "mac": at("/mac"), "standards": at("/standards"), "settings": at("/settings"),
-        "pull-closed-sheet": at("/pulls/alex/atlas/317") { desk, _ in
+        "pull-closed-sheet": at("/pulls/alex/atlas/317", .each) { desk, _ in
           desk.asks(
             "Revert?",
             "This opens a pull request that undoes the change. Nothing changes until that one is merged.",

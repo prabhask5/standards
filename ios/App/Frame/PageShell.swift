@@ -13,6 +13,8 @@ extension EnvironmentValues {
   @Entry var leaf = 0
   /// Whether the page is the one that is looked at. What moves on and on rests otherwise.
   @Entry var seen = true
+  /// Whether VoiceOver reads the page: not one that lies under another, a sheet or the lock.
+  @Entry var isHeard = true
   /// How much of the screen the keyboard takes.
   @Entry var keyboard = 0.0
   /// A field that is typed into is brought over the keyboard.
@@ -67,6 +69,7 @@ struct Page<Hero: View, Under: View, Content: View>: View {
   @Environment(\.keyboard) private var keyboard
   @Environment(\.screen) private var screen
   @Environment(\.dynamicTypeSize) private var type
+  @Environment(\.isHeard) private var isHeard
   @State private var at = ScrollPosition(edge: .top)
   @State private var scrolled = 0.0
   @State private var isUnder = false
@@ -113,6 +116,8 @@ struct Page<Hero: View, Under: View, Content: View>: View {
         .readsOver(reads)
       }
       .padding(.bottom, max(126, keyboard + 30))
+      // (hidden from outside the scroll view, its rows would still be read aloud)
+      .accessibilityHidden(!isHeard)
     }
     .scrollPosition($at)
     .scrollIndicators(.hidden)
@@ -130,7 +135,7 @@ struct Page<Hero: View, Under: View, Content: View>: View {
     }
     .refreshable { await again?() }
     .background { Paint.ground.ignoresSafeArea() }
-    .overlay(alignment: .top) { bar }
+    .overlay(alignment: .top) { bar.accessibilityHidden(!isHeard) }
   }
 
   private var head: some View {

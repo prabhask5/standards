@@ -56,6 +56,13 @@ import Wire
     for run in runs { _ = try await hand.read(.run(run.repo, run.id)) }
   }
 
+  // The line is clear only where no main is red.
+  @Test func aCalmHomeHasNoRedMain() async throws {
+    let home = try await Hand.connected(.calm).read(.home)
+    #expect(home.needs.isEmpty && home.repos.contains { $0.main == "passed" })
+    #expect(!home.repos.contains { $0.main == "failed" })
+  }
+
   // MARK: Kept, and current
 
   @Test func whatWasReadIsThereWithoutASignal() async throws {

@@ -42,6 +42,8 @@ final class FingerTests: XCTestCase {
     let app = opens("pull")
     let lever = app.buttons["Merge"].firstMatch
     XCTAssertTrue(lever.waitForExistence(timeout: 12))
+    // (the list under this page has keys of the same name: VoiceOver must not read them)
+    XCTAssertEqual(app.buttons.matching(identifier: "Merge").count, 1)
     lever.tap()
     sees(app, "Merged harbor #41.", 20)
   }
@@ -69,6 +71,8 @@ final class FingerTests: XCTestCase {
 
   @MainActor func testTheLockOpensWithItsPasscode() {
     let app = opens("lock-keys")
+    XCTAssertTrue(app.buttons["key 1"].firstMatch.waitForExistence(timeout: 12))
+    XCTAssertFalse(app.staticTexts["Main, everywhere"].exists, "the page is read under the lock")
     types(app, "111111")
     sees(app, "Not that one.")
     types(app, "123456")

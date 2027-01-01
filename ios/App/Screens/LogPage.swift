@@ -11,6 +11,7 @@ struct LogPage: View {
   @Environment(Desk.self) private var desk
   @Environment(\.screen) private var screen
   @Environment(\.keyboard) private var keyboard
+  @Environment(\.isHeard) private var isHeard
   @State private var log: LogText?
   @State private var find = ""
   @State private var found: [Int] = []
@@ -100,6 +101,7 @@ struct LogPage: View {
       }
       .scrollTargetLayout()
       .padding(.bottom, 180)
+      .accessibilityHidden(!isHeard)
     }
     .scrollPosition($place)
     .defaultScrollAnchor(.bottom, for: .initialOffset)

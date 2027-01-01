@@ -71,13 +71,15 @@ struct Root: View {
   @ViewBuilder private func inside(_ size: ScreenSize) -> some View {
     let recedes = desk.over != nil
     let locked = desk.lock.isLocked
+    let isOver = recedes || locked || hasConnect || desk.choosing != nil
     stage(size)
       .clipShape(.rect(cornerRadius: recedes ? 44 : 0, style: .continuous))
       .brightness(recedes ? -0.1 : 0)
       .scaleEffect(recedes && !calm ? 0.93 : 1)
       .offset(y: recedes && !calm ? 12 : 0)
       .animation(.timingCurve(0.32, 0.72, 0, 1, duration: 0.5), value: recedes)
-      .accessibilityHidden(recedes || locked || hasConnect || desk.choosing != nil)
+      .accessibilityHidden(isOver)
+      .environment(\.isHeard, !isOver)
       .disabled(locked)
       .railwayStands(recedes || locked || hasConnect)
       .onChange(of: locked) {
@@ -169,6 +171,7 @@ private struct Pages: View {
   @Environment(Desk.self) private var desk
   @Environment(\.screen) private var screen
   @Environment(\.accessibilityReduceMotion) private var calm
+  @Environment(\.isHeard) private var isHeard
   /// How far a finger has pulled the page from the left edge.
   @State private var pulled = 0.0
 
@@ -189,6 +192,7 @@ private struct Pages: View {
           .opacity(depth > 1 ? 0 : 1)
           .allowsHitTesting(depth == 0)
           .accessibilityHidden(depth > 0)
+          .environment(\.isHeard, isHeard && depth == 0)
           .zIndex(Double(leaf.id))
           .transition(way)
       }
