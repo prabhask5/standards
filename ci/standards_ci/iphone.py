@@ -358,12 +358,16 @@ BAND = """<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" vie
 
 
 def banded(icon: Path) -> None:
-    """A preview's icon: the app's, with a black band that says PR in front."""
+    """A preview's icon: the app's, with a black band that says PR in front. An icon has four groups at the most, and
+    Xcode refuses a fifth: where the app's has all four, the two at the back become one."""
     (icon / "Assets").mkdir(exist_ok=True)
     (icon / "Assets/standards-band.svg").write_text(BAND)
     said = json.loads((icon / "icon.json").read_text())
     band = {"layers": [{"glass": False, "image-name": "standards-band.svg", "name": "standards-band"}], "shadow": {"kind": "none", "opacity": 0}, "specular": False, "translucency": {"enabled": False, "value": 0}}
-    (icon / "icon.json").write_text(json.dumps({**said, "groups": [band, *said.get("groups", [])]}, indent=2))
+    groups = [g for g in said.get("groups", []) if not g.get("hidden")]
+    if len(groups) > 3:
+        groups[2:] = [{**groups[2], "layers": [x for g in groups[2:] for x in g.get("layers", [])]}]
+    (icon / "icon.json").write_text(json.dumps({**said, "groups": [band, *groups]}, indent=2))
 
 
 def first_frame(app: App, at: Path) -> None:

@@ -251,6 +251,21 @@ class Made(unittest.TestCase):
                 line = next(x for x in (Path(d) / "made/Kit/Package.swift").read_text().splitlines() if 'name: "Standards", dep' in x)
                 self.assertIn(wanted + "]", line)
 
+    def test_a_previews_icon_keeps_to_four_groups(self):
+        """Xcode refuses a fifth, and the band is one: the layers are all there, from the front to the back."""
+        def icon(groups: list) -> list:
+            with tempfile.TemporaryDirectory() as d:
+                (Path(d) / "icon.json").write_text(json.dumps({"fill": "automatic", "groups": groups}))
+                iphone.banded(Path(d))
+                return json.loads((Path(d) / "icon.json").read_text())["groups"]
+        group = lambda name, **more: {"layers": [{"name": name}], "shadow": {"kind": name}, **more}
+        names = lambda groups: [[x["name"] for x in g["layers"]] for g in groups]
+        self.assertEqual(names(icon([group("a")])), [["standards-band"], ["a"]])
+        self.assertEqual(names(icon([group(x) for x in "abc"])), [["standards-band"], ["a"], ["b"], ["c"]])
+        self.assertEqual(names(icon([group(x) for x in "abcd"])), [["standards-band"], ["a"], ["b"], ["c", "d"]])
+        self.assertEqual(icon([group(x) for x in "abcd"])[3]["shadow"], {"kind": "c"})
+        self.assertEqual(names(icon([group("a"), group("b", hidden=True), group("c"), group("d")])), [["standards-band"], ["a"], ["c"], ["d"]])
+
     def test_the_first_frame_has_the_colours_the_repository_names(self):
         app = self.app()
         self.assertEqual(iphone.info(app)["UILaunchScreen"], {})
