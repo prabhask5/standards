@@ -54,7 +54,8 @@ func (w *world) tries() int {
 // Every route that is the owner's browser's is in one of these two: a new one is put here by whoever adds it.
 func TestWhatATokenMayWithThePasscodeIsThisList(t *testing.T) {
 	never := strings.Fields(`POST:session POST:session/key POST:session/passkey POST:passkeys/ask POST:passkeys PUT:push POST:push/test
-		POST:agents/asks POST:agents/asks/{id} GET:passkeys GET:devices GET:tokens GET:push GET:agents GET:github/given/{code} POST:github/given/{code}`)
+		POST:agents/asks POST:agents/asks/{id} GET:passkeys GET:devices GET:tokens GET:push GET:agents GET:github/given/{code} POST:github/given/{code}
+		POST:pulls/{owner}/{name}/{number}/merge-unreviewed`)
 	proven := strings.Fields(`DELETE:session PUT:passcode POST:passcode/check POST:passkeys/read DELETE:passkeys/{id} POST:devices/read DELETE:devices/{id} DELETE:devices
 		POST:tokens/read POST:tokens DELETE:tokens/{id} POST:push/read DELETE:push/{id} POST:agents/read PUT:agents/{id} DELETE:agents/{id}
 		POST:iphones PUT:iphones/{id} DELETE:iphones/{id} POST:mac/connect PUT:mac/settings POST:mac/allow`)
@@ -356,8 +357,24 @@ func TestWhatCannotBeLookedUpIsNoRefusal(t *testing.T) {
 			t.Errorf("%v was answered %d %s", c, code, said)
 		}
 	}
+	// What answers without the API's own door, and a connected program.
+	for _, path := range []string{"machines/alex/harbor/1/files/0", "machines/alex/harbor/1/pictures/0"} {
+		if code, _, said := a.send("GET", path, nil, "", nil); code != 503 {
+			t.Errorf("%s was answered %d %s", path, code, said)
+		}
+	}
+	word := M{"Authorization": "Bearer " + a.token}
+	if res, said := w.plain("POST", "/mcp", word, "{}"); res.StatusCode != 503 || res.Header.Get("Retry-After") == "" {
+		t.Errorf("a program with the API token was answered %d %s", res.StatusCode, said)
+	}
 	if err := w.s.store.write("access.json", kept); err != nil {
 		t.Fatal(err)
+	}
+	if err := w.s.store.write(agentsFile, []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	if res, said := w.plain("POST", "/mcp", M{"Authorization": "Bearer " + agentWord + "FAKE"}, "{}"); res.StatusCode != 503 {
+		t.Errorf("a connected program was answered %d %s", res.StatusCode, said)
 	}
 	a.gets(200, "POST", "tokens/read", proving(thePasscode, nil), "Pocket")
 }

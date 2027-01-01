@@ -503,14 +503,14 @@ func (s *Server) givesWords(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// agentBy is the agent whose word this is.
-func (s *Server) agentBy(word string) *Agent {
+// agentBy is the agent whose word this is, or nobody. An error says that it cannot be looked up now.
+func (s *Server) agentBy(word string) (*Agent, error) {
 	if !strings.HasPrefix(word, agentWord) {
-		return nil
+		return nil, nil
 	}
 	all, err := s.store.Agents()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	mark, now := fingerprint(word), time.Now().UTC()
 	for _, a := range all.Agents {
@@ -526,10 +526,10 @@ func (s *Server) agentBy(word string) *Agent {
 				})
 				s.hub.tell("agents")
 			}
-			return &a
+			return &a, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // AgentLine is one as Settings lists it.
