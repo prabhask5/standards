@@ -2119,7 +2119,7 @@ public struct Prefs: Codable, Hashable, Sendable {
   public var autoPatch: Bool
   public var mergeAnyway: Bool
   public var notify: Notify
-  public var review: Bool?
+  public var review: Bool
 
   enum CodingKeys: String, CodingKey {
     case address
@@ -2140,7 +2140,7 @@ public struct Prefs: Codable, Hashable, Sendable {
     autoPatch = try it.sure(.autoPatch)
     mergeAnyway = try it.sure(.mergeAnyway)
     notify = try it.sure(.notify)
-    review = it.maybe(.review)
+    review = try it.sure(.review)
   }
 }
 public struct Printed: Codable, Hashable, Sendable {
@@ -3321,7 +3321,9 @@ extension KeyedDecodingContainer {
     if let kept = try? decode(Double.self, forKey: key) {
       return Date(timeIntervalSinceReferenceDate: kept)  // (as this app writes one)
     }
-    guard let it = Moment.read(try decode(String.self, forKey: key)) else {
+    let text = try decode(String.self, forKey: key)
+    if text.hasPrefix("0001-") { return .distantPast }  // (never, as the server's language writes it)
+    guard let it = Moment.read(text) else {
       throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "no time")
     }
     return it
@@ -3330,7 +3332,10 @@ extension KeyedDecodingContainer {
   func maybe<Value: Decodable>(_ key: Key) -> Value? {
     (try? decodeIfPresent(Value.self, forKey: key)) ?? nil
   }
-  func maybe(_ key: Key) -> Date? { contains(key) ? try? sure(key) as Date : nil }
+  func maybe(_ key: Key) -> Date? { 
+    guard contains(key), let it: Date = try? sure(key), it != .distantPast else { return nil }
+    return it
+  }
   /// As many as there are.
   func some<Value: Decodable>(_ key: Key) -> [Value] { maybe(key) ?? [] }
   func some<Value: Decodable>(_ key: Key) -> [String: Value] { maybe(key) ?? [:] }

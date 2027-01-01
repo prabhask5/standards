@@ -63,7 +63,7 @@ public enum Moment {
 public enum Say {
   /// *just now*, *4 minutes ago*, *yesterday*, *in 3 days*. Nothing at all is *never*.
   public static func ago(_ date: Date?, now: Date = Date()) -> String {
-    guard let date else { return "never" }
+    guard let date, date > .distantPast else { return "never" }
     let s = date.timeIntervalSince(now)
     if abs(s) < 60 { return "just now" }
     for (unit, size, most) in [
