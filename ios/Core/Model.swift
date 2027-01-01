@@ -3322,7 +3322,7 @@ extension KeyedDecodingContainer {
       return Date(timeIntervalSinceReferenceDate: kept)  // (as this app writes one)
     }
     let text = try decode(String.self, forKey: key)
-    if text.hasPrefix("0001-") { return .distantPast }  // (never, as the server's language writes it)
+    if text.hasPrefix("0001-") { return .distantPast }  // never
     guard let it = Moment.read(text) else {
       throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "no time")
     }
