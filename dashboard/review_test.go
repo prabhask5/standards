@@ -276,6 +276,9 @@ func TestTheOwnerAloneMergesWithoutOne(t *testing.T) {
 		t.Errorf("GitHub was told %q", got)
 	}
 	w.must(200, "GET", "audit", nil, "merge without a review")
+	// An app that did not hear it sends it again.
+	a.gets(409, "POST", "pulls/alex/harbor/41/merge-unreviewed", proving(thePasscode, M{"commit": commit}), "It is merged already.")
+	w.must(409, "POST", "pulls/alex/harbor/41/merge", nil, "It is merged already.")
 }
 
 func TestAnAgentDoesNotGetPastTheReviewByMergeAnyway(t *testing.T) {
@@ -378,6 +381,18 @@ func TestAnAgentReadsThatAReviewDoesNotCount(t *testing.T) {
 	c := connected(t, AgentMay{true, true})
 	c.fake.Set(func() { c.fake.Said("harbor", 41, c.head(harbor), "due", "OWNER", M{"text": "x", "state": "fixed"}) })
 	c.says("standards_open", M{"link": "harbor#41"}, "It does not count")
+}
+
+// It hears of no passcode: none is taken from it, and it is not to ask for one.
+func TestAnAgentDoesNotTurnItOff(t *testing.T) {
+	c := connected(t, AgentMay{true, true})
+	c.asApp("write")
+	off := M{"link": "/settings", "do": "change", "with": M{"settings": M{"review": false}}}
+	c.must(200, "PUT", "settings/review", M{"on": true}, `"review":true`)
+	c.refuses("standards_do_lasting", off, "Only the owner can do that, in a browser that is signed in or in an iPhone app")
+	if !must(c.s.store.Settings()).Review {
+		t.Error("it is off")
+	}
 }
 
 func TestAReviewOfAnEarlierCommitSaysSo(t *testing.T) {

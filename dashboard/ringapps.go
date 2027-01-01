@@ -367,6 +367,7 @@ type AppSend struct {
 	p     AppPush
 	about string
 	n     int         // which it is of all that went there: one that is tried again gives way to a newer one of the same
+	over  bool        // another about the same gives way to it, and did not arrive yet: dropped, it would leave neither
 	done  func(error) // what became of it; nil: nobody asks
 }
 
@@ -374,6 +375,7 @@ type AppSend struct {
 type pushLane struct {
 	waiting []AppSend
 	running int
+	going   []string // what those that run are about, between two tries too
 	came    int
 	newest  map[string]int // the number of the last one about each thing
 }
@@ -631,21 +633,24 @@ func (n *Notifier) behind(x AppSend, ordered bool) {
 		l = &pushLane{newest: map[string]int{}}
 		n.apps.lanes[key] = l
 	}
+	x.over = slices.Contains(l.going, x.about)
 	l.waiting = slices.DeleteFunc(l.waiting, func(o AppSend) bool {
 		if o.about != x.about {
 			return false
 		}
-		left = append(left, o)
+		x.over, left = true, append(left, o)
 		return true
 	})
-	if len(l.waiting) >= appWaits {
-		left = append(left, l.waiting[0])
-		l.waiting = slices.Delete(l.waiting, 0, 1)
-		slog.Warn("a push did not reach an iPhone app", "app", x.to.name, "error", "too many newer ones wait")
-	}
 	l.came++
 	x.n, l.newest[x.about] = l.came, l.came
 	l.waiting = append(l.waiting, x)
+	// Where too many wait the oldest goes that no other gave way to. Where each has one that did, all stay: they are no more
+	// than there may be and those that run.
+	if i := slices.IndexFunc(l.waiting, func(o AppSend) bool { return !o.over }); len(l.waiting) > appWaits && i >= 0 {
+		left = append(left, l.waiting[i])
+		l.waiting = slices.Delete(l.waiting, i, i+1)
+		slog.Warn("a push did not reach an iPhone app", "app", x.to.name, "error", "too many others wait")
+	}
 	if l.running < most {
 		l.running++
 		n.sends.Go(func() { n.runs(key, l) })
@@ -671,6 +676,7 @@ func (n *Notifier) runs(key string, l *pushLane) {
 		}
 		x := l.waiting[0]
 		l.waiting = slices.Delete(l.waiting, 0, 1)
+		l.going = append(l.going, x.about)
 		n.apps.line.Unlock()
 		ctx, done := context.WithTimeout(context.Background(), 10*time.Minute)
 		err := n.toApp(ctx, x.to, x.p, pushTries, func() bool {
@@ -679,6 +685,10 @@ func (n *Notifier) runs(key string, l *pushLane) {
 			return l.newest[x.about] == x.n
 		})
 		done()
+		n.apps.line.Lock()
+		i := slices.Index(l.going, x.about)
+		l.going = slices.Delete(l.going, i, i+1)
+		n.apps.line.Unlock()
 		if err != nil && !errors.Is(err, errOut) {
 			slog.Warn("a push did not reach an iPhone app", "app", x.to.name, "error", err)
 		}

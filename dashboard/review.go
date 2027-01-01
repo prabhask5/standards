@@ -424,7 +424,7 @@ type ReviewDo struct {
 	On *bool `json:"on"`
 }
 
-var errOnlyOwner = say{403, "Only the owner can do that, in a browser that is signed in or with the passcode.", 0}
+var errOnlyOwner = say{403, "Only the owner can do that, in a browser that is signed in or in an iPhone app of theirs.", 0}
 
 // setReview is the switch. An agent may turn it on, and never off: it is what agents are held to.
 func (s *Server) setReview(w http.ResponseWriter, r *http.Request) (Prefs, error) {
@@ -504,7 +504,7 @@ func (s *Server) mergeUnreviewed(_ http.ResponseWriter, r *http.Request) (*Pull,
 	case p.Merge == "ready" || p.Merge == "checking":
 		err = errors.New("It is ready now: press Merge")
 	case p.Merge != "review" && p.Merge != "finding":
-		err = fmt.Errorf("It cannot be merged now. %s.", words.NotYet[p.Merge])
+		err = p.notNow()
 	default:
 		err = s.letsIn(ctx, p)
 	}

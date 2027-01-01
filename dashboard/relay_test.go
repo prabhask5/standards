@@ -757,6 +757,58 @@ func TestWhatIsLateGivesWayToWhatIsNewer(t *testing.T) {
 	}
 }
 
+// Where too many wait, none goes that another gave way to: neither would arrive.
+func TestWhatTookAnothersPlaceIsNotDropped(t *testing.T) {
+	for name, often := range map[string]int{"each of the others comes once": 1, "each comes twice": 2} {
+		t.Run(name, func(t *testing.T) {
+			w := signedIn(t)
+			n := w.s.notify
+			n.pause = time.Second
+			var asked atomic.Int32
+			var lock sync.Mutex
+			arrived := map[string]int{}
+			somebodysRelay(t, n, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.Header().Set(itsOwn, "1")
+				if asked.Add(1) <= appAtOnce {
+					w.WriteHeader(503)
+					return
+				}
+				lock.Lock()
+				arrived[r.Header.Get("Topic")]++
+				lock.Unlock()
+				w.WriteHeader(201)
+			})
+			a, phone := w.letIn(), w.harborOn("vendor-1")
+			a.gets(200, "POST", "push/app", M{"endpoint": theirRelay + random(32), "keys": phone.keys()}, "true")
+			to := w.s.store.appPlaces("device")[0]
+			send := func(about, says string) {
+				n.behind(AppSend{to: to, about: about, p: AppPush{says: obj{"title": "x"}, topic: about + "-" + says, lasts: time.Minute}}, false)
+			}
+			for i := range appAtOnce {
+				send("late"+itoa(int64(i)), "old")
+			}
+			w.eventually("they stumble", func() bool { return asked.Load() == appAtOnce })
+			send("late0", "new")
+			for i := range appWaits {
+				for range often {
+					send("other"+itoa(int64(i)), "new")
+				}
+			}
+			n.sends.Wait()
+			if arrived["late0-new"] != 1 || arrived["late0-old"] != 0 {
+				t.Errorf("of the first thing came %d new and %d old", arrived["late0-new"], arrived["late0-old"])
+			}
+			if got := len(arrived); got != appAtOnce-1+appWaits {
+				t.Errorf("%d things arrived: one is dropped, and no more", got)
+			}
+			if often == 2 && arrived["other0-new"] != 1 {
+				t.Error("one that took another's place while both waited was dropped")
+			}
+		})
+	}
+}
+
 // A preview, and another maker's app, call the same iPhone something else. And what does not arrive takes no place.
 func TestAnAddressOutlivesAPreviewAndWhatDoesNotArrive(t *testing.T) {
 	w := signedIn(t)
