@@ -216,7 +216,7 @@ private struct MachineRow: View {
         ? nil
         : "port\(ports.count == 1 ? "" : "s") \(ports.map(String.init).joined(separator: ", ")) open",
       it.until.map { "kept until \(Words.date($0))" },
-    ].compactMap { $0 }.joined(separator: " · ")
+    ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
   }
 }
 

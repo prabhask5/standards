@@ -63,6 +63,7 @@
     let step: String
     @State private var desk: Desk?
     @State private var world: World?
+    @State private var outside: Outside?
 
     var body: some View {
       ZStack {
@@ -109,6 +110,9 @@
         // (only where it is what the step shows)
         if how.news { desk?.tells($0) }
       }
+      let outside = Outside(desk)
+      desk.outside = outside
+      self.outside = outside
       self.world = world
       self.desk = desk
       if let then = how.then {

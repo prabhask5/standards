@@ -59,6 +59,15 @@ final class FingerTests: XCTestCase {
     sees(app, "It is being cancelled.")
   }
 
+  @MainActor func testARunIsFollowedInTheIsland() {
+    let app = opens("run")
+    let more = app.buttons["More of it"].firstMatch
+    XCTAssertTrue(more.waitForExistence(timeout: 12))
+    more.tap()
+    app.buttons["Follow it in the island"].firstMatch.tap()
+    sees(app, "You see it in the Dynamic Island until it ends.")
+  }
+
   @MainActor func testWhatNeedsThePasscodeAsksForIt() {
     let app = opens("settings-devices")
     app.buttons["Show"].tap()
