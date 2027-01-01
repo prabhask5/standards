@@ -162,7 +162,7 @@
         "add-iphone": at("/apps/add"), "machines": at("/machines"),
         "machine": at("/machines/alex/atlas/8000"), "new-machine": at("/machines/new"),
         "mac": at("/mac"), "standards": at("/standards"), "settings": at("/settings"),
-        "pull-closed-sheet": at("/pulls/alex/atlas/212") { desk, _ in
+        "pull-closed-sheet": at("/pulls/alex/atlas/317") { desk, _ in
           desk.asks(
             "Revert?",
             "This opens a pull request that undoes the change. Nothing changes until that one is merged.",
@@ -193,6 +193,11 @@
             ) {})
         },
         "suite": at("/runs/alex/atlas/7698/unit"),
+        "run-followed": at("/runs/alex/atlas/7698") { desk, _ in
+          let page = desk.dash.page(.run("alex/atlas", 7698))
+          await page.read()
+          if let run = page.value { desk.outside?.follow(run, true) }
+        },
         "log": at("/runs/alex/atlas/7682") { desk, _ in
           let page = desk.dash.page(.run("alex/atlas", 7682))
           await page.read()

@@ -51,6 +51,14 @@ final class Outside {
     }
     followed[about] = (run.repo, run.id)
     show(run)
+    guard
+      Activity<StandardsActivityAttributes>.activities.contains(where: {
+        $0.attributes.about == about && $0.activityState == .active
+      })
+    else {
+      followed[about] = nil
+      return desk.says(why: "iOS did not let it into the Dynamic Island")
+    }
     desk.done("You see it in the Dynamic Island until it ends.")
   }
 

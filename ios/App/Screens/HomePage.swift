@@ -162,7 +162,9 @@ struct HomePage: View {
     @Environment(Desk.self) private var desk
     var body: some View {
       TimelineView(.everyMinute) { now in
-        if !desk.dash.isLive {
+        if desk.dash.reach == .noSignal {
+          Status(.queued, "No signal")
+        } else if desk.dash.reach == .notAnswering || !desk.dash.isLive {
           Status(.queued, "Connecting again")
         } else if now.date.timeIntervalSince(synced) < 7 * 60 {
           Status(.passed, "Live")

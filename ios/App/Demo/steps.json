@@ -57,6 +57,7 @@
   {"id": "pull-draft", "name": "Pull draft"},
   {"id": "pull-long", "name": "Pull long"},
   {"id": "run", "name": "Run"},
+  {"id": "run-followed", "name": "Run followed"},
   {"id": "run-failed", "name": "Run failed"},
   {"id": "run-passed", "name": "Run passed"},
   {"id": "run-queued", "name": "Run queued"},

@@ -14,7 +14,9 @@ final class FingerTests: XCTestCase {
     let found = app.descendants(matching: .any).matching(
       NSPredicate(format: "label CONTAINS %@", words)
     ).firstMatch
-    XCTAssertTrue(found.waitForExistence(timeout: seconds), "\(words) is not there")
+    if found.waitForExistence(timeout: seconds) { return }
+    let there = app.descendants(matching: .any).allElementsBoundByIndex.prefix(80).map(\.label)
+    XCTFail("\(words) is not there, but: \(there.filter { !$0.isEmpty }.joined(separator: " | "))")
   }
   @MainActor private func types(_ app: XCUIApplication, _ code: String) {
     for digit in code { app.buttons["key \(digit)"].firstMatch.tap() }

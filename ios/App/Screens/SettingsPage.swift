@@ -69,7 +69,8 @@ struct SettingsPage: View {
     Row(title, [line], go: { desk.go(.setting(one)) })
   }
   private var live: String {
-    desk.dash.isLive ? "live" : desk.dash.reach == .noSignal ? "no signal" : "connecting"
+    desk.dash.reach == .noSignal
+      ? "no signal" : desk.dash.isLive && !desk.dash.isOld ? "live" : "connecting"
   }
   private var lock: String {
     guard desk.lock.isOn else { return "Off" }
@@ -148,9 +149,11 @@ private struct ConnectionPage: View {
           Row("Live", [word(now.date)]) {
           } end: {
             Status(
-              desk.dash.isLive ? .passed : desk.dash.reach == .noSignal ? .failed : .queued,
-              desk.dash.isLive
-                ? "Live" : desk.dash.reach == .noSignal ? "No signal" : "Connecting again")
+              desk.dash.reach == .noSignal
+                ? .failed : desk.dash.isLive && !desk.dash.isOld ? .passed : .queued,
+              desk.dash.reach == .noSignal
+                ? "No signal"
+                : desk.dash.isLive && !desk.dash.isOld ? "Live" : "Connecting again")
           }
         }
         Row("Server", [desk.dash.instance?.version ?? ""])

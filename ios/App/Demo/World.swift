@@ -392,7 +392,14 @@
     private func home() -> JSON {
       var it = at("home") ?? .null
       switch scene {
-      case .calm: it[set: "needs"] = []
+      case .calm:
+        it[set: "needs"] = []
+        it[set: "repos"] = .list(
+          (it["repos"]?.list ?? []).map {
+            var repo = $0
+            if repo["main"]?.text == "failed" { repo[set: "main"] = "passed" }
+            return repo
+          })
       case .empty:
         for key in ["needs", "going", "repos", "signing", "week"] { it[set: key] = [] }
       case .first:

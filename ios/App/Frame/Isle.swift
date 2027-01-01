@@ -78,7 +78,7 @@ struct IsleView: View {
       }
     }
     .frame(
-      width: open ? min(screen.width - 24, 420) : 124, height: open ? 76 : 36
+      width: open ? min(screen.width - 24, 420) : 124, height: open ? 98 : 36
     )
     .background {
       shape.fill(
@@ -137,7 +137,8 @@ struct IsleView: View {
       }
     }
     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-    .padding(.horizontal, 16)
+    // (the cameras stand in its upper third: words begin under them)
+    .padding(.horizontal, 16).padding(.top, 30)
     .accessibilityElement(children: .combine)
   }
 }
