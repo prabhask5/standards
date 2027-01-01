@@ -378,6 +378,42 @@ class WhatAPageShows(unittest.TestCase):
         self.assertEqual(self.read(), [])
 
 
+class ToTheHomeScreen(unittest.TestCase):
+    """A page with its keyboard up, as Feed is: put away, it may come back."""
+
+    def walk(self, *screens):
+        """What was pressed, where each press finds the next of these screens."""
+        left, pressed = [*screens, ["Add"], ["Feed"]], []
+        s = bridge.Session(types.SimpleNamespace(phones={}, tells=lambda: None), "one")
+
+        def presses(*names, wait=20):
+            here = left.pop(0)
+            it = next((n for n in names if n in here), None)
+            if not it:
+                raise bridge.Bad(f"{names[0]} is not on the screen")
+            pressed.append(it)
+            return it
+
+        s.presses, s.opens = presses, lambda url: None
+        s.all = lambda: [("TextField", "", "Feed", ""), ("Button", "Add", "", "")] if "Add to Home Screen" in pressed and "Add" not in pressed else [("Button", "Print it", "", ""), ("Button", "Paper", "", "")]
+        with mock.patch.object(bridge.time, "sleep"):
+            self.assertIn("Feed is on the Home Screen", s.to_home("https://example.com"))
+        return pressed
+
+    def test_the_menu_is_there_at_once(self):
+        self.assertEqual(self.walk(["MoreMenuButton"], ["Share"], ["View More"], ["Add to Home Screen"]), ["MoreMenuButton", "Share", "View More", "Add to Home Screen", "Add", "Feed"])
+
+    def test_the_keyboard_comes_back(self):
+        self.assertEqual(self.walk(["Done"], ["Done"], ["MoreMenuButton"], ["Share"], ["Add to Home Screen"])[:3], ["Done", "Done", "MoreMenuButton"])
+
+    def test_it_comes_back_over_the_menu(self):
+        self.assertEqual(self.walk(["MoreMenuButton"], ["Done"], ["Done"], ["MoreMenuButton"], ["Share"], ["Add to Home Screen"])[:4], ["MoreMenuButton", "Done", "MoreMenuButton", "Share"])
+
+    def test_a_page_safari_does_not_add_is_said(self):
+        with self.assertRaisesRegex(bridge.Bad, "MoreMenuButton is not on the screen"):
+            self.walk(["x"], ["x"], ["x"], ["x"])
+
+
 class Room(unittest.TestCase):
     """No more of the disk than its owner allows."""
 
