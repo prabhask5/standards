@@ -137,6 +137,8 @@ private struct Measures: View {
       .type(13).foregroundStyle(Paint.soft).padding(.horizontal, 16).padding(.vertical, 9)
       ForEach(Measure.all) { one in row(one) }
     }
+    // (four columns: larger than this their words would break)
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
   }
   private func row(_ one: Measure) -> some View {
     let now = one.value(it.now)

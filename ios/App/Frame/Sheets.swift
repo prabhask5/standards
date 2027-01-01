@@ -74,7 +74,7 @@ struct Sheets: View {
     switch over {
     case .sure(let it):
       VStack(alignment: .leading, spacing: 18) {
-        SheetWords(it.title, it.line)
+        Fits(most: screen.height - 420) { SheetWords(it.title, it.line) }
         Keys {
           Button {
             Feel.play(.thud, .lever)
@@ -99,11 +99,36 @@ struct Sheets: View {
           Task { await ask.look(typed) }
         }
       }
+      // (larger than this the last row of keys would lie under the edge)
+      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     case .sheet(let it):
       VStack(alignment: .leading, spacing: 14) {
         if let title = it.title { SheetWords(title, nil) }
-        it.content
+        Fits(most: screen.height - 260) { it.content }
       }
+    }
+  }
+}
+
+/// In the largest text what does not fit is scrolled. In every other size it is as it is.
+struct Fits<Content: View>: View {
+  let most: Double
+  @ViewBuilder let content: Content
+  @Environment(\.dynamicTypeSize) private var type
+  @State private var high = 0.0
+  var body: some View {
+    if type.isAccessibilitySize {
+      ScrollView {
+        content.onGeometryChange(for: Double.self) {
+          $0.size.height
+        } action: {
+          high = $0
+        }
+      }
+      .scrollDisabled(high <= most)
+      .frame(height: min(max(high, 1), max(most, 120)))
+    } else {
+      content
     }
   }
 }

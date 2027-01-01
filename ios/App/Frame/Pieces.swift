@@ -218,7 +218,8 @@ struct Row<Lead: View, State: View, End: View>: View {
       }
       HStack(spacing: 8) {
         end
-        if go != nil, End.self == EmptyView.self || large {
+        // (in the largest text it would stand alone on a line of its own)
+        if go != nil, End.self == EmptyView.self, !large {
           Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Paint.idle).accessibilityHidden(true)
         }

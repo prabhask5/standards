@@ -27,12 +27,15 @@ struct RunGoesOn: Widget {
           SignalSign(lamp: lamp).frame(width: 30, height: 38)
         }
         DynamicIslandExpandedRegion(.center) { Told(now: now) }
-        DynamicIslandExpandedRegion(.trailing) { Count(now: now).type(16, 680) }
+        DynamicIslandExpandedRegion(.trailing) {
+          // (the corner is round: it would cut the last figure)
+          Count(now: now).type(16, 680).padding(.trailing, 10).padding(.top, 6)
+        }
         DynamicIslandExpandedRegion(.bottom) { Way2(now: now).padding(.top, 6) }
       } compactLeading: {
         Image(systemName: "tram.fill").foregroundStyle(lamp.colour)
       } compactTrailing: {
-        Count(now: now).type(13, 680).frame(maxWidth: 56)
+        Count(now: now).type(13, 680).frame(width: now.isOver ? 20 : 44)
       } minimal: {
         Image(systemName: now.state == "failed" ? "exclamationmark" : "tram.fill")
           .foregroundStyle(lamp.colour)

@@ -687,6 +687,7 @@ struct SuitePage: View {
             .asymmetric(insertion: .opacity.combined(with: .offset(y: -34)), removal: .opacity))
         }
       }
+      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
       .padding(.vertical, 8)
       .frame(maxWidth: .infinity)
       .background(Paint.card.opacity(0.88))

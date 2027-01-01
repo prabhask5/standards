@@ -16,6 +16,7 @@ struct ConnectPage: View {
   @State private var away = false
   @State private var sinks = false
   @Environment(\.keyboard) private var keyboard
+  @Environment(\.screen) private var screen
   @FocusState private var at: Field?
   private enum Field { case address, token }
   private enum Says: Equatable {
@@ -31,10 +32,12 @@ struct ConnectPage: View {
     ZStack(alignment: .bottom) {
       RailwayScreen(.door, approach: approach).ignoresSafeArea()
         .onTapGesture { at = nil }
-      VStack(alignment: .leading, spacing: 16) {
-        Text("standards").type(32, 780).tracking(-0.48).accessibilityAddTraits(.isHeader)
-        field("Address", "standards.example.com", $address, .address, saysAddress)
-        field("Token", "st_…", $token, .token, saysToken)
+      Fits(most: screen.height - max(10, keyboard + 8) - 62 - 44) {
+        VStack(alignment: .leading, spacing: 16) {
+          Text("standards").type(32, 780).tracking(-0.48).accessibilityAddTraits(.isHeader)
+          field("Address", "standards.example.com", $address, .address, saysAddress)
+          field("Token", "st_…", $token, .token, saysToken)
+        }
       }
       .foregroundStyle(Paint.ink)
       .padding(22)

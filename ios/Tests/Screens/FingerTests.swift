@@ -78,6 +78,22 @@ final class FingerTests: XCTestCase {
     sees(app, "Last seen")
   }
 
+  // In the largest text the last row of keys once lay under the edge of the screen.
+  @MainActor func testThePasscodeIsTypedInTheLargestText() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-demo", "passcode-sheet", "-UIPreferredContentSizeCategoryName",
+      "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    app.launch()
+    let last = app.buttons["key 0"].firstMatch
+    XCTAssertTrue(last.waitForExistence(timeout: 12))
+    XCTAssertTrue(last.isHittable)
+    XCTAssertLessThan(last.frame.maxY, app.frame.maxY - 8)
+    types(app, "000000")
+    sees(app, "Not that one.")
+  }
+
   @MainActor func testTheLockOpensWithItsPasscode() {
     let app = opens("lock-keys")
     XCTAssertTrue(app.buttons["key 1"].firstMatch.waitForExistence(timeout: 12))
