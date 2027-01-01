@@ -408,7 +408,7 @@ class Start(unittest.TestCase):
 class ToTheHomeScreen(unittest.TestCase):
     """A page with its keyboard up, as Feed is: put away, it may come back."""
 
-    def walk(self, *screens, adds=1, opens=True, loads=0):
+    def walk(self, *screens, adds=1, opens=True, loads=0, app=("Print it", "Paper")):
         """What was pressed, where each press finds the next of these screens."""
         left, pressed, loading = [*screens, *[["Add"]] * adds, ["Feed"]], [], [True] * loads
         s = bridge.Session(types.SimpleNamespace(phones={}, tells=lambda: None), "one")
@@ -428,7 +428,7 @@ class ToTheHomeScreen(unittest.TestCase):
         def shows():
             if "Add to Home Screen" in pressed and pressed.count("Add") < adds:
                 return [("TextField", "", "Feed", ""), ("Button", "Add", "", "")]
-            return [("Button", "Print it", "", ""), ("Button", "Paper", "", "")] if opens else [("Button", "Feed", "", ""), ("Button", "Maps", "", ""), ("Group", "Dock", "", "")]
+            return [("Application", "Web", "", ""), *(("Button", n, "", "") for n in app)] if opens else [("Button", "Feed", "", ""), ("Button", "Maps", "", ""), ("Group", "Dock", "", "")]
         s.all = shows
         with mock.patch.object(bridge.time, "sleep"):
             self.assertIn("Feed is on the Home Screen", s.to_home("https://example.com"))
@@ -454,6 +454,10 @@ class ToTheHomeScreen(unittest.TestCase):
     def test_one_that_did_not_open_is_not_said_to_be(self):
         with self.assertRaisesRegex(bridge.Bad, "did not open from there"):
             self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], opens=False)
+
+    def test_an_app_that_shows_little_or_has_a_dock_is_open(self):
+        for app in (["404"], ["Dock", "Ship"], []):
+            self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], app=app)
 
     def test_a_page_safari_does_not_add_is_said(self):
         with self.assertRaisesRegex(bridge.Bad, "MoreMenuButton is not on the screen"):

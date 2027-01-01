@@ -1749,9 +1749,11 @@ class Session:
             for _ in range(20):  # (it is white until its page has come)
                 time.sleep(1)
                 seen = self.all()
-                if len({c[1] for c in seen if c[1] and c[1] not in (name, "Web")}) > 1 and not any(c[1] == "Dock" or c[3] == "MoreMenuButton" for c in seen):
+                names = {c[1] for c in seen if c[1]}  # (iOS calls such an app "Web", whatever its name)
+                elsewhere = any(c[3] == "MoreMenuButton" for c in seen) or "Dock" in names and "Web" not in names
+                if not elsewhere and len(names - {name, "Web"}) > 1:
                     break
-            else:
+            if elsewhere:
                 raise Bad(f"{name} is on the Home Screen, and did not open from there. Tap it: iphone tap {quote(name, ensure_ascii=False)}")
         self.shows = f"{name or url}, from its Home Screen"[:200]
         self.bridge.tells()
