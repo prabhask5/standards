@@ -41,7 +41,7 @@ The Mac itself has this list and refuses everything else, whoever asks. There is
 | | |
 |---|---|
 | `standards iphone open [STEP] --on mymac [--picture FILE]` | Build, open and photograph, in one |
-| `standards machine show mymac PORT` | `localhost:PORT` of this computer at the same address on the Mac and in its iPhone, until it is stopped: pages, files, streams and WebSockets. `--at` takes another port there |
+| `standards machine show mymac PORT` | `localhost:PORT` of this computer at the same address on the Mac and in its iPhone, until it is stopped: pages, files, streams and WebSockets. `--at` takes another port there. Several can run at once, each for a port of its own |
 | `standards machine open mymac PORT` | The other way round: a server of this session there, here |
 | `standards machine get mymac PATH …` | Files of the copy there |
 | `standards machine start mymac`, `follow mymac [N]`, `stop mymac [N]` | Whether it is there, and what keeps it from working now; what a command prints; the end of one, or of everything of this checkout there |

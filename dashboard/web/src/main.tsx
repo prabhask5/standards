@@ -1,3 +1,4 @@
+import "./upright";
 import { Component, type ComponentChildren, type ComponentType, render } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { call, distrust, forget, hush, listen, owes, type Refused, useReach } from "./api";
