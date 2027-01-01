@@ -54,11 +54,10 @@ func (w *world) tries() int {
 // Every route that is the owner's browser's is in one of these two: a new one is put here by whoever adds it.
 func TestWhatATokenMayWithThePasscodeIsThisList(t *testing.T) {
 	never := strings.Fields(`POST:session POST:session/key POST:session/passkey POST:passkeys/ask POST:passkeys PUT:push POST:push/test
-		POST:agents/asks POST:agents/asks/{id} GET:passkeys GET:devices GET:tokens GET:push GET:agents GET:github/given/{code} POST:github/given/{code}
-		POST:pulls/{owner}/{name}/{number}/merge-unreviewed`)
+		POST:agents/asks POST:agents/asks/{id} GET:passkeys GET:devices GET:tokens GET:push GET:agents GET:github/given/{code} POST:github/given/{code}`)
 	proven := strings.Fields(`DELETE:session PUT:passcode POST:passcode/check POST:passkeys/read DELETE:passkeys/{id} POST:devices/read DELETE:devices/{id} DELETE:devices
 		POST:tokens/read POST:tokens DELETE:tokens/{id} POST:push/read DELETE:push/{id} POST:agents/read PUT:agents/{id} DELETE:agents/{id}
-		POST:iphones PUT:iphones/{id} DELETE:iphones/{id} POST:mac/connect PUT:mac/settings POST:mac/allow`)
+		POST:iphones PUT:iphones/{id} DELETE:iphones/{id} POST:mac/connect PUT:mac/settings POST:mac/allow POST:pulls/{owner}/{name}/{number}/merge-unreviewed`)
 	w := signedIn(t)
 	a := w.app("Pocket")
 	var isNever, isProven []string
@@ -309,6 +308,9 @@ func TestThePasscodeIsChangedByOneAtATime(t *testing.T) {
 		won := slices.Index(codes[:], 200)
 		if won < 0 || codes[1-won] != 403 || !strings.Contains(said[1-won], `"wrong_passcode"`) {
 			t.Fatalf("%v %v", codes, said)
+		}
+		if w.tries() != 0 {
+			t.Error("the second is counted, and was the right one when it was sent")
 		}
 		now = news[won]
 		page.gets(200, "POST", "passcode/check", proving(now, nil), "true")

@@ -120,7 +120,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/github", about{id: "connectGitHub", says: "The form that has GitHub make the App."}, s.connect)
 	serve(s, m, mine, "POST /api/v1/github", about{id: "useApp", says: "Connects an App that is there already.", takes: KnownApp{}}, s.connectKnown)
 	serve(s, m, mine, "PUT /api/v1/settings/merge-anyway", about{id: "setMergeAnyway", says: "Turns \"Merge anyway\" on or off.", takes: AnywayDo{}}, s.setAnyway)
-	serve(s, m, mine, "PUT /api/v1/settings/review", about{id: "setReview", says: "Whether a pull request is merged only once fresh agents have reviewed it. A token or an agent may turn it on, and only a browser that is signed in turns it off.", takes: ReviewDo{}}, s.setReview)
+	serve(s, m, mine, "PUT /api/v1/settings/review", about{id: "setReview", says: "Whether a pull request is merged only once fresh agents have reviewed it. A token or an agent may turn it on. Turning it off is the owner's: a token sends the passcode as `proof` with it, and an agent cannot.", takes: ReviewDo{}}, s.setReview)
 	serve(s, m, pages, "GET /api/v1/github/given/{code}", about{id: "givenApp", says: "The App a terminal wants to give the dashboard (`standards setup dashboard`), by the code in its link.", path: codeOf}, s.giveSays)
 	serve(s, m, pages, "POST /api/v1/github/given/{code}", about{id: "takeGivenApp", says: "Lets that terminal give it, or not.", path: codeOf, takes: GiveDo{}}, s.giveSay)
 	m.HandleFunc("GET /setup/github", s.connected)
@@ -150,7 +150,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/pulls/{owner}/{name}/{number}/files", about{id: "pullFiles", says: "What it changes, file by file."}, s.pullFiles)
 	serve(s, m, mine, "POST /api/v1/pulls/{owner}/{name}/{number}/{action}", about{id: "actOnPull", says: "Does something to it, and answers how it is from then on.", takes: PullDo{}, may: true,
 		path: []param{{name: "action", says: "merge: everything passed, and where it is asked for fresh agents have reviewed it. merge-anyway: nothing of the change failed, but standards or GitHub could not finish.", one: names(pullActions)}}}, s.pullDo)
-	serve(s, m, pages, "POST /api/v1/pulls/{owner}/{name}/{number}/merge-unreviewed", about{id: "mergeUnreviewed", says: "Merges one that passed though no agent has reviewed it, or though a finding of the review is open. It is the owner's alone.", takes: PullDo{}, may: true}, s.mergeUnreviewed)
+	serve(s, m, pages, "POST /api/v1/pulls/{owner}/{name}/{number}/merge-unreviewed", about{proof: true, id: "mergeUnreviewed", says: "Merges one that passed though no agent has reviewed it, or though a finding of the review is open. It is the owner's alone.", takes: PullDo{}, may: true}, s.mergeUnreviewed)
 	serve(s, m, mine, "GET /api/v1/runs", about{id: "runs", says: "CI runs, newest first.", asks: []param{ofRepo, {name: "state", says: "Only those that stand like this."}, most("200")}}, s.runList)
 	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}", about{id: "run", says: "One, with its jobs, their suites and tests, and what failed."}, s.run)
 	serve(s, m, mine, "GET /api/v1/runs/{owner}/{name}/{id}/live", about{id: "runLive", says: "What the jobs of a run that goes on have said so far: the step each is at (`doing`), the `steps` that have ended, and its tests as they end."}, s.runLive)

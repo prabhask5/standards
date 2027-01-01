@@ -739,6 +739,24 @@ func TestAnAddressThatHangsTakesNoPlaceOfAnother(t *testing.T) {
 	}
 }
 
+// "main is red" that stumbles does not come after "main is green".
+func TestWhatIsLateGivesWayToWhatIsNewer(t *testing.T) {
+	w := signedIn(t)
+	n := w.s.notify
+	asked, answers := behindAProxy(t, n)
+	n.pause = 300 * time.Millisecond
+	a, phone := w.letIn(), w.harborOn("vendor-1")
+	a.gets(200, "POST", "push/app", M{"endpoint": theirRelay + random(32), "keys": phone.keys()}, "true")
+	answers <- "503 own"
+	n.main(Run{Repo: "alex/lantern", ID: 1, State: "failed"}, "passed")
+	w.eventually("the first one stumbles", func() bool { return asked.Load() == 1 })
+	n.main(Run{Repo: "alex/lantern", ID: 2, State: "passed"}, "failed")
+	n.sends.Wait()
+	if got := asked.Load(); got != 2 {
+		t.Errorf("it was asked %d times", got)
+	}
+}
+
 // A preview, and another maker's app, call the same iPhone something else. And what does not arrive takes no place.
 func TestAnAddressOutlivesAPreviewAndWhatDoesNotArrive(t *testing.T) {
 	w := signedIn(t)

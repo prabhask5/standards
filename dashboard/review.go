@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -19,7 +21,8 @@ import (
 // here: whoever wrote the change starts them (`standards review`), and `standards wait` leaves what they found in a
 // comment of the pull request (ci/standards_ci/review.py). This reads it there and says on GitHub, in a check of the
 // App's that the repositories' rule asks for (reconcile.py, step_ruleset), whether the change may be merged. The owner
-// alone can merge one without: in a browser, never with a token or through an agent.
+// alone can merge one without: in a browser, or from an app with the passcode each time, never with a token alone or through
+// an agent.
 
 const (
 	reviewCheck = "standards / review"
@@ -421,23 +424,34 @@ type ReviewDo struct {
 	On *bool `json:"on"`
 }
 
-var errOnlyOwner = say{403, "Only the owner can do that, in a browser that is signed in.", 0}
+var errOnlyOwner = say{403, "Only the owner can do that, in a browser that is signed in or with the passcode.", 0}
 
 // setReview is the switch. An agent may turn it on, and never off: it is what agents are held to.
 func (s *Server) setReview(w http.ResponseWriter, r *http.Request) (Prefs, error) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return Prefs{}, err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	by, err := s.who(r)
+	if err != nil {
+		return Prefs{}, err
+	}
 	var in ReviewDo
+	if by.browser == nil && json.Unmarshal(body, &in) == nil && in.On != nil && !*in.On {
+		if by.token == nil || passed(r) {
+			return Prefs{}, errOnlyOwner
+		}
+		if err := s.proven(r); err != nil { // (off alone takes a passcode: with it, whoever holds the token is the owner)
+			return Prefs{}, err
+		}
+	}
+	in = ReviewDo{}
 	if err := read(r, &in); err != nil {
 		return Prefs{}, err
 	}
 	if in.On == nil {
 		return Prefs{}, say{400, "Say whether it is on.", 0}
-	}
-	by, err := s.who(r)
-	if err != nil {
-		return Prefs{}, err
-	}
-	if !*in.On && by.browser == nil {
-		return Prefs{}, errOnlyOwner
 	}
 	if *in.On && !s.gh.may(r.Context(), "checks") {
 		return Prefs{}, say{409, "GitHub would hold nothing: the dashboard's App may not write checks yet. Settings says how, beside \"Green pull requests wait for one more machine\". Then turn this on again.", 0}

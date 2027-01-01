@@ -231,8 +231,15 @@ func TestTheOwnerAloneMergesWithoutOne(t *testing.T) {
 	commit := w.head(harbor)
 
 	a := w.letIn()
-	a.gets(403, "POST", "pulls/alex/harbor/41/merge-unreviewed", nil, "browser")
-	a.gets(403, "PUT", "settings/review", M{"on": false}, "Only the owner")
+	// An app does both with the passcode, each time; a token alone does neither, and turning it on takes none.
+	a.gets(403, "POST", "pulls/alex/harbor/41/merge-unreviewed", nil, `"needs_proof"`)
+	a.gets(403, "POST", "pulls/alex/harbor/41/merge-unreviewed", proving(notIt, M{"commit": commit}), `"wrong_passcode"`)
+	a.gets(409, "POST", "pulls/alex/harbor/41/merge-unreviewed", proving(thePasscode, M{"commit": strings.Repeat("9", 40)}), "")
+	a.gets(403, "PUT", "settings/review", M{"on": false}, `"needs_proof"`)
+	a.gets(403, "PUT", "settings/review", proving(notIt, M{"on": false}), `"wrong_passcode"`)
+	a.gets(200, "PUT", "settings/review", M{"on": true}, `"review":true`)
+	a.gets(200, "PUT", "settings/review", proving(thePasscode, M{"on": false}), `"review":false`)
+	a.gets(403, "PUT", "settings/review", M{"on": false}, `"needs_proof"`)
 	a.gets(200, "PUT", "settings/review", M{"on": true}, `"review":true`)
 	w.must(400, "PUT", "settings/review", M{}, "Say whether")
 	w.must(409, "POST", "pulls/alex/atlas/212/merge-unreviewed", nil, "Its CI failed")
@@ -241,7 +248,7 @@ func TestTheOwnerAloneMergesWithoutOne(t *testing.T) {
 		t.Fatal("it was merged by somebody else, or as something else than was shown")
 	}
 	w.fake.Set(func() { w.fake.Refuse = 2 }) // GitHub has not counted the check yet
-	w.must(200, "POST", "pulls/alex/harbor/41/merge-unreviewed", M{"commit": commit}, `"merged"`)
+	a.gets(200, "POST", "pulls/alex/harbor/41/merge-unreviewed", proving(thePasscode, M{"commit": commit}), `"merged"`)
 	if got := w.checked(commit); got != "Merged by the owner as it is" {
 		t.Errorf("GitHub was told %q", got)
 	}
