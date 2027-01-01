@@ -94,6 +94,7 @@ The dashboard does what its buttons do. Nobody signs in for it: whoever may writ
 ```toml
 [iphone]
 name = "Notes"
+launch = { day = "#f4efe6", night = "#2b2516" }   # the first frame
 
 [iphone.asks]                       # what iOS asks the owner, in the app's words
 location = "Each note keeps the place you wrote it."
@@ -107,6 +108,7 @@ GRDB = "https://github.com/groue/GRDB.swift 7.8.0"
 | `name` | What stands under the icon, at most 30 characters | Refused |
 | `id` | The end of its name at Apple and of its address on the dashboard, `/apps/notes`. **Can never change**: another one is another app, without the data | The repository's name |
 | `icon` | The icon | `ios/App/Icon.icon` |
+| `launch` | What iOS fills the screen with from the tap until the app draws: the colour its opening begins on, `day` and `night`, both as `"#rrggbb"`. An app that is always dark gives the same one twice. iOS chooses by the iPhone's own light or dark, not by a setting of the app's | White by day, black by night |
 | `asks` | Why iOS should allow `location`, `microphone`, `camera`, `photos`, `face-id`, `speech`, `calendar`, `contacts`, `health`, `home`, `motion`, `bluetooth`, `local-network`, `siri`, `nfc` | Never asked. `iphone-lint` finds what uses one without a reason: iOS would end the app |
 | `background` | What goes on with the screen locked: `audio`, `downloads`, `location` | Pushes alone |
 | `passkeys` | The subdomain it signs in at (`"notes"`), or a whole domain | None |

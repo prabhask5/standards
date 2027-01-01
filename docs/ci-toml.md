@@ -249,4 +249,4 @@ Asked for with `standards release <patch|minor|major|pre>`, the dashboard, or *R
 
 ## `[iphone]`
 
-The iPhone app in `ios/`: its `name`, and what it needs of Apple (`id`, `icon`, `asks`, `background`, `passkeys`, `rights`, `opens`, `packages`). `standards iphone new` writes a first one; [docs/iphone.md](iphone.md) has every key.
+The iPhone app in `ios/`: its `name`, and what it needs of Apple (`id`, `icon`, `asks`, `background`, `passkeys`, `rights`, `opens`, `packages`), and the colour of its first frame (`launch`, with `day` and `night`). `standards iphone new` writes a first one; [docs/iphone.md](iphone.md) has every key.

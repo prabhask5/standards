@@ -1,6 +1,7 @@
 """iPhone apps: what is declared, what is made of it, and what the suites read (ARCHITECTURE.md § iPhone apps).
 The suites themselves run on a Mac (tests/iphone/hello.py); what needs none is tried here with the real Swift."""
 
+import dataclasses
 import json
 import os
 import plistlib
@@ -70,6 +71,15 @@ class Declared(unittest.TestCase):
         for word in ("iphone.colour: unknown key", "iphone.id: 'Notes!'", "'always' is not one of", "'money' is not one of", "'https' is not the beginning", "iphone.passkeys",
                      "iphone.asks.location: say in a sentence", "iphone.asks.smell: not one of", "one exact version"):
             self.assertIn(word, said)
+
+    def test_a_first_frame_is_two_colours_or_refused(self):
+        said = {'"#f4efe6"': "iphone.launch: must be a table", '{ day = "#f4efe6" }': "iphone.launch.night: a colour", '{ day = "#f4efe6", night = "#2b2516", dusk = "#000000" }': "iphone.launch.dusk: unknown key",
+                '{ day = "#fff", night = "#2b2516" }': "iphone.launch.day: a colour", '{ day = "white", night = "#2b2516" }': "iphone.launch.day: a colour",
+                '{ day = 16, night = "#2b2516" }': "iphone.launch.day: a colour", '{ day = "#f4efe6\\n", night = "#2b2516" }': "iphone.launch.day: a colour", "{}": "iphone.launch.day: a colour"}
+        for value, wanted in said.items():
+            root = made(self)
+            edit(root, f"launch = {value}\n")
+            self.assertIn(wanted, "\n".join(self.problems(root)), value)
 
     def test_the_files_an_app_cannot_be_without(self):
         root = made(self)
@@ -240,6 +250,31 @@ class Made(unittest.TestCase):
                 iphone.write(app, Path(d) / "made", preview=preview)
                 line = next(x for x in (Path(d) / "made/Kit/Package.swift").read_text().splitlines() if 'name: "Standards", dep' in x)
                 self.assertIn(wanted + "]", line)
+
+    def test_the_first_frame_has_the_colours_the_repository_names(self):
+        app = self.app()
+        self.assertEqual(iphone.info(app)["UILaunchScreen"], {})
+        before = self.settings(app)
+        root = made(self, ["Widgets"])
+        edit(root, 'launch = { day = "#F4efe6", night = "#2b2516" }\n')
+        app = config.load(root).iphone
+        self.assertNotIn("UILaunchScreen", iphone.info(app, "Widgets"))
+        self.assertNotEqual(iphone.digest(app), iphone.digest(dataclasses.replace(app, launch={})))
+        files = sorted(root.rglob("*"))
+        for preview in (False, True):
+            with tempfile.TemporaryDirectory() as d:
+                at = Path(d) / "made"
+                iphone.write(app, at, preview=preview)
+                for name in ("App", "App-Debug"):
+                    colour = plistlib.loads((at / f"{name}.plist").read_bytes())["UILaunchScreen"]["UIColorName"]
+                    listed = json.loads((at / f"Launch/Launch.xcassets/{colour}.colorset/Contents.json").read_text())["colors"]
+                self.assertTrue((at / "Launch/Launch.xcassets/Contents.json").is_file())
+            self.assertEqual([c.get("appearances") for c in listed], [None, [{"appearance": "luminosity", "value": "dark"}]])
+            self.assertEqual([[c["color"]["components"][x] for x in ("red", "green", "blue")] for c in listed], [["0xF4", "0xEF", "0xE6"], ["0x2B", "0x25", "0x16"]])
+            built = self.settings(app, preview)
+            self.assertEqual({t for t in built if "Launch" in [path for _, path in built[t]["folders"]]}, {"App"})
+        self.assertEqual(sorted(root.rglob("*")), files)  # nothing of it in the repository
+        self.assertNotIn("Launch", [path for _, path in before["App"]["folders"]])
 
     def test_which_lines_everybody_gets(self):
         text = """import SwiftUI  // Standards.demo

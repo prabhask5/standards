@@ -74,6 +74,22 @@
   "unless",
   "why"
  ],
+ "iphone": [
+  "asks",
+  "background",
+  "icon",
+  "id",
+  "launch",
+  "name",
+  "opens",
+  "packages",
+  "passkeys",
+  "rights"
+ ],
+ "iphone.launch": [
+  "day",
+  "night"
+ ],
  "suite.services": [
   "mongo",
   "mysql",
