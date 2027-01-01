@@ -193,10 +193,15 @@ public final class Dashboard {
         at: folder, includingPropertiesForKeys: [.contentModificationDateKey])
     else { return }
     let dated = all.map {
-      ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?
-        .contentModificationDate ?? .distantPast)
+      (
+        $0,
+        (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?
+          .contentModificationDate ?? .distantPast
+      )
     }
-    for (old, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(most) { try? files.removeItem(at: old) }
+    for (old, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(most) {
+      try? files.removeItem(at: old)
+    }
   }
 
   // MARK: What iOS says
@@ -469,7 +474,8 @@ public final class Dashboard {
       data =
         method == "GET"
         ? try await connection.read(path, etag: nil)?.body
-        : try await connection.act(method, path, body: body.flatMap { try? JSONEncoder().encode($0) })
+        : try await connection.act(
+          method, path, body: body.flatMap { try? JSONEncoder().encode($0) })
     } catch {
       if error == .signedOut, life == mine { closed() }
       throw error

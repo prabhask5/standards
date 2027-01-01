@@ -17,14 +17,15 @@ import Wire
       #expect(try await hand.read(.files(pull.repo, pull.number)).isEmpty == false)
     }
     #expect(try await hand.read(.pullPhone("alex/harbor", 41)).pictures?.steps.isEmpty == false)
-    #expect(try await hand.read(.past()).pulls.allSatisfy { $0.ended != nil })
+    #expect(try await hand.read(.past()).pulls.allSatisfy { $0.state != "open" })
     for run in try await hand.read(.runs()).runs.prefix(5) {
       #expect(try await hand.read(.run(run.repo, run.id)).id == run.id)
     }
     #expect(try await hand.read(.live("alex/atlas", 7698)).isEmpty == false)
     #expect(try await hand.read(.log("alex/lantern", 7670, job: 90673)).text.isEmpty == false)
     let test = try #require(try await hand.read(.tests()).tests.first)
-    #expect(try await hand.read(.test(test.repo, "\(test.suite)::\(test.id)")).trail?.isEmpty == false)
+    #expect(
+      try await hand.read(.test(test.repo, "\(test.suite)::\(test.id)")).trail?.isEmpty == false)
     #expect(try await hand.read(.metrics(days: 30)).weeks.isEmpty == false)
     #expect(try await hand.read(.repos).contains { !$0.suites.isEmpty })
     #expect(try await hand.read(.phones).people.count == 4)
@@ -47,7 +48,8 @@ import Wire
   @Test func oneOfEachKindIsUnderstood() async throws {
     let hand = try await Hand.connected(.each)
     let pulls = try await hand.read(.pulls)
-    #expect(Set(pulls.map(\.merge)).isSuperset(of: ["ready", "review", "finding", "draft", "conflicts"]))
+    #expect(
+      Set(pulls.map(\.merge)).isSuperset(of: ["ready", "review", "finding", "draft", "conflicts"]))
     for pull in pulls { _ = try await hand.read(.pull(pull.repo, pull.number)) }
     let runs = try await hand.read(.runs()).runs
     #expect(runs.count > 15)
@@ -171,7 +173,9 @@ import Wire
     }
     #expect(
       await eventually {
-        hand.news.contains { if case .needs(let it) = $0 { it.title == "Something new" } else { false } }
+        hand.news.contains {
+          if case .needs(let it) = $0 { it.title == "Something new" } else { false }
+        }
       })
     #expect(Glance.kept(in: hand.vault)?.needed == 5)
   }
@@ -234,7 +238,9 @@ import Wire
     let deed = Deed.mergeUnreviewed(pull)
     guard case .needsPasscode = await hand.board.press(deed) else { throw NotSo() }
     #expect(await hand.world.sent.isEmpty)
-    guard case .wrongPasscode = await hand.board.press(deed.with(passcode: "000000")) else { throw NotSo() }
+    guard case .wrongPasscode = await hand.board.press(deed.with(passcode: "000000")) else {
+      throw NotSo()
+    }
     #expect(!"\(deed.with(passcode: "654321"))".contains("654321"))
     var said = ""
     dump(deed.with(passcode: "654321"), to: &said)
@@ -270,12 +276,15 @@ import Wire
     #expect(await press(.remove(try #require(await press(.readPasskeys)?.first)))?.count == 1)
     let agent = try #require(await press(.readAgents)?.first)
     #expect(await press(.mayDo(agent, daily: false, lasting: false))?.first?.daily == false)
-    #expect(await press(.quiet(try #require(await press(.readRinging)?.devices.first)))?.devices.count == 1)
+    #expect(
+      await press(.quiet(try #require(await press(.readRinging)?.devices.first)))?.devices.count
+        == 1)
     #expect(await press(.checkPasscode) != nil)
     #expect(await press(.changePasscode(to: "482615"))?.digits == 6)
     #expect(await press(.signOutEverywhere) != nil)
     #expect(hand.board.stage == .open)
-    guard case .signedOut = await hand.board.press(Deed.signOut.with(passcode: World.passcode)) else {
+    guard case .signedOut = await hand.board.press(Deed.signOut.with(passcode: World.passcode))
+    else {
       throw NotSo()
     }
     #expect(hand.board.stage == .connect && hand.forgotten == 1)
@@ -304,24 +313,32 @@ import Wire
     #expect(await board.press(.suite("alex/atlas", suite: "unit")).isDone)
 
     _ = try await hand.read(.phones)
-    #expect(await board.press(.install(app: "harbor")).answer?.link.hasPrefix("itms-services:") == true)
+    #expect(
+      await board.press(.install(app: "harbor")).answer?.link.hasPrefix("itms-services:") == true)
     #expect(await board.press(.tryIt(app: "harbor", pull: 41)).isDone)
     #expect(await board.press(.pushes("harbor", false)).answer?.pushes == false)
-    #expect(await board.press(.withdrawApp("harbor", version: "1.3.0")).answer?.newest?.version == "1.2.0")
+    #expect(
+      await board.press(.withdrawApp("harbor", version: "1.3.0")).answer?.newest?.version == "1.2.0"
+    )
     let new = await board.press(.share(name: "Robin", note: "", apps: ["lantern"])).answer
     #expect(new?.state == "waiting" && board.page(.phones).value?.people.count == 5)
     let kim = try #require(board.page(.phones).value?.people.first { $0.state == "asks" })
-    guard case .refused = await board.press(.allow(kim.id, phone: "another", true)) else { throw NotSo() }
+    guard case .refused = await board.press(.allow(kim.id, phone: "another", true)) else {
+      throw NotSo()
+    }
     #expect(await board.press(.allow(kim.id, phone: kim.newId ?? "", true)).isDone)
     #expect(await board.press(.stopSharing(kim)).isDone)
-    #expect(await board.press(Deed.addPhone.with(passcode: World.passcode)).answer?.profile.isEmpty == false)
+    #expect(
+      await board.press(Deed.addPhone.with(passcode: World.passcode)).answer?.profile.isEmpty
+        == false)
 
     _ = try await hand.read(.machines)
     let errand = Errand(repo: "alex/atlas", command: "cargo test")
     #expect(Errand(repo: "alex/atlas").wrong == "Say what to run." && errand.wrong == nil)
     let at = try #require(await board.press(.run(errand)).answer)
     #expect(try await hand.read(.machine(at.repo, at.run)).all.first?.run == "cargo test")
-    #expect(await board.press(.stopCommand("alex/atlas", 8000, 4)).answer?.all.first?.state == "stopped")
+    #expect(
+      await board.press(.stopCommand("alex/atlas", 8000, 4)).answer?.all.first?.state == "stopped")
     #expect(await board.press(.stopMachine("alex/atlas", 8000)).isDone)
     let waits = try #require(board.page(.machines).value?.line.last)
     #expect(await board.press(.toTheFront(waits)).answer?.line.first?.id == waits.id)
@@ -336,12 +353,15 @@ import Wire
     set.disk = 25
     #expect(await board.press(Deed.keep(set).with(passcode: World.passcode)).answer?.set.disk == 25)
     set.disk = 2
-    guard case .refused = await board.press(Deed.keep(set).with(passcode: World.passcode)) else { throw NotSo() }
+    guard case .refused = await board.press(Deed.keep(set).with(passcode: World.passcode)) else {
+      throw NotSo()
+    }
     #expect(await board.press(Deed.connectMac.with(passcode: World.passcode)).answer != nil)
 
     _ = try await hand.read(.settings)
     #expect(await board.press(.review(true)).isDone)
-    #expect(await board.press(Deed.review(false).with(passcode: World.passcode)).answer?.review == false)
+    #expect(
+      await board.press(Deed.review(false).with(passcode: World.passcode)).answer?.review == false)
     #expect(await board.press(.autoPatch(true)).answer?.autoPatch == true)
     let commit = try #require(try await hand.read(.standards).channel?.past.last)
     #expect(await board.press(.use(commit)).answer?.commit == commit.sha)
@@ -371,7 +391,10 @@ import Wire
     #expect(log.isFirst && log.page.value?.page == 1)
     await log.only("alex/lantern")
     #expect(log.repo == "alex/lantern")
-    #expect(log.page.value?.entries.allSatisfy { ($0.command?.repo ?? $0.event?.repo ?? $0.waits?.repo) == "alex/lantern" } == true)
+    #expect(
+      log.page.value?.entries.allSatisfy {
+        ($0.command?.repo ?? $0.event?.repo ?? $0.waits?.repo) == "alex/lantern"
+      } == true)
   }
   @Test func aFilterKeepsTheListBefore() async throws {
     let hand = try await Hand.connected()
@@ -406,7 +429,8 @@ import Wire
     #expect(Glance.kept(in: hand.vault)?.needs.contains { $0.isReady } == false)
     #expect(
       await Glance.merge(
-        repo: line.repo, number: 41, commit: "FAKEold", in: hand.vault, transport: hand.world) != nil)
+        repo: line.repo, number: 41, commit: "FAKEold", in: hand.vault, transport: hand.world)
+        != nil)
   }
   @Test func theDoor() async throws {
     let world = World()

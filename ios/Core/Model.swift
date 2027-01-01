@@ -3332,7 +3332,7 @@ extension KeyedDecodingContainer {
   func maybe<Value: Decodable>(_ key: Key) -> Value? {
     (try? decodeIfPresent(Value.self, forKey: key)) ?? nil
   }
-  func maybe(_ key: Key) -> Date? { 
+  func maybe(_ key: Key) -> Date? {
     guard contains(key), let it: Date = try? sure(key), it != .distantPast else { return nil }
     return it
   }

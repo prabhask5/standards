@@ -28,7 +28,9 @@ public struct LogText: Hashable, Sendable {
   /// The line to go to: the first that GitHub calls an error, else the first that is red or says that it failed.
   public let error: Int?
 
-  @concurrent public static func read(_ log: Log) async -> LogText { LogText(log.text, isCut: log.cut) }
+  @concurrent public static func read(_ log: Log) async -> LogText {
+    LogText(log.text, isCut: log.cut)
+  }
   /// What a command on a machine printed.
   @concurrent public static func read(_ it: Printed) async -> LogText {
     LogText(it.text, isCut: it.lost)
@@ -137,7 +139,11 @@ public struct LogText: Hashable, Sendable {
       guard at < all.count else { break }
       if all[at] == "m" {
         put()
-        turn(&style, numbers.split(omittingEmptySubsequences: false) { $0 == ";" || $0 == ":" }.map { Int($0) ?? 0 })
+        turn(
+          &style,
+          numbers.split(omittingEmptySubsequences: false) { $0 == ";" || $0 == ":" }.map {
+            Int($0) ?? 0
+          })
       }
       at += 1
     }
@@ -167,7 +173,9 @@ public struct LogText: Hashable, Sendable {
           if isLetters { (style.colour, style.isBright) = near(codes[at + 1]) }
           at += 2
         } else if codes[at] == 2, at + 3 < codes.count {
-          if isLetters { (style.colour, style.isBright) = near(codes[at + 1], codes[at + 2], codes[at + 3]) }
+          if isLetters {
+            (style.colour, style.isBright) = near(codes[at + 1], codes[at + 2], codes[at + 3])
+          }
           at += 4
         } else {
           return

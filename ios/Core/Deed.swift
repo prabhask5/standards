@@ -138,7 +138,9 @@ extension Deed where Answer == Pull {
   public static func mergeUnreviewed(_ it: Pull) -> Self {
     pull(it, "merge-unreviewed", "Merging…", "Merged \(it.name).", passcode: true, commit: true)
   }
-  public static func close(_ it: Pull) -> Self { pull(it, "close", "Closing…", "\(it.name) closed.") }
+  public static func close(_ it: Pull) -> Self {
+    pull(it, "close", "Closing…", "\(it.name) closed.")
+  }
   public static func reopen(_ it: Pull) -> Self { pull(it, "reopen", "Reopening…", "Reopened.") }
   public static func rerun(_ it: Pull) -> Self {
     pull(it, "rerun", "Asking GitHub…", "The failed jobs run again.")
@@ -157,7 +159,9 @@ extension Deed where Answer == Pull {
 // MARK: Runs and tests
 
 extension Deed where Answer == Run {
-  private static func run(_ repo: String, _ id: Int, _ action: String, _ doing: String, _ done: String)
+  private static func run(
+    _ repo: String, _ id: Int, _ action: String, _ doing: String, _ done: String
+  )
     -> Self
   {
     Self("POST", way("runs", repo, "\(id)", action), [:], doing, done, names: ["run:\(repo)/\(id)"])
@@ -205,7 +209,9 @@ extension Deed where Answer == Done {
   public static func checkFix(_ name: String) -> Self {
     repo(name, "fix", "Starting…", "The check starts. It is among the runs in a moment.")
   }
-  private static func repo(_ name: String, _ action: String, _ doing: String, _ done: String) -> Self {
+  private static func repo(_ name: String, _ action: String, _ doing: String, _ done: String)
+    -> Self
+  {
     repo(name, action, [:], doing, done)
   }
   /// `kind`: patch, minor, major, pre.
@@ -224,7 +230,8 @@ extension Deed where Answer == Done {
     if let system { body["system"] = .text(system) }
     if let ref { body["ref"] = .text(ref) }
     return repo(
-      name, "suite", body, "Starting…", "The suite \(suite) starts. It is among the runs in a moment.")
+      name, "suite", body, "Starting…",
+      "The suite \(suite) starts. It is among the runs in a moment.")
   }
 }
 
@@ -234,7 +241,8 @@ extension Deed where Answer == AppLink {
   /// Its `link` is opened then, and iOS asks. `pull`: what a pull request makes of it.
   public static func install(app: String, pull: Int? = nil) -> Self {
     Self(
-      "POST", way("iphone", app, "install"), pull.map { ["pull": .int(Int64($0))] } ?? [:], "Asking…",
+      "POST", way("iphone", app, "install"), pull.map { ["pull": .int(Int64($0))] } ?? [:],
+      "Asking…",
       key: "install \(app) \(pull ?? 0)", names: ["iphone"])
   }
 }
@@ -275,7 +283,8 @@ extension Deed where Answer == PhoneApp {
       key: "back \(id) \(version)")
   }
   public static func pushes(_ id: String, _ on: Bool) -> Self {
-    Self.app(id, "pushes", ["on": .bool(on)], "Saving…", on ? "It may notify." : "It notifies nobody.")
+    Self.app(
+      id, "pushes", ["on": .bool(on)], "Saving…", on ? "It may notify." : "It notifies nobody.")
   }
 }
 extension Deed where Answer == PhoneInvite {
@@ -444,7 +453,9 @@ extension Deed where Answer == MacPage {
   }
   /// `now`: what runs is stopped first.
   public static func pause(now: Bool = false) -> Self {
-    mac("POST", "mac/pause", now ? ["now": true] : [:], "Pausing…", "It is paused. What is asked for waits.")
+    mac(
+      "POST", "mac/pause", now ? ["now": true] : [:], "Pausing…",
+      "It is paused. What is asked for waits.")
   }
   public static var resume: Self { mac("POST", "mac/resume", [:], "Going on…", "It goes on.") }
   public static var stopAll: Self {
@@ -460,7 +471,8 @@ extension Deed where Answer == MacPage {
     mac("DELETE", "mac", [:], "Disconnecting…", "It is disconnected.")
   }
   public static func turnOff(_ it: MacPhoneShown) -> Self {
-    mac("POST", way("mac/phones", it.repo, "\(it.run)", "off"), [:], "Turning it off…", "It is off.")
+    mac(
+      "POST", way("mac/phones", it.repo, "\(it.run)", "off"), [:], "Turning it off…", "It is off.")
   }
   /// Its longer list: what `says.wants` names.
   public static var allowMac: Self {
@@ -512,7 +524,9 @@ extension Deed where Answer == Standard {
     standard(["repo": .text(repo), "nightly": .bool(on)], key: "\(repo) nightly")
   }
   /// `by itself`, or `when I say so`.
-  public static func updates(_ how: String) -> Self { standard(["updates": .text(how)], key: "updates") }
+  public static func updates(_ how: String) -> Self {
+    standard(["updates": .text(how)], key: "updates")
+  }
   public static func mayWrite(_ names: [String]) -> Self {
     standard(["may_write": .list(names.map(JSON.text))], key: "may write")
   }
@@ -534,7 +548,8 @@ extension Deed where Answer == Done {
 
 extension Deed where Answer == Prefs {
   private static func prefs(
-    _ path: String, _ body: [String: JSON], _ done: String? = nil, passcode: Bool = false, key: String
+    _ path: String, _ body: [String: JSON], _ done: String? = nil, passcode: Bool = false,
+    key: String
   ) -> Self {
     Self("PUT", path, body, "Saving…", done, passcode: passcode, key: "settings \(key)") {
       $1.page(.settings).put($0)
@@ -585,7 +600,8 @@ extension Deed where Answer == [Source] {
     source("POST", way("sources", name, "check"), [:], "Checking…", nil)
   }
   public static func disconnectSource(_ it: Source) -> Self {
-    source("DELETE", way("sources", it.name), [:], "Disconnecting…", "\(it.title) is not used any more.")
+    source(
+      "DELETE", way("sources", it.name), [:], "Disconnecting…", "\(it.title) is not used any more.")
   }
 }
 
@@ -612,7 +628,9 @@ extension Deed where Answer == TokenMade {
   }
 }
 extension Deed where Answer == [DeviceLine] {
-  public static var readDevices: Self { Self("POST", "devices/read", [:], "Asking…", passcode: true) }
+  public static var readDevices: Self {
+    Self("POST", "devices/read", [:], "Asking…", passcode: true)
+  }
   public static func signOut(_ it: DeviceLine) -> Self {
     Self(
       "DELETE", way("devices", it.id), [:], "Signing out…", "\(it.name) is signed out.",
@@ -620,7 +638,9 @@ extension Deed where Answer == [DeviceLine] {
   }
 }
 extension Deed where Answer == [PasskeyLine] {
-  public static var readPasskeys: Self { Self("POST", "passkeys/read", [:], "Asking…", passcode: true) }
+  public static var readPasskeys: Self {
+    Self("POST", "passkeys/read", [:], "Asking…", passcode: true)
+  }
   public static func remove(_ it: PasskeyLine) -> Self {
     Self(
       "DELETE", way("passkeys", it.id), [:], "Removing…", "The passkey of \(it.name) is removed.",

@@ -37,15 +37,18 @@ public struct Door: Sendable {
     } catch {
       switch error {
       case .another, .nothing: throw No(words: "This is something else’s address.")
-      case .gate: throw No(words: "Something in front of it answers instead. Leave /api open there.")
+      case .gate:
+        throw No(words: "Something in front of it answers instead. Leave /api open there.")
       case .tooNew: throw No(words: "This dashboard is newer than the app. Update the app.")
-      case .notSetUp: throw No(words: "This dashboard has no passcode yet. Open it in a browser first.")
+      case .notSetUp:
+        throw No(words: "This dashboard has no passcode yet. Open it in a browser first.")
       case .trouble(.noSignal): throw No(words: "There is no signal.")
       case .trouble: throw No(words: "Nothing answers there.")
       }
     }
     do throws(Trouble) {
-      return Found(address: address, instance: try await bare.read("instance", as: ServerInstance.self))
+      return Found(
+        address: address, instance: try await bare.read("instance", as: ServerInstance.self))
     } catch {
       throw No(words: error == .noSignal ? "There is no signal." : "Nothing answers there.")
     }
@@ -54,7 +57,9 @@ public struct Door: Sendable {
   /// As the token is typed or pasted: what is wrong with it already, or nil.
   public static func wrong(token typed: String) -> String? {
     let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-    if text.isEmpty || "st_".hasPrefix(text) || "bearer ".hasPrefix(text.lowercased()) { return nil }
+    if text.isEmpty || "st_".hasPrefix(text) || "bearer ".hasPrefix(text.lowercased()) {
+      return nil
+    }
     return Account.token(typed: text, begins: "st_") == nil ? beginning : nil
   }
   private static let beginning = "A token of standards begins with st_."
@@ -71,7 +76,8 @@ public struct Door: Sendable {
       switch error {
       case .signedOut: throw No(words: "That token opens nothing here.", isToken: true)
       case .noSignal: throw No(words: "There is no signal.")
-      case .gate: throw No(words: "Something in front of it answers instead. Leave /api open there.")
+      case .gate:
+        throw No(words: "Something in front of it answers instead. Leave /api open there.")
       // It knows the token, and GitHub is another matter: Home says what is missing.
       case .refused: break
       default: throw No(words: "Nothing answers there.")

@@ -34,7 +34,9 @@ extension MacLogged: Identifiable {
 extension Source: Identifiable { public var id: String { name } }
 extension AppPreview: Identifiable { public var id: Int { pull } }
 extension AppVersion: Identifiable { public var id: String { version } }
-extension Entry: Identifiable { public var id: String { "\(at.timeIntervalSince1970) \(action) \(target)" } }
+extension Entry: Identifiable {
+  public var id: String { "\(at.timeIntervalSince1970) \(action) \(target)" }
+}
 extension Commit: Identifiable { public var id: String { sha } }
 extension HeldTo: Identifiable { public var id: String { name } }
 extension Mark: Identifiable { public var id: Int { run } }

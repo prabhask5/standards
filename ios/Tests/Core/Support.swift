@@ -28,7 +28,7 @@ enum Scratch {
   return false
 }
 
-struct NotSo: Error {}
+struct NotSo: Error { var what = "" }
 
 /// The app's side of an invented dashboard, with everything quicker.
 @MainActor final class Hand {
@@ -70,7 +70,10 @@ struct NotSo: Error {}
   func connect() async throws {
     try Self.account().keep(in: vault)
     await board.start()
-    guard await eventually({ self.board.stage == .open && self.board.isLive && self.board.instance != nil })
+    guard
+      await eventually({
+        self.board.stage == .open && self.board.isLive && self.board.instance != nil
+      })
     else { throw NotSo() }
   }
   /// What is there, read and shown.
@@ -78,7 +81,7 @@ struct NotSo: Error {}
     let page = board.page(ask)
     page.hold()
     await page.read()
-    guard let it = page.value else { throw NotSo() }
+    guard let it = page.value else { throw NotSo(what: "\(ask.key): \(page.wrong ?? "")") }
     return it
   }
   func count(_ asked: String) async -> Int { await world.asked.count { $0 == asked } }

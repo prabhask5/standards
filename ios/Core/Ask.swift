@@ -36,7 +36,9 @@ func way(_ parts: String...) -> String {
 }
 
 extension Ask where Answer == Home {
-  public static var home: Self { .init("home", [:], "pull:", "run:", "repo:", "github", "first", "iphone", "machines") }
+  public static var home: Self {
+    .init("home", [:], "pull:", "run:", "repo:", "github", "first", "iphone", "machines")
+  }
 }
 extension Ask where Answer == [Pull] {
   public static var pulls: Self { .init("pulls", [:], "pull:") }
@@ -64,7 +66,9 @@ extension Ask where Answer == PullPhone {
 extension Ask where Answer == Runs {
   /// `state`: passed, failed, running, standards, cancelled, or none of them.
   public static func runs(repo: String = "", state: String = "", most: Int = 100) -> Self {
-    .init("runs", ["repo": repo, "state": state, "most": "\(most)"], repo.isEmpty ? "run:" : "run:\(repo)/")
+    .init(
+      "runs", ["repo": repo, "state": state, "most": "\(most)"],
+      repo.isEmpty ? "run:" : "run:\(repo)/")
   }
 }
 extension Ask where Answer == Detail {
@@ -87,8 +91,11 @@ extension Ask where Answer == Log {
 }
 extension Ask where Answer == TestPage {
   /// `order`: `slow`, or none.
-  public static func tests(repo: String = "", find: String = "", order: String = "", most: Int = 100) -> Self {
-    .init("tests", ["repo": repo, "find": find, "order": order, "most": "\(most)"], "run:", "repo:")
+  public static func tests(
+    repo: String = "", find: String = "", order: String = "", most: Int = 100
+  ) -> Self {
+    .init(
+      "tests", ["repo": repo, "find": find, "order": order, "most": "\(most)"], "run:", "repo:")
   }
 }
 extension Ask where Answer == TestLine {

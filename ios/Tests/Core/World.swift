@@ -97,7 +97,8 @@ actor World: Transport {
   func older() { instance[set: "proof"] = [] }
   func tell(_ names: String...) {
     let told = JSON.object(["names": .list(names.map(JSON.text))])
-    let data = Data("event: change\ndata: ".utf8) + (try! JSONEncoder().encode(told)) + Data("\n\n".utf8)
+    let data =
+      Data("event: change\ndata: ".utf8) + (try! JSONEncoder().encode(told)) + Data("\n\n".utf8)
     for tap in taps.values { tap.yield(data) }
   }
   /// Something changes by itself.
@@ -150,9 +151,11 @@ actor World: Transport {
     case .slow(let time): try await Task.sleep(for: time)
     case .gate:
       return Reply(
-        status: 302, headers: ["Location": "https://login.example.com", "Content-Type": "text/html"])
+        status: 302,
+        headers: ["Location": "https://login.example.com", "Content-Type": "text/html"])
     case .fails:
-      return refusal(502, "github_down", "GitHub did not answer in time. It is asked again by itself.")
+      return refusal(
+        502, "github_down", "GitHub did not answer in time. It is asked again by itself.")
     }
     guard request.url?.path != "/api/v1/instance" else { return nil }
     let token = request.value(forHTTPHeaderField: "Authorization")
@@ -168,7 +171,8 @@ actor World: Transport {
     if let no = try await behaves(request) { return no }
     return does(request)
   }
-  private func refusal(_ status: Int, _ code: String, _ message: String, wait: Int? = nil) -> Reply {
+  private func refusal(_ status: Int, _ code: String, _ message: String, wait: Int? = nil) -> Reply
+  {
     let body: JSON = ["error": ["code": .text(code), "message": .text(message)]]
     var headers = ["Content-Type": "application/json"]
     if let wait { headers["Retry-After"] = "\(wait)" }
@@ -190,7 +194,8 @@ actor World: Transport {
     let query = Dictionary(
       (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 })
     let method = request.httpMethod ?? "GET"
-    var body = request.httpBody.flatMap { try? JSONDecoder().decode(JSON.self, from: $0) } ?? .object([:])
+    var body =
+      request.httpBody.flatMap { try? JSONDecoder().decode(JSON.self, from: $0) } ?? .object([:])
     do throws(No) {
       if method == "GET" {
         if let picture = picture(path) {
@@ -198,7 +203,8 @@ actor World: Transport {
         }
         let it = try reads(path, query)
         let data = (try? Self.encoder.encode(it)) ?? Data()
-        let etag = "W/\"\(String(data.reduce(UInt64(5381)) { ($0 &* 33) ^ UInt64($1) }, radix: 36))\""
+        let etag =
+          "W/\"\(String(data.reduce(UInt64(5381)) { ($0 &* 33) ^ UInt64($1) }, radix: 36))\""
         if request.value(forHTTPHeaderField: "If-None-Match") == etag {
           return Reply(status: 304, headers: ["ETag": etag])
         }
@@ -208,7 +214,9 @@ actor World: Transport {
       if let (status, code, message) = no { throw No(status: status, code: code, message: message) }
       let proof = body["proof"]?["passcode"]?.text
       body[set: "proof"] = nil
-      sent.append("\(method) \(path.joined(separator: "/")) \(String(decoding: (try? Self.encoder.encode(body)) ?? Data(), as: UTF8.self))")
+      sent.append(
+        "\(method) \(path.joined(separator: "/")) \(String(decoding: (try? Self.encoder.encode(body)) ?? Data(), as: UTF8.self))"
+      )
       if asks(method, path, body) { try proves(proof) }
       let it = try acts(method, path, body)
       return Reply(
@@ -245,7 +253,9 @@ actor World: Transport {
     }
     guard passcode == Self.passcode else {
       wrongs += 1
-      if wrongs >= 5 { throw No(status: 429, code: "wait", message: "Too many wrong tries.", wait: 30) }
+      if wrongs >= 5 {
+        throw No(status: 429, code: "wait", message: "Too many wrong tries.", wait: 30)
+      }
       throw No(status: 403, code: "wrong_passcode", message: "Not that one.")
     }
     wrongs = 0
@@ -293,13 +303,17 @@ actor World: Transport {
     let repo = query["repo"] ?? ""
     func page(_ key: String, _ rows: String, _ keep: (JSON) -> Bool) -> JSON {
       var it = at(key) ?? .object([:])
-      let all = (it[rows]?.list ?? []).filter { (repo.isEmpty || $0["repo"]?.text == repo) && keep($0) }
+      let all = (it[rows]?.list ?? []).filter {
+        (repo.isEmpty || $0["repo"]?.text == repo) && keep($0)
+      }
       let whole = repo.isEmpty && all.count == it[rows]?.list?.count
       if !whole { it[set: "total"] = .int(Int64(all.count)) }
       it[set: rows] = .list(Array(all.prefix(most)))
       return it
     }
-    if scene == .noGitHub, whole != "session", whole != "instance", whole != "settings", whole != "github" {
+    if scene == .noGitHub, whole != "session", whole != "instance", whole != "settings",
+      whole != "github"
+    {
       throw No(status: 409, code: "no_github", message: "The dashboard has no GitHub App yet.")
     }
     switch whole {
@@ -401,11 +415,13 @@ actor World: Transport {
     case "tests":
       let test = body["test"]?.text
       let held = body["held"]?.bool == true
-      let hold: JSON? = held ? ["test": .text(test ?? ""), "since": now(), "clean": 0, "needs": 20] : nil
+      let hold: JSON? =
+        held ? ["test": .text(test ?? ""), "since": now(), "clean": 0, "needs": 20] : nil
       edit("tests?most=100") { it in
         it[set: "tests"] = .list(
           (it["tests"]?.list ?? []).map { row in
-            guard test == nil || "\(row["suite"]?.text ?? "")::\(row["id"]?.text ?? "")" == test else {
+            guard test == nil || "\(row["suite"]?.text ?? "")::\(row["id"]?.text ?? "")" == test
+            else {
               return row
             }
             var row = row
@@ -449,7 +465,9 @@ actor World: Transport {
     case "settings":
       let key = ["review": "review", "merge-anyway": "merge_anyway"][path.count > 1 ? path[1] : ""]
       edit("settings") { it in
-        if let key { it[set: key] = body["on"] ?? false } else {
+        if let key {
+          it[set: key] = body["on"] ?? false
+        } else {
           for (name, value) in body.object ?? [:] { it[set: name] = value }
         }
       }
@@ -526,7 +544,9 @@ actor World: Transport {
     default: throw .gone
     }
   }
-  private var rings: [JSON] = [["id": "ring-1", "name": "Chrome on Mac"], ["id": "ring-2", "name": "Safari on iPad"]]
+  private var rings: [JSON] = [
+    ["id": "ring-1", "name": "Chrome on Mac"], ["id": "ring-2", "name": "Safari on iPad"],
+  ]
 
   private func row(_ key: String, _ by: String, _ id: String, _ how: (inout JSON) -> Void) {
     edit(key) { it in it = .list((it.list ?? []).map { Self.changed($0, by, id, how) }) }
@@ -541,14 +561,18 @@ actor World: Transport {
       it[set: list] = .list((it[list]?.list ?? []).filter { $0["id"]?.text != id })
     }
   }
-  private static func changed(_ it: JSON, _ by: String, _ id: String, _ how: (inout JSON) -> Void) -> JSON {
+  private static func changed(_ it: JSON, _ by: String, _ id: String, _ how: (inout JSON) -> Void)
+    -> JSON
+  {
     guard it[by]?.text == id else { return it }
     var it = it
     how(&it)
     return it
   }
 
-  private func pulls(_ repo: String, _ number: String, _ action: String, _ body: JSON) throws(No) -> JSON {
+  private func pulls(_ repo: String, _ number: String, _ action: String, _ body: JSON) throws(No)
+    -> JSON
+  {
     let key = "pulls/\(repo)/\(number)"
     guard var pull = at(key)?["pull"] else { throw .gone }
     if let shown = body["commit"]?.text, shown != pull["commit"]?.text {
@@ -559,7 +583,10 @@ actor World: Transport {
     switch action {
     case "merge", "merge-anyway", "merge-unreviewed":
       let merge = pull["merge"]?.text ?? ""
-      let may = ["merge": ["ready"], "merge-anyway": ["standards"], "merge-unreviewed": ["review", "finding"]]
+      let may = [
+        "merge": ["ready"], "merge-anyway": ["standards"],
+        "merge-unreviewed": ["review", "finding"],
+      ]
       guard may[action]?.contains(merge) == true else {
         throw No(
           status: 409, code: "not_so",
@@ -602,7 +629,9 @@ actor World: Transport {
     }
     edit("home") { it in
       it[set: "needs"] = .list(
-        (it["needs"]?.list ?? []).filter { !($0["pull"].map(same) ?? false) || isOpen && pull["merge"]?.text == "ready" })
+        (it["needs"]?.list ?? []).filter {
+          !($0["pull"].map(same) ?? false) || isOpen && pull["merge"]?.text == "ready"
+        })
     }
     tell("pull:\(repo)#\(number)")
     return pull
@@ -671,7 +700,8 @@ actor World: Transport {
       $0[$1["id"]?.text ?? ""] = $1["name"]
     }
     func apps(_ ids: JSON?) -> JSON {
-      .list((ids?.list ?? []).map { ["id": $0, "name": names[$0.text ?? ""] ?? $0, "state": "none"] })
+      .list(
+        (ids?.list ?? []).map { ["id": $0, "name": names[$0.text ?? ""] ?? $0, "state": "none"] })
     }
     defer { tell("iphone") }
     if path.count == 1 {
@@ -690,7 +720,8 @@ actor World: Transport {
       edit("iphone") { $0[set: "people"] = .list(($0["people"]?.list ?? []) + [new]) }
       return new
     }
-    guard let old = at("iphone")?["people"]?.list?.first(where: { $0["id"]?.text == path[1] }) else {
+    guard let old = at("iphone")?["people"]?.list?.first(where: { $0["id"]?.text == path[1] })
+    else {
       throw .gone
     }
     if method == "DELETE" {
@@ -846,7 +877,9 @@ actor World: Transport {
     case "phones":
       edit("mac") { it in
         it[set: "phones"] = .list(
-          (it["phones"]?.list ?? []).filter { $0["run"]?.int.map(String.init) != path[path.count - 2] })
+          (it["phones"]?.list ?? []).filter {
+            $0["run"]?.int.map(String.init) != path[path.count - 2]
+          })
       }
     case nil where method == "DELETE":
       edit("mac") {
@@ -861,9 +894,18 @@ actor World: Transport {
   /// Who may come in.
   private lazy var who: [String: [JSON]] = [
     "tokens": [
-      ["id": "token-1", "name": "iPhone", "begin": "st_FAKEv", "made": now(9 * 86_400), "seen": now(), "this": true],
-      ["id": "token-2", "name": "Backup script", "begin": "st_FAKEa", "made": now(90 * 86_400), "seen": now(3600), "this": false],
-      ["id": "token-3", "name": "Shortcuts", "begin": "st_FAKEb", "made": now(200 * 86_400), "seen": .null, "this": false],
+      [
+        "id": "token-1", "name": "iPhone", "begin": "st_FAKEv", "made": now(9 * 86_400),
+        "seen": now(), "this": true,
+      ],
+      [
+        "id": "token-2", "name": "Backup script", "begin": "st_FAKEa", "made": now(90 * 86_400),
+        "seen": now(3600), "this": false,
+      ],
+      [
+        "id": "token-3", "name": "Shortcuts", "begin": "st_FAKEb", "made": now(200 * 86_400),
+        "seen": .null, "this": false,
+      ],
     ],
     "devices": [
       ["id": "device-1", "name": "Safari on iPhone", "seen": now(600), "this": false],
@@ -875,7 +917,10 @@ actor World: Transport {
       ["id": "key-2", "name": "MacBook Pro", "made": now(61 * 86_400), "seen": .null],
     ],
     "agents": [
-      ["id": "agent-1", "name": "Claude", "host": "claude.ai", "made": now(20 * 86_400), "seen": now(240), "daily": true, "lasting": false]
+      [
+        "id": "agent-1", "name": "Claude", "host": "claude.ai", "made": now(20 * 86_400),
+        "seen": now(240), "daily": true, "lasting": false,
+      ]
     ],
   ]
   private func access(_ method: String, _ path: [String], _ body: JSON) throws(No) -> JSON {
@@ -924,7 +969,8 @@ actor World: Transport {
       return Paint.png(90, 90) { x, y in
         let isIn = (x - 45) * (x - 45) + (y - 45) * (y - 45) < 500
         return isHarbor
-          ? (isIn ? (0x9a, 0xd1, 0xd4) : (0x0f, 0x4c, 0x5c)) : (isIn ? (0xff, 0xf3, 0xd0) : (0xf2, 0xb5, 0x44))
+          ? (isIn ? (0x9a, 0xd1, 0xd4) : (0x0f, 0x4c, 0x5c))
+          : (isIn ? (0xff, 0xf3, 0xd0) : (0xf2, 0xb5, 0x44))
       }
     }
     guard path.first == "pictures" || path.contains("pictures") || path.last == "picture" else {
@@ -944,7 +990,9 @@ actor World: Transport {
 
 /// The smallest PNG there is: nothing in it is packed.
 enum Paint {
-  static func png(_ width: Int, _ height: Int, _ colour: (Int, Int) -> (UInt8, UInt8, UInt8)) -> Data {
+  static func png(_ width: Int, _ height: Int, _ colour: (Int, Int) -> (UInt8, UInt8, UInt8))
+    -> Data
+  {
     var raw: [UInt8] = []
     raw.reserveCapacity((width * 3 + 1) * height)
     for y in 0..<height {
@@ -958,7 +1006,10 @@ enum Paint {
     var at = 0
     while at < raw.count {
       let size = min(raw.count - at, 65_535)
-      packed += [at + size == raw.count ? 1 : 0, UInt8(size & 255), UInt8(size >> 8), UInt8(~size & 255), UInt8((~size >> 8) & 255)]
+      packed += [
+        at + size == raw.count ? 1 : 0, UInt8(size & 255), UInt8(size >> 8), UInt8(~size & 255),
+        UInt8((~size >> 8) & 255),
+      ]
       packed += raw[at..<at + size]
       at += size
     }
