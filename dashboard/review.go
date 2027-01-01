@@ -433,25 +433,30 @@ func (s *Server) setReview(w http.ResponseWriter, r *http.Request) (Prefs, error
 		return Prefs{}, err
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	by, err := s.who(r)
-	if err != nil {
-		return Prefs{}, err
+	var in struct { // (read once: what is asked a passcode for is the very thing that is done)
+		ReviewDo
+		Proof json.RawMessage `json:"proof"`
 	}
-	var in ReviewDo
-	if by.browser == nil && json.Unmarshal(body, &in) == nil && in.On != nil && !*in.On {
-		if by.token == nil || passed(r) {
-			return Prefs{}, errOnlyOwner
-		}
-		if err := s.proven(r); err != nil { // (off alone takes a passcode: with it, whoever holds the token is the owner)
-			return Prefs{}, err
-		}
-	}
-	in = ReviewDo{}
 	if err := read(r, &in); err != nil {
 		return Prefs{}, err
 	}
 	if in.On == nil {
 		return Prefs{}, say{400, "Say whether it is on.", 0}
+	}
+	by, err := s.who(r)
+	switch {
+	case err != nil:
+		return Prefs{}, err
+	case !by.in():
+		return Prefs{}, errSignedOut
+	case *in.On || by.browser != nil:
+	case by.token == nil || passed(r):
+		return Prefs{}, errOnlyOwner
+	default: // (off alone takes a passcode: with it, whoever holds the token is the owner)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if err := s.proven(r); err != nil {
+			return Prefs{}, err
+		}
 	}
 	if *in.On && !s.gh.may(r.Context(), "checks") {
 		return Prefs{}, say{409, "GitHub would hold nothing: the dashboard's App may not write checks yet. Settings says how, beside \"Green pull requests wait for one more machine\". Then turn this on again.", 0}
@@ -482,6 +487,11 @@ func (s *Server) mergeUnreviewed(_ http.ResponseWriter, r *http.Request) (*Pull,
 		if err := read(r, &in); err != nil {
 			return nil, err
 		}
+	}
+	if by, err := s.who(r); err != nil {
+		return nil, err
+	} else if by.browser == nil && in.Commit == "" {
+		return nil, say{400, "Say which commit: `commit` is the one that was shown.", 0}
 	}
 	ctx := r.Context()
 	p, err := s.pullNow(ctx, repo.Name, number, true)

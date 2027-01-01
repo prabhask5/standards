@@ -235,12 +235,35 @@ func TestTheOwnerAloneMergesWithoutOne(t *testing.T) {
 	a.gets(403, "POST", "pulls/alex/harbor/41/merge-unreviewed", nil, `"needs_proof"`)
 	a.gets(403, "POST", "pulls/alex/harbor/41/merge-unreviewed", proving(notIt, M{"commit": commit}), `"wrong_passcode"`)
 	a.gets(409, "POST", "pulls/alex/harbor/41/merge-unreviewed", proving(thePasscode, M{"commit": strings.Repeat("9", 40)}), "")
+	a.gets(400, "POST", "pulls/alex/harbor/41/merge-unreviewed", proving(thePasscode, nil), "which commit")
 	a.gets(403, "PUT", "settings/review", M{"on": false}, `"needs_proof"`)
+	for _, body := range []string{`{"on":false} x`, `{"on":false}{}`, `{"on":false} {"on":true}`, `{"ON":false}`, `{"on":true,"on":false}`} {
+		res, said := w.plain("PUT", address("settings/review"), M{"Authorization": "Bearer " + a.token, "Content-Type": "application/json"}, body)
+		if res.StatusCode != 400 && res.StatusCode != 403 || !must(w.s.store.Settings()).Review {
+			t.Errorf("%s was answered %d %s", body, res.StatusCode, said)
+		}
+	}
 	a.gets(403, "PUT", "settings/review", proving(notIt, M{"on": false}), `"wrong_passcode"`)
 	a.gets(200, "PUT", "settings/review", M{"on": true}, `"review":true`)
 	a.gets(200, "PUT", "settings/review", proving(thePasscode, M{"on": false}), `"review":false`)
 	a.gets(403, "PUT", "settings/review", M{"on": false}, `"needs_proof"`)
-	a.gets(200, "PUT", "settings/review", M{"on": true}, `"review":true`)
+	a.gets(200, "PUT", "settings/review", proving(thePasscode, M{"on": true}), `"review":true`) // (one that was not asked for does no harm)
+	// It is stopped while its passcode waits: that is the end of a token, and nothing was done.
+	b := w.app("Pocket")
+	w.s.guard.one.Lock()
+	answer := make(chan string)
+	go func() {
+		_, _, text := b.send("PUT", "settings/review", proving(thePasscode, M{"on": false}), "", nil)
+		answer <- text
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := w.s.stop(b.id); err != nil {
+		t.Error(err)
+	}
+	w.s.guard.one.Unlock()
+	if text := <-answer; !strings.Contains(text, `"signed_out"`) || !must(w.s.store.Settings()).Review {
+		t.Errorf("one that was stopped was answered %s", text)
+	}
 	w.must(400, "PUT", "settings/review", M{}, "Say whether")
 	w.must(409, "POST", "pulls/alex/atlas/212/merge-unreviewed", nil, "Its CI failed")
 	w.must(409, "POST", "pulls/alex/harbor/41/merge-unreviewed", M{"commit": strings.Repeat("9", 40)}, "")

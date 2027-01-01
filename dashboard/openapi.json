@@ -10002,7 +10002,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReviewDo"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ReviewDo"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WithProof"
+                  }
+                ]
               }
             }
           },
@@ -10019,6 +10026,26 @@
             },
             "description": "It is done, or here it is."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Wrong"
+                }
+              }
+            },
+            "description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -10030,7 +10057,16 @@
             "description": "It was not done, and why."
           }
         },
-        "summary": "Whether a pull request is merged only once fresh agents have reviewed it. A token or an agent may turn it on. Turning it off is the owner's: a token sends the passcode as `proof` with it, and an agent cannot."
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "browser": []
+          }
+        ],
+        "summary": "Whether a pull request is merged only once fresh agents have reviewed it. A token or an agent may turn it on. Turning it off is the owner's: a token sends the passcode as `proof` with it, and an agent cannot.",
+        "x-proof": "passcode"
       }
     },
     "/api/v1/sources": {

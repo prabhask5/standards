@@ -120,7 +120,7 @@ func (s *Server) routes() http.Handler {
 	serve(s, m, mine, "GET /api/v1/github", about{id: "connectGitHub", says: "The form that has GitHub make the App."}, s.connect)
 	serve(s, m, mine, "POST /api/v1/github", about{id: "useApp", says: "Connects an App that is there already.", takes: KnownApp{}}, s.connectKnown)
 	serve(s, m, mine, "PUT /api/v1/settings/merge-anyway", about{id: "setMergeAnyway", says: "Turns \"Merge anyway\" on or off.", takes: AnywayDo{}}, s.setAnyway)
-	serve(s, m, mine, "PUT /api/v1/settings/review", about{id: "setReview", says: "Whether a pull request is merged only once fresh agents have reviewed it. A token or an agent may turn it on. Turning it off is the owner's: a token sends the passcode as `proof` with it, and an agent cannot.", takes: ReviewDo{}}, s.setReview)
+	serve(s, m, mine, "PUT /api/v1/settings/review", about{proofs: true, id: "setReview", says: "Whether a pull request is merged only once fresh agents have reviewed it. A token or an agent may turn it on. Turning it off is the owner's: a token sends the passcode as `proof` with it, and an agent cannot.", takes: ReviewDo{}}, s.setReview)
 	serve(s, m, pages, "GET /api/v1/github/given/{code}", about{id: "givenApp", says: "The App a terminal wants to give the dashboard (`standards setup dashboard`), by the code in its link.", path: codeOf}, s.giveSays)
 	serve(s, m, pages, "POST /api/v1/github/given/{code}", about{id: "takeGivenApp", says: "Lets that terminal give it, or not.", path: codeOf, takes: GiveDo{}}, s.giveSay)
 	m.HandleFunc("GET /setup/github", s.connected)
@@ -427,6 +427,9 @@ func read(r *http.Request, into any) error {
 	d.DisallowUnknownFields()
 	if err := d.Decode(into); err != nil {
 		return say{400, "the request's body cannot be read: " + err.Error(), 0}
+	}
+	if _, err := d.Token(); err != io.EOF { // (one thing and nothing after it: who looks at a body twice sees the same)
+		return say{400, "the request's body cannot be read: something follows it", 0}
 	}
 	return nil
 }
