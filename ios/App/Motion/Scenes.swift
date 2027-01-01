@@ -19,14 +19,14 @@ nonisolated struct RailMoment: Sendable {
   var near = 0.0, right = 0.0, wrong = 0.0
 }
 
-nonisolated private func ss(_ a: Double, _ b: Double, _ x: Double) -> Double { Count3.ss(a, b, x) }
+nonisolated private func ss(_ a: Double, _ b: Double, _ x: Double) -> Double { Reckon.ss(a, b, x) }
 nonisolated private func mix(_ a: Double, _ b: Double, _ t: Double) -> Double {
-  Count3.mix(a, b, t)
+  Reckon.mix(a, b, t)
 }
 nonisolated private func clamp(_ x: Double, _ a: Double = 0, _ b: Double = 1) -> Double {
-  Count3.clamp(x, a, b)
+  Reckon.clamp(x, a, b)
 }
-nonisolated private func rnd(_ a: Double, _ b: Double = 0) -> Double { Count3.rnd(a, b) }
+nonisolated private func rnd(_ a: Double, _ b: Double = 0) -> Double { Reckon.rnd(a, b) }
 nonisolated private func v(_ x: Double, _ y: Double, _ z: Double) -> V3 {
   V3(Float(x), Float(y), Float(z))
 }
@@ -103,7 +103,7 @@ nonisolated enum RailLines {
   static let ways: [RailWay] = (0..<most).map { i in
     let z = -Double(i) * gap
     let turn = Double(i) * 0.15
-    return { x in v(x, 0, z + sin(x * 0.028 + turn) * 3.2 * Count3.ss(-10, 60, abs(x))) }
+    return { x in v(x, 0, z + sin(x * 0.028 + turn) * 3.2 * Reckon.ss(-10, 60, abs(x))) }
   }
 
   fileprivate static func build(_ s: inout Scenery, _ g: inout Solids) {
@@ -131,7 +131,7 @@ nonisolated enum RailLines {
   /// A train that runs comes, waits for nobody, and is soon back at the left. `t` in seconds.
   static let round = 15.0
   static func runs(_ t: Double, _ i: Int) -> Double {
-    let u = Count3.wrap(t + 3 + Double(i) * 47 / 9, round)
+    let u = Reckon.wrap(t + 3 + Double(i) * 47 / 9, round)
     // 9 a second up to its signal, then faster and faster, out of the picture
     guard u > 7.2 else { return -56 + u * 9 }
     let w = u - 7.2
@@ -214,7 +214,7 @@ nonisolated enum RailLines {
       let old = past.all[i]
       let ago = t - old.changed
       if ago >= 0, ago < 2.4 {
-        up = old.fromUp + (up - old.fromUp) * Count3.back(ago / 0.38)
+        up = old.fromUp + (up - old.fromUp) * Reckon.back(ago / 0.38)
         // a train never drives backwards: one that is past its place comes anew
         if old.fromAt <= at { at = mix(old.fromAt, at, ss(0, 1, ago / 2.4)) }
       }
@@ -280,7 +280,7 @@ nonisolated enum RailLines {
   ) {
     let at = ways[0](0)
     if ms < 2500 {
-      let up = Count3.back((ms - 340) / 420)
+      let up = Reckon.back((ms - 340) / 420)
       let bounce = (ms - 1290) / 70
       let clear = ss(980, 1240, ms) + 0.14 * exp(-bounce * bounce)
       let lit = ms > 1060 ? 1 + 1.6 * exp(-(ms - 1060) / 260) : 0.5
@@ -321,7 +321,7 @@ nonisolated enum RailLines {
 
 nonisolated private enum RailPoints {
   static let main: RailWay = { x in v(x, 0, 0) }
-  static let branch: RailWay = { x in v(x, 0, 15 * (1 - Count3.ss(0, 1, (x + 34) / 40))) }
+  static let branch: RailWay = { x in v(x, 0, 15 * (1 - Reckon.ss(0, 1, (x + 34) / 40))) }
   static let both: RailWay = { x in x > 6 ? main(x) : branch(x) }
 
   static func build(_ s: inout Scenery, _ g: inout Solids) {
@@ -365,7 +365,7 @@ nonisolated private enum RailPoints {
       scene.own[0], .moved(-4, 0, 0) * .aboutY(Float(mix(0.055, -0.02, ss(0.15, 0.8, thrown)))),
       casts: false)
     shot.put(scene.own[1], .moved(-3, -0.8, 5.6) * .aboutZ(Float(mix(0.62, -0.62, thrown))))
-    let up = stands ? 1 : g > 0 ? Count3.back(g / 0.16) : 0
+    let up = stands ? 1 : g > 0 ? Reckon.back(g / 0.16) : 0
     let lamp: V3 =
       up > 0.5
       ? RailTint.passed
@@ -397,7 +397,7 @@ nonisolated private enum RailPoints {
 // MARK: - the lock: a train comes down the line towards one
 
 nonisolated private enum RailDoor {
-  static let way: RailWay = { x in v(sin(-x * 0.012) * 9 * Count3.ss(20, 190, -x), 0, x) }
+  static let way: RailWay = { x in v(sin(-x * 0.012) * 9 * Reckon.ss(20, 190, -x), 0, x) }
 
   static func build(_ s: inout Scenery, _ g: inout Solids) {
     s.lies = g.patch {
@@ -420,7 +420,7 @@ nonisolated private enum RailDoor {
     let right = m.right
     let z = right > 0 ? mix(-34, 62, pow(right, 2.2)) : mix(-178, -34, m.near)
     shot.train(way, z, coaches: 3)
-    let up = right > 0 ? Count3.back(right / 0.22) : 0
+    let up = right > 0 ? Reckon.back(right / 0.22) : 0
     shot.signal(
       .moved(7.2, -1, -40) * .aboutY(0.12) * .sized(-1.5, 1.5, 1.5), up: up,
       arm: RailTint.mix(RailTint.red, RailTint.green, up),
@@ -429,7 +429,7 @@ nonisolated private enum RailDoor {
     if m.wrong > 0, m.wrong < 1 {
       for i in 0..<90 {
         let k = Double(i)
-        let l = Count3.wrap(rnd(k) + m.wrong * 3, 1)
+        let l = Reckon.wrap(rnd(k) + m.wrong * 3, 1)
         let side = i % 2 > 0 ? 1.4 : -1.4
         shot.puff(
           v(
@@ -481,16 +481,16 @@ nonisolated private enum RailRide {
   static func draw(_ m: RailMoment, _ scene: Scenery, _ shot: RailShot) {
     let t = m.t
     let gone = t * 34
-    shot.put(scene.own[0], .moved(Float(-Count3.wrap(gone, 2)), 0, 0), casts: false)
+    shot.put(scene.own[0], .moved(Float(-Reckon.wrap(gone, 2)), 0, 0), casts: false)
     for i in 0..<2 {
       shot.put(
-        scene.own[1], .moved(Float(200 - Count3.wrap(gone + Double(i) * 200, 400)), 0, 0))
+        scene.own[1], .moved(Float(200 - Reckon.wrap(gone + Double(i) * 200, 400)), 0, 0))
     }
     for i in 0..<7 {
       shot.put(
-        scene.own[2], .moved(Float(95 - Count3.wrap(gone + Double(i) * 28, 196)), -1, -5.6))
+        scene.own[2], .moved(Float(95 - Reckon.wrap(gone + Double(i) * 28, 196)), -1, -5.6))
     }
-    let x = 80 - Count3.wrap(gone, 170)
+    let x = 80 - Reckon.wrap(gone, 170)
     let up = 1 - ss(24, 46, x)
     shot.signal(
       .moved(Float(x), -1, -4.6) * .aboutY(-0.55) * .sized(1.15, 1.15, 1.15), up: up,
@@ -571,7 +571,7 @@ nonisolated private enum RailEnd {
     let come = 1 - (1 - e) * (1 - e) * (1 - e)
     if lost {
       shot.train(way, mix(-46, 11.4, come))
-      let h = Count3.wrap(m.since, 5.2)
+      let h = Reckon.wrap(m.since, 5.2)
       let hop = h > 3.6 && h < 4.1 ? sin((h - 3.6) / 0.5 * .pi) : 0
       let turn = -0.4 + ss(3.6, 3.95, h) * 0.9 - ss(5.0, 5.2, h) * 0.9
       let looks = ss(1.6, 1.7, h) * (1 - ss(1.9, 2, h)) * -0.5
@@ -607,7 +607,7 @@ nonisolated private enum RailEnd {
 nonisolated private enum RailYard {
   static let ways: [RailWay] = (0..<5).map { i in
     let z = Double(i - 2) * 8
-    return { x in v(x, 0, z * Count3.ss(-60, -8, x)) }
+    return { x in v(x, 0, z * Reckon.ss(-60, -8, x)) }
   }
 
   static func build(_ s: inout Scenery, _ g: inout Solids) {

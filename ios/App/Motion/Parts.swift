@@ -49,7 +49,7 @@ struct GoingTrain: View {
       TrainShape().frame(width: width, height: height).offset(x: (from + to) / 2)
     } else {
       TimelineView(.animation) { _ in
-        let t = Count3.wrap(Motion.now - came, run) / run
+        let t = Reckon.wrap(Motion.now - came, run) / run
         TrainShape().frame(width: width, height: height).offset(x: from + (to - from) * t)
       }
     }
@@ -245,7 +245,7 @@ private struct ReadsOver: ViewModifier {
             ZStack(alignment: .topLeading) {
               PassingTrain().offset(y: -17)
               TimelineView(.animation) { _ in
-                let t = Count3.wrap(Motion.now, 1.25) / 1.25
+                let t = Reckon.wrap(Motion.now, 1.25) / 1.25
                 light.frame(width: 170, height: 620)
                   .offset(x: -66 + (w + 66) * t)
               }
@@ -483,8 +483,8 @@ struct ShuntsOff: Transition {
       set { t = newValue }
     }
     nonisolated func effectValue(size: CGSize) -> ProjectionTransform {
-      let back = Count3.ss(0, 0.18, t) * -10
-      let u = Count3.clamp((t - 0.18) / 0.82)
+      let back = Reckon.ss(0, 0.18, t) * -10
+      let u = Reckon.clamp((t - 0.18) / 0.82)
       let x = back + u * u * (Double(size.width) * 1.08 + 10)
       return ProjectionTransform(CGAffineTransform(translationX: x, y: 0))
     }

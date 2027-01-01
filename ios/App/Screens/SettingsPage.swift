@@ -328,7 +328,7 @@ private struct NotificationsPage: View {
       Box {
         Row("Minutes a collected one waits for more") {
         } end: {
-          Steps(
+          LessMore(
             name: "Minutes a collected one waits for more",
             value: Binding {
               it.minutes

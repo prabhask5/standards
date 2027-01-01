@@ -279,7 +279,7 @@ private struct Sheen: View {
   var body: some View {
     GeometryReader { space in
       TimelineView(.animation(minimumInterval: 1 / 60)) { _ in
-        let t = Count3.wrap(Motion.now, 2.6) / 2.6 / 0.6
+        let t = Reckon.wrap(Motion.now, 2.6) / 2.6 / 0.6
         LinearGradient(
           colors: [.clear, .white.opacity(0.4), .clear], startPoint: .leading, endPoint: .trailing
         )

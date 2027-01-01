@@ -460,7 +460,7 @@ struct MacSettingsPage: View {
           ["Suggested: \(it.suggested), for \(gigabytes(says.memory)) of memory"]
         ) {
         } end: {
-          Steps(
+          LessMore(
             name: "iPhones at once",
             value: Binding {
               phones ?? it.set.phones
@@ -482,7 +482,7 @@ struct MacSettingsPage: View {
             "Room on its disk", ["\(gigabytes(says.ours)) used now. What nobody uses goes first"]
           ) {
           } end: {
-            Steps(
+            LessMore(
               name: "Room on its disk",
               value: Binding {
                 disk ?? room

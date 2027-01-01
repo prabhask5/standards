@@ -551,7 +551,7 @@ struct Turn: View {
 }
 
 /// A number with less and more.
-struct Steps<Value: Strideable & Comparable>: View where Value.Stride: SignedNumeric {
+struct LessMore<Value: Strideable & Comparable>: View where Value.Stride: SignedNumeric {
   let name: String
   @Binding var value: Value
   let by: Value.Stride
