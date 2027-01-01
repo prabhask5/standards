@@ -551,6 +551,8 @@ export interface Mac {
 export interface MacSettings {
   phones: number;
   battery: boolean;
+  /** GB of its disk that standards may take. */
+  disk: number;
   off: string[];
 }
 export interface MacCommand extends Command {

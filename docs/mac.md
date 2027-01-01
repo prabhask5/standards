@@ -67,7 +67,9 @@ What it does not close: an app and a page may talk to the internet over https (a
 
 ## What you see
 
-**Machines → Your Mac** on the dashboard has everything that happens there: whether it is awake, its battery, memory and disk; each iPhone that is on, live, to look at large; every command with who asked, how long it runs and what it prints; who waits; and the past week by repository. You can stop one command or all, turn an iPhone off, pause (and let what runs finish), and move or take out who waits. **Settings → Your Mac** has how many iPhones at once, whether it works on battery, which repositories may use it, the list, the checks, and the end of it.
+**Machines → Your Mac** on the dashboard has everything that happens there: whether it is awake, its battery, memory and disk; each iPhone that is on, live, to look at large; every command with who asked, how long it runs and what it prints; who waits; and the past week by repository. You can stop one command or all, turn an iPhone off, pause (and let what runs finish), and move or take out who waits. **Settings → Your Mac** has how many iPhones at once, how many GB of the disk standards may take, whether it works on battery, which repositories may use it, the list, the checks, and the end of it.
+
+At the limit of its disk, what nobody uses goes first: what ended sessions left, then the copies that were not used for longest. Their next command sends the checkout again and builds anew. Where all of it is in use, the command that fills it is stopped and says so, and new ones wait.
 
 **What happened** there is one list, a week long and ten to a page: the commands, and what the Mac did by itself (an iPhone went on or off, it slept, it updated itself, somebody paused it). What runs and who waits is first. A command opens what it printed. An older page stands still while more happens.
 

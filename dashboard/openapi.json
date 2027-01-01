@@ -1874,6 +1874,15 @@
           "free": {
             "type": "number"
           },
+          "full": {
+            "type": "boolean"
+          },
+          "goes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "ios": {
             "type": "string"
           },
@@ -1952,6 +1961,9 @@
           "battery": {
             "type": "boolean"
           },
+          "disk": {
+            "type": "integer"
+          },
           "off": {
             "items": {
               "type": "string"
@@ -1965,7 +1977,8 @@
         "required": [
           "phones",
           "battery",
-          "off"
+          "off",
+          "disk"
         ],
         "type": "object"
       },
@@ -6714,7 +6727,7 @@
             "browser": []
           }
         ],
-        "summary": "How many iPhones at once, whether on battery, and which repositories may not use it."
+        "summary": "How many iPhones at once, how many GB of its disk, whether on battery, and which repositories may not use it."
       }
     },
     "/api/v1/mac/{action}": {
