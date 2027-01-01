@@ -611,7 +611,7 @@ func TestPortsOfTheMac(t *testing.T) {
 	}
 	c := exec.Command("python3", "-c", bothSides, must(filepath.Abs("..")), w.web.URL, id, secret, b.key)
 	out, err := c.CombinedOutput()
-	if err != nil || strings.Count(string(out), "fine") != 6 {
+	if err != nil || strings.Count(string(out), "fine") != 7 {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
@@ -651,6 +651,11 @@ with socket.create_connection(("127.0.0.1", shown), 5) as c:
     c.sendall(b"large"); n = 0; began = time.time()
     while data := c.recv(65536): n += len(data)
     print("fine" if n == 3_000_000 else "bad", n, "bytes in", round(time.time() - began, 2), "s, and its end")
+free = socket.create_server(("127.0.0.1", 0)); other = free.getsockname()[1]; free.close()
+mac.ports[other] = "show"; mac.tunnels["show", other] = b.Tunnel(mac, other, 7); mac.listen(other)
+second = mymac.Side(one, other, server(b"second: "), 7)
+got = [says(p, b"x")[0] for p in (shown, other) * 5]
+print("fine" if got == [b"session: x", b"second: x"] * 5 else "bad %s" % got, "two tunnels, and each has its own")
 asks = socket.create_server(("127.0.0.1", 0)); at = asks.getsockname()[1]
 def door():
     while True: threading.Thread(target=side.pipe.dials, args=(asks.accept()[0], there), daemon=True).start()

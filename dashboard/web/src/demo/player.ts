@@ -47,6 +47,10 @@ export const wide = () => window.matchMedia("(min-width: 56.25rem)").matches;
 const really = (ms: number) => new Promise<void>((done) => real.setTimeout(done, ms));
 const rest = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
 
+/** A phone on its side asks to be turned, and nothing is seen of the journey: it waits. (It would not find its way
+ * either: a large one is laid out as a computer then.) */
+const SIDE = "(orientation: landscape) and (min-width: 540px) and (max-height: 500px) and (pointer: coarse)";
+
 export class Player {
   playing: Playing | undefined;
   parts: Part[] = [];
@@ -62,7 +66,15 @@ export class Player {
   private asked = 0;
   private world: World | undefined;
 
-  constructor(private readonly on: Stage) {}
+  constructor(private readonly on: Stage) {
+    const side = window.matchMedia(SIDE);
+    let waits = false;
+    side.addEventListener("change", () => {
+      if (side.matches ? !this.playing || this.playing.held : !waits) return;
+      waits = side.matches;
+      this.stand(waits);
+    });
+  }
 
   private say(change: Partial<Playing>): void {
     this.playing = { journey: 0, step: 0, held: false, going: false, ...this.playing, ...change };

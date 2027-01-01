@@ -10,8 +10,9 @@ import (
 
 // A pipe between a session and the owner's Mac (docs/mac.md): a port here is a port there, whatever is spoken over it.
 // Neither can be called, so both ask here, with what they have to say and for what the other said. What is in it is
-// theirs (ci/standards_ci/pipe.py and mac/bridge.py say what); here are only two heaps of letters, which are gone when
-// this program ends. Each answer names the heap, so both sides notice when it is another one.
+// theirs (`Pipe` in mac/bridge.py, which both use, says what); here are only two heaps of letters, which are gone when
+// this program ends. Each answer names the heap, so both sides notice when it is another one. A tunnel has its own, by
+// the number of its work (`of`); without one it is the pipe all tunnels of a session had together.
 
 const (
 	pipeLetter = 1 << 20
@@ -27,7 +28,7 @@ type pipe struct {
 	last    time.Time
 }
 
-// Pipes are all of them, by their line.
+// Pipes are all of them, by their line, and the work that has one of its own.
 type Pipes struct {
 	mu  sync.Mutex
 	all map[string]*pipe
@@ -73,6 +74,13 @@ func (s *Server) linePipe(w http.ResponseWriter, r *http.Request) {
 	if mine < 0 {
 		plain(w, 404, "there is no such session, or not any more")
 		return
+	}
+	if of := r.URL.Query().Get("of"); of != "" {
+		if n, err := strconv.Atoi(of); err != nil || n < 1 {
+			plain(w, 400, "of is the number of a piece of work")
+			return
+		}
+		id += "/" + of
 	}
 	letter, err := io.ReadAll(http.MaxBytesReader(w, r.Body, pipeLetter))
 	if err != nil {

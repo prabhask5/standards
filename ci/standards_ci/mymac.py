@@ -244,176 +244,61 @@ def run(root: Path, words: list[str], serve: int = 0, files: bool = True, waits:
     return code(got)
 
 
-class Tunnels:
-    """All tunnels of a checkout. There is one pipe between it and the Mac, and whoever reads from it gets what is for
-    any of them: so one of their processes has this end of it and serves them all. The others are written down beside
-    it, and when that one ends, the next has it within a second."""
-
-    def __init__(self, one: hired.One):
-        self.one, self.at, self.mine, self.side, self.ended = one, one.file.with_suffix(".tunnels"), None, None, False
-        self.at.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.lock = open(self.at / "held", "w")
-
-    def all(self) -> list[dict]:
-        found = []
-        for f in sorted(self.at.glob("*.json")):
-            try:
-                is_ = json.loads(f.read_text())
-                os.kill(is_["pid"], 0)
-            except ProcessLookupError:  # (it was killed, and could not say that it ends)
-                f.unlink(missing_ok=True)
-            except (OSError, ValueError, KeyError):
-                continue
-            else:
-                found.append({**is_, "file": f})
-        return found
-
-    def port(self, word: str, there: int) -> dict | None:
-        return next((t for t in self.all() if (t["word"], t["there"]) == (word, there)), None)
-
-    def begin(self, word: str, there: int, here: int) -> None:
-        self.mine = self.at / f"{secrets.token_hex(8)}.json"
-        new = self.mine.with_suffix(".new")
-        new.write_text(json.dumps({"word": word, "there": there, "here": here, "pid": os.getpid()}))
-        new.replace(self.mine)  # (whoever reads it meanwhile never finds half of it)
-        self.holds()
-        threading.Thread(target=self.waits, daemon=True).start()
-        until = time.monotonic() + 10
-        while word == "open" and not self.mine.with_suffix(".up").exists():
-            if time.monotonic() > until:
-                raise hired.Refused(f"port {here} could not be opened here")
-            time.sleep(0.05)
-
-    def holds(self) -> bool:
-        try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return False
-        self.side = Side(self)
-        return True
-
-    def waits(self) -> None:
-        while not self.ended and not self.side:
-            time.sleep(0.5)
-            if not self.ended:
-                self.holds()
-
-    def end(self) -> None:
-        self.ended = True
-        if self.mine:
-            self.mine.unlink(missing_ok=True)
-            self.mine.with_suffix(".up").unlink(missing_ok=True)
-        if self.side:
-            self.side.end()
-        self.lock.close()
-
-
 class Side:
-    """This end of the pipe, as the Mac's sessions are the other (bridge.Pipe)."""
+    """This end of a tunnel, as the Mac has the other (bridge.Tunnel). `of` is the number of its work, by which its pipe
+    goes; a Mac from before that has one pipe for all tunnels of a checkout."""
 
-    def __init__(self, of: Tunnels):
+    def __init__(self, one: hired.One, there: int, here: int, of: int = 0):
         b = bridge()
-        self.hand, self.ended, self.ports, self.pipe, self.bridge, self.of = threading.RLock(), False, self, None, self, of
-        self.home, self.one, self.doors = self, of.one, {}
-        self.dashboard, self.asks, self.leaves = b.Dashboard(of.one.is_["dashboard"], of.one.is_["secret"]), 0, False
+        self.hand, self.ended, self.ports, self.pipe, self.bridge, self.of = threading.RLock(), False, {there: "open"}, None, self, of
+        self.here = here
+        self.home, self.one = b.Dashboard(one.is_["dashboard"], one.is_["secret"]), one
         self.pipe = b.Pipe(self, 1)
-        self.pipe.next = secrets.randbelow(1 << 30)  # (the Mac may still have calls of whoever had this end before)
-        for what in (self.beats, self.listens):
-            threading.Thread(target=what, daemon=True).start()
+        threading.Thread(target=self.beats, daemon=True).start()
 
     def at(self, x: str) -> str:
-        return f"/hooks/machines/{self.one.is_['id']}{x}"
+        return f"/hooks/machines/{self.one.is_['id']}{x}" + (f"&of={self.of}" if self.of else "")
 
-    def call(self, method: str, path: str, *a, **kw):
-        """What the pipe asks of the dashboard, and how many of its questions have no answer yet."""
-        waits = "wait=" in path
-        self.asks += waits
-        try:
-            return self.dashboard.call(method, path, *a, **kw)
-        finally:
-            self.asks -= waits
-
-    def get(self, there: int) -> str | None:
-        """What the pipe asks of its ports: whether the Mac may call this one."""
-        return "open" if not self.leaves and self.of.port("show", there) else None
-
-    def where(self, there: int) -> int:
-        return (self.of.port("show", there) or {"here": 0})["here"]
+    def where(self, _: int) -> int:
+        return self.here
 
     def beats(self) -> None:
         while not self.ended:
             self.pipe.put(0, "p")
             time.sleep(20)
 
-    def listens(self) -> None:
-        """The ports of the Mac's servers that are to be had here."""
-        while not self.ended:
-            wanted = {t["here"]: t for t in self.of.all() if t["word"] == "open"}
-            for here in [h for h in self.doors if h not in wanted]:
-                bridge().hangs_up(self.doors.pop(here))
-            for here, t in wanted.items():
-                if here not in self.doors:
-                    try:
-                        self.doors[here] = socket.create_server(("127.0.0.1", here))
-                    except OSError:
-                        continue
-                    threading.Thread(target=self.door, args=(self.doors[here], t["there"]), daemon=True).start()
-                t["file"].with_suffix(".up").touch()
-            time.sleep(0.2)
 
-    def door(self, listens: socket.socket, there: int) -> None:
-        while True:
-            try:
-                c, _ = listens.accept()
-            except OSError:
-                return
-            threading.Thread(target=self.pipe.dials, args=(c, there), daemon=True).start()
-
-    def sends(self) -> None:
-        with self.pipe.hand:
-            data = bytes(self.pipe.out)
-            self.pipe.out.clear()
-        if data:
-            with contextlib.suppress(bridge().Bad, bridge().Gone):
-                self.dashboard.call("POST", self.at("/pipe?put=1"), data)
-
-    def end(self) -> None:
-        """The last question to the dashboard has to have its answer: left open, it may stay so on the way there long after
-        this process is gone, and take a letter that is for whoever has this end next. So the Mac is called at a port
-        nobody has, which it says no to at once."""
-        self.leaves = self.ended = True  # (before that is sent: its answer is the last one that is waited for)
-        for n in list(self.pipe.calls):  # (the Mac would keep them open for nobody)
-            self.pipe.put(n, "x")
-        self.pipe.put((self.pipe.next + 1) * 2 + 1, "o", b"0")
-        self.sends()
-        until = time.monotonic() + 5
-        while self.asks and time.monotonic() < until:
-            time.sleep(0.02)
-        self.sends()  # (what came with it for others is refused, and not left without a word)
-        for s in self.doors.values():
-            bridge().hangs_up(s)
+def alone(one: hired.One, word: str, there: int):
+    """A port has one tunnel of a checkout at a time. macOS and Linux let go of the lock with the process, however it ends."""
+    one.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    held = open(one.file.with_suffix(".ports"), "a")
+    try:
+        fcntl.lockf(held, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, there + (1 << 16 if word == "open" else 0))
+    except OSError:
+        held.close()
+        raise hired.Refused(f"`{word}` runs already for port {there} of the Mac, from this checkout: stop that one first, or take another port with --at") from None
+    return held
 
 
 def shares(root: Path, word: str, port: int, at: int = 0) -> int:
     """show: a port here is one there, for as long as this runs. open: a server's port there is one here."""
     if why := bridge().wrong([word, str(port)]):
         raise hired.Refused(why)
-    signal.signal(signal.SIGINT, signal.default_int_handler)  # (a shell lets what it starts in the background ignore it)
+    signal.signal(signal.SIGINT, signal.default_int_handler)  # (a shell has what it starts in the background ignore it)
     signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
-    one = session(root)
-    if word == "show" and not bridge().answers(port):
-        raise hired.Refused(f"nothing answers at localhost:{port} here: start it first")
-    there, here = (at or port, port) if word == "show" else (port, at or port)
-    tunnels = Tunnels(one)
-    if had := tunnels.port(word, there):
-        raise hired.Refused(f"another tunnel of this checkout has port {there} of the Mac already, for port {had['here']} here (process {had['pid']})")
-    if word == "open":
-        try:
-            socket.create_server(("127.0.0.1", here)).close()
-        except OSError as e:
-            raise hired.Refused(f"port {here} cannot be had here ({e.strerror}): take another one with --at") from None
-    n = begins(one, [word, str(there)], serve=there)
+    n, side, listens, held = 0, None, None, None
     try:
+        one = session(root)
+        if word == "show" and not bridge().answers(port):
+            raise hired.Refused(f"nothing answers at localhost:{port} here: start it first")
+        there, here = (at or port, port) if word == "show" else (port, at or port)
+        held = alone(one, word, there)
+        if word == "open":
+            try:
+                listens = socket.create_server(("127.0.0.1", here))
+            except OSError as e:
+                raise hired.Refused(f"port {here} cannot be had here ({e.strerror}): take another one with --at") from None
+        n = begins(one, [word, str(there)], serve=there, pipe=True)
         while True:  # (it says its port once it is open)
             got = one.ask("GET", f"/work/{n}?from=0&wait={hired.WAIT}&place=x", timeout=hired.WAIT + 30)
             if got["came"]:
@@ -421,22 +306,34 @@ def shares(root: Path, word: str, port: int, at: int = 0) -> int:
             if got["output"]:
                 break
         one.keep(waiting=None)
-        tunnels.begin(word, there, here)
+        side = Side(one, there, here, n if b"pipe" in base64.b64decode(got["output"]) else 0)
         if word == "show":
             print(f"http://localhost:{there} on the Mac and in its iPhone is port {here} here, until this is stopped", flush=True)
         else:
+            def door():
+                with contextlib.suppress(OSError):
+                    while True:
+                        c, _ = listens.accept()
+                        threading.Thread(target=side.pipe.dials, args=(c, there), daemon=True).start()
+            threading.Thread(target=door, daemon=True).start()
             print(f"http://localhost:{here} here is port {there} on the Mac, until this is stopped", flush=True)
         came = ended(one, n)
         say(f"standards: {came.get('says') or 'it was ended on the Mac'}")
         return 3
     except KeyboardInterrupt:
+        say("standards: stopping, and telling the Mac")
         return 0
     finally:
-        tunnels.end()
-        try:
-            one.work(do="stop", of=n)
-        except (hired.Lost, hired.Refused):
-            pass
+        if side:
+            side.ended = True
+        if listens:
+            listens.close()
+        with contextlib.suppress(hired.Lost, hired.Refused, KeyboardInterrupt):  # (pressed again, it ends without that)
+            if n:
+                one.keep(waiting=None)
+                one.work(do="stop", of=n)
+        if held:
+            held.close()
 
 
 def opens(root: Path, step: str, still: bool, picture: str) -> int:
