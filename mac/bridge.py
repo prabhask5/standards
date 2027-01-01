@@ -57,6 +57,7 @@ AXE = ("2.4.1", "https://github.com/cameroncooke/AXe/releases/download/v2.4.1/AX
 WAIT = 20             # seconds a question for work may stay open
 IDLE = 10 * 60        # an iPhone nobody used for so long is turned off
 NEW = 60 * 60         # between two looks for a new version
+UNUSED = 2 * 60       # a session without a command for so long can go, where room is needed
 MOST = 88_000_000     # bytes of a picture or recording
 PIECE = 256 * 1024
 UP = 120              # seconds a server may take until it answers
@@ -883,6 +884,16 @@ def try_app(udid):
 # ---- A session ------------------------------------------------------------------------------------
 
 
+def phone(udid):
+    return os.path.join(HOME, "Library/Developer/CoreSimulator/Devices", udid)
+
+
+def weighs(*folders):
+    """GB of the disk."""
+    size = told("/usr/bin/du", "-sk", *folders, limit=300)
+    return sum(int(line.split()[0]) for line in size.splitlines() if line.split()[0].isdigit()) / 1024 ** 2
+
+
 def remove(folder):
     """A folder, also where a tool made parts of it read-only, as Go and npm do."""
     if os.path.islink(folder):
@@ -1078,6 +1089,7 @@ class Session:
         self.running, self.servers, self.ports, self.listens, self.died = {}, {}, {}, {}, {}
         self.udid, self.name, self.on, self.used, self.since, self.shows = bridge.phones.get(id_, ""), "", False, 0.0, 0.0, ""
         self.signals, self.pipe, self.ended, self.watched = True, None, False, False
+        self.asked, self.taking = time.time(), 0  # when a command was last there, and how many are
 
     def at(self, x):
         return self.bridge.home.line(self.id, x)
@@ -1090,6 +1102,8 @@ class Session:
     def take(self, x):
         """Does a piece of work and says what came of it."""
         began, code, says = time.monotonic(), 1, ""
+        with self.hand:
+            self.taking += 1
         try:
             if x["do"] == "take":
                 code = self.files(x)
@@ -1108,6 +1122,9 @@ class Session:
             return
         except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
             code, says = 1, f"{type(e).__name__}: {e}"[:1000]
+        finally:
+            with self.hand:
+                self.taking, self.asked = self.taking - 1, time.time()
         self.bridge.tells()
         try:
             self.bridge.home.call("POST", self.at(f"/came/{x['n']}"), json.dumps({"code": code, "seconds": round(time.monotonic() - began, 2), "says": says}).encode())
@@ -1221,7 +1238,7 @@ class Session:
                 break
         if not self.running:
             sweep(self.folder)
-        return (code if code >= 0 else 128 - code), ""
+        return (code if code >= 0 else 128 - code), getattr(p, "why", "")
 
     def fetches(self, x, paths):
         """Files of the session's own copy, packed behind the lock: a link in it leads nowhere else."""
@@ -1325,6 +1342,9 @@ class Session:
         for q in list(self.servers.values()):  # (one that waits for the signal to come back)
             if getattr(q, "off", False) and getattr(q, "n", None) == n:
                 q.over = True
+
+    def weighs(self):
+        return weighs(self.folder, self.git, self.app, *([phone(self.udid)] if self.udid else []), *scratch("standards-" + self.id[:8]))
 
     def finish(self):
         """All of it goes: whatever runs, the iPhone, the folder."""
@@ -1969,6 +1989,7 @@ class Bridge:
         self.version = hashlib.sha256(open(os.path.abspath(__file__), "rb").read()).hexdigest()[:7]
         self.app_holds, self.tried, self.checks, self.trouble, self.do, self.checking = None, {"at": now(), "ways": 0, "worked": []}, [], "", "", True
         self.facts, self.ours, self.awake, self.changed, self.newer = {}, 0.0, None, threading.Event(), False
+        self.full, self.goes, self.left, self.measured = False, [], 0, 0.0
         self.npm, self.github = Door(NPM), Door(GITHUB)
 
     def apps_on(self):
@@ -1983,8 +2004,13 @@ class Bridge:
         found = best(all_, json.loads(sim("list", "-j", "devicetypes"))["devicetypes"]) if all_ else None
         self.facts = {"chip": told("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"), "macos": told("/usr/bin/sw_vers", "-productVersion"), "memory": round(memory, 1),
                       "xcode": " ".join(told("/usr/bin/xcodebuild", "-version").split("\n")[0].split()[1:]), "ios": found[1]["version"] if found else ""}
-        size = told("/usr/bin/du", "-sk", AT, *(os.path.join(HOME, "Library/Developer/CoreSimulator/Devices", u) for u in [*self.phones.values(), (read("base.json", {}) or {}).get("udid", "none")]), limit=300)
-        self.ours = round(sum(int(line.split()[0]) for line in size.splitlines() if line.split()[0].isdigit()) / 1024 ** 2, 1)
+        self.measures()
+
+    def measures(self):
+        """What of the disk is standards', in GB. Copies that share their blocks count whole, so it is less in truth."""
+        self.left, self.measured = shutil.disk_usage(HOME).free, time.time()
+        self.ours = round(weighs(AT, *(phone(u) for u in [*self.phones.values(), (read("base.json", {}) or {}).get("udid", "none")]),
+                                 *(os.path.join(at, n) for at in scratch("") if os.path.isdir(at) for n in os.listdir(at) if n.startswith("standards-"))), 1)
 
     def says(self):
         battery, power = -1, told("/usr/bin/pmset", "-g", "batt")
@@ -1996,7 +2022,7 @@ class Bridge:
         used = (pages.get("Pages active", 0) + pages.get("Pages wired down", 0) + pages.get("Pages occupied by compressor", 0)) * unit
         with self.hand:
             phones = [{"line": s.id, "name": s.name, "shows": s.shows, "since": stamp(s.since)} for s in self.sessions.values() if s.on]
-        return {"version": self.version, **self.facts, "used": round(used, 1), "load": round(min(100, os.getloadavg()[0] / (os.cpu_count() or 1) * 100)), "free": round(shutil.disk_usage(HOME).free / 1e9), "ours": self.ours,
+        return {"version": self.version, **self.facts, "used": round(used, 1), "load": round(min(100, os.getloadavg()[0] / (os.cpu_count() or 1) * 100)), "free": round(shutil.disk_usage(HOME).free / 1e9), "ours": self.ours, "full": self.full, "goes": self.goes,
                 "battery": battery, "plugged": battery < 0 or "AC Power" in power, "list": [w for w in LIST if w in self.allowed], "wants": [w for w in LIST if w not in self.allowed], "apps": self.apps_on(),
                 "trouble": self.trouble, "do": self.do, "tried": self.tried, "checks": self.checks, "checking": self.checking, "phones": phones}
 
@@ -2284,8 +2310,50 @@ class Bridge:
         for n in os.listdir(path("tools")) if os.path.isdir(path("tools")) else []:
             if time.time() - os.path.getatime(path("tools", n)) > 7 * 86400:
                 remove(path("tools", n))
-        self.look()
+        self.measures()
         self.tells()
+
+    def makes_room(self):
+        """No more of the disk than the owner allows: what nobody uses goes, the oldest first. A session is over once the
+        dashboard has heard of it, and its copy goes with that. Where all of it is in use, what fills it is stopped."""
+        most = self.set.get("disk") or 0
+        if not most:
+            return
+        if self.ours > most:
+            log(f"{self.ours} GB are over the {most} that standards may take")
+            self.cleans()
+        with self.hand:
+            all_ = sorted(self.sessions.values(), key=lambda s: s.asked)
+        over, goes, soon = self.ours - most, [], False
+        for s in all_:
+            if over > 0 and not s.taking and not s.on:
+                if time.time() - s.asked > UNUSED:
+                    goes.append(s.id)
+                    over -= s.weighs()
+                else:
+                    soon = True
+        if over > 0 and not goes and not any(s.taking for s in all_):  # (they are fetched again when somebody needs them)
+            tools = path("tools")
+            for n in os.listdir(tools) if os.path.isdir(tools) else []:
+                with tools_lock:
+                    remove(os.path.join(tools, n))
+            self.measures()
+        elif over > 0 and not goes and not soon:
+            at_work = [s for s in all_ if any(not isinstance(p, threading.Event) for p in list(s.running.values()))]
+            for s in sorted(at_work, key=lambda s: -s.weighs())[:1]:
+                for n, p in list(s.running.items()):
+                    if not isinstance(p, threading.Event):
+                        p.why = f"stopped: with it standards took {self.ours} GB of the Mac's disk, and its owner allows {most}"
+                        log(f"{s.repo}: {p.why}")
+                        s.stop(n)
+        full = self.ours > most and not goes
+        if (full, goes) != (self.full, self.goes):
+            self.full, self.goes = full, goes
+            self.tells()
+
+    def grown(self):
+        """How much fuller the disk is than when it was last measured, in GB: asking that costs nothing."""
+        return (self.left - shutil.disk_usage(HOME).free) / 1024 ** 3
 
     def keeps(self):
         """The trials at the start, and then what is done every minute."""
@@ -2293,7 +2361,7 @@ class Bridge:
         self.check(whole=fresh)
         if not self.trouble:
             open(path("checked"), "w").close()
-        looked = measured = time.time()
+        looked, most = time.time(), None
         while True:
             time.sleep(15)
             for s in list(self.sessions.values()):
@@ -2301,9 +2369,16 @@ class Bridge:
                     log(f"{s.repo}: its iPhone had nothing to do for ten minutes, and is turned off")
                     s.turn_off()
             busy = self.busy()
-            if time.time() - measured > 600:
-                measured = time.time()
+            since, new, allowed = time.time() - self.measured, self.grown(), self.set.get("disk") or float("inf")
+            if since > 600:
                 self.look()
+            elif self.ours > allowed and since > 30 or new > 0.2 and self.ours + new > allowed * 0.9:
+                self.measures()
+            else:
+                since = 0
+            if since or most != allowed:
+                most = allowed
+                self.makes_room()
             if time.time() - looked > NEW and not self.newer:
                 looked = time.time()
                 try:

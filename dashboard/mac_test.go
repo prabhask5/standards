@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -380,6 +381,72 @@ func TestTheMacsOwnLine(t *testing.T) {
 	}
 	if g := b.next(); len(g.Sessions) != 1 || g.Sessions[0] != two {
 		t.Errorf("%+v", g.Sessions)
+	}
+}
+
+// No more of its disk than the owner allows: the Mac says whose copy has to go, and that nothing new fits.
+func TestTheRoomOnTheMac(t *testing.T) {
+	w := signedIn(t)
+	b := w.aMac()
+	set := func(body string) (out MacPage, code int) {
+		code, _ = w.ask("PUT", "mac/settings", json.RawMessage(body), &out)
+		return
+	}
+	if g := b.next(); g.Set.Disk != macDisk {
+		t.Errorf("it begins with %d GB", g.Set.Disk)
+	}
+	if m, code := set(`{"phones":2,"off":[],"disk":40}`); code != 200 || m.Set.Disk != 40 {
+		t.Errorf("%d %+v", code, m.Set)
+	}
+	if m, _ := set(`{"phones":3,"off":[]}`); m.Set.Disk != 40 || m.Set.Phones != 3 {
+		t.Errorf("an app that knows of no limit changed it: %+v", m.Set)
+	}
+	for _, bad := range []string{"1", "-5", "5000"} {
+		if _, code := set(`{"phones":2,"off":[],"disk":` + bad + `}`); code != 400 {
+			t.Errorf("%s GB: %d", bad, code)
+		}
+	}
+	one, his := w.onMac("alex/atlas")
+	two, hers := w.onMac("alex/harbor")
+	w.wants(one, his, "npm", "test")
+	w.wants(two, hers, "npm", "test")
+	work := b.next().Work
+	for _, x := range work {
+		if x.Line == one {
+			b.came(x, 0)
+		}
+	}
+	b.says.Goes = []string{one, two}
+	b.next()
+	if g := b.next(); !slices.Equal(g.Sessions, []string{two}) {
+		t.Errorf("who is at work stays, and the other goes: %v", g.Sessions)
+	}
+	b.says.Goes, b.says.Full = nil, true
+	b.next()
+	n, _ := w.wants(two, hers, "npm", "build")
+	if g := b.next(); n == 0 || len(g.Work) != 0 {
+		t.Errorf("it began with no room: %+v", g.Work)
+	}
+	var log MacLog
+	w.ask("GET", "mac/log", nil, &log)
+	said := ""
+	for _, e := range log.Entries {
+		if e.Event != nil {
+			said += e.Event.Repo + " " + e.Event.Text + "\n"
+		}
+		if e.Waits != nil {
+			said += strings.Join(e.Waits.For, " ") + "\n"
+		}
+	}
+	for _, want := range []string{"alex/atlas Its copy went, to make room", "Its 40 GB are full", "the 40 GB that standards may take there are full"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("%q is not in\n%s", want, said)
+		}
+	}
+	b.says.Full = false
+	b.next()
+	if g := b.next(); len(g.Work)+len(b.next().Work) > 1 {
+		t.Errorf("%+v", g.Work)
 	}
 }
 
