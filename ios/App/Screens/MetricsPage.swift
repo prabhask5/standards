@@ -520,11 +520,15 @@ private struct BandChart: View {
 private struct TargetsChart: View {
   let it: Numbers
   private static let names = [
-    "Checks at once", "Lint and unit tests", "Services, browsers, images", "Virtual machines",
+    "At once", "Lint and unit tests", "Services, browsers, images", "Virtual machines",
   ]
   var body: some View {
     Card("Against the targets", "When each group of suites has answered on a pull request") {
       VStack(spacing: 14) {
+        if it.tiers.isEmpty {
+          Text("No pull request’s run has been measured yet. Its suites are, once one has ended.")
+            .type(14).foregroundStyle(Paint.soft)
+        }
         ForEach(it.tiers, id: \.tier) { tier in
           VStack(alignment: .leading, spacing: 6) {
             HStack {

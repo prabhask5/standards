@@ -16,8 +16,12 @@ struct LockPage: View {
   @State private var isOpening = false
   @State private var away = false
   @State private var misses = 0
+  /// The keys stay away until Face ID has looked.
+  @State private var hasLooked = false
 
-  private var looks: Bool { lock.face == .looks || lock.face == .knew }
+  private var looks: Bool {
+    lock.face == .looks || lock.face == .knew || lock.usesFace && lock.hasFace && !hasLooked
+  }
 
   var body: some View {
     ZStack(alignment: .bottom) {
@@ -48,7 +52,10 @@ struct LockPage: View {
       .animation(.easeOut(duration: 0.38), value: isOpening)
       if looks, !isOpening {
         Color.clear.contentShape(.rect)
-          .onTapGesture { lock.useKeys() }
+          .onTapGesture {
+            hasLooked = true
+            lock.useKeys()
+          }
           .accessibilityLabel("Face ID looks. Shows the keys.")
           .accessibilityAddTraits(.isButton)
       }
@@ -99,6 +106,7 @@ struct LockPage: View {
     guard lock.usesFace, phase == .active, !isOpening, !waits else { return }
     typing.clear()
     await lock.look("It opens standards.")
+    hasLooked = true
   }
 
   private func goes() async {

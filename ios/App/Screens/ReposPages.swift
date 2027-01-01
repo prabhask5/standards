@@ -192,6 +192,10 @@ struct RepoPage: View {
 
   // MARK: Its suites
 
+  private static let tiers = [
+    "At once", "On every pull request", "On every pull request", "On main and at night", "At night",
+  ]
+
   private func suites(_ it: Repo) -> some View {
     Part("Suites") {
       Box {
@@ -206,7 +210,7 @@ struct RepoPage: View {
         ForEach(it.suites) { one in
           Row(
             one.name,
-            [["At once", "On every pull request", "On main and at night", "At night"][min(max(one.tier, 0), 3)]],
+            [Self.tiers[min(max(one.tier, 0), 4)]],
             go: { desk.turn(to: .tests) }
           ) {
           } end: {

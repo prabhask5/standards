@@ -9,8 +9,8 @@ struct LogPage: View {
   let name: String
   @Environment(Desk.self) private var desk
   @Environment(\.screen) private var screen
-  @State private var lines: [LogText.Line] = []
-  @State private var isReady = false
+  @Environment(\.keyboard) private var keyboard
+  @State private var log: LogText?
   @State private var find = ""
   @State private var found: [Int] = []
   @State private var at = 0
@@ -37,11 +37,11 @@ struct LogPage: View {
         }
       }
       .padding(.horizontal, 16).padding(.top, screen.top + 3).padding(.bottom, 10)
-      if isReady, !lines.isEmpty {
-        if page.value?.cut == true {
+      if let log, !log.lines.isEmpty {
+        if log.isCut {
           Foot("Only its end: the log is longer than what GitHub gives out at once.").padding(.bottom, 8)
         }
-        list
+        list(log)
       } else if page.value?.text.isEmpty == true || page.isGone {
         VStack(spacing: 14) {
           Nothing("There is no log", "GitHub has none of this job, or keeps it no longer.")
@@ -59,33 +59,30 @@ struct LogPage: View {
     .ignoresSafeArea(.container)
     .holds(page)
     .task(id: page.at) {
-      guard let text = page.value?.text else { return }
-      let new = await LogText.read(text)
-      let isFirst = lines.isEmpty
-      lines = new
-      isReady = true
+      guard let value = page.value else { return }
+      let isFirst = log == nil
+      log = await LogText.read(value)
       if isFirst { place.scrollTo(edge: .bottom) }
     }
-    .task(id: [find, "\(lines.count)"]) {
+    .task(id: [find, "\(log?.lines.count ?? 0)"]) {
       try? await Task.sleep(for: .milliseconds(120))
       guard !Task.isCancelled else { return }
       let now = find
-      found = now.count < 2 ? [] : await LogText.find(now, in: lines)
+      found = now.count < 2 ? [] : log?.find(now) ?? []
       at = 0
       if let first = found.first { place.scrollTo(id: first, anchor: .center) }
     }
   }
 
-  private var list: some View {
+  private func list(_ log: LogText) -> some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
-        ForEach(lines) { line in
+        ForEach(log.lines) { line in
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("\(line.id + 1)").font(.system(size: 10.5, design: .monospaced))
               .foregroundStyle(Paint.soft).frame(width: 40, alignment: .trailing)
               .accessibilityHidden(true)
-            Text(line.text).font(.system(size: 12.5, design: .monospaced))
-              .foregroundStyle(line.isError ? Paint.danger : Paint.ink)
+            written(line).font(.system(size: 12.5, design: .monospaced))
               .textSelection(.enabled)
               .frame(maxWidth: .infinity, alignment: .leading)
           }
@@ -100,10 +97,20 @@ struct LogPage: View {
     }
     .scrollPosition($place)
     .defaultScrollAnchor(.bottom, for: .initialOffset)
-    .overlay(alignment: .bottom) { tools.padding(.bottom, 98) }
+    .overlay(alignment: .bottom) { tools(log).padding(.bottom, max(98, keyboard + 12)) }
   }
 
-  private var tools: some View {
+  private func written(_ line: LogText.Line) -> Text {
+    switch line.kind {
+    case .error: Text(line.text).foregroundStyle(Paint.danger)
+    case .warning: Text(line.text).foregroundStyle(Paint.caution)
+    case .heading: Text(line.text).bold().foregroundStyle(Paint.ink)
+    case .command: Text(line.text).foregroundStyle(Paint.link)
+    case .plain: line.pieces.reduce(Text(verbatim: "")) { Text("\($0)\($1.look)") }
+    }
+  }
+
+  private func tools(_ log: LogText) -> some View {
     GlassEffectContainer(spacing: 10) {
       HStack(spacing: 10) {
         HStack(spacing: 6) {
@@ -124,10 +131,10 @@ struct LogPage: View {
         }
         .padding(.horizontal, 14).frame(height: 46)
         .glassEffect(.regular.tint(Glass.sheet).interactive(), in: .capsule)
-        if let error = lines.last(where: \.isError) {
+        if let error = log.error {
           RoundKey("exclamationmark.triangle", "To the error") {
             Feel.play(.tick, .relay)
-            withAnimation(Move.into) { place.scrollTo(id: error.id, anchor: .center) }
+            withAnimation(Move.into) { place.scrollTo(id: error, anchor: .center) }
           }
         }
         RoundKey("arrow.down.to.line", "To the end") {
@@ -146,26 +153,22 @@ struct LogPage: View {
   }
 }
 
-nonisolated enum LogText {
-  struct Line: Identifiable, Sendable {
-    let id: Int
-    let text: String
-    let isError: Bool
+/// A terminal's eight colours, which can be read by night and by day.
+extension LogText.Piece {
+  var look: Text {
+    let it = isBold ? Text(text).bold() : Text(text)
+    return it.foregroundStyle(paint.opacity(isFaint ? 0.65 : 1))
   }
-  /// Without the moments GitHub writes before each line, and without colours for a terminal.
-  @concurrent static func read(_ text: String) async -> [Line] {
-    let moment = #/^\u{FEFF}?\d{4}-\d\d-\d\dT[\d:.]+Z ?/#
-    let colour = #/\u{1B}\[[0-9;]*[A-Za-z]/#
-    return text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { i, raw in
-      var line = raw.replacing(moment, with: "").replacing(colour, with: "")
-      let isError = line.hasPrefix("##[error]")
-      for word in ["##[error]", "##[group]", "##[endgroup]", "##[warning]", "##[command]"]
-      where line.hasPrefix(word) { line = line.dropFirst(word.count) }
-      return Line(id: i, text: String(line), isError: isError)
+  private var paint: Color {
+    switch colour {
+    case .red: Paint.danger
+    case .green: Paint.clear
+    case .yellow: Paint.caution
+    case .blue: Paint.link
+    case .magenta: Paint.word
+    case .cyan: Paint.type
+    default: Paint.ink
     }
-  }
-  @concurrent static func find(_ words: String, in lines: [Line]) async -> [Int] {
-    lines.filter { $0.text.localizedCaseInsensitiveContains(words) }.map(\.id)
   }
 }
 

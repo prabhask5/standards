@@ -606,6 +606,9 @@ struct Entry: View {
   var says: String?
   var wrong: String?
   var done: () -> Void = {}
+  @FocusState private var types: Bool
+  @Environment(\.reveal) private var reveal
+  @Namespace private var place
 
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
@@ -622,6 +625,7 @@ struct Entry: View {
       .foregroundStyle(Paint.ink).tint(Paint.link)
       .autocorrectionDisabled(secret || mono)
       .textInputAutocapitalization(secret || mono ? .never : .sentences)
+      .focused($types)
       .submitLabel(.done)
       .onSubmit(done)
       .padding(.horizontal, 16).padding(.vertical, lines > 1 ? 12 : 4)
@@ -639,6 +643,8 @@ struct Entry: View {
       }
     }
     .padding(.horizontal, 20).padding(.bottom, 16)
+    .id(place)
+    .onChange(of: types) { if types { reveal(place) } }
   }
   private var prompt: Text { Text(hint).foregroundStyle(Paint.idle) }
 }
@@ -647,13 +653,17 @@ struct Entry: View {
 struct Copied: View {
   let words: String
   let name: String
+  /// It stays on this iPhone's own clipboard, and goes from it after two minutes.
+  let secret: Bool
   @Environment(Desk.self) private var desk
-  init(_ words: String, _ name: String) { (self.words, self.name) = (words, name) }
+  init(_ words: String, _ name: String, secret: Bool = false) {
+    (self.words, self.name, self.secret) = (words, name, secret)
+  }
   var body: some View {
     HStack(spacing: 8) {
       Text(words).mono(13).foregroundStyle(Paint.ink).lineLimit(2).truncationMode(.middle)
         .frame(maxWidth: .infinity, alignment: .leading)
-      Button { desk.copy(words) } label: {
+      Button { desk.copy(words, secret: secret) } label: {
         Image(systemName: "doc.on.doc").font(.system(size: 16, weight: .semibold))
           .foregroundStyle(Paint.ink).frame(width: 44, height: 44).contentShape(.rect)
       }

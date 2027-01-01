@@ -15,6 +15,7 @@ struct ConnectPage: View {
   @State private var found: Door.Found?
   @State private var away = false
   @State private var sinks = false
+  @Environment(\.keyboard) private var keyboard
   @FocusState private var at: Field?
   private enum Field { case address, token }
   private enum Says: Equatable {
@@ -35,7 +36,7 @@ struct ConnectPage: View {
       .foregroundStyle(Paint.ink)
       .padding(22)
       .glassEffect(.regular.tint(Glass.sheet), in: .rect(cornerRadius: 42, style: .continuous))
-      .padding(.horizontal, 10).padding(.bottom, 10)
+      .padding(.horizontal, 10).padding(.bottom, max(10, keyboard + 8))
       .offset(y: sinks ? 620 : 0)
       .animation(Move.leave, value: sinks)
     }
@@ -64,7 +65,11 @@ struct ConnectPage: View {
           .textInputAutocapitalization(.never).autocorrectionDisabled()
           .focused($at, equals: which)
           .submitLabel(which == .address ? .next : .go)
-          .onSubmit { at = which == .address ? .token : nil }
+          .onSubmit {
+            // (asked again, also where nothing was changed since the last answer)
+            if which == .token { Task { await tries() } }
+            at = which == .address ? .token : nil
+          }
           .padding(.horizontal, 16).frame(minHeight: 50)
           .background(Paint.sunk.opacity(0.7), in: .rect(cornerRadius: 18, style: .continuous))
           .overlay {

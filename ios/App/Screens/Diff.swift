@@ -79,7 +79,7 @@ private struct FileView: View {
       }
     }
     .task(id: isOpen ? file.patch : "") {
-      if isOpen, lines.isEmpty { lines = await Patch.read(file.patch, name: file.filename) }
+      if isOpen, lines.isEmpty { lines = await Patch.read(file) }
     }
   }
 }
@@ -138,37 +138,26 @@ nonisolated enum Patch {
     let long: Int
   }
 
-  @concurrent static func read(_ patch: String, name: String) async -> [Line] {
-    var (old, new) = (0, 0)
-    var all: [Line] = []
+  @concurrent static func read(_ file: Core.File) async -> [Line] {
     let hash = ["py", "sh", "yml", "yaml", "toml", "rb", "Dockerfile"].contains {
-      name.hasSuffix($0)
+      file.filename.hasSuffix($0)
     }
-    for raw in patch.split(separator: "\n", omittingEmptySubsequences: false) {
-      let first = raw.first
-      if first == "@" {
-        let n = raw.split(separator: " ").dropFirst().prefix(2).map {
-          Int($0.dropFirst().split(separator: ",").first ?? "") ?? 0
+    return await Diff.read(file).lines.map { line in
+      let code = line.text.replacingOccurrences(of: "\t", with: "    ")
+      let number = (line.kind == .removed ? line.old : line.new).map(String.init) ?? ""
+      let kind: Kind =
+        switch line.kind {
+        case .added: .added
+        case .removed: .removed
+        case .head, .note: .head
+        case .same: .same
         }
-        if n.count == 2 { (old, new) = (n[0], n[1]) }
-        var text = AttributedString(String(raw))
-        text.foregroundColor = Paint.soft
-        all.append(Line(id: all.count, kind: .head, number: "", text: text, long: raw.count))
-        continue
-      }
-      let code = String(raw.dropFirst()).replacingOccurrences(of: "\t", with: "    ")
-      let kind: Kind = first == "+" ? .added : first == "-" ? .removed : .same
-      let number = first == "\\" ? "" : "\(kind == .removed ? old : new)"
-      if first != "\\" {
-        if kind != .added { old += 1 }
-        if kind != .removed { new += 1 }
-      }
-      var text = AttributedString(kind == .added ? "+ " : kind == .removed ? "− " : "  ")
+      var text = AttributedString(
+        kind == .head ? code : kind == .added ? "+ " : kind == .removed ? "− " : "  ")
       text.foregroundColor = Paint.soft
-      text.append(coloured(code, hash: hash))
-      all.append(Line(id: all.count, kind: kind, number: number, text: text, long: code.count + 2))
+      if kind != .head { text.append(coloured(code, hash: hash)) }
+      return Line(id: line.id, kind: kind, number: number, text: text, long: code.count + 2)
     }
-    return all
   }
 
   private static let words: Set<String> = [

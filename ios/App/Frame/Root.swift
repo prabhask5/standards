@@ -36,11 +36,12 @@ struct Root: View {
         } else {
           inside(size)
         }
-        IsleView(isle: desk.isle)
+        if !desk.lock.isLocked, !isCovered { IsleView(isle: desk.isle) }
       }
       .frame(width: size.width, height: size.height)
       .offset(y: -edges.top)
       .environment(\.screen, size)
+      .environment(\.keyboard, keyboard)
     }
     .ignoresSafeArea(.keyboard)
     .environment(desk)
@@ -74,6 +75,15 @@ struct Root: View {
       .offset(y: recedes && !calm ? 12 : 0)
       .animation(.timingCurve(0.32, 0.72, 0, 1, duration: 0.5), value: recedes)
       .accessibilityHidden(recedes || locked || hasConnect || desk.choosing != nil)
+      .disabled(locked)
+      .railwayStands(recedes || locked || hasConnect)
+      .onChange(of: locked) {
+        // what has the keys would go on taking them under the lock
+        if locked {
+          UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+      }
     SaidView(said: desk.said, over: keyboard > 60 ? keyboard + 16 : desk.leaves.isEmpty ? 34 : 98)
     Sheets()
     if let what = desk.choosing {
@@ -131,7 +141,8 @@ struct Root: View {
 
   /// With a lock nothing is seen in the switcher. While iOS asks for a face the lock's own page is there.
   private var isCovered: Bool {
-    phase != .active && desk.lock.isOn && !desk.lock.isLocked && desk.lock.face == .no
+    phase != .active && !desk.lock.isLocked && desk.lock.face == .no
+      && (desk.lock.isOn || desk.hidesInSwitcher)
   }
 }
 

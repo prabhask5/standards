@@ -50,6 +50,8 @@ import Wire
   /// A passcode is being looked at: a moment, for it is slow on purpose.
   private(set) var isLooking = false
   private var kept: Kept?
+  /// There is a passcode, and it could not be read yet.
+  private(set) var isBroken = false
 
   @ObservationIgnored private let vault: any Vault
   @ObservationIgnored private let key: String
@@ -67,7 +69,9 @@ import Wire
     self.biometry = biometry
     let found = vault.data(for: key).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) }
     kept = found
-    isLocked = found != nil
+    // (a keychain that cannot be read is no open door: the app remembers that there was a lock)
+    isBroken = found == nil && UserDefaults.standard.bool(forKey: "\(key).is-on")
+    isLocked = found != nil || isBroken
   }
 
   var isOn: Bool { kept != nil }
@@ -119,6 +123,8 @@ import Wire
   func switchOff() {
     guard vault.set(nil, for: key) else { return }
     kept = nil
+    isBroken = false
+    UserDefaults.standard.set(false, forKey: "\(key).is-on")
     isLocked = false
     face = .no
   }
@@ -159,6 +165,11 @@ import Wire
 
   /// Whether it is the right one. It does not open by itself: the picture has its ending first.
   func enter(_ code: String) async -> Answer {
+    if kept == nil, isBroken {
+      kept = vault.data(for: key).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) }
+      guard kept != nil else { return .wrong }
+      isBroken = false
+    }
     guard let now = kept else { return .right }
     guard rests == nil, !isLooking else { return .rests }
     isLooking = true
@@ -197,6 +208,7 @@ import Wire
   @discardableResult private func keep(_ new: Kept) -> Bool {
     guard let data = try? JSONEncoder().encode(new), vault.set(data, for: key) else { return false }
     kept = new
+    if key == "lock" { UserDefaults.standard.set(true, forKey: "\(key).is-on") }
     return true
   }
 

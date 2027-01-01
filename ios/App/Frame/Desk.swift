@@ -2,6 +2,7 @@ import Core
 import Foundation
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 import Wire
 
 /// What is on the screen and over it: where one is, what is asked, what is said. Every page has it from the environment.
@@ -141,6 +142,8 @@ final class Desk {
     let line: String
     let typing: Typing
     let look: (String) async -> Void
+    /// What was typed is on its way.
+    var isAsking = false
     init(_ title: String, _ line: String, digits: Int, look: @escaping (String) async -> Void) {
       (self.title, self.line, self.look) = (title, line, look)
       typing = Typing(digits: digits)
@@ -165,8 +168,25 @@ final class Desk {
   func asks(_ title: String, _ line: String, _ verb: String, yes: @escaping () -> Void) {
     asks(.sure(Question(title: title, line: line, verb: verb, yes: yes)))
   }
-  /// *Stay*, a tap beside it, or pulled down. Nothing was sent.
-  func closes() { if over != nil { withAnimation(Move.leave) { over = nil } } }
+  /// *Stay*, a tap beside it, pulled down, or another page comes. A passcode that is on its way with its request cannot
+  /// be called off any more: the sheet stays until there is an answer.
+  @discardableResult func closes() -> Bool {
+    guard let it = over else { return true }
+    if case .keypad(let ask) = it, ask.isAsking { return false }
+    withAnimation(Move.leave) { over = nil }
+    return true
+  }
+  /// The answer is there.
+  func ends(_ ask: Ask) {
+    ask.isAsking = false
+    if case .keypad(let it) = over, it.id == ask.id { closes() }
+  }
+  /// Who is connected, shown with the passcode, for as long as its pages are open.
+  var agents: [AgentLine]?
+  /// Something is on the screen that no picture of the app switcher may have.
+  var hidesInSwitcher = false
+  /// Widgets, activities and shortcuts.
+  @ObservationIgnored weak var outside: Outside?
   /// A passcode is being chosen, over everything.
   var choosing: Chooses?
   enum Chooses: Identifiable {
@@ -184,8 +204,14 @@ final class Desk {
   let isle = Isle()
 
   func done(_ words: String) { said.say(.done(words)) }
-  func copy(_ text: String) {
-    UIPasteboard.general.string = text
+  func copy(_ text: String, secret: Bool = false) {
+    if secret {
+      UIPasteboard.general.setItems(
+        [[UTType.plainText.identifier: text]],
+        options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(120)])
+    } else {
+      UIPasteboard.general.string = text
+    }
     Feel.play(.tap, .relay)
     done("Copied.")
   }

@@ -97,14 +97,14 @@ extension Desk {
   private func proves<A>(
     _ deed: Deed<A>, done: String?, undo: (() -> Void)?, then: (@MainActor (A) -> Void)?
   ) {
-    prove { [weak self] passcode, close in
+    prove { [weak self] passcode, ends in
       guard let self else { return nil }
       let outcome = await dash.press(deed.with(passcode: passcode))
       switch outcome {
       case .wrongPasscode: return .wrong
       case .wait(let seconds): return .rests(Date().addingTimeInterval(Double(seconds)))
       default:
-        close()
+        ends()
         finish(outcome, of: deed, done: done, undo: undo, then: then)
         return nil
       }
@@ -113,15 +113,19 @@ extension Desk {
 
   enum NotThat { case wrong, rests(Date) }
   /// `look` says what was wrong with what was typed, or closes the sheet.
-  func prove(_ look: @escaping (_ passcode: String, _ close: () -> Void) async -> NotThat?) {
+  func prove(_ look: @escaping (_ passcode: String, _ ends: () -> Void) async -> NotThat?) {
     let digits = dash.page(.session).value?.digits ?? 6
-    var mine: Ask?
+    weak var mine: Ask?
     let ask = Ask(
       "The dashboard’s passcode", "It is asked each time, and not kept on this iPhone.",
       digits: max(digits, 6)
     ) { [weak self] typed in
-      guard let self, let ask = mine else { return }
-      let wrong = await look(typed) { self.closes() }
+      // one that was called off sends nothing
+      guard let self, let ask = mine, case .keypad(let it) = over, it.id == ask.id, !ask.isAsking
+      else { return }
+      ask.isAsking = true
+      let wrong = await look(typed) { self.ends(ask) }
+      ask.isAsking = false
       switch wrong {
       case .wrong:
         Feel.play(.error, .brake)
@@ -130,7 +134,7 @@ extension Desk {
         Feel.play(.error, .brake)
         ask.typing.fail("")
         ask.typing.rests = until
-      case nil: mine = nil
+      case nil: break
       }
     }
     mine = ask

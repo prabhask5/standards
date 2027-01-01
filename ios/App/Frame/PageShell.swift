@@ -13,6 +13,10 @@ extension EnvironmentValues {
   @Entry var leaf = 0
   /// Whether the page is the one that is looked at. What moves on and on rests otherwise.
   @Entry var seen = true
+  /// How much of the screen the keyboard takes.
+  @Entry var keyboard = 0.0
+  /// A field that is typed into is brought over the keyboard.
+  @Entry var reveal: @MainActor (AnyHashable) -> Void = { _ in }
 }
 
 /// What the round button at a page's right has.
@@ -45,7 +49,7 @@ struct Page<Hero: View, Under: View, Content: View>: View {
 
   @Environment(Desk.self) private var desk
   @Environment(\.leaf) private var leaf
-  @Environment(\.seen) private var seen
+  @Environment(\.keyboard) private var keyboard
   @Environment(\.screen) private var screen
   @Environment(\.dynamicTypeSize) private var type
   @State private var at = ScrollPosition(edge: .top)
@@ -67,6 +71,18 @@ struct Page<Hero: View, Under: View, Content: View>: View {
   private var picture: Double { high == 0 ? 0 : type.isAccessibilitySize ? 230 : high }
 
   var body: some View {
+    ScrollViewReader { way in
+      scroll.environment(\.reveal) { field in
+        Task {
+          // (the keyboard is on its way)
+          try? await Task.sleep(for: .milliseconds(280))
+          withAnimation(.smooth(duration: 0.25)) { way.scrollTo(field, anchor: .center) }
+        }
+      }
+    }
+  }
+
+  private var scroll: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         if picture > 0 {
@@ -85,7 +101,7 @@ struct Page<Hero: View, Under: View, Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .readsOver(reads)
       }
-      .padding(.bottom, 126)
+      .padding(.bottom, max(126, keyboard + 30))
     }
     .scrollPosition($at)
     .scrollIndicators(.hidden)
