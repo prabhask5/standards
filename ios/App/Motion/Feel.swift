@@ -62,7 +62,7 @@ nonisolated private func tone(
   _ wave: Piece.Wave = .sine
 ) -> Piece { .tone(from: from, to: to, at: at, long: long, loud: loud, wave: wave) }
 /// Brass: five tones, the higher the shorter.
-nonisolated private func bell(_ f: Double, _ at: Double, _ loud: Double, _ long: Double) -> [Piece]
+nonisolated private func brass(_ f: Double, _ at: Double, _ loud: Double, _ long: Double) -> [Piece]
 {
   [(1, 1), (2.02, 0.5), (2.76, 0.34), (4.1, 0.2), (5.4, 0.1)].map { k, a in
     tone(f * k, f * k, at, long / k.squareRoot(), loud * a)
@@ -80,9 +80,9 @@ nonisolated extension Sound {
         noise(0, 0.05, 0.8, 900, 2), tone(180, 70, 0, 0.16, 0.5, .triangle),
         noise(0.055, 0.09, 0.9, 420, 1.5), tone(96, 48, 0.055, 0.26, 0.7),
       ]
-    case .bell: bell(988, 0, 0.22, 1.1)
-    case .bells: bell(988, 0, 0.2, 1.1) + bell(1319, 0.13, 0.22, 1.4)
-    case .stop: bell(494, 0, 0.2, 0.5) + bell(466, 0.16, 0.2, 0.7)
+    case .bell: brass(988, 0, 0.22, 1.1)
+    case .bells: brass(988, 0, 0.2, 1.1) + brass(1319, 0.13, 0.22, 1.4)
+    case .stop: brass(494, 0, 0.2, 0.5) + brass(466, 0.16, 0.2, 0.7)
     case .joint:
       [
         tone(110, 60, 0, 0.07, 0.5), noise(0, 0.03, 0.35, 700, 1),
