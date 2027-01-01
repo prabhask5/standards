@@ -45,7 +45,8 @@ const LEFT = "standards-demo-left";
 /** From here on the page has a side bar, and the bar of the demo stands in the middle. */
 /** A phone on its side is none: there it asks to be turned, and what is under that stays as it was. */
 export const wide = () =>
-  window.matchMedia("(min-width: 56.25rem) and (min-height: 501px), (min-width: 56.25rem) and (pointer: fine)").matches;
+  window.matchMedia("(min-width: 56.25rem) and (min-height: 501px), (min-width: 56.25rem) and (pointer: fine), (min-width: 1000px)")
+    .matches;
 const really = (ms: number) => new Promise<void>((done) => real.setTimeout(done, ms));
 const rest = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
 

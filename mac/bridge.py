@@ -1146,6 +1146,7 @@ class Session:
         self.folder, self.git, self.app = path("sessions", id_), path("git", id_), path("apps", id_)
         self.hand, self.fingers = threading.RLock(), threading.Lock()
         self.running, self.servers, self.ports, self.listens, self.died, self.tunnels = {}, {}, {}, {}, {}, {}
+        self.stopped = set()
         self.udid, self.name, self.on, self.used, self.since, self.shows = bridge.phones.get(id_, ""), "", False, 0.0, 0.0, ""
         self.signals, self.pipe, self.ended, self.watched = True, None, False, False
         self.asked, self.taking = time.time(), 0  # when a command was last there, and how many are
@@ -1358,7 +1359,10 @@ class Session:
                 self.pipe = Pipe(self)
             pipe = tunnel.pipe if tunnel else self.pipe
         pipe.said = time.time()
-        stop = self.running[x["n"]] = threading.Event()
+        with self.hand:  # (it may have been told to stop before it began)
+            stop = self.running[x["n"]] = threading.Event()
+            if x["n"] in self.stopped:
+                stop.set()
         try:
             self.says(x, f"localhost:{p}{' pipe' if tunnel else ''}\n")
             while not stop.wait(1) and not self.ended and time.time() - pipe.said < QUIET:  # (whoever holds the other end says so every 20 s)
@@ -1406,7 +1410,9 @@ class Session:
             hangs_up(s)
 
     def stop(self, n):
-        p = self.running.get(n)
+        with self.hand:
+            p = self.running.get(n)
+            self.stopped.add(n)
         if isinstance(p, threading.Event):
             p.set()
         elif p:

@@ -613,7 +613,9 @@ func TestPortsOfTheMac(t *testing.T) {
 	var got struct{ N int }
 	w.line("POST", "/hooks/machines/"+id+"/work", secret, Work{Do: "mac", Args: []string{"show", "5001"}, Pipe: true}, &got)
 	other, _ := w.wants(id, secret, "show", "5002")
-	for _, of := range []string{fmt.Sprint(other), "1000", "0", "-1", "x", ""} {
+	var give struct{ N int }
+	w.line("POST", "/hooks/machines/"+id+"/work", secret, Work{Do: "give", Paths: []string{"a"}, Pipe: true}, &give)
+	for _, of := range []string{fmt.Sprint(other), fmt.Sprint(give.N), "1000", "0", "-1", "x", ""} {
 		if code, _ := w.line("POST", "/hooks/machines/"+id+"/pipe?put=1&of="+of, secret, []byte("x"), nil); code != 404 {
 			t.Errorf("of=%q has a pipe: %d", of, code)
 		}

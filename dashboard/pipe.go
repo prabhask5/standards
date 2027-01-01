@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -66,11 +67,17 @@ func (p *pipe) drops(side int) {
 	p.heaps[side], p.first[side] = p.heaps[side][1:], p.first[side]+1
 }
 
-// tunnel says whether a piece of work is one, and goes on.
+// tunnel says whether a piece of work is one, and goes on. Only the last tunnels of a session have a pipe: nobody needs
+// more at once, and each may hold some megabytes here.
 func (l *line) tunnel(n int) bool {
-	for _, x := range l.all {
-		if x.N == n {
-			return x.Pipe && x.came == nil
+	const most = 32
+	had := 0
+	for _, x := range slices.Backward(l.all) {
+		if !x.Pipe || x.came != nil || x.Do != "mac" || len(x.Args) != 2 || x.Args[0] != "show" && x.Args[0] != "open" {
+			continue
+		}
+		if had++; x.N == n || had == most {
+			return x.N == n
 		}
 	}
 	return false

@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import random
 import signal
 import socket
 import struct
@@ -345,17 +346,35 @@ class Post(http.server.BaseHTTPRequestHandler):
             elif "/said/" in at:
                 self.said[int(at.rsplit("/", 1)[1])] = letter.decode()
             elif at.endswith("/pipe"):
-                pipe = self.pipes.setdefault(dict(a.partition("=")[::2] for a in asks.split("&")).get("of", ""), {"mac": [], "here": []})
+                asks = dict(a.partition("=")[::2] for a in asks.split("&"))
+                pipe = self.pipes.setdefault(asks.get("of", ""), {"mac": [], "here": [], "first": {"mac": 0, "here": 0}, "came": {"mac": 0, "here": 0}})
+                number = int(asks.get("letter", 0))
                 if len(letter) > 1 << 20:
                     code = 413
                 elif "put" in asks:
-                    pipe["here" if mine == "mac" else "mac"].append(letter)
+                    if not number or number > pipe["came"][mine]:
+                        pipe["here" if mine == "mac" else "mac"].append(letter)
+                        pipe["came"][mine] = number
                     self.changed.notify_all()
                 else:
+                    had = int(asks["got"]) if asks.get("at") == self.name[0] else 0
+                    while pipe["first"][mine] < had and pipe[mine]:
+                        del pipe[mine][0]
+                        pipe["first"][mine] += 1
                     self.changed.wait_for(lambda: pipe[mine], 1)
-                    out = b"".join(pipe[mine])
-                    pipe[mine].clear()
-        self.answers(out, code)
+                    out, upto = b"".join(pipe[mine]), pipe["first"][mine] + len(pipe[mine])
+                    if "got" not in asks:
+                        pipe[mine].clear()
+                self.turns[0] += 1
+                if self.loses and self.turns[0] % self.loses == 0:  # (it did what was asked, and the answer is cut off)
+                    self.send_response(200)
+                    self.send_header("X-Pipe", self.name[0])
+                    self.send_header("Content-Length", str(len(out) + 9))
+                    self.end_headers()
+                    self.wfile.write(out[:len(out) // 2])
+                    self.close_connection = True
+                    return
+        self.answers(out, code, self.name[0] + (f" {upto}" if "got" in asks and "put" not in asks else ""))
 
     def do_GET(self):
         """How a piece of work stands."""
@@ -365,9 +384,9 @@ class Post(http.server.BaseHTTPRequestHandler):
             said = self.said.get(n, "")
             self.answers(json.dumps({"came": self.came.get(n), "output": base64.b64encode(said.encode()).decode(), "next": len(said), "taken": True}).encode())
 
-    def answers(self, out, code=200):
+    def answers(self, out, code=200, name="one"):
         self.send_response(code)
-        self.send_header("X-Pipe", "one")
+        self.send_header("X-Pipe", name)
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         with contextlib.suppress(OSError):
@@ -381,7 +400,7 @@ class TunnelsSideBySide(unittest.TestCase):
     """Several ports of one checkout at once, with the Mac's own code at the other end."""
 
     def setUp(self):
-        self.post = type("ItsPost", (Post,), {"pipes": {}, "said": {}, "came": {}, "changed": threading.Condition(threading.RLock()), "mac": self})
+        self.post = type("ItsPost", (Post,), {"pipes": {}, "said": {}, "came": {}, "changed": threading.Condition(threading.RLock()), "mac": self, "name": ["one"], "turns": [0], "loses": 0})
         self.old = False  # (a Mac from before tunnels had their own pipe)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.post)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -406,8 +425,11 @@ class TunnelsSideBySide(unittest.TestCase):
             time.sleep(0.02)
 
     def free(self):
-        with socket.create_server(("127.0.0.1", 0)) as s:
-            return s.getsockname()[1]
+        """A port nobody has, and nobody is given by itself before it is used."""
+        while True:
+            port = random.randrange(20_000, 32_000)
+            with contextlib.suppress(OSError), socket.create_server(("127.0.0.1", port)):
+                return port
 
     def says(self, word):
         """A server that answers with its word. Its port."""
@@ -570,6 +592,31 @@ except hired.Refused as e:
         self.mac.stop(first.n)
         self.assertEqual([self.heard(b) for _ in range(5)], ["two"] * 5)
 
+    def test_an_answer_that_is_lost_loses_nothing_and_brings_nothing_twice(self):
+        self.post.loses, a = 3, self.free()
+        self.tunnel("show", a, self.says("m" * 3_000_000 + "end"))
+        said = self.heard(a)
+        self.assertEqual((len(said), said[-4:]), (3_000_003, "mend"))
+
+    def test_a_dashboard_that_begins_anew_in_the_middle_of_much_goes_on_with_the_next_call(self):
+        a = self.free()
+        self.tunnel("show", a, self.says("m" * 9_000_000))
+        self.assertGreater(len(self.heard(a, 500_000)), 0)
+        with self.post.changed:
+            self.post.name[0] = "two"
+            self.post.pipes.clear()
+        for _ in range(4):  # (those that were open are closed, and a new one reaches its server whole)
+            if len(self.heard(a)) == 9_000_000:
+                break
+        else:
+            self.fail("nothing is understood any more")
+
+    def test_one_that_is_told_to_stop_before_it_began_ends(self):
+        a = self.free()
+        self.mac.stop(1)
+        self.on_the_mac("show", a)
+        self.until(lambda: a not in self.mac.ports and 1 not in self.mac.running, "its port stays", 5)
+
     def test_a_server_of_the_mac_is_had_here_beside_a_port_that_is_shown(self):
         theirs, a = self.says("theirs"), self.free()
         self.mac.servers[theirs] = None
@@ -674,7 +721,7 @@ except hired.Refused as e:
         self.assertIn(f"port {taken} cannot be had here", p.stderr.read())
         self.assertEqual(p.stdout.read(), "")
         for at in (99999, -5):
-            self.assertIn("from 1025 to 65535", self.runs("open", 5001, at).stderr.read())
+            self.assertIn(f"--at {at} is no port", self.runs("open", 5001, at).stderr.read())
 
     def test_many_commands_at_once_never_find_half_a_record(self):
         one = mymac.hired.One(self.one.file.parent, "mymac")
@@ -685,9 +732,11 @@ except hired.Refused as e:
         def writes():
             while not stop.is_set():
                 one.keep(called=True)
-        threading.Thread(target=writes, daemon=True).start()
+        writer = threading.Thread(target=writes, daemon=True)
+        writer.start()
         found = [json.loads(one.file.read_text())["id"] for _ in range(300)]
         stop.set()
+        writer.join()
         self.assertEqual(found, ["x"] * 300)
 
     def test_it_says_what_it_waits_for_and_nothing_once_it_is_open(self):
@@ -697,6 +746,16 @@ except hired.Refused as e:
         with contextlib.redirect_stderr(said):
             self.assertEqual(mymac.ended(one, 1, args=["show"], opens=True), {"output": b"x pipe\n"})
         self.assertIn("Your Mac sleeps. You are next", said.getvalue())
+        clock, said = [0.0], io.StringIO()
+        answers = [{"came": None, "output": "", "next": 0, "lost": 0}] * 2 + [{"begun": True, "came": None, "output": "eCBwaXBlCg==", "next": 7, "lost": 0}]
+
+        def slow(*_, **__):
+            clock[0] += 20
+            return answers.pop(0)
+        one.ask = slow
+        with mock.patch.object(mymac.time, "monotonic", lambda: clock[0]), contextlib.redirect_stderr(said):
+            mymac.ended(one, 1, args=["show"], opens=True)
+        self.assertIn("has not answered for 20 s", said.getvalue())
         clock, said = [0.0], io.StringIO()
         answers = [{"begun": True, "came": None, "output": "", "next": 0, "lost": 0}] * 10 + [{"begun": True, "came": {"code": 0}, "output": "", "next": 0, "lost": 0}]
 

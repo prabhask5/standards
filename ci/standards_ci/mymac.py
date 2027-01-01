@@ -141,6 +141,10 @@ def ended(one: hired.One, n: int, out=None, waits: bool = True, args: list[str] 
                 say(f"  {'; '.join(p['for'])}. " + ("You are next" if p["number"] == 1 else f"You are number {p['number']} in line") + ": this waits, and goes on by itself")
         if got.get("place") or got["output"]:
             heard, still = time.monotonic(), 0
+        elif opens:
+            if (quiet := int(time.monotonic() - heard)) >= SILENT * 3 ** still:
+                still += 1
+                say(f"  the Mac has not answered for {quiet} s, and may be asleep: this waits, and goes on by itself")
         elif (args or [])[:1] not in (["show"], ["open"]) and not got["came"] and got.get("begun") and (quiet := int(time.monotonic() - heard)) >= SILENT * 3 ** still:  # (after 15 s, 45 s, 2 minutes, 7 minutes)
             still += 1
             say(f"  at work on the Mac, and quiet for {quiet} s" + (". An iPhone that is off is turned on first, which can take some minutes" if (args or [])[:1] == ["iphone"] else ""))
@@ -300,8 +304,10 @@ def leaves(code: int) -> None:
 
 def shares(root: Path, word: str, port: int, at: int = 0) -> int:
     """show: a port here is one there, for as long as this runs. open: a server's port there is one here."""
-    if why := bridge().wrong([word, str(port)]) or (at and bridge().wrong([word, str(at)])):
+    if why := bridge().wrong([word, str(port)]):
         raise hired.Refused(why)
+    if at and bridge().wrong([word, str(at)]):
+        raise hired.Refused(f"--at {at} is no port that can be had: one from 1025 to 65535")
     signal.signal(signal.SIGINT, signal.default_int_handler)  # (a shell has what it starts in the background ignore it)
     signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
     n, side, listens, held = 0, None, None, []

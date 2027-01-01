@@ -7,6 +7,7 @@ The machine and this command cannot call each other, so both call the dashboard,
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -170,8 +171,13 @@ class One:
         return now if now.get("id") == self.is_.get("id") else {}
 
     def keep(self, **more) -> None:
-        self.is_ = {**(self.reads() or self.is_), **more}
         self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(self.file.parent.with_suffix(".lock"), "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)  # (two that write at once would each leave out what the other wrote)
+            self._keeps(more)
+
+    def _keeps(self, more: dict) -> None:
+        self.is_ = {**(self.reads() or self.is_), **more}
         new = self.file.with_suffix(f".{os.getpid()}-{threading.get_ident()}")  # (whoever reads it meanwhile never finds half of it)
         new.touch(0o600)
         new.write_text(json.dumps(self.is_))
