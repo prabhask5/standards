@@ -18,7 +18,7 @@ struct RailAir {
   float4 sunWay, sunLight, above, below, mist, skyTop, sky;  // skyTop.w: stars
 };
 
-constant uint kArm = 20, kChevron = 21, kLamp = 22, kHead = 16, kSleeper = 25;
+constant uint kArm = 20, kChevron = 21, kLamp = 22, kHead = 14, kSleeper = 25;
 
 static float railBack(float t) {
   float u = saturate(t) - 1;
