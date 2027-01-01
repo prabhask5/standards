@@ -1931,6 +1931,7 @@ export const journeys = (): Journey[] => [
                 w.mac.runs(lamp, `iphone picture ${i + 1}.png`, { state: "passed", seconds: 3, began: ago((91 + i * 3) * 60_000) }, "");
               });
               w.mac.happens("Its iPhone was turned off", "alex/lantern", 80 * 60_000);
+              w.mac.happens("Its copy went, to make room", "alex/lantern", 70 * 60_000);
               w.mac.happens("Awake again, after 7 hours", undefined, 200 * 60_000);
               w.mac.happens("Updated itself to version 4f1c2ab", undefined, 26 * 3_600_000);
             },
@@ -1955,6 +1956,13 @@ export const journeys = (): Journey[] => [
           { tap: () => document.querySelector<HTMLElement>('[aria-label="One more"]') },
           { tap: () => document.querySelector<HTMLElement>('[aria-label="One less"]') },
           inSwitch("Only when plugged in"),
+        ],
+      },
+      {
+        says: "And how much of its disk. What nobody uses goes first.",
+        do: [
+          { tap: () => document.querySelector<HTMLElement>('[aria-label="5 GB more"]') },
+          { tap: () => document.querySelector<HTMLElement>('[aria-label="5 GB less"]') },
         ],
       },
       { says: "iPhone apps have a switch of their own, only at the Mac.", do: { tap: "How" } },
