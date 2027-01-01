@@ -1477,13 +1477,7 @@ class Session:
         late = threading.Timer(40, p.kill)
         late.start()
 
-        def feel(x, y):
-            x, y = round(x), round(y)
-            # (over something large, a field that fills the page, there may be something that floats: that is felt over too)
-            known = there + [c for c in found if c[6] < 120 or c[7] < 90]
-            if not (0 < x < width and 50 < y < height) or (x // 8, y // 8) in felt or any(c[4] <= x <= c[4] + c[6] and c[5] <= y <= c[5] + c[7] for c in known):
-                return
-            felt.add((x // 8, y // 8))
+        def answers_at(x, y):
             p.stdin.write(f"describe-ui --minimal-keys --point {x},{y}\n")
             p.stdin.flush()
             said = p.stdout.readline()
@@ -1493,8 +1487,19 @@ class Session:
             label, value = (str(n.get(k) or "").strip() for k in ("AXLabel", "AXValue"))
             f = n.get("frame") or {}
             if not (label or value) or not f.get("width") or not f.get("height"):
+                return None
+            return (n.get("type") or "Thing", label, value, "", *(round(f.get(k, 0)) for k in ("x", "y", "width", "height")))
+
+        def feel(x, y):
+            x, y = round(x), round(y)
+            # (over something large, a field that fills the page, there may be something that floats: that is felt over too)
+            known = there + [c for c in found if c[6] < 120 or c[7] < 90]
+            if not (0 < x < width and 50 < y < height) or (x // 8, y // 8) in felt or any(c[4] <= x <= c[4] + c[6] and c[5] <= y <= c[5] + c[7] for c in known):
                 return
-            one = (n.get("type") or "Thing", label, value, "", *(round(f.get(k, 0)) for k in ("x", "y", "width", "height")))
+            felt.add((x // 8, y // 8))
+            one = answers_at(x, y)
+            if not one:
+                return
             if not (one[4] - 3 <= x <= one[4] + one[6] + 3 and one[5] - 3 <= y <= one[5] + one[7] + 3):
                 sheet.setdefault(one, []).append((x, y))
                 return
@@ -1533,6 +1538,11 @@ class Session:
                     for px, py in ((x + w + 10, y + h / 2), (x - 10, y + h / 2), (x + w + 30, y + h / 2), (x - 30, y + h / 2), (x + w / 2, y + h + 10), (x + w / 2, y - 10)):
                         if not enough():
                             feel(px, py)
+            # A bar with a few buttons answers each of its points with the nearest of them, so one that was met beside itself
+            # may say its place rightly. Each is asked for in the middle of it: where all of them are there, they are.
+            if sheet and all(answers_at(c[4] + c[6] // 2, c[5] + c[7] // 2) == c for c in sheet):
+                found += [c for c in sheet if c not in found]
+                sheet.clear()
         except (OSError, ValueError):
             pass
         finally:
@@ -1681,7 +1691,11 @@ class Session:
         """A page as an app of the Home Screen, as somebody puts it there: Share, Add to Home Screen, Add. Then it is
         opened from there."""
         self.opens(url)
-        time.sleep(3)  # (its name and its icon come with the page)
+        for _ in range(40):  # (while a page loads, Safari's menu is another one, and becomes this one under the finger)
+            time.sleep(2)
+            seen = {n for c in self.screen()[0] for n in (c[1], c[3])}
+            if "StopButton" not in seen and seen & {"ReloadButton", "MoreMenuButton", "Done"}:
+                break
 
         def asked():  # (what iOS would call it, once it asks for that)
             seen = self.all()  # (a page can have a field, too)
@@ -1714,8 +1728,13 @@ class Session:
             if name:
                 break
             time.sleep(1)
-        self.presses("Add")
-        time.sleep(2)  # (iOS goes to the page of the Home Screen it stands on)
+        for _ in range(5):  # (a tap beside it changes nothing: what is on the screen says whether it was one)
+            self.presses("Add")
+            time.sleep(2)  # (iOS goes to the page of the Home Screen it stands on)
+            if not asked():
+                break
+        else:
+            raise Bad("iOS asks what to call it, and its Add does not take")
         if name:
             try:
                 self.presses(name, wait=6)
@@ -1727,10 +1746,15 @@ class Session:
                     if any(name in c[1:3] for c in self.screen()[0]):
                         break
                 self.presses(name, wait=2)
-            for _ in range(10):  # (it is white until its page has come)
+            for _ in range(20):  # (it is white until its page has come)
                 time.sleep(1)
-                if len({c[1] for c in self.all() if c[1] and c[1] not in (name, "Web")}) > 1:
+                seen = self.all()
+                names = {c[1] for c in seen if c[1]}  # (iOS calls such an app "Web", whatever its name)
+                elsewhere = any(c[3] == "MoreMenuButton" for c in seen) or "Dock" in names and "Web" not in names
+                if not elsewhere and len(names - {name, "Web"}) > 1:
                     break
+            if elsewhere:
+                raise Bad(f"{name} is on the Home Screen, and did not open from there. Tap it: iphone tap {quote(name, ensure_ascii=False)}")
         self.shows = f"{name or url}, from its Home Screen"[:200]
         self.bridge.tells()
         return f"{name} is on the Home Screen, and open from there" if name else "it is on the Home Screen; its name could not be read, so it is not open"
