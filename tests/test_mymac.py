@@ -7,6 +7,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import random
 import signal
@@ -816,6 +817,22 @@ class WhatAPageShows(unittest.TestCase):
         for name, x, y, w, h, *_ in things:
             self.assertTrue(x < got[name][0] + w / 2 < x + w and y < got[name][1] + h / 2 < y + h, f"{name} would be tapped beside it: {got[name]}")
 
+    def test_a_bar_that_answers_with_the_nearest_of_its_buttons(self):
+        """As iOS 27 did at the sheet that asks for an app's name, point by point: each thing says its place rightly, and
+        is answered for what is beside it too. They were taken to be elsewhere, and every tap on Add missed it."""
+        bar = [("Cancel", 20, 82, 36, 36), ("Add to Home Screen", 119, 90, 163, 21), ("Add", 326, 82, 56, 36)]
+        areas = [("Cancel", 0, 82, 111, 50), ("Add to Home Screen", 112, 82, 176, 50), ("Add", 289, 82, 113, 50)]
+        fake = AXE.replace("THINGS", repr(areas))
+        frames = {n: dict(zip(("x", "y", "width", "height"), at)) for n, *at in bar}
+        fake = re.sub(r'"frame": dict.*(?=\} if at else)', lambda _: f'"frame": {frames!r}[at[0]]', fake)
+        with tempfile.TemporaryDirectory() as d:
+            axe = Path(d, "axe")
+            axe.write_text(fake)
+            axe.chmod(0o755)
+            with mock.patch.object(bridge, "axe", lambda: str(axe)):
+                got = {c[1]: c[4:] for c in bridge.Session.pages(types.SimpleNamespace(udid="FAKE"), [("Application", "Safari", "", "", 0, 0, 402, 874)])}
+        self.assertEqual(got, {n: tuple(at) for n, *at in bar})
+
     def test_nothing_is_nothing(self):
         self.assertEqual(self.read(), [])
 
@@ -833,13 +850,14 @@ class Start(unittest.TestCase):
 class ToTheHomeScreen(unittest.TestCase):
     """A page with its keyboard up, as Feed is: put away, it may come back."""
 
-    def walk(self, *screens):
+    def walk(self, *screens, adds=1, opens=True, loads=0, app=("Print it", "Paper")):
         """What was pressed, where each press finds the next of these screens."""
-        left, pressed = [*screens, ["Add"], ["Feed"]], []
+        left, pressed, loading = [*screens, *[["Add"]] * adds, ["Feed"]], [], [True] * loads
         s = bridge.Session(types.SimpleNamespace(phones={}, tells=lambda: None), "one")
 
         def presses(*names, wait=20):
             here = left.pop(0)
+            self.assertFalse(loading, "its menu was opened before the page was there")
             it = next((n for n in names if n in here), None)
             if not it:
                 raise bridge.Bad(f"{names[0]} is not on the screen")
@@ -847,7 +865,13 @@ class ToTheHomeScreen(unittest.TestCase):
             return it
 
         s.presses, s.opens = presses, lambda url: None
-        s.all = lambda: [("TextField", "", "Feed", ""), ("Button", "Add", "", "")] if "Add to Home Screen" in pressed and "Add" not in pressed else [("Button", "Print it", "", ""), ("Button", "Paper", "", "")]
+        s.screen = lambda: ([("Button", "Close", "", "StopButton" if loading and loading.pop() else "ReloadButton")], "")
+
+        def shows():
+            if "Add to Home Screen" in pressed and pressed.count("Add") < adds:
+                return [("TextField", "", "Feed", ""), ("Button", "Add", "", "")]
+            return [("Application", "Web", "", ""), *(("Button", n, "", "") for n in app)] if opens else [("Button", "Feed", "", ""), ("Button", "Maps", "", ""), ("Group", "Dock", "", "")]
+        s.all = shows
         with mock.patch.object(bridge.time, "sleep"):
             self.assertIn("Feed is on the Home Screen", s.to_home("https://example.com"))
         return pressed
@@ -860,6 +884,22 @@ class ToTheHomeScreen(unittest.TestCase):
 
     def test_it_comes_back_over_the_menu(self):
         self.assertEqual(self.walk(["MoreMenuButton"], ["Done"], ["Done"], ["MoreMenuButton"], ["Share"], ["Add to Home Screen"])[:4], ["MoreMenuButton", "Done", "MoreMenuButton", "Share"])
+
+    def test_a_page_that_loads_is_waited_for(self):
+        self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], loads=5)
+
+    def test_an_add_that_did_not_take_is_pressed_again(self):
+        self.assertEqual(self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], adds=3).count("Add"), 3)
+        with self.assertRaisesRegex(bridge.Bad, "its Add does not take"):
+            self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], adds=9)
+
+    def test_one_that_did_not_open_is_not_said_to_be(self):
+        with self.assertRaisesRegex(bridge.Bad, "did not open from there"):
+            self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], opens=False)
+
+    def test_an_app_that_shows_little_or_has_a_dock_is_open(self):
+        for app in (["404"], ["Dock", "Ship"], []):
+            self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], app=app)
 
     def test_a_page_safari_does_not_add_is_said(self):
         with self.assertRaisesRegex(bridge.Bad, "MoreMenuButton is not on the screen"):
