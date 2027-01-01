@@ -43,9 +43,16 @@ const JOURNEY_MS = 1900;
 const FADE_MS = 220;
 const LEFT = "standards-demo-left";
 /** From here on the page has a side bar, and the bar of the demo stands in the middle. */
-export const wide = () => window.matchMedia("(min-width: 56.25rem)").matches;
+/** A phone on its side is none: there it asks to be turned, and what is under that stays as it was. */
+export const wide = () =>
+  window.matchMedia("(min-width: 56.25rem) and (min-height: 501px), (min-width: 56.25rem) and (pointer: fine), (min-width: 1000px)")
+    .matches;
 const really = (ms: number) => new Promise<void>((done) => real.setTimeout(done, ms));
 const rest = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
+
+/** A phone on its side asks to be turned, and nothing is seen of the journey: it waits, as it does where somebody
+ * stopped it. Asked at every turn, and whenever a journey begins. */
+const SIDE = "(orientation: landscape) and (min-width: 540px) and (max-height: 500px) and (pointer: coarse)";
 
 export class Player {
   playing: Playing | undefined;
@@ -62,7 +69,11 @@ export class Player {
   private asked = 0;
   private world: World | undefined;
 
-  constructor(private readonly on: Stage) {}
+  constructor(private readonly on: Stage) {
+    window.matchMedia(SIDE).addEventListener("change", () => {
+      if (this.playing) this.stands();
+    });
+  }
 
   private say(change: Partial<Playing>): void {
     this.playing = { journey: 0, step: 0, held: false, going: false, ...this.playing, ...change };
@@ -118,6 +129,9 @@ export class Player {
     if (!this.playing.going) hold(is);
     this.say({ held: is });
   }
+  private stands() {
+    hold(window.matchMedia(SIDE).matches || (this.playing?.held === true && !this.playing.going));
+  }
   /** Ends it, and leaves one where one is. */
   stop(): void {
     if (!this.playing) return;
@@ -166,6 +180,7 @@ export class Player {
     if (!last()) return;
     const w = (this.world = this.on.anew(j));
     this.hurries(true);
+    this.stands();
     await hand.rest();
     const took = (this.took[j.id] = [] as number[]);
     for (let i = 0; i < j.steps.length; i++) {
@@ -213,7 +228,7 @@ export class Player {
     this.goal = undefined;
     this.began = watched();
     this.on.changed();
-    if (this.playing.held) hold(true);
+    this.stands();
     await rest(FADE_MS);
   }
 }

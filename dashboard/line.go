@@ -73,6 +73,7 @@ type Work struct {
 	Vars  map[string]string `json:"vars,omitempty"`  // what the command finds in its environment
 	Stays bool              `json:"stays,omitempty"` // it waits also where nobody asks for it
 	Front time.Time         `json:"front,omitzero"`
+	Pipe  bool              `json:"pipe,omitempty"` // whoever asks knows that a tunnel has a pipe of its own (pipe.go)
 }
 
 // Came is how a piece of work ended.

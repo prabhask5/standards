@@ -23,6 +23,7 @@ import {
 import { Reading } from "./loading";
 import words from "./words.json";
 import { app } from "./worker";
+import { narrow } from "./width";
 
 export const short = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1);
 
@@ -937,13 +938,13 @@ export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: S
   const from = Math.min(...jobs.map((j) => at(j.queued)));
   const to = Math.max(from + 60_000, ...jobs.map((j) => at(j.ended)));
   const rowH = tall ? 22 : 9;
-  const narrow = window.innerWidth < 900;
-  const left = tall ? (narrow ? 90 : 150) : 0;
-  const W = narrow ? 360 : 1000;
+  const small = narrow();
+  const left = tall ? (small ? 90 : 150) : 0;
+  const W = small ? 360 : 1000;
   const x = (t: number) => left + ((t - from) / (to - from)) * (W - left);
   const H = jobs.length * rowH;
   const minutes = (to - from) / 60_000;
-  const step = [1, 2, 5, 10, 15, 30, 60].find((s) => minutes / s <= (narrow ? 4 : 8)) ?? 120;
+  const step = [1, 2, 5, 10, 15, 30, 60].find((s) => minutes / s <= (small ? 4 : 8)) ?? 120;
   return (
     <svg
       class={(W - left) / ((to - from) / 1000) < SEEN ? "line slow" : "line"}
@@ -962,7 +963,7 @@ export function Line({ jobs: all, of, live, tall = false }: { jobs: Job[]; of: S
           <g key={j.id} class={`is-${stands}`}>
             {tall && (
               <text x="0" y={y + 4} style={{ fill: "var(--ink)" }}>
-                {cut(jobName(j.name), narrow ? 14 : 22)}
+                {cut(jobName(j.name), small ? 14 : 22)}
               </text>
             )}
             <line class="wait" x1={x(at(j.queued))} x2={x(start)} y1={y} y2={y} />

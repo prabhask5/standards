@@ -7,6 +7,7 @@ The machine and this command cannot call each other, so both call the dashboard,
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -160,11 +162,33 @@ class One:
     def at(self) -> str:
         return f"{self.is_['dashboard']}/hooks/machines/{self.is_['id']}"
 
+    def reads(self) -> dict:
+        """What lies there now, if it is still of this one: another command may have written since."""
+        try:
+            now = json.loads(self.file.read_text())
+        except (OSError, ValueError):
+            return {}
+        return now if now.get("id") == self.is_.get("id") else {}
+
     def keep(self, **more) -> None:
-        self.is_.update(more)
         self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.file.touch(0o600)
-        self.file.write_text(json.dumps(self.is_))
+        with open(self.file.parent.with_suffix(".lock"), "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)  # (two that write at once would each leave out what the other wrote)
+            self._keeps(more)
+
+    def _keeps(self, more: dict) -> None:
+        self.is_ = {**(self.reads() or self.is_), **more}
+        new = self.file.with_suffix(f".{os.getpid()}-{threading.get_ident()}")  # (whoever reads it meanwhile never finds half of it)
+        new.touch(0o600)
+        new.write_text(json.dumps(self.is_))
+        new.replace(self.file)
+
+    def waited(self, n: int) -> None:
+        """A command that waited has its turn, or is over. One of somebody else that waits goes on waiting."""
+        if (self.reads().get("waiting") or {}).get("n") == n:
+            self.keep(waiting=None)
+        elif (self.is_.get("waiting") or {}).get("n") == n:
+            self.is_ = {**self.is_, "waiting": None}
 
     @property
     def title(self) -> str:

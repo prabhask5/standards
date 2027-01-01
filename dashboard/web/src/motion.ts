@@ -2,6 +2,7 @@
 // can be interrupted by the next thing, and is left out for whoever asked the device for less motion.
 
 import { useLayoutEffect } from "preact/hooks";
+import { narrow } from "./width";
 
 let hurried = false;
 /** Nothing moves for a while: the demo goes to one of its steps. */
@@ -10,7 +11,6 @@ export const hurries = () => hurried;
 export const still = () => hurried || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** Whether a page is on its way. */
 export const underWay = () => !!now;
-const narrow = () => window.matchMedia("(max-width: 56.24rem)").matches;
 /** As iOS moves a page: fast at first, and a long way to rest. */
 export const EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 

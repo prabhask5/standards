@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import ctypes
 import hashlib
+import http.client
 import json
 import os
 import plistlib
@@ -57,6 +58,7 @@ AXE = ("2.4.1", "https://github.com/cameroncooke/AXe/releases/download/v2.4.1/AX
 WAIT = 20             # seconds a question for work may stay open
 IDLE = 10 * 60        # an iPhone nobody used for so long is turned off
 NEW = 60 * 60         # between two looks for a new version
+QUIET = 90            # a tunnel of which nothing was heard for so long is over
 UNUSED = 2 * 60       # a session without a command for so long can go, where room is needed
 MOST = 88_000_000     # bytes of a picture or recording
 PIECE = 256 * 1024
@@ -224,7 +226,7 @@ class Dashboard:
                     raise Gone(said) from None
                 if e.code < 500 and e.code != 429 and said != "404 page not found":  # (that is a proxy's, while the dashboard is replaced)
                     raise Bad(f"the dashboard answered {e.code}: {said}") from None
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.HTTPException):  # (the last: an answer that was cut off)
                 pass
             finally:
                 if isinstance(data, str):
@@ -963,13 +965,16 @@ def hangs_up(c):
 
 class Pipe(threading.Thread):
     """Ports of this Mac and of a session's computer, each as if it were the other's. All of it goes in one stream of
-    letters each way through the dashboard: `number, kind, length`, then as many bytes (ci/standards_ci/pipe.py)."""
+    letters each way through the dashboard: `number, kind, length`, then as many bytes. The session uses this too (ci/standards_ci/mymac.py)."""
 
     def __init__(self, session, side=2):
         super().__init__(daemon=True)
         self.side = side  # (the calls of each side have numbers of their own: even here, odd there)
         self.of, self.hand, self.out, self.said = session, threading.Condition(), bytearray(), time.time()
         self.calls, self.name, self.left, self.next = {}, "", b"", 1
+        # A tunnel's letters have numbers: an answer that is lost on its way is asked for again, and nothing comes twice.
+        self.numbers, self.sent, self.got = hasattr(session, "numbers"), 0, 0
+        self.half = set()  # the calls of which one side has said all it had to
         self.start()
         threading.Thread(target=self.hears, daemon=True).start()
 
@@ -986,12 +991,16 @@ class Pipe(threading.Thread):
             with self.hand:
                 while not self.out and not self.of.ended:
                     self.hand.wait(5)
-                data = bytes(self.out[:900_000])
-                del self.out[:900_000]
+                size = 0
+                while size < len(self.out) and size < 800_000:  # (whole pieces: where the dashboard begins anew, nobody gets the rest of one)
+                    size += 9 + struct.unpack(">I", self.out[size + 5:size + 9])[0]
+                data = bytes(self.out[:size])
+                del self.out[:size]
                 self.hand.notify_all()
             if data:
+                self.sent += 1
                 try:
-                    self.of.bridge.home.call("POST", self.of.at("/pipe?put=1"), data)  # (what comes, comes one way: two answers can pass each other)
+                    self.of.bridge.home.call("POST", self.of.at("/pipe?put=1" + (f"&letter={self.sent}" if self.numbers else "")), data)  # (what comes, comes one way: two answers can pass each other)
                 except (Bad, Gone):
                     return
 
@@ -1003,18 +1012,19 @@ class Pipe(threading.Thread):
                     self.of.pipe = None
                 return
             try:
-                self.came(*self.of.bridge.home.call("POST", self.of.at(f"/pipe?wait={WAIT}"), b"", timeout=WAIT + 30))
+                self.came(*self.of.bridge.home.call("POST", self.of.at(f"/pipe?wait={WAIT}" + (f"&got={self.got}&at={self.name}" if self.numbers else "")), b"", timeout=WAIT + 30))
             except (Bad, Gone):
                 time.sleep(2)
 
     def came(self, data, name):
+        name, _, upto = name.partition(" ")
         with self.hand:
             if name != self.name:  # the dashboard began anew: whatever was open is not any more
                 if self.name:
-                    for c in list(self.calls.values()):
-                        hangs_up(c)
-                    self.calls.clear()
+                    self.ends()
                 self.name, self.left = name, b""
+            if upto:
+                self.got = int(upto)
             if data:
                 self.said = time.time()
             self.left += data
@@ -1051,13 +1061,32 @@ class Pipe(threading.Thread):
                 c.sendall(body)
             elif kind == "e":
                 c.shutdown(socket.SHUT_WR)
+                self.said_all(n)
             elif kind == "x":
-                self.calls.pop(n, None)
-                hangs_up(c)
+                self.over(n)
         except OSError:
-            self.calls.pop(n, None)
+            self.over(n)
             self.put(n, "x")
         return None
+
+    def over(self, n):
+        with self.hand:
+            self.half.discard(n)
+            c = self.calls.pop(n, None)
+        if c:
+            hangs_up(c)
+
+    def said_all(self, n):
+        """One side of a call has ended; with the other the call has."""
+        with self.hand:
+            if n in self.calls and n not in self.half:
+                self.half.add(n)
+                return
+        self.over(n)
+
+    def ends(self):
+        for n in list(self.calls):
+            self.over(n)
 
     def reads(self, n, c):
         try:
@@ -1067,8 +1096,11 @@ class Pipe(threading.Thread):
                     break
                 self.put(n, "d", data)
             self.put(n, "e")
+            self.said_all(n)
         except OSError:
-            self.put(n, "x")
+            if n in self.calls:  # (and the other side does not know that it is over)
+                self.over(n)
+                self.put(n, "x")
 
     def dials(self, c, p):
         """Somebody here called a port of theirs."""
@@ -1079,6 +1111,33 @@ class Pipe(threading.Thread):
         self.reads(n, c)
 
 
+class Tunnel:
+    """One port of a session with a pipe of its own, which goes by the number of its work: what becomes of another tunnel
+    is nothing to it."""
+
+    numbers = True
+
+    def __init__(self, session, p, n):
+        self.session, self.bridge, self.n, self.p = session, session.bridge, n, p
+        self.hand, self.ended, self.ports, self.pipe = threading.RLock(), False, self, None
+        self.pipe = Pipe(self)
+
+    def get(self, p):
+        """What the pipe asks of its ports. The session is asked each time: a server of its own may have ended, and the
+        port be somebody else's."""
+        return self.session.ports.get(p) if p == self.p else None
+
+    def at(self, x):
+        return self.session.at(x) + f"&of={self.n}"
+
+    def where(self, p):
+        return p
+
+    def ends(self):
+        self.ended = True
+        self.pipe.ends()
+
+
 class Session:
     """What a checkout has here: a folder, an iPhone, and what runs."""
 
@@ -1086,7 +1145,8 @@ class Session:
         self.bridge, self.id, self.repo = bridge, id_, repo
         self.folder, self.git, self.app = path("sessions", id_), path("git", id_), path("apps", id_)
         self.hand, self.fingers = threading.RLock(), threading.Lock()
-        self.running, self.servers, self.ports, self.listens, self.died = {}, {}, {}, {}, {}
+        self.running, self.servers, self.ports, self.listens, self.died, self.tunnels = {}, {}, {}, {}, {}, {}
+        self.stopped = set()
         self.udid, self.name, self.on, self.used, self.since, self.shows = bridge.phones.get(id_, ""), "", False, 0.0, 0.0, ""
         self.signals, self.pipe, self.ended, self.watched = True, None, False, False
         self.asked, self.taking = time.time(), 0  # when a command was last there, and how many are
@@ -1278,6 +1338,12 @@ class Session:
 
     def shares(self, x, word, p):
         """show: a port of the session's computer, here. open: one of a server here, there."""
+        before = self.tunnels.get((word, p)) if x.get("pipe") else None
+        if before:  # (a checkout has one at a time: whoever had it was killed, and could not say so)
+            self.stop(before.n)
+            until = time.time() + 10
+            while (word, p) in self.tunnels and time.time() < until:
+                time.sleep(0.1)
         if word == "open":
             if p not in self.servers:
                 raise Bad(f"this session has no server at port {p} on the Mac")
@@ -1286,20 +1352,30 @@ class Session:
             self.listen(p)
         with self.hand:
             self.ports[p] = "show" if word == "show" else "open"
-            if not self.pipe:
+            tunnel = None
+            if x.get("pipe"):
+                tunnel = self.tunnels[word, p] = Tunnel(self, p, x["n"])
+            elif not self.pipe:  # (a command from before tunnels had their own)
                 self.pipe = Pipe(self)
-            pipe = self.pipe
+            pipe = tunnel.pipe if tunnel else self.pipe
         pipe.said = time.time()
-        stop = self.running[x["n"]] = threading.Event()
-        self.says(x, f"localhost:{p}\n")
+        with self.hand:  # (it may have been told to stop before it began)
+            stop = self.running[x["n"]] = threading.Event()
+            if x["n"] in self.stopped:
+                stop.set()
         try:
-            while not stop.wait(1) and not self.ended and time.time() - pipe.said < 90:  # (whoever holds the other end says so every 20 s)
+            self.says(x, f"localhost:{p}{' pipe' if tunnel else ''}\n")
+            while not stop.wait(1) and not self.ended and time.time() - pipe.said < QUIET:  # (whoever holds the other end says so every 20 s)
                 pass
         finally:
             self.running.pop(x["n"], None)
+            if tunnel:
+                tunnel.ends()
             if word == "show":
                 self.deaf(p)
                 self.ports.pop(p, None)
+            if tunnel:
+                self.tunnels.pop((word, p), None)
         return (0, "") if stop.is_set() else (1, "nobody was at the other end any more")
 
     def listen(self, p):
@@ -1309,8 +1385,9 @@ class Session:
                     c, _ = s.accept()
                 except OSError:
                     return
-                if self.pipe:
-                    threading.Thread(target=self.pipe.dials, args=(c, p), daemon=True).start()
+                pipe = self.tunnels["show", p].pipe if ("show", p) in self.tunnels else self.pipe
+                if pipe:
+                    threading.Thread(target=pipe.dials, args=(c, p), daemon=True).start()
                 else:
                     c.close()
         made = []
@@ -1333,7 +1410,9 @@ class Session:
             hangs_up(s)
 
     def stop(self, n):
-        p = self.running.get(n)
+        with self.hand:
+            p = self.running.get(n)
+            self.stopped.add(n)
         if isinstance(p, threading.Event):
             p.set()
         elif p:
@@ -1477,13 +1556,7 @@ class Session:
         late = threading.Timer(40, p.kill)
         late.start()
 
-        def feel(x, y):
-            x, y = round(x), round(y)
-            # (over something large, a field that fills the page, there may be something that floats: that is felt over too)
-            known = there + [c for c in found if c[6] < 120 or c[7] < 90]
-            if not (0 < x < width and 50 < y < height) or (x // 8, y // 8) in felt or any(c[4] <= x <= c[4] + c[6] and c[5] <= y <= c[5] + c[7] for c in known):
-                return
-            felt.add((x // 8, y // 8))
+        def answers_at(x, y):
             p.stdin.write(f"describe-ui --minimal-keys --point {x},{y}\n")
             p.stdin.flush()
             said = p.stdout.readline()
@@ -1493,8 +1566,19 @@ class Session:
             label, value = (str(n.get(k) or "").strip() for k in ("AXLabel", "AXValue"))
             f = n.get("frame") or {}
             if not (label or value) or not f.get("width") or not f.get("height"):
+                return None
+            return (n.get("type") or "Thing", label, value, "", *(round(f.get(k, 0)) for k in ("x", "y", "width", "height")))
+
+        def feel(x, y):
+            x, y = round(x), round(y)
+            # (over something large, a field that fills the page, there may be something that floats: that is felt over too)
+            known = there + [c for c in found if c[6] < 120 or c[7] < 90]
+            if not (0 < x < width and 50 < y < height) or (x // 8, y // 8) in felt or any(c[4] <= x <= c[4] + c[6] and c[5] <= y <= c[5] + c[7] for c in known):
                 return
-            one = (n.get("type") or "Thing", label, value, "", *(round(f.get(k, 0)) for k in ("x", "y", "width", "height")))
+            felt.add((x // 8, y // 8))
+            one = answers_at(x, y)
+            if not one:
+                return
             if not (one[4] - 3 <= x <= one[4] + one[6] + 3 and one[5] - 3 <= y <= one[5] + one[7] + 3):
                 sheet.setdefault(one, []).append((x, y))
                 return
@@ -1533,6 +1617,11 @@ class Session:
                     for px, py in ((x + w + 10, y + h / 2), (x - 10, y + h / 2), (x + w + 30, y + h / 2), (x - 30, y + h / 2), (x + w / 2, y + h + 10), (x + w / 2, y - 10)):
                         if not enough():
                             feel(px, py)
+            # A bar with a few buttons answers each of its points with the nearest of them, so one that was met beside itself
+            # may say its place rightly. Each is asked for in the middle of it: where all of them are there, they are.
+            if sheet and all(answers_at(c[4] + c[6] // 2, c[5] + c[7] // 2) == c for c in sheet):
+                found += [c for c in sheet if c not in found]
+                sheet.clear()
         except (OSError, ValueError):
             pass
         finally:
@@ -1681,7 +1770,11 @@ class Session:
         """A page as an app of the Home Screen, as somebody puts it there: Share, Add to Home Screen, Add. Then it is
         opened from there."""
         self.opens(url)
-        time.sleep(3)  # (its name and its icon come with the page)
+        for _ in range(40):  # (while a page loads, Safari's menu is another one, and becomes this one under the finger)
+            time.sleep(2)
+            seen = {n for c in self.screen()[0] for n in (c[1], c[3])}
+            if "StopButton" not in seen and seen & {"ReloadButton", "MoreMenuButton", "Done"}:
+                break
 
         def asked():  # (what iOS would call it, once it asks for that)
             seen = self.all()  # (a page can have a field, too)
@@ -1714,8 +1807,13 @@ class Session:
             if name:
                 break
             time.sleep(1)
-        self.presses("Add")
-        time.sleep(2)  # (iOS goes to the page of the Home Screen it stands on)
+        for _ in range(5):  # (a tap beside it changes nothing: what is on the screen says whether it was one)
+            self.presses("Add")
+            time.sleep(2)  # (iOS goes to the page of the Home Screen it stands on)
+            if not asked():
+                break
+        else:
+            raise Bad("iOS asks what to call it, and its Add does not take")
         if name:
             try:
                 self.presses(name, wait=6)
@@ -1727,10 +1825,15 @@ class Session:
                     if any(name in c[1:3] for c in self.screen()[0]):
                         break
                 self.presses(name, wait=2)
-            for _ in range(10):  # (it is white until its page has come)
+            for _ in range(20):  # (it is white until its page has come)
                 time.sleep(1)
-                if len({c[1] for c in self.all() if c[1] and c[1] not in (name, "Web")}) > 1:
+                seen = self.all()
+                names = {c[1] for c in seen if c[1]}  # (iOS calls such an app "Web", whatever its name)
+                elsewhere = any(c[3] == "MoreMenuButton" for c in seen) or "Dock" in names and "Web" not in names
+                if not elsewhere and len(names - {name, "Web"}) > 1:
                     break
+            if elsewhere:
+                raise Bad(f"{name} is on the Home Screen, and did not open from there. Tap it: iphone tap {quote(name, ensure_ascii=False)}")
         self.shows = f"{name or url}, from its Home Screen"[:200]
         self.bridge.tells()
         return f"{name} is on the Home Screen, and open from there" if name else "it is on the Home Screen; its name could not be read, so it is not open"

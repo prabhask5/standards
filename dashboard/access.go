@@ -383,6 +383,10 @@ func (s *Server) right(code string) error {
 // read when its turn has come, too: the one before it opens nothing any more.
 // `held` is that one, as it is kept: what is done by it may hold on to that.
 func (s *Server) look(code string, still func() error) (held string, looked bool, err error) {
+	before, err := s.store.Settings()
+	if err != nil {
+		return "", false, err
+	}
 	s.guard.one.Lock()
 	defer s.guard.one.Unlock()
 	if err := still(); err != nil {
@@ -401,6 +405,9 @@ func (s *Server) look(code string, still func() error) (held string, looked bool
 	is := checkPasscode(v.Passcode, code)
 	if err := still(); err != nil {
 		return "", true, err
+	}
+	if !is && before.Passcode != v.Passcode && before.Passcode != "" && checkPasscode(before.Passcode, code) {
+		return "", true, errWrong // (it was the right one when it was sent, and another was chosen while it waited: no wrong try)
 	}
 	if !is {
 		s.guard.failed()

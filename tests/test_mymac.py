@@ -1,11 +1,17 @@
 """The owner's own Mac: what may be asked for there, and what of the bridge needs no Mac. All of it on one is
 TestTheMac in dashboard/mac_test.go."""
 
+import base64
 import contextlib
+import http.server
 import io
 import json
 import os
+import re
 import shutil
+import random
+import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -283,7 +289,7 @@ class TheCommand(unittest.TestCase):
         def ask(*_, **__):
             clock[0] += 20
             return answers.pop(0)
-        one = types.SimpleNamespace(ask=ask, keep=lambda **_: None)
+        one = types.SimpleNamespace(ask=ask, waited=lambda _: None)
         with mock.patch.object(mymac.time, "monotonic", lambda: clock[0]), contextlib.redirect_stderr(said):
             self.assertEqual(mymac.ended(one, 1, args=["iphone", "on"]), {"code": 0})
         self.assertEqual([line.split(" s.")[0] for line in said.getvalue().splitlines()], [f"  at work on the Mac, and quiet for {s}" for s in (20, 60, 140)])
@@ -324,6 +330,443 @@ class TheCommand(unittest.TestCase):
             self.assertNotIn("old", git("log", "--name-only", "--format=", one.commit, at=there).split())
             mymac.send(one), mymac.send(one)
             self.assertEqual(len(sent), 2)  # (nothing new is not sent)
+
+
+class Post(http.server.BaseHTTPRequestHandler):
+    """The dashboard between a session and the Mac, as far as tunnels need it: pipes (dashboard/pipe.go) by the work they
+    are for, with its limit, and what the Mac says of a piece of work."""
+
+    def do_POST(self):
+        mine = self.headers["Authorization"].split()[1]
+        letter = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        at, _, asks = self.path.partition("?")
+        out, code = b"", 200
+        with self.changed:
+            if at.endswith("/work"):
+                out = json.dumps({"n": self.mac.asked(json.loads(letter))}).encode()
+            elif "/said/" in at:
+                self.said[int(at.rsplit("/", 1)[1])] = letter.decode()
+            elif at.endswith("/pipe"):
+                asks = dict(a.partition("=")[::2] for a in asks.split("&"))
+                pipe = self.pipes.setdefault(asks.get("of", ""), {"mac": [], "here": [], "first": {"mac": 0, "here": 0}, "came": {"mac": 0, "here": 0}})
+                number = int(asks.get("letter", 0))
+                if len(letter) > 1 << 20:
+                    code = 413
+                elif "put" in asks:
+                    if not number or number > pipe["came"][mine]:
+                        pipe["here" if mine == "mac" else "mac"].append(letter)
+                        pipe["came"][mine] = number
+                    self.changed.notify_all()
+                else:
+                    had = int(asks["got"]) if asks.get("at") == self.name[0] else 0
+                    while pipe["first"][mine] < had and pipe[mine]:
+                        del pipe[mine][0]
+                        pipe["first"][mine] += 1
+                    self.changed.wait_for(lambda: pipe[mine], 1)
+                    out, upto = b"".join(pipe[mine]), pipe["first"][mine] + len(pipe[mine])
+                    if "got" not in asks:
+                        pipe[mine].clear()
+                self.turns[0] += 1
+                if self.loses and self.turns[0] % self.loses == 0:  # (it did what was asked, and the answer is cut off)
+                    self.send_response(200)
+                    self.send_header("X-Pipe", self.name[0])
+                    self.send_header("Content-Length", str(len(out) + 9))
+                    self.end_headers()
+                    self.wfile.write(out[:len(out) // 2])
+                    self.close_connection = True
+                    return
+        self.answers(out, code, self.name[0] + (f" {upto}" if "got" in asks and "put" not in asks else ""))
+
+    def do_GET(self):
+        """How a piece of work stands."""
+        n = int(self.path.partition("?")[0].rsplit("/", 1)[1])
+        with self.changed:
+            self.changed.wait_for(lambda: n in self.came or "from=0" in self.path and n in self.said, 5)
+            said = self.said.get(n, "")
+            self.answers(json.dumps({"came": self.came.get(n), "output": base64.b64encode(said.encode()).decode(), "next": len(said), "taken": True}).encode())
+
+    def answers(self, out, code=200, name="one"):
+        self.send_response(code)
+        self.send_header("X-Pipe", name)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        with contextlib.suppress(OSError):
+            self.wfile.write(out)
+
+    def log_message(self, *_):
+        pass
+
+
+class TunnelsSideBySide(unittest.TestCase):
+    """Several ports of one checkout at once, with the Mac's own code at the other end."""
+
+    def setUp(self):
+        self.post = type("ItsPost", (Post,), {"pipes": {}, "said": {}, "came": {}, "changed": threading.Condition(threading.RLock()), "mac": self, "name": ["one"], "turns": [0], "loses": 0})
+        self.old = False  # (a Mac from before tunnels had their own pipe)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.post)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        at, folder = f"http://127.0.0.1:{server.server_port}", tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        self.one = types.SimpleNamespace(file=Path(folder, "it.json"), is_={"dashboard": at, "id": "x", "secret": "here"})
+        mac = types.SimpleNamespace(home=bridge.Dashboard(at, "mac"), sessions={}, hand=threading.RLock(), phones={})
+        self.mac = mac.sessions["x"] = bridge.Session(mac, "x", "alex/atlas")
+        self.addCleanup(self.ends)
+        self.n = 0
+
+    def ends(self):
+        self.mac.ended = True
+        for n in list(self.mac.running):
+            self.mac.stop(n)
+
+    def until(self, what, why, secs=10):
+        end = time.monotonic() + secs
+        while not what():
+            self.assertLess(time.monotonic(), end, why)
+            time.sleep(0.02)
+
+    def free(self):
+        """A port nobody has, and nobody is given by itself before it is used."""
+        while True:
+            port = random.randrange(20_000, 32_000)
+            with contextlib.suppress(OSError), socket.create_server(("127.0.0.1", port)):
+                return port
+
+    def says(self, word):
+        """A server that answers with its word. Its port."""
+        listens = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listens.close)
+
+        def answers(c):
+            with contextlib.suppress(OSError), c:
+                c.sendall(word.encode())
+
+        def door():
+            with contextlib.suppress(OSError):
+                while True:
+                    threading.Thread(target=answers, args=(listens.accept()[0],), daemon=True).start()
+        threading.Thread(target=door, daemon=True).start()
+        return listens.getsockname()[1]
+
+    def heard(self, port, most=1 << 30):
+        out = b""
+        with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 5) as c:
+            c.settimeout(10)
+            while len(out) < most and (data := c.recv(65536)):
+                out += data
+        return out.decode()
+
+    def on_the_mac(self, word, there, pipe=True):
+        """The Mac's part of a tunnel, as it does it. The number of its work."""
+        self.n += 1
+        n = self.n
+        threading.Thread(target=self.quiet, args=({"n": n, **({"pipe": True} if pipe else {})}, word, there), daemon=True).start()
+        self.until(lambda: n in self.post.said, "the Mac opened nothing")
+        return n
+
+    def asked(self, x):
+        """What a command leaves for the Mac, done as the Mac does it."""
+        if x["do"] == "stop":
+            threading.Thread(target=self.mac.stop, args=(x["of"],), daemon=True).start()
+            return 0
+        self.n += 1
+        n = self.n
+
+        def does():
+            code, says = 1, ""
+            try:
+                code, says = self.mac.shares({"n": n, **({"pipe": True} if x.get("pipe") and not self.old else {})}, x["args"][0], int(x["args"][1]))
+            except bridge.Bad as e:
+                says = str(e)
+            with self.post.changed:
+                self.post.came[n] = {"code": code, "says": says, "seconds": 0}
+                self.post.changed.notify_all()
+        threading.Thread(target=does, daemon=True).start()
+        return n
+
+    def command(self, *words):
+        """The command as somebody runs it: a process of its own, against this Mac. What it says first."""
+        state = self.one.file.parent
+        self.one.file.write_text(json.dumps(self.one.is_)) if not self.one.file.exists() else None
+        code = f"""
+import sys
+sys.path.insert(0, {str(HERE / "ci")!r})
+from pathlib import Path
+from standards_ci import hired, mymac
+one = hired.One(Path({str(state)!r}), "mymac")
+one.file = Path({str(self.one.file)!r})
+one.is_ = {self.one.is_!r}
+mymac.session = lambda _: one
+try:
+    mymac.leaves(mymac.shares(Path("."), *{words!r}))
+except hired.Refused as e:
+    sys.exit(str(e))
+"""
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
+        return p
+
+    def test_the_command_itself_shows_two_ports_and_opens_one_at_once(self):
+        a, theirs, here = self.free(), self.says("theirs"), self.free()
+        refused = self.command("open", theirs, here)
+        self.assertIn(f"no server at port {theirs}", refused.stderr.read())
+        self.mac.servers[theirs], self.mac.ports[theirs] = None, "open"
+        all_, b = [], self.free()
+        for words in (("show", self.says("one"), a), ("show", self.says("two"), b), ("open", theirs, here)):
+            all_.append(self.command(*words))
+            self.assertIn("until this is stopped", all_[-1].stdout.readline())
+        self.assertEqual([self.heard(p) for p in (a, b, here) * 4], ["one", "two", "theirs"] * 4)
+        self.assertEqual(sorted(self.post.pipes), ["2", "3", "4"])
+        # Another command wrote meanwhile: a tunnel that ends leaves that as it is.
+        self.one.file.write_text(json.dumps({**self.one.is_, "sent": ["new"], "waiting": {"n": 99}}))
+        all_[0].send_signal(signal.SIGINT)
+        self.assertEqual(all_[0].wait(15), 0)
+        self.assertEqual(json.loads(self.one.file.read_text()), {**self.one.is_, "sent": ["new"], "waiting": {"n": 99}})
+        self.until(lambda: 2 in self.post.came, "the Mac was not told")
+        self.assertEqual([self.heard(p) for p in (b, here, a)], ["two", "theirs", ""])
+        # The server ends, and somebody else has its port: the tunnel does not lead there.
+        del self.mac.servers[theirs], self.mac.ports[theirs]
+        self.assertEqual(self.heard(here), "")
+        self.mac.servers[theirs], self.mac.ports[theirs] = None, "open"  # (it was started again)
+        self.assertEqual(self.heard(here), "theirs")
+
+    def test_a_mac_from_before_has_one_tunnel_at_a_time_and_it_is_said(self):
+        self.old, a = True, self.free()
+        first = self.command("show", self.says("one"), a)
+        self.assertIn("until this is stopped", first.stdout.readline())
+        self.assertEqual(self.heard(a), "one")
+        second = self.command("show", self.says("two"), b := self.free())
+        self.assertIn("one tunnel of a checkout at a time", second.stderr.read())
+        self.until(lambda: b not in self.mac.ports, "the second was left on the Mac")
+        self.assertEqual(self.heard(a), "one")
+
+    def test_a_tunnel_is_kept_by_its_beat_and_closes_what_was_open_when_that_stops(self):
+        a = self.free()
+        with mock.patch.object(bridge, "QUIET", 1.5), mock.patch.object(mymac, "BEAT", 0.3):
+            side = self.tunnel("show", a, self.stays())
+            with socket.create_connection(("127.0.0.1", a), 5) as c:
+                c.settimeout(10)
+                self.assertEqual(c.recv(9), b"here")
+                time.sleep(3)
+                self.assertIn(side.n, self.mac.running)
+                side.ended = True
+                self.assertEqual(c.recv(9), b"", "a call that was open is closed")
+
+    def stays(self):
+        """A server that says one thing and keeps the line open."""
+        listens, calls = socket.create_server(("127.0.0.1", 0)), []
+        self.addCleanup(lambda: [x.close() for x in (listens, *calls)])
+
+        def door():
+            with contextlib.suppress(OSError):
+                while True:
+                    calls.append(listens.accept()[0])
+                    calls[-1].sendall(b"here")
+        threading.Thread(target=door, daemon=True).start()
+        return listens.getsockname()[1]
+
+    def quiet(self, *a):
+        with contextlib.suppress(bridge.Bad):
+            self.mac.shares(*a)
+
+    def tunnel(self, word, there, here, pipe=True):
+        n = self.on_the_mac(word, there, pipe)
+        side = mymac.Side(self.one, there, here, n if pipe else 0)
+        self.addCleanup(setattr, side, "ended", True)
+        side.n = n
+        return side
+
+    def test_each_port_reaches_its_own_server_and_goes_on_when_the_first_ends(self):
+        a, b = self.free(), self.free()
+        first, _ = self.tunnel("show", a, self.says("one")), self.tunnel("show", b, self.says("two"))
+        self.assertEqual([self.heard(p) for p in (a, b) * 5], ["one", "two"] * 5)
+        first.ended = True
+        self.mac.stop(first.n)
+        self.until(lambda: first.n not in self.mac.running, "the first did not end")
+        self.assertEqual([self.heard(p) for p in (b, b, a)], ["two", "two", ""])
+
+    def test_one_that_ends_in_the_middle_of_much_is_nothing_to_the_other(self):
+        a, b = self.free(), self.free()
+        first, _ = self.tunnel("show", a, self.says("m" * 20_000_000)), self.tunnel("show", b, self.says("two"))
+        self.assertGreaterEqual(len(self.heard(a, 2_000_000)), 2_000_000)
+        first.ended = True
+        self.mac.stop(first.n)
+        self.assertEqual([self.heard(b) for _ in range(5)], ["two"] * 5)
+
+    def test_an_answer_that_is_lost_loses_nothing_and_brings_nothing_twice(self):
+        self.post.loses, a = 3, self.free()
+        self.tunnel("show", a, self.says("m" * 3_000_000 + "end"))
+        said = self.heard(a)
+        self.assertEqual((len(said), said[-4:]), (3_000_003, "mend"))
+
+    def test_a_dashboard_that_begins_anew_in_the_middle_of_much_goes_on_with_the_next_call(self):
+        a = self.free()
+        self.tunnel("show", a, self.says("m" * 9_000_000))
+        self.assertGreater(len(self.heard(a, 500_000)), 0)
+        with self.post.changed:
+            self.post.name[0] = "two"
+            self.post.pipes.clear()
+        for _ in range(4):  # (those that were open are closed, and a new one reaches its server whole)
+            if len(self.heard(a)) == 9_000_000:
+                break
+        else:
+            self.fail("nothing is understood any more")
+
+    def test_one_that_is_told_to_stop_before_it_began_ends(self):
+        a = self.free()
+        self.mac.stop(1)
+        self.on_the_mac("show", a)
+        self.until(lambda: a not in self.mac.ports and 1 not in self.mac.running, "its port stays", 5)
+
+    def test_a_server_of_the_mac_is_had_here_beside_a_port_that_is_shown(self):
+        theirs, a = self.says("theirs"), self.free()
+        self.mac.servers[theirs] = None
+        self.mac.ports[theirs] = "open"
+        self.tunnel("show", a, self.says("one"))
+        side = self.tunnel("open", theirs, 0)
+        x, y = socket.socketpair()
+        threading.Thread(target=side.pipe.dials, args=(y, theirs), daemon=True).start()
+        x.settimeout(10)
+        self.assertEqual(x.recv(100), b"theirs")
+        x.close()
+        self.assertEqual(self.heard(a), "one")
+
+    def test_a_command_or_a_mac_from_before_shares_one_pipe(self):
+        a = self.free()
+        self.tunnel("show", a, self.says("one"), pipe=False)
+        self.assertEqual(self.heard(a), "one")
+        self.assertEqual(self.post.said[1], f"localhost:{a}\n")
+        self.assertEqual(list(self.post.pipes), [""])
+
+    def test_a_port_whose_tunnel_was_killed_is_had_again_at_once(self):
+        a = self.free()
+        killed = self.tunnel("show", a, self.says("one"))
+        killed.ended = True  # (nobody tells the Mac)
+        self.tunnel("show", a, self.says("new"))
+        self.assertEqual(self.heard(a), "new")
+
+    def test_calls_that_are_over_are_let_go_of(self):
+        a = self.free()
+        side = self.tunnel("show", a, self.says("one"))
+        for _ in range(10):
+            self.heard(a)
+        pipe = self.mac.tunnels["show", a].pipe
+        self.until(lambda: not side.pipe.calls and not pipe.calls and not pipe.half, "calls are kept")
+
+    def runs(self, word, port, *more, ended="time.sleep(60)", work="None"):
+        """The command itself, with a Mac that says yes, started as a shell does with `&`: it ignores Ctrl-C's signal."""
+        code = f"""
+import sys, time, types
+sys.path.insert(0, {str(HERE / "ci")!r})
+from pathlib import Path
+from standards_ci import hired, mymac
+def work(**x):
+    print(x["do"], flush=True)
+    {work}
+one = types.SimpleNamespace(file=Path({str(self.one.file)!r}), is_={self.one.is_!r}, waited=lambda _: None, work=work,
+                            ask=lambda *_, **__: {{"came": None, "output": "eCBwaXBlCg=="}})
+mymac.session, mymac.begins, mymac.ended = lambda _: one, lambda *_, **__: 1, lambda *_, opens=False, **__: {{"output": b"x pipe"}} if opens else {ended}
+try:
+    mymac.leaves(mymac.shares(Path("."), {word!r}, {port}, *{more}))
+except hired.Refused as e:
+    sys.exit(str(e))
+"""
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
+        return p
+
+    def test_one_in_the_background_ends_when_it_is_told_to_and_tells_the_mac(self):
+        for how in (signal.SIGINT, signal.SIGTERM):
+            p = self.runs("show", self.says("one"))
+            self.assertIn("until this is stopped", p.stdout.readline())
+            p.send_signal(how)
+            self.assertEqual(p.wait(15), 0)
+            self.assertEqual(p.stdout.read(), "stop\n")
+
+    def test_told_twice_it_ends_without_the_answer_of_a_dashboard_that_is_away(self):
+        p = self.runs("show", self.says("one"), work="time.sleep(60)")
+        p.stdout.readline()
+        p.send_signal(signal.SIGINT)
+        self.assertEqual(p.stdout.readline(), "stop\n")
+        p.send_signal(signal.SIGINT)
+        self.assertEqual(p.wait(15), 0)
+        self.assertEqual(p.stderr.read(), "standards: stopping, and telling the Mac\n")
+
+    def test_a_port_has_one_tunnel_and_is_free_when_that_was_killed(self):
+        here, there = self.says("one"), 5001
+        first = self.runs("show", here, there)
+        self.assertIn("until this is stopped", first.stdout.readline())
+        second = self.runs("show", here, there)
+        self.assertEqual(second.wait(15), 1)
+        self.assertIn(f"runs already for port {there}", second.stderr.read())
+        self.assertIn("until this is stopped", self.runs("show", here, 5002).stdout.readline())
+        first.kill()
+        first.wait()
+        self.assertIn("until this is stopped", self.runs("show", here, there).stdout.readline())
+
+    def test_what_the_mac_refused_once_is_asked_anew(self):
+        kept = []
+        one = types.SimpleNamespace(file=self.one.file, is_={}, keep=lambda **_: None, waited=kept.append, work=lambda **_: 1,
+                                    ask=lambda *_, **__: {"came": {"says": "port 5001 is in use"}, "output": "", "next": 0, "lost": 0})
+        was = [signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)]
+        with mock.patch.object(mymac, "session", lambda _: one), self.assertRaisesRegex(mymac.hired.Refused, "in use"):
+            mymac.shares(Path("."), "show", self.says("one"))
+        for s, before in zip((signal.SIGINT, signal.SIGTERM), was):
+            signal.signal(s, before)
+        self.assertEqual(set(kept), {1})
+
+    def test_a_port_here_that_somebody_has_is_refused_before_the_mac_is_asked(self):
+        taken = self.says("x")
+        p = self.runs("open", 5001, taken)
+        self.assertEqual(p.wait(15), 1)
+        self.assertIn(f"port {taken} cannot be had here", p.stderr.read())
+        self.assertEqual(p.stdout.read(), "")
+        for at in (99999, -5):
+            self.assertIn(f"--at {at} is no port", self.runs("open", 5001, at).stderr.read())
+
+    def test_many_commands_at_once_never_find_half_a_record(self):
+        one = mymac.hired.One(self.one.file.parent, "mymac")
+        one.file, one.is_ = self.one.file, {"id": "x", "sent": ["a" * 200_000]}
+        one.keep()
+        stop = threading.Event()
+
+        def writes():
+            while not stop.is_set():
+                one.keep(called=True)
+        writer = threading.Thread(target=writes, daemon=True)
+        writer.start()
+        found = [json.loads(one.file.read_text())["id"] for _ in range(300)]
+        stop.set()
+        writer.join()
+        self.assertEqual(found, ["x"] * 300)
+
+    def test_it_says_what_it_waits_for_and_nothing_once_it_is_open(self):
+        answers = [{"place": {"for": ["Your Mac sleeps"], "number": 1}, "is": "1", "came": None, "output": "", "next": 0, "lost": 0},
+                   {"begun": True, "came": None, "output": "eCBwaXBlCg==", "next": 7, "lost": 0}]
+        one, said = types.SimpleNamespace(ask=lambda *_, **__: answers.pop(0), waited=lambda _: None), io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.assertEqual(mymac.ended(one, 1, args=["show"], opens=True), {"output": b"x pipe\n"})
+        self.assertIn("Your Mac sleeps. You are next", said.getvalue())
+        clock, said = [0.0], io.StringIO()
+        answers = [{"came": None, "output": "", "next": 0, "lost": 0}] * 2 + [{"begun": True, "came": None, "output": "eCBwaXBlCg==", "next": 7, "lost": 0}]
+
+        def slow(*_, **__):
+            clock[0] += 20
+            return answers.pop(0)
+        one.ask = slow
+        with mock.patch.object(mymac.time, "monotonic", lambda: clock[0]), contextlib.redirect_stderr(said):
+            mymac.ended(one, 1, args=["show"], opens=True)
+        self.assertIn("has not answered for 20 s", said.getvalue())
+        clock, said = [0.0], io.StringIO()
+        answers = [{"begun": True, "came": None, "output": "", "next": 0, "lost": 0}] * 10 + [{"begun": True, "came": {"code": 0}, "output": "", "next": 0, "lost": 0}]
+
+        def ask(*_, **__):
+            clock[0] += 20
+            return answers.pop(0)
+        one.ask = ask
+        with mock.patch.object(mymac.time, "monotonic", lambda: clock[0]), contextlib.redirect_stderr(said):
+            mymac.ended(one, 1, args=["show"])
+        self.assertEqual(said.getvalue(), "")
 
 
 # AXe as the bridge asks it what is at a point: `THINGS` are what a page shows.
@@ -374,6 +817,22 @@ class WhatAPageShows(unittest.TestCase):
         for name, x, y, w, h, *_ in things:
             self.assertTrue(x < got[name][0] + w / 2 < x + w and y < got[name][1] + h / 2 < y + h, f"{name} would be tapped beside it: {got[name]}")
 
+    def test_a_bar_that_answers_with_the_nearest_of_its_buttons(self):
+        """As iOS 27 did at the sheet that asks for an app's name, point by point: each thing says its place rightly, and
+        is answered for what is beside it too. They were taken to be elsewhere, and every tap on Add missed it."""
+        bar = [("Cancel", 20, 82, 36, 36), ("Add to Home Screen", 119, 90, 163, 21), ("Add", 326, 82, 56, 36)]
+        areas = [("Cancel", 0, 82, 111, 50), ("Add to Home Screen", 112, 82, 176, 50), ("Add", 289, 82, 113, 50)]
+        fake = AXE.replace("THINGS", repr(areas))
+        frames = {n: dict(zip(("x", "y", "width", "height"), at)) for n, *at in bar}
+        fake = re.sub(r'"frame": dict.*(?=\} if at else)', lambda _: f'"frame": {frames!r}[at[0]]', fake)
+        with tempfile.TemporaryDirectory() as d:
+            axe = Path(d, "axe")
+            axe.write_text(fake)
+            axe.chmod(0o755)
+            with mock.patch.object(bridge, "axe", lambda: str(axe)):
+                got = {c[1]: c[4:] for c in bridge.Session.pages(types.SimpleNamespace(udid="FAKE"), [("Application", "Safari", "", "", 0, 0, 402, 874)])}
+        self.assertEqual(got, {n: tuple(at) for n, *at in bar})
+
     def test_nothing_is_nothing(self):
         self.assertEqual(self.read(), [])
 
@@ -391,13 +850,14 @@ class Start(unittest.TestCase):
 class ToTheHomeScreen(unittest.TestCase):
     """A page with its keyboard up, as Feed is: put away, it may come back."""
 
-    def walk(self, *screens):
+    def walk(self, *screens, adds=1, opens=True, loads=0, app=("Print it", "Paper")):
         """What was pressed, where each press finds the next of these screens."""
-        left, pressed = [*screens, ["Add"], ["Feed"]], []
+        left, pressed, loading = [*screens, *[["Add"]] * adds, ["Feed"]], [], [True] * loads
         s = bridge.Session(types.SimpleNamespace(phones={}, tells=lambda: None), "one")
 
         def presses(*names, wait=20):
             here = left.pop(0)
+            self.assertFalse(loading, "its menu was opened before the page was there")
             it = next((n for n in names if n in here), None)
             if not it:
                 raise bridge.Bad(f"{names[0]} is not on the screen")
@@ -405,7 +865,13 @@ class ToTheHomeScreen(unittest.TestCase):
             return it
 
         s.presses, s.opens = presses, lambda url: None
-        s.all = lambda: [("TextField", "", "Feed", ""), ("Button", "Add", "", "")] if "Add to Home Screen" in pressed and "Add" not in pressed else [("Button", "Print it", "", ""), ("Button", "Paper", "", "")]
+        s.screen = lambda: ([("Button", "Close", "", "StopButton" if loading and loading.pop() else "ReloadButton")], "")
+
+        def shows():
+            if "Add to Home Screen" in pressed and pressed.count("Add") < adds:
+                return [("TextField", "", "Feed", ""), ("Button", "Add", "", "")]
+            return [("Application", "Web", "", ""), *(("Button", n, "", "") for n in app)] if opens else [("Button", "Feed", "", ""), ("Button", "Maps", "", ""), ("Group", "Dock", "", "")]
+        s.all = shows
         with mock.patch.object(bridge.time, "sleep"):
             self.assertIn("Feed is on the Home Screen", s.to_home("https://example.com"))
         return pressed
@@ -418,6 +884,22 @@ class ToTheHomeScreen(unittest.TestCase):
 
     def test_it_comes_back_over_the_menu(self):
         self.assertEqual(self.walk(["MoreMenuButton"], ["Done"], ["Done"], ["MoreMenuButton"], ["Share"], ["Add to Home Screen"])[:4], ["MoreMenuButton", "Done", "MoreMenuButton", "Share"])
+
+    def test_a_page_that_loads_is_waited_for(self):
+        self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], loads=5)
+
+    def test_an_add_that_did_not_take_is_pressed_again(self):
+        self.assertEqual(self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], adds=3).count("Add"), 3)
+        with self.assertRaisesRegex(bridge.Bad, "its Add does not take"):
+            self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], adds=9)
+
+    def test_one_that_did_not_open_is_not_said_to_be(self):
+        with self.assertRaisesRegex(bridge.Bad, "did not open from there"):
+            self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], opens=False)
+
+    def test_an_app_that_shows_little_or_has_a_dock_is_open(self):
+        for app in (["404"], ["Dock", "Ship"], []):
+            self.walk(["MoreMenuButton"], ["Share"], ["Add to Home Screen"], app=app)
 
     def test_a_page_safari_does_not_add_is_said(self):
         with self.assertRaisesRegex(bridge.Bad, "MoreMenuButton is not on the screen"):

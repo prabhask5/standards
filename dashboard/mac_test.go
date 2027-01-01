@@ -609,16 +609,53 @@ func TestPortsOfTheMac(t *testing.T) {
 	if code, _ := w.line("POST", "/hooks/machines/"+id+"/pipe?wait=0", "FAKE-another", []byte{}, nil); code != 404 {
 		t.Fatalf("somebody else reads along: %d", code)
 	}
-	c := exec.Command("python3", "-c", bothSides, must(filepath.Abs("..")), w.web.URL, id, secret, b.key)
+	// A tunnel has a pipe of its own, as long as its work goes on, and nothing else has one.
+	var got struct{ N int }
+	w.line("POST", "/hooks/machines/"+id+"/work", secret, Work{Do: "mac", Args: []string{"show", "5001"}, Pipe: true}, &got)
+	other, _ := w.wants(id, secret, "show", "5002")
+	var give struct{ N int }
+	w.line("POST", "/hooks/machines/"+id+"/work", secret, Work{Do: "give", Paths: []string{"a"}, Pipe: true}, &give)
+	for _, of := range []string{fmt.Sprint(other), fmt.Sprint(give.N), "1000", "0", "-1", "x", ""} {
+		if code, _ := w.line("POST", "/hooks/machines/"+id+"/pipe?put=1&of="+of, secret, []byte("x"), nil); code != 404 {
+			t.Errorf("of=%q has a pipe: %d", of, code)
+		}
+	}
+	// An answer can be lost on its way. What is sent again comes once, and what was fetched stays until it is said that it came.
+	var lost struct{ N int }
+	w.line("POST", "/hooks/machines/"+id+"/work", secret, Work{Do: "mac", Args: []string{"show", "5003"}, Pipe: true}, &lost)
+	at := "/hooks/machines/" + id + "/pipe?of=" + fmt.Sprint(lost.N)
+	for _, x := range []string{"1", "1", "2", "2"} {
+		w.line("POST", at+"&put=1&letter="+x, secret, []byte("<"+x+">"), nil)
+	}
+	reads := func(more string) (string, string) {
+		req, _ := http.NewRequest("POST", w.web.URL+at+"&wait=0"+more, nil)
+		req.Header.Set("Authorization", "Bearer "+b.key)
+		res := must(http.DefaultClient.Do(req))
+		defer res.Body.Close()
+		return string(must(io.ReadAll(res.Body))), res.Header.Get("X-Pipe")
+	}
+	for range 2 {
+		if said, name := reads("&got=0&at="); said != "<1><2>" || !strings.HasSuffix(name, " 2") {
+			t.Errorf("fetched: %q, %q", said, name)
+		}
+	}
+	_, name := reads("&got=0&at=")
+	if said, _ := reads("&got=2&at=another"); said != "<1><2>" {
+		t.Errorf("what came of another pipe is not what came of this: %q", said)
+	}
+	if said, _ := reads("&got=2&at=" + strings.Fields(name)[0]); said != "" {
+		t.Errorf("it came, and comes again: %q", said)
+	}
+	c := exec.Command("python3", "-c", bothSides, must(filepath.Abs("..")), w.web.URL, id, secret, b.key, fmt.Sprint(got.N))
 	out, err := c.CombinedOutput()
-	if err != nil || strings.Count(string(out), "fine") != 6 {
+	if err != nil || strings.Count(string(out), "fine") != 7 {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
 
 const bothSides = `
 import sys, threading, socket, time, types, hashlib
-root, address, line, secret, key = sys.argv[1:]
+root, address, line, secret, key, of = sys.argv[1:]
 sys.path.insert(0, root + "/ci")
 from standards_ci import mymac
 b = mymac.bridge()
@@ -651,6 +688,11 @@ with socket.create_connection(("127.0.0.1", shown), 5) as c:
     c.sendall(b"large"); n = 0; began = time.time()
     while data := c.recv(65536): n += len(data)
     print("fine" if n == 3_000_000 else "bad", n, "bytes in", round(time.time() - began, 2), "s, and its end")
+free = socket.create_server(("127.0.0.1", 0)); other = free.getsockname()[1]; free.close()
+mac.ports[other] = "show"; mac.tunnels["show", other] = b.Tunnel(mac, other, int(of)); mac.listen(other)
+second = mymac.Side(one, other, server(b"second: "), int(of))
+got = [says(p, b"x")[0] for p in (shown, other) * 5]
+print("fine" if got == [b"session: x", b"second: x"] * 5 else "bad %s" % got, "two tunnels, and each has its own")
 asks = socket.create_server(("127.0.0.1", 0)); at = asks.getsockname()[1]
 def door():
     while True: threading.Thread(target=side.pipe.dials, args=(asks.accept()[0], there), daemon=True).start()

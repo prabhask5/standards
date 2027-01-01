@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -19,7 +21,8 @@ import (
 // here: whoever wrote the change starts them (`standards review`), and `standards wait` leaves what they found in a
 // comment of the pull request (ci/standards_ci/review.py). This reads it there and says on GitHub, in a check of the
 // App's that the repositories' rule asks for (reconcile.py, step_ruleset), whether the change may be merged. The owner
-// alone can merge one without: in a browser, never with a token or through an agent.
+// alone can merge one without: in a browser, or from an app with the passcode each time, never with a token alone or through
+// an agent.
 
 const (
 	reviewCheck = "standards / review"
@@ -421,11 +424,19 @@ type ReviewDo struct {
 	On *bool `json:"on"`
 }
 
-var errOnlyOwner = say{403, "Only the owner can do that, in a browser that is signed in.", 0}
+var errOnlyOwner = say{403, "Only the owner can do that, in a browser that is signed in or in an iPhone app of theirs.", 0}
 
 // setReview is the switch. An agent may turn it on, and never off: it is what agents are held to.
 func (s *Server) setReview(w http.ResponseWriter, r *http.Request) (Prefs, error) {
-	var in ReviewDo
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return Prefs{}, err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var in struct { // (read once: what is asked a passcode for is the very thing that is done)
+		ReviewDo
+		Proof json.RawMessage `json:"proof"`
+	}
 	if err := read(r, &in); err != nil {
 		return Prefs{}, err
 	}
@@ -433,11 +444,19 @@ func (s *Server) setReview(w http.ResponseWriter, r *http.Request) (Prefs, error
 		return Prefs{}, say{400, "Say whether it is on.", 0}
 	}
 	by, err := s.who(r)
-	if err != nil {
+	switch {
+	case err != nil:
 		return Prefs{}, err
-	}
-	if !*in.On && by.browser == nil {
+	case !by.in():
+		return Prefs{}, errSignedOut
+	case *in.On || by.browser != nil:
+	case by.token == nil || passed(r):
 		return Prefs{}, errOnlyOwner
+	default: // (off alone takes a passcode: with it, whoever holds the token is the owner)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if err := s.proven(r); err != nil {
+			return Prefs{}, err
+		}
 	}
 	if *in.On && !s.gh.may(r.Context(), "checks") {
 		return Prefs{}, say{409, "GitHub would hold nothing: the dashboard's App may not write checks yet. Settings says how, beside \"Green pull requests wait for one more machine\". Then turn this on again.", 0}
@@ -469,6 +488,11 @@ func (s *Server) mergeUnreviewed(_ http.ResponseWriter, r *http.Request) (*Pull,
 			return nil, err
 		}
 	}
+	if by, err := s.who(r); err != nil {
+		return nil, err
+	} else if by.browser == nil && in.Commit == "" {
+		return nil, say{400, "Say which commit: `commit` is the one that was shown.", 0}
+	}
 	ctx := r.Context()
 	p, err := s.pullNow(ctx, repo.Name, number, true)
 	if err != nil {
@@ -480,7 +504,7 @@ func (s *Server) mergeUnreviewed(_ http.ResponseWriter, r *http.Request) (*Pull,
 	case p.Merge == "ready" || p.Merge == "checking":
 		err = errors.New("It is ready now: press Merge")
 	case p.Merge != "review" && p.Merge != "finding":
-		err = fmt.Errorf("It cannot be merged now. %s.", words.NotYet[p.Merge])
+		err = p.notNow()
 	default:
 		err = s.letsIn(ctx, p)
 	}
