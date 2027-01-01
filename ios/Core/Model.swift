@@ -3316,6 +3316,7 @@ public struct Week: Codable, Hashable, Sendable {
 
 extension KeyedDecodingContainer {
   /// It has to be there.
+  @_disfavoredOverload
   func sure<Value: Decodable>(_ key: Key) throws -> Value { try decode(Value.self, forKey: key) }
   func sure(_ key: Key) throws -> Date {
     if let kept = try? decode(Double.self, forKey: key) {
@@ -3329,11 +3330,15 @@ extension KeyedDecodingContainer {
     return it
   }
   /// It may be there.
+  @_disfavoredOverload
   func maybe<Value: Decodable>(_ key: Key) -> Value? {
     (try? decodeIfPresent(Value.self, forKey: key)) ?? nil
   }
+  /// (asked for by its own reader: the one above would take a date for a number, and find none)
   func maybe(_ key: Key) -> Date? {
-    guard contains(key), let it: Date = try? sure(key), it != .distantPast else { return nil }
+    guard contains(key) else { return nil }
+    let read: (Key) throws -> Date = self.sure
+    guard let it = try? read(key), it != .distantPast else { return nil }
     return it
   }
   /// As many as there are.

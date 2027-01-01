@@ -137,10 +137,10 @@ struct Root: View {
           .environment(\.hasLanded, hasLanded)
         // (what runs under the glass dissolves before it, so that nothing is half read through it)
         LinearGradient(
-          stops: [.init(color: .clear, location: 0), .init(color: Paint.ground, location: 0.72)],
+          stops: [.init(color: .clear, location: 0), .init(color: Paint.ground, location: 0.5)],
           startPoint: .top, endPoint: .bottom
         )
-        .frame(height: 124).opacity(0.92)
+        .frame(height: 124)
         .allowsHitTesting(false)
         if desk.dash.isOld { Age().padding(.bottom, 98) }
         Bar()

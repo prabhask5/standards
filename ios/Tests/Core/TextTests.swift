@@ -131,3 +131,16 @@ import Testing
     #expect(head.text == "Why" && code == "a\nb" && list.items.first?.isDone == true)
   }
 }
+
+/// A run that is over says since when: without it every run would be as long as it is old.
+@Suite struct EndedTests {
+  @Test func aRunKnowsItsEnd() throws {
+    let text = """
+      {"id":1,"repo":"alex/atlas","attempt":1,"title":"t","branch":"b","commit":"c","event":"push",
+      "mode":"main","state":"passed","recorded":true,"created":"2027-01-01T02:53:29.617Z",
+      "started":"2027-01-01T02:53:29.617Z","ended":"2027-01-01T02:59:06.121Z","url":""}
+      """
+    let run = try JSONDecoder().decode(Run.self, from: Data(text.utf8))
+    #expect(run.ended.map { Int($0.timeIntervalSince(run.started)) } == 336)
+  }
+}

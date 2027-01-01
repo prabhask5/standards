@@ -152,7 +152,7 @@ struct Bar: View {
     if n > 0 {
       Text("\(n)").type(11, 750).monospacedDigit().contentTransition(.numericText())
         .foregroundStyle(i == 0 ? .white : Paint.pressInk)
-        .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+        .fixedSize().padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
         .background(i == 0 ? Paint.sure : Paint.press, in: .capsule)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .accessibilityHidden(true)

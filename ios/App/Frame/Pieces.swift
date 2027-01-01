@@ -238,7 +238,8 @@ struct Row<Lead: View, State: View, End: View>: View {
         }
         .foregroundStyle(Paint.ink)
         ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-          Text(line).type(13.5, 400).foregroundStyle(Paint.soft)
+          // (the letters' own dot leans on what comes after it)
+          Text(line.replacing(" · ", with: " ·  ")).type(13.5, 400).foregroundStyle(Paint.soft)
         }
         if State.self != EmptyView.self { state.padding(.top, 3) }
       }
