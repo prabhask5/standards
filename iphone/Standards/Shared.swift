@@ -60,10 +60,26 @@ public struct Shared: Vault {
   /// is unlocked, and its settings then read as empty. Whether a file is there can be told at any time.
   private static func forgetWhatWasDeleted() {
     guard Bundle.main.bundleURL.pathExtension == "app" else { return }
-    FirstStart.only(unless: .applicationSupportDirectory.appending(path: "standards.shared.known"))
-    {
+    let known = URL.applicationSupportDirectory.appending(path: "standards.shared.known")
+    FirstStart.only(unless: known, wasHere: wasHereBeforeTheFile) {
       SecItemDelete(
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
     }
+  }
+
+  /// Apps built with standards up to v2.4.0 said it in their settings. Nil before the first unlock, when no setting
+  /// can be read: the keychain then takes nothing new that is readable only after it.
+  private static func wasHereBeforeTheFile() -> Bool? {
+    let tried: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword, kSecAttrService: "standards.unlocked",
+      kSecAttrAccount: "tried",
+    ]
+    SecItemDelete(tried as CFDictionary)
+    let new = tried.merging([
+      kSecValueData: Data(), kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]) { $1 }
+    guard SecItemAdd(new as CFDictionary, nil) == errSecSuccess else { return nil }
+    SecItemDelete(tried as CFDictionary)
+    return UserDefaults.standard.bool(forKey: "standards.shared.known")
   }
 }

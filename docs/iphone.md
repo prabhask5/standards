@@ -201,6 +201,7 @@ try await server.read("notes", as: [Note].self)       // 30 seconds at most; `ac
 | `Shelf`, `Outbox` | For an app that keeps things: rows as the server has them, over them what was done here, field by field, in a file that loses nothing when the app ends; and what sends it in order |
 | `LastState` | For an app that runs things: the last answers, in no backup, gone with the token |
 | `Presses`, `JustCame`, `Messages` | Twice is once; a wait shows from 120 ms on; one message at a time, 4 seconds, 6 with *Undo* |
+| `FirstStart` | What is done once, when the app was not on this iPhone before. `Standards.shared` uses it, so that a deleted app leaves no sign-in |
 
 **The shelf's file has one shelf.** `Shelf.open(at:)` gives the one there is, wherever in the app it is asked for, and refuses a second process (`Wrong.inUse`). Widgets, share sheets and intents use `Standards.shared` or ask the server, never the shelf. What the app has to answer for:
 
