@@ -35,6 +35,7 @@ type about struct {
 	takes    any                      // the body
 	may      bool                     // it may be left out
 	proof    bool                     // a token may too, with the passcode in the request (proof.go)
+	proofs   bool                     // some of its requests need that, as it says itself
 	alone    func(*http.Request) bool // and this one of its requests is a browser's all the same
 }
 
@@ -112,7 +113,7 @@ func openAPI(all []route) obj {
 		if r.takes != nil {
 			op["requestBody"] = obj{"required": !r.may, "content": obj{"application/json": obj{"schema": schema(reflect.TypeOf(r.takes), defs)}}}
 		}
-		if r.proof {
+		if r.proof || r.proofs {
 			op["x-proof"] = "passcode"
 			if r.door != open {
 				op["security"] = []obj{{"token": []string{}}, {"browser": []string{}}}
@@ -127,7 +128,7 @@ func openAPI(all []route) obj {
 			"200":     obj{"description": "It is done, or here it is.", "content": obj{"application/json": obj{"schema": schema(r.gives, defs)}}},
 			"default": obj{"description": "It was not done, and why.", "content": obj{"application/json": obj{"schema": schema(reflect.TypeFor[Wrong](), defs)}}},
 		}
-		if r.proof {
+		if r.proof || r.proofs {
 			wrong := obj{"application/json": obj{"schema": schema(reflect.TypeFor[Wrong](), defs)}}
 			op["responses"].(obj)["403"] = obj{"description": "A token without the passcode, `needs_proof`, or with one that is not it, `wrong_passcode`.", "content": wrong}
 			op["responses"].(obj)["429"] = obj{"description": "Too many wrong ones, everybody's together: `wait`, for `Retry-After` seconds. `wrong` says whether this one was looked at.", "content": wrong}

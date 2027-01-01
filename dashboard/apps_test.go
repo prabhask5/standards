@@ -194,3 +194,20 @@ func TestABrowserWithAnAppsTokenIsTheApp(t *testing.T) {
 	jar.SetCookies(mustURL(a.web.URL), []*http.Cookie{{Name: cookieName, Value: a.token}})
 	a.must(401, "GET", "home", nil, "signed_out") // an app's token is no browser's
 }
+
+// Whoever looks at a body twice sees the same, on every route.
+func TestABodyIsOneThing(t *testing.T) {
+	a := signedIn(t).letIn()
+	send := func(body string) (int, string) {
+		res, said := a.plain("PUT", address("settings/merge-anyway"), M{"Authorization": "Bearer " + a.token, "Content-Type": "application/json"}, body)
+		return res.StatusCode, said
+	}
+	for _, body := range []string{`{"on":false}{}`, `{"on":false} {"on":true}`, `{"on":false} x`} {
+		if code, said := send(body); code != 400 || !strings.Contains(said, "something follows it") {
+			t.Errorf("%s was answered %d %s", body, code, said)
+		}
+	}
+	if code, said := send("{\"on\":false}\n"); code == 400 {
+		t.Errorf("one that ends its line was answered %d %s", code, said)
+	}
+}

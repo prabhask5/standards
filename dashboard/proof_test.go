@@ -51,18 +51,22 @@ func (w *world) tries() int {
 	return a.Wrong
 }
 
-// Every route that is the owner's browser's is in one of these two: a new one is put here by whoever adds it.
+// Every route that is the owner's browser's is in one of the first two, and one that asks only some of its requests for the
+// passcode in the third: a new one is put here by whoever adds it.
 func TestWhatATokenMayWithThePasscodeIsThisList(t *testing.T) {
 	never := strings.Fields(`POST:session POST:session/key POST:session/passkey POST:passkeys/ask POST:passkeys PUT:push POST:push/test
-		POST:agents/asks POST:agents/asks/{id} GET:passkeys GET:devices GET:tokens GET:push GET:agents GET:github/given/{code} POST:github/given/{code}
-		POST:pulls/{owner}/{name}/{number}/merge-unreviewed`)
+		POST:agents/asks POST:agents/asks/{id} GET:passkeys GET:devices GET:tokens GET:push GET:agents GET:github/given/{code} POST:github/given/{code}`)
 	proven := strings.Fields(`DELETE:session PUT:passcode POST:passcode/check POST:passkeys/read DELETE:passkeys/{id} POST:devices/read DELETE:devices/{id} DELETE:devices
 		POST:tokens/read POST:tokens DELETE:tokens/{id} POST:push/read DELETE:push/{id} POST:agents/read PUT:agents/{id} DELETE:agents/{id}
-		POST:iphones PUT:iphones/{id} DELETE:iphones/{id} POST:mac/connect PUT:mac/settings POST:mac/allow`)
+		POST:iphones PUT:iphones/{id} DELETE:iphones/{id} POST:mac/connect PUT:mac/settings POST:mac/allow POST:pulls/{owner}/{name}/{number}/merge-unreviewed`)
+	sometimes := strings.Fields(`PUT:settings/review`)
 	w := signedIn(t)
 	a := w.app("Pocket")
-	var isNever, isProven []string
+	var isNever, isProven, isSometimes []string
 	for _, r := range w.s.api {
+		if r.proofs {
+			isSometimes = append(isSometimes, r.method+":"+strings.TrimPrefix(r.path, "/api/v1/"))
+		}
 		if r.door != pages && (r.door != open || r.method == http.MethodGet) {
 			if r.proof {
 				t.Errorf("%s %s asks for a passcode that no door looks at", r.method, r.path)
@@ -85,7 +89,7 @@ func TestWhatATokenMayWithThePasscodeIsThisList(t *testing.T) {
 		a.gets(403, r.method, path, proving(notIt, nil), `"browser_only"`)
 	}
 	a.gets(403, "DELETE", "push/this", proving(notIt, nil), `"browser_only"`)
-	for _, x := range [][2][]string{{never, isNever}, {proven, isProven}} {
+	for _, x := range [][2][]string{{never, isNever}, {proven, isProven}, {sometimes, isSometimes}} {
 		slices.Sort(x[0])
 		slices.Sort(x[1])
 		if !slices.Equal(x[0], x[1]) {
@@ -273,6 +277,9 @@ func TestATryThatWaitedIsHeldToTheNewPasscode(t *testing.T) {
 	if text := <-answer; !strings.Contains(text, `"wrong_passcode"`) {
 		t.Errorf("it was answered %s", text)
 	}
+	if n := w.tries(); n != 0 {
+		t.Errorf("%d tries are counted: it was the right one when it was sent", n)
+	}
 	// And where there is none, nothing is counted.
 	if err := w.s.store.Change(func(v *Settings) error { v.Passcode = ""; return nil }); err != nil {
 		t.Error(err)
@@ -309,6 +316,9 @@ func TestThePasscodeIsChangedByOneAtATime(t *testing.T) {
 		won := slices.Index(codes[:], 200)
 		if won < 0 || codes[1-won] != 403 || !strings.Contains(said[1-won], `"wrong_passcode"`) {
 			t.Fatalf("%v %v", codes, said)
+		}
+		if w.tries() != 0 {
+			t.Error("the second is counted, and was the right one when it was sent")
 		}
 		now = news[won]
 		page.gets(200, "POST", "passcode/check", proving(now, nil), "true")

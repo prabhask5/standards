@@ -90,7 +90,7 @@ A refusal is `{"error": {"code": "…", "message": "…"}}`. Show the sentence, 
 
 ### What asks for the passcode
 
-Who may come in, your iPhones and what your Mac may be used for take the dashboard's passcode, typed each time. Send it in the body of that very request, beside what the route takes, and forget it at once: never in the Keychain, in a log or in the queue of [what waits for a signal](#6-no-signal).
+Who may come in, your iPhones, what your Mac may be used for and what gets past a review take the dashboard's passcode, typed each time. Send it in the body of that very request, beside what the route takes, and forget it at once: never in the Keychain, in a log or in the queue of [what waits for a signal](#6-no-signal).
 
 ```json
 {"name": "Watch", "proof": {"passcode": "482615"}}
@@ -107,6 +107,7 @@ Who may come in, your iPhones and what your Mac may be used for take the dashboa
 | Connected programs | `POST agents/read`, `PUT agents/{id}`, `DELETE agents/{id}` |
 | iPhones | `POST iphones`, `PUT iphones/{id}`, `DELETE iphones/{id}`. The iPhone that opens the profile is taken to be your token's |
 | Your Mac | `POST mac/connect`, `PUT mac/settings`, `POST mac/allow` |
+| The review | `POST pulls/{owner}/{name}/{number}/merge-unreviewed`, with the `commit` that was shown; `PUT settings/review` with `"on": false`. Turning it on takes none |
 
 They are marked `x-proof` in the [description](../dashboard/openapi.json), and `proof` in `GET instance` says that this dashboard knows them. `digits` of `GET session` is how many digits to draw. `wrong_passcode` means *Not that one.*, and is not the end of your token. `wait` means that nothing is looked at for `Retry-After` seconds: count them down. With `"wrong": true` this one was looked at and was wrong; with `false` it was not looked at, so say nothing about it.
 

@@ -24,6 +24,14 @@ func pullPath(p *Pull) string { return "repos/" + p.Repo + "/pulls/" + itoa(int6
 
 func branchPath(p *Pull) string { return "repos/" + p.Repo + "/git/refs/heads/" + p.Branch }
 
+// notNow is why it cannot be merged. Whoever did not hear that it was merged asks again.
+func (p *Pull) notNow() error {
+	if p.State != "open" {
+		return fmt.Errorf("It is %s already.", p.State)
+	}
+	return fmt.Errorf("It cannot be merged now. %s.", words.NotYet[p.Merge])
+}
+
 var pullActions = map[string]pullAction{
 	"merge": func(ctx context.Context, s *Server, p *Pull) error {
 		shown := p.Commit
@@ -38,7 +46,7 @@ var pullActions = map[string]pullAction{
 			}
 		}
 		if p.Merge != "ready" {
-			return fmt.Errorf("It cannot be merged now. %s.", words.NotYet[p.Merge])
+			return p.notNow()
 		}
 		return s.merge(ctx, p)
 	},
