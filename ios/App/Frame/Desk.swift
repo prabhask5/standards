@@ -149,10 +149,13 @@ final class Desk {
     let title: String
     let line: String
     let typing: Typing
-    let look: (String) async -> Void
+    let look: @MainActor (String) async -> Void
     /// What was typed is on its way.
     var isAsking = false
-    init(_ title: String, _ line: String, digits: Int, look: @escaping (String) async -> Void) {
+    init(
+      _ title: String, _ line: String, digits: Int,
+      look: @escaping @MainActor (String) async -> Void
+    ) {
       (self.title, self.line, self.look) = (title, line, look)
       typing = Typing(digits: digits)
     }

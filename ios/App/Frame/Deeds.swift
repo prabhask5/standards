@@ -120,7 +120,10 @@ extension Desk {
     case rests(Date)
   }
   /// `look` says what was wrong with what was typed, or closes the sheet.
-  func prove(_ look: @escaping (_ passcode: String, _ ends: () -> Void) async -> NotThat?) {
+  func prove(
+    _ look:
+      @escaping @MainActor (_ passcode: String, _ ends: @MainActor () -> Void) async -> NotThat?
+  ) {
     let digits = dash.page(.session).value?.digits ?? 6
     weak var mine: Ask?
     let ask = Ask(
