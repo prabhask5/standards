@@ -12,7 +12,7 @@ import { type Find, having, heading, type Journey, type Part, type Step } from "
 import { hasOlder, needs, NO_KEY, pulls, REPO, runs, runsOut, signsNow, TERMS, TOO_LONG } from "./kinds";
 import { drawn, type World } from "./world";
 
-const narrow = window.matchMedia("(max-width: 56.24rem)").matches;
+const narrow = window.matchMedia("(max-width: 56.24rem), (max-height: 500px) and (pointer: coarse)").matches;
 /** What the Mac says of itself where the last thing it tries does not work. */
 const NO_TAP = { name: "Safari, and a tap", says: "the page was opened, and a tap did nothing" };
 const HOUR = 3600_000;

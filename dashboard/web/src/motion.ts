@@ -10,7 +10,7 @@ export const hurries = () => hurried;
 export const still = () => hurried || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** Whether a page is on its way. */
 export const underWay = () => !!now;
-const narrow = () => window.matchMedia("(max-width: 56.24rem)").matches;
+const narrow = () => window.matchMedia("(max-width: 56.24rem), (max-height: 500px) and (pointer: coarse)").matches;
 /** As iOS moves a page: fast at first, and a long way to rest. */
 export const EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 

@@ -122,15 +122,15 @@ def send(one: hired.One) -> None:
     one.keep(sent=[commit])
 
 
-def ended(one: hired.One, n: int, out=None, waits: bool = True, args: list[str] | None = None) -> dict:
-    """Follows a command to its end. While it waits for the Mac it says for what, each time that changes; and that it is
+def ended(one: hired.One, n: int, out=None, waits: bool = True, args: list[str] | None = None, opens: bool = False) -> dict:
+    """Follows a command to its end, or a tunnel until it is open: then it is what it said. While it waits for the Mac it says for what, each time that changes; and that it is
     at work, where it prints nothing for long."""
     at, place, told, begun, heard, still = 0, "", 0.0, False, time.monotonic(), 0
     while True:
         got = one.ask("GET", f"/work/{n}?from={at}&wait={hired.WAIT}&place={urllib.parse.quote(place)}", timeout=hired.WAIT + 30)
         if got.get("begun") and not begun:
             begun = True
-            one.keep(waiting=None)
+            one.waited(n)
         if p := got.get("place"):
             if not waits:
                 one.work(do="stop", of=n)
@@ -141,9 +141,12 @@ def ended(one: hired.One, n: int, out=None, waits: bool = True, args: list[str] 
                 say(f"  {'; '.join(p['for'])}. " + ("You are next" if p["number"] == 1 else f"You are number {p['number']} in line") + ": this waits, and goes on by itself")
         if got.get("place") or got["output"]:
             heard, still = time.monotonic(), 0
-        elif not got["came"] and got.get("begun") and (quiet := int(time.monotonic() - heard)) >= SILENT * 3 ** still:  # (after 15 s, 45 s, 2 minutes, 7 minutes)
+        elif (args or [])[:1] not in (["show"], ["open"]) and not got["came"] and got.get("begun") and (quiet := int(time.monotonic() - heard)) >= SILENT * 3 ** still:  # (after 15 s, 45 s, 2 minutes, 7 minutes)
             still += 1
             say(f"  at work on the Mac, and quiet for {quiet} s" + (". An iPhone that is off is turned on first, which can take some minutes" if (args or [])[:1] == ["iphone"] else ""))
+        if opens and got["output"]:
+            one.waited(n)
+            return {"output": base64.b64decode(got["output"])}
         if out:
             if got["lost"]:
                 out.write(f"\n[… {got['lost']} bytes came too fast and are not here]\n".encode())
@@ -151,7 +154,7 @@ def ended(one: hired.One, n: int, out=None, waits: bool = True, args: list[str] 
             out.flush()
         at = got["next"]
         if got["came"]:
-            one.keep(waiting=None)
+            one.waited(n)
             return got["came"]
 
 
@@ -173,7 +176,7 @@ def does(one: hired.One, args: list[str], waits: bool = True, quiet: bool = Fals
         came = ended(one, n, None if quiet else sys.stdout.buffer, waits, args)
     except KeyboardInterrupt:
         one.work(do="stop", of=n)
-        one.keep(waiting=None)
+        one.waited(n)
         return 130
     if came.get("says"):
         say(came["says"] if came["code"] == 0 else f"standards: {came['says']}")
@@ -244,6 +247,9 @@ def run(root: Path, words: list[str], serve: int = 0, files: bool = True, waits:
     return code(got)
 
 
+BEAT = 20  # seconds: the Mac ends a tunnel of which it heard nothing for bridge.QUIET
+
+
 class Side:
     """This end of a tunnel, as the Mac has the other (bridge.Tunnel). `of` is the number of its work, by which its pipe
     goes; a Mac from before that has one pipe for all tunnels of a checkout."""
@@ -252,6 +258,8 @@ class Side:
         b = bridge()
         self.hand, self.ended, self.ports, self.pipe, self.bridge, self.of = threading.RLock(), False, {there: "open"}, None, self, of
         self.here = here
+        if of:
+            self.numbers = True
         self.home, self.one = b.Dashboard(one.is_["dashboard"], one.is_["secret"]), one
         self.pipe = b.Pipe(self, 1)
         threading.Thread(target=self.beats, daemon=True).start()
@@ -265,48 +273,57 @@ class Side:
     def beats(self) -> None:
         while not self.ended:
             self.pipe.put(0, "p")
-            time.sleep(20)
+            time.sleep(BEAT)
 
 
 def alone(one: hired.One, word: str, there: int):
     """A port has one tunnel of a checkout at a time. macOS and Linux let go of the lock with the process, however it ends."""
     one.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    held = open(one.file.with_suffix(".ports"), "a")
+    held = open(one.file.with_suffix(f".{word}"), "a")  # (a file of its own for each word: who closes one lets go of all of its locks)
     try:
-        fcntl.lockf(held, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, there + (1 << 16 if word == "open" else 0))
+        fcntl.lockf(held, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, there)
     except OSError:
         held.close()
+        if word == "pipe":
+            raise hired.Refused("the Mac has a version from before, which takes one tunnel of a checkout at a time. It takes the new one by itself, within an hour once nothing runs on it") from None
         raise hired.Refused(f"`{word}` runs already for port {there} of the Mac, from this checkout: stop that one first, or take another port with --at") from None
     return held
 
 
+def leaves(code: int) -> None:
+    """Ends this process as it is. Its threads wait for answers that nobody needs any more, and Python can crash where it
+    tidies up under them."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+
 def shares(root: Path, word: str, port: int, at: int = 0) -> int:
     """show: a port here is one there, for as long as this runs. open: a server's port there is one here."""
-    if why := bridge().wrong([word, str(port)]):
+    if why := bridge().wrong([word, str(port)]) or (at and bridge().wrong([word, str(at)])):
         raise hired.Refused(why)
     signal.signal(signal.SIGINT, signal.default_int_handler)  # (a shell has what it starts in the background ignore it)
     signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
-    n, side, listens, held = 0, None, None, None
+    n, side, listens, held = 0, None, None, []
     try:
         one = session(root)
         if word == "show" and not bridge().answers(port):
             raise hired.Refused(f"nothing answers at localhost:{port} here: start it first")
         there, here = (at or port, port) if word == "show" else (port, at or port)
-        held = alone(one, word, there)
+        held.append(alone(one, word, there))
         if word == "open":
             try:
                 listens = socket.create_server(("127.0.0.1", here))
             except OSError as e:
                 raise hired.Refused(f"port {here} cannot be had here ({e.strerror}): take another one with --at") from None
         n = begins(one, [word, str(there)], serve=there, pipe=True)
-        while True:  # (it says its port once it is open)
-            got = one.ask("GET", f"/work/{n}?from=0&wait={hired.WAIT}&place=x", timeout=hired.WAIT + 30)
-            if got["came"]:
-                raise hired.Refused(got["came"].get("says") or "it could not be opened")
-            if got["output"]:
-                break
-        one.keep(waiting=None)
-        side = Side(one, there, here, n if b"pipe" in base64.b64decode(got["output"]) else 0)
+        got = ended(one, n, args=[word], opens=True)
+        if "output" not in got:
+            raise hired.Refused(got.get("says") or "it could not be opened")
+        its = b"pipe" in got["output"]
+        if not its:
+            held.append(alone(one, "pipe", 0))
+        side = Side(one, there, here, n if its else 0)
         if word == "show":
             print(f"http://localhost:{there} on the Mac and in its iPhone is port {here} here, until this is stopped", flush=True)
         else:
@@ -317,7 +334,7 @@ def shares(root: Path, word: str, port: int, at: int = 0) -> int:
                         threading.Thread(target=side.pipe.dials, args=(c, there), daemon=True).start()
             threading.Thread(target=door, daemon=True).start()
             print(f"http://localhost:{here} here is port {there} on the Mac, until this is stopped", flush=True)
-        came = ended(one, n)
+        came = ended(one, n, args=[word])
         say(f"standards: {came.get('says') or 'it was ended on the Mac'}")
         return 3
     except KeyboardInterrupt:
@@ -330,10 +347,10 @@ def shares(root: Path, word: str, port: int, at: int = 0) -> int:
             listens.close()
         with contextlib.suppress(hired.Lost, hired.Refused, KeyboardInterrupt):  # (pressed again, it ends without that)
             if n:
-                one.keep(waiting=None)
+                one.waited(n)
                 one.work(do="stop", of=n)
-        if held:
-            held.close()
+        for lock in held:
+            lock.close()
 
 
 def opens(root: Path, step: str, still: bool, picture: str) -> int:
@@ -426,7 +443,7 @@ def _does(root: Path, args) -> int:
             fetch(one, got, Path(args.to))
         return code(got)
     elif args.what in ("show", "open"):
-        return shares(root, args.what, args.port, args.at)
+        leaves(shares(root, args.what, args.port, args.at))
     elif args.what == "follow":
         one = had(root)
         n = args.number or max(one.stands().get("commands", []), default=0)

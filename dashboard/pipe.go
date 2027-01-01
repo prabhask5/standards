@@ -24,6 +24,8 @@ type pipe struct {
 	name    string
 	heaps   [2][][]byte // to the Mac, to the session
 	sizes   [2]int
+	first   [2]int // the number of the first letter that lies there
+	came    [2]int // of the last one each side sent
 	changed chan struct{}
 	last    time.Time
 }
@@ -58,8 +60,25 @@ func (ps *Pipes) waits(id string) bool {
 	return ps.all[id] != nil && ps.all[id].sizes[0] > 0
 }
 
+// drops lets go of the first letter for one side.
+func (p *pipe) drops(side int) {
+	p.sizes[side] -= len(p.heaps[side][0])
+	p.heaps[side], p.first[side] = p.heaps[side][1:], p.first[side]+1
+}
+
+// tunnel says whether a piece of work is one, and goes on.
+func (l *line) tunnel(n int) bool {
+	for _, x := range l.all {
+		if x.N == n {
+			return x.Pipe && x.came == nil
+		}
+	}
+	return false
+}
+
 // linePipe takes a letter to the other side and gives those for this one. The Mac and the session ask the same.
 func (s *Server) linePipe(w http.ResponseWriter, r *http.Request) {
+	of, _ := strconv.Atoi(r.URL.Query().Get("of"))
 	s.lines.mu.Lock()
 	id, mine := r.PathValue("id"), -1
 	if l := s.lines.get(id); l != nil && l.mine && l.ended.IsZero() {
@@ -69,18 +88,17 @@ func (s *Server) linePipe(w http.ResponseWriter, r *http.Request) {
 		case same(has, l.secret):
 			mine = 1
 		}
+		if r.URL.Query().Has("of") && !l.tunnel(of) {
+			mine = -1
+		}
 	}
 	s.lines.mu.Unlock()
 	if mine < 0 {
-		plain(w, 404, "there is no such session, or not any more")
+		plain(w, 404, "there is no such session or tunnel, or not any more")
 		return
 	}
-	if of := r.URL.Query().Get("of"); of != "" {
-		if n, err := strconv.Atoi(of); err != nil || n < 1 {
-			plain(w, 400, "of is the number of a piece of work")
-			return
-		}
-		id += "/" + of
+	if of > 0 {
+		id += "/" + strconv.Itoa(of)
 	}
 	letter, err := io.ReadAll(http.MaxBytesReader(w, r.Body, pipeLetter))
 	if err != nil {
@@ -93,6 +111,12 @@ func (s *Server) linePipe(w http.ResponseWriter, r *http.Request) {
 	ps := &s.lines.pipes
 	ps.mu.Lock()
 	p := ps.of(id)
+	// A tunnel's letters have numbers. One that comes again, because its answer was lost, is dropped; and what is fetched
+	// stays until whoever fetches says that it came.
+	number, _ := strconv.Atoi(r.URL.Query().Get("letter"))
+	if len(letter) > 0 && number > 0 && number <= p.came[mine] {
+		letter = nil
+	}
 	if len(letter) > 0 {
 		to := 1 - mine
 		if p.sizes[to] > pipeHeap {
@@ -101,6 +125,7 @@ func (s *Server) linePipe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.heaps[to], p.sizes[to] = append(p.heaps[to], letter), p.sizes[to]+len(letter)
+		p.came[mine] = max(number, p.came[mine])
 		close(p.changed)
 		p.changed = make(chan struct{})
 		if to == 0 {
@@ -112,6 +137,11 @@ func (s *Server) linePipe(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Pipe", p.name)
 		ps.mu.Unlock()
 		return
+	}
+	got, err := strconv.Atoi(r.URL.Query().Get("got"))
+	keeps := err == nil
+	for keeps && r.URL.Query().Get("at") == p.name && p.first[mine] < got && len(p.heaps[mine]) > 0 {
+		p.drops(mine)
 	}
 	for over := false; len(p.heaps[mine]) == 0 && !over; {
 		p.last = time.Now()
@@ -127,13 +157,20 @@ func (s *Server) linePipe(w http.ResponseWriter, r *http.Request) {
 		ps.mu.Lock()
 	}
 	p.last = time.Now()
-	out, n := [][]byte{}, 0
-	for len(p.heaps[mine]) > 0 && n < 4<<20 {
-		out, n = append(out, p.heaps[mine][0]), n+len(p.heaps[mine][0])
-		p.heaps[mine] = p.heaps[mine][1:]
+	out, n, name := [][]byte{}, 0, p.name
+	for _, one := range p.heaps[mine] {
+		if n >= 4<<20 {
+			break
+		}
+		out, n = append(out, one), n+len(one)
 	}
-	p.sizes[mine] -= n
-	name := p.name
+	if keeps {
+		name += " " + strconv.Itoa(p.first[mine]+len(out))
+	} else {
+		for range out {
+			p.drops(mine)
+		}
+	}
 	if n > 0 {
 		close(p.changed)
 		p.changed = make(chan struct{})

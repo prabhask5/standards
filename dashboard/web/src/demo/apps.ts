@@ -13,7 +13,7 @@ export interface Question {
 
 export class AppsWorld {
   /** Whether the demo is on an iPhone, and which one that is. */
-  iphone = window.matchMedia("(max-width: 56.24rem)").matches;
+  iphone = window.matchMedia("(max-width: 56.24rem), (max-height: 500px) and (pointer: coarse)").matches;
   this = "phone-1";
   private gets = new Map<string, OnThis>();
   /** Puts iOS's question on the screen. */

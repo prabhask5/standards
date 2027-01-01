@@ -162,7 +162,7 @@ export function Keypad({
   );
 }
 
-const WIDE = window.matchMedia("(min-width: 900px)");
+const WIDE = window.matchMedia("(min-width: 900px) and (min-height: 501px), (min-width: 900px) and (pointer: fine)");
 /** Whether there is room for the picture beside the keys. */
 function useWide(): boolean {
   const [now, setNow] = useState(WIDE.matches);

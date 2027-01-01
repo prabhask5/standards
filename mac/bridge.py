@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import ctypes
 import hashlib
+import http.client
 import json
 import os
 import plistlib
@@ -57,6 +58,7 @@ AXE = ("2.4.1", "https://github.com/cameroncooke/AXe/releases/download/v2.4.1/AX
 WAIT = 20             # seconds a question for work may stay open
 IDLE = 10 * 60        # an iPhone nobody used for so long is turned off
 NEW = 60 * 60         # between two looks for a new version
+QUIET = 90            # a tunnel of which nothing was heard for so long is over
 UNUSED = 2 * 60       # a session without a command for so long can go, where room is needed
 MOST = 88_000_000     # bytes of a picture or recording
 PIECE = 256 * 1024
@@ -224,7 +226,7 @@ class Dashboard:
                     raise Gone(said) from None
                 if e.code < 500 and e.code != 429 and said != "404 page not found":  # (that is a proxy's, while the dashboard is replaced)
                     raise Bad(f"the dashboard answered {e.code}: {said}") from None
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.HTTPException):  # (the last: an answer that was cut off)
                 pass
             finally:
                 if isinstance(data, str):
@@ -970,6 +972,8 @@ class Pipe(threading.Thread):
         self.side = side  # (the calls of each side have numbers of their own: even here, odd there)
         self.of, self.hand, self.out, self.said = session, threading.Condition(), bytearray(), time.time()
         self.calls, self.name, self.left, self.next = {}, "", b"", 1
+        # A tunnel's letters have numbers: an answer that is lost on its way is asked for again, and nothing comes twice.
+        self.numbers, self.sent, self.got = hasattr(session, "numbers"), 0, 0
         self.half = set()  # the calls of which one side has said all it had to
         self.start()
         threading.Thread(target=self.hears, daemon=True).start()
@@ -987,12 +991,16 @@ class Pipe(threading.Thread):
             with self.hand:
                 while not self.out and not self.of.ended:
                     self.hand.wait(5)
-                data = bytes(self.out[:900_000])
-                del self.out[:900_000]
+                size = 0
+                while size < len(self.out) and size < 800_000:  # (whole pieces: where the dashboard begins anew, nobody gets the rest of one)
+                    size += 9 + struct.unpack(">I", self.out[size + 5:size + 9])[0]
+                data = bytes(self.out[:size])
+                del self.out[:size]
                 self.hand.notify_all()
             if data:
+                self.sent += 1
                 try:
-                    self.of.bridge.home.call("POST", self.of.at("/pipe?put=1"), data)  # (what comes, comes one way: two answers can pass each other)
+                    self.of.bridge.home.call("POST", self.of.at("/pipe?put=1" + (f"&letter={self.sent}" if self.numbers else "")), data)  # (what comes, comes one way: two answers can pass each other)
                 except (Bad, Gone):
                     return
 
@@ -1004,16 +1012,19 @@ class Pipe(threading.Thread):
                     self.of.pipe = None
                 return
             try:
-                self.came(*self.of.bridge.home.call("POST", self.of.at(f"/pipe?wait={WAIT}"), b"", timeout=WAIT + 30))
+                self.came(*self.of.bridge.home.call("POST", self.of.at(f"/pipe?wait={WAIT}" + (f"&got={self.got}&at={self.name}" if self.numbers else "")), b"", timeout=WAIT + 30))
             except (Bad, Gone):
                 time.sleep(2)
 
     def came(self, data, name):
+        name, _, upto = name.partition(" ")
         with self.hand:
             if name != self.name:  # the dashboard began anew: whatever was open is not any more
                 if self.name:
                     self.ends()
                 self.name, self.left = name, b""
+            if upto:
+                self.got = int(upto)
             if data:
                 self.said = time.time()
             self.left += data
@@ -1104,10 +1115,17 @@ class Tunnel:
     """One port of a session with a pipe of its own, which goes by the number of its work: what becomes of another tunnel
     is nothing to it."""
 
+    numbers = True
+
     def __init__(self, session, p, n):
-        self.session, self.bridge, self.n, self.ports = session, session.bridge, n, {p: session.ports[p]}
-        self.hand, self.ended, self.pipe = threading.RLock(), False, None
+        self.session, self.bridge, self.n, self.p = session, session.bridge, n, p
+        self.hand, self.ended, self.ports, self.pipe = threading.RLock(), False, self, None
         self.pipe = Pipe(self)
+
+    def get(self, p):
+        """What the pipe asks of its ports. The session is asked each time: a server of its own may have ended, and the
+        port be somebody else's."""
+        return self.session.ports.get(p) if p == self.p else None
 
     def at(self, x):
         return self.session.at(x) + f"&of={self.n}"
@@ -1343,7 +1361,7 @@ class Session:
         stop = self.running[x["n"]] = threading.Event()
         try:
             self.says(x, f"localhost:{p}{' pipe' if tunnel else ''}\n")
-            while not stop.wait(1) and not self.ended and time.time() - pipe.said < 90:  # (whoever holds the other end says so every 20 s)
+            while not stop.wait(1) and not self.ended and time.time() - pipe.said < QUIET:  # (whoever holds the other end says so every 20 s)
                 pass
         finally:
             self.running.pop(x["n"], None)

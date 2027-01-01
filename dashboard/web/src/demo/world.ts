@@ -129,7 +129,7 @@ export interface How {
   /** Nobody has an iPhone app. */
   noApps?: boolean;
 }
-const narrow = () => window.matchMedia("(max-width: 56.24rem)").matches;
+const narrow = () => window.matchMedia("(max-width: 56.24rem), (max-height: 500px) and (pointer: coarse)").matches;
 const NORMAL: How = { pace: "quick" };
 
 const HOUR = 3600_000;
