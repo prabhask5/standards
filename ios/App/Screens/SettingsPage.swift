@@ -13,7 +13,7 @@ struct SettingsPage: View {
     let mac = desk.dash.page(.mac)
     Page("Settings", again: { await prefs.read() }) {
       Box {
-        go(.connection, "Connection", "\(desk.dash.address?.host ?? ""), \(live)")
+        go(.connection, "Connection", "\(desk.dash.address?.name ?? ""), \(live)")
         go(
           .notifications, "Notifications",
           desk.ringer.stand == .on ? "On this iPhone" : "Off on this iPhone")
@@ -142,7 +142,7 @@ private struct ConnectionPage: View {
   var body: some View {
     Page("Connection") {
       Box {
-        Row("Address", [desk.dash.address?.host ?? ""])
+        Row("Address", [desk.dash.address?.name ?? ""])
         Row("Token", ["In this iPhone’s Keychain, and nowhere else"])
         TimelineView(.periodic(from: .now, by: Standards.still ? 3600 : 1)) { now in
           Row("Live", [word(now.date)]) {
@@ -689,7 +689,7 @@ private struct AgentsPage: View {
         "Connect another",
         "Paste it into Claude or ChatGPT as a custom connector. A page in the browser asks you before anything is allowed."
       ) {
-        Copied("https://\(desk.dash.address?.host ?? "")/mcp", "Copy the address")
+        Copied("https://\(desk.dash.address?.name ?? "")/mcp", "Copy the address")
           .padding(.horizontal, 14)
       }
       let did = (audit.value ?? []).filter { $0.by != nil }

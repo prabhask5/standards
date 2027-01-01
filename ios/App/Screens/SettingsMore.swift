@@ -325,7 +325,7 @@ struct SourcesPage: View {
     let name = "\(owner)/standards-line"
     return Part(
       "Chats that reach only GitHub",
-      "A chat on claude.ai goes only where you let it. Let it come here: under Settings, Capabilities, Allow network egress, add **\(desk.dash.address?.host ?? "")**."
+      "A chat on claude.ai goes only where you let it. Let it come here: under Settings, Capabilities, Allow network egress, add **\(desk.dash.address?.name ?? "")**."
     ) {
       Box {
         Row(

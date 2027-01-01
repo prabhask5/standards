@@ -21,8 +21,8 @@ extension Desk {
 
   /// Presses it. What it did is said above the bar, unless it is `quiet`: then the page itself shows it.
   func press<A>(
-    _ deed: Deed<A>, sure: Sure? = nil, quiet: Bool = false, undo: (() -> Void)? = nil,
-    then: (@MainActor (A) -> Void)? = nil
+    _ deed: Deed<A>, sure: Sure? = nil, quiet: Bool = false,
+    then: (@MainActor (A) -> Void)? = nil, undo: (() -> Void)? = nil
   ) {
     if let far { return says(why: far) }
     let done = quiet ? nil : deed.done
@@ -164,7 +164,8 @@ extension Desk {
   func safari(_ path: String) {
     guard
       let url = path.hasPrefix("/")
-        ? dash.address.flatMap { URL(string: "https://\($0.host)\(path)") } : URL(string: path),
+        ? dash.address.flatMap { URL(string: path, relativeTo: $0.origin)?.absoluteURL }
+        : URL(string: path),
       ["https", "http", "itms-services"].contains(url.scheme ?? "")
     else { return }
     UIApplication.shared.open(url)
@@ -181,7 +182,7 @@ extension Desk {
   func follow(_ url: URL) {
     if url.scheme == nil { return go(Place(path: url.absoluteString)) }
     let parts = url.pathComponents.filter { $0 != "/" }
-    if url.host() == dash.address?.host {
+    if url.host() == dash.address?.origin.host() {
       let place = Place(path: url.path() + (url.query().map { "?" + $0 } ?? ""))
       if case .missing = place {} else { return go(place) }
     }
@@ -213,9 +214,18 @@ struct Do<A: Decodable & Sendable>: View {
   @Environment(Desk.self) private var desk
 
   init(
-    _ words: String, _ style: Key.Style = .plain, small: Bool = false, sign: String? = nil,
+    _ words: String, small: Bool = false, sign: String? = nil, _ deed: Deed<A>, sure: Sure? = nil,
+    off: String? = nil, quiet: Bool = false, then: (@MainActor (A) -> Void)? = nil,
+    undo: (() -> Void)? = nil
+  ) {
+    self.init(
+      words, .plain, small: small, sign: sign, deed, sure: sure, off: off, quiet: quiet, then: then,
+      undo: undo)
+  }
+  init(
+    _ words: String, _ style: Key.Style, small: Bool = false, sign: String? = nil,
     _ deed: Deed<A>, sure: Sure? = nil, off: String? = nil, quiet: Bool = false,
-    undo: (() -> Void)? = nil, then: (@MainActor (A) -> Void)? = nil
+    then: (@MainActor (A) -> Void)? = nil, undo: (() -> Void)? = nil
   ) {
     (self.words, self.style, self.small, self.sign) = (words, style, small, sign)
     (self.deed, self.sure, self.off, self.quiet) = (deed, sure, off, quiet)
@@ -228,7 +238,7 @@ struct Do<A: Decodable & Sendable>: View {
       off: off ?? desk.far
     ) {
       guard !desk.dash.isAtWork(deed.key) else { return }
-      desk.press(deed, sure: sure, quiet: quiet, undo: undo, then: then)
+      desk.press(deed, sure: sure, quiet: quiet, then: then, undo: undo)
     }
   }
 }

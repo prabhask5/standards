@@ -966,7 +966,7 @@ actor World: Transport {
     let whole = path.joined(separator: "/")
     if path.last == "icon", path.first == "iphone" {
       let isHarbor = path.dropFirst().first == "harbor"
-      return Paint.png(90, 90) { x, y in
+      return Pixels.png(90, 90) { x, y in
         let isIn = (x - 45) * (x - 45) + (y - 45) * (y - 45) < 500
         return isHarbor
           ? (isIn ? (0x9a, 0xd1, 0xd4) : (0x0f, 0x4c, 0x5c))
@@ -978,7 +978,7 @@ actor World: Transport {
     }
     let isNight = whole.contains("night")
     let rows = 3 + (whole.utf8.reduce(0) { $0 + Int($1) }) % 3
-    return Paint.png(195, 422) { x, y in
+    return Pixels.png(195, 422) { x, y in
       let isRow = (12..<183).contains(x) && y > 104 && (y - 104) % 60 < 52 && (y - 104) / 60 < rows
       let isTitle = (12..<107).contains(x) && (48..<65).contains(y)
       if isTitle { return isNight ? (0xdf, 0xe9, 0xea) : (0x16, 0x29, 0x2c) }
@@ -989,7 +989,7 @@ actor World: Transport {
 }
 
 /// The smallest PNG there is: nothing in it is packed.
-enum Paint {
+enum Pixels {
   static func png(_ width: Int, _ height: Int, _ colour: (Int, Int) -> (UInt8, UInt8, UInt8))
     -> Data
   {
