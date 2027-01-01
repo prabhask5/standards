@@ -154,8 +154,8 @@ nonisolated enum LogText {
   }
   /// Without the moments GitHub writes before each line, and without colours for a terminal.
   @concurrent static func read(_ text: String) async -> [Line] {
-    let moment = /^\u{FEFF}?\d{4}-\d\d-\d\dT[\d:.]+Z ?/
-    let colour = /\u{1B}\[[0-9;]*[A-Za-z]/
+    let moment = #/^\u{FEFF}?\d{4}-\d\d-\d\dT[\d:.]+Z ?/#
+    let colour = #/\u{1B}\[[0-9;]*[A-Za-z]/#
     return text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { i, raw in
       var line = raw.replacing(moment, with: "").replacing(colour, with: "")
       let isError = line.hasPrefix("##[error]")

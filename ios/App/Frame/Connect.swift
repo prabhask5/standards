@@ -133,7 +133,7 @@ struct ConnectPage: View {
       approach.near(2, of: 2)
       try? await Task.sleep(for: .milliseconds(400))
       sinks = true
-      await approach.right()
+      await approach.isRight()
       token = ""
       opens()
       withAnimation(.easeOut(duration: 0.5)) { away = true }

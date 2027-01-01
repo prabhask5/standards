@@ -455,15 +455,11 @@ struct RunLine: View {
   let run: Detail
   let jobs: [RunJob]
   @Environment(Desk.self) private var desk
-  @Environment(\.seen) private var seen
-  @Environment(\.accessibilityReduceMotion) private var calm
   @State private var at: Int?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      TimelineView(.animation(minimumInterval: calm ? 1 : 1 / 15, paused: !run.isGoing || !seen)) {
-        drawn(run.isGoing ? $0.date : run.ended ?? $0.date)
-      }
+      drawn
       if let at, jobs.indices.contains(at) {
         Text(words(jobs[at])).type(13, 600).foregroundStyle(Paint.ink).monospacedDigit()
       }
@@ -473,65 +469,47 @@ struct RunLine: View {
     .accessibilityLabel("\(jobs.count) jobs. " + jobs.map(words).joined(separator: ". "))
   }
 
-  private func drawn(_ now: Date) -> some View {
+  private var drawn: some View {
     let from = jobs.map(\.job.queued).min() ?? run.created
-    let to = max(from.addingTimeInterval(60), jobs.map { $0.job.ended ?? now }.max() ?? now)
-    let whole = to.timeIntervalSince(from)
-    return VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(jobs.enumerated()), id: \.element.id) { i, job in
-        HStack(spacing: 8) {
-          Text(job.name).type(12.5, 600).foregroundStyle(Paint.ink).lineLimit(1)
-            .truncationMode(.middle)
-            .frame(width: 86, alignment: .leading)
-          GeometryReader { room in
-            let wide = room.size.width
-            let x: (Date) -> Double = { max(0, $0.timeIntervalSince(from) / whole * wide) }
-            let start = job.job.started ?? (job.isNever ? job.job.queued : now)
-            let end = job.job.ended ?? now
-            let began = x(start)
-            let long = max(3, x(end) - began)
-            ZStack(alignment: .leading) {
-              Rectangle().fill(Paint.rule).frame(width: max(0, began - x(job.job.queued)), height: 2)
-                .offset(x: x(job.job.queued))
-              if job.job.started != nil || job.isNever {
-                RoundedRectangle(cornerRadius: 4)
-                  .fill(job.isNever ? .clear : job.lamp.colour)
-                  .strokeBorder(job.isNever ? Paint.idle : .clear, lineWidth: 1.5)
-                  .frame(width: long, height: 13)
-                  .offset(x: began)
-              }
+    let ends = jobs.map { $0.job.ended ?? .now }.max() ?? .now
+    let whole = max(60, ends.timeIntervalSince(from) * (run.isGoing ? 1.15 : 1))
+    return VStack(alignment: .leading, spacing: 6) {
+      RunWay(
+        jobs.map { job in
+          let start = job.job.started ?? (job.isNever ? job.job.queued : nil)
+          return RunWay.Suite(
+            name: job.name, lamp: job.lamp, from: (start ?? .now).timeIntervalSince(from),
+            to: job.job.ended?.timeIntervalSince(from),
+            words: job.job.started.map {
+              Say.lasted((job.job.ended ?? .now).timeIntervalSince($0))
+            } ?? "–", never: job.isNever)
+        }, whole: whole, began: run.isGoing ? from : nil
+      )
+      .overlay {
+        GeometryReader { room in
+          Color.clear.contentShape(.rect)
+            .onTapGesture { place in
+              let job = jobs[row(place.y, room.size.height)]
+              if !job.isNever { desk.go(.suite(run.repo, run.id, job.name)) }
             }
-            .frame(maxHeight: .infinity)
-          }
-          Text(job.job.started.map { Say.lasted((job.job.ended ?? now).timeIntervalSince($0)) } ?? "–")
-            .type(12).foregroundStyle(Paint.soft).monospacedDigit().lineLimit(1)
-            .frame(width: 48, alignment: .trailing)
+            .gesture(
+              LongPressGesture(minimumDuration: 0.15)
+                .sequenced(before: DragGesture(minimumDistance: 0))
+                .onChanged {
+                  guard case .second(true, let drag?) = $0 else { return }
+                  let new = row(drag.location.y, room.size.height)
+                  if new != at { Feel.play(.tick, .relay) }
+                  at = new
+                }
+                .onEnded { _ in at = nil })
         }
-        .frame(height: 26)
-        .opacity(at == nil || at == i ? 1 : 0.5)
-        .contentShape(.rect)
-        .onTapGesture { if !job.isNever { desk.go(.suite(run.repo, run.id, job.name)) } }
       }
-      HStack {
-        Text("0")
-        Spacer()
-        Text(Say.lasted(whole / 2))
-        Spacer()
-        Text(Say.lasted(whole))
-      }
-      .type(11.5).foregroundStyle(Paint.soft).monospacedDigit()
-      .padding(.leading, 94).padding(.trailing, 56).padding(.top, 4)
+      Text("0 to \(Say.lasted(whole))").type(11.5).foregroundStyle(Paint.soft).monospacedDigit()
     }
     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-    .simultaneousGesture(
-      LongPressGesture(minimumDuration: 0.15).sequenced(before: DragGesture(minimumDistance: 0))
-        .onChanged {
-          guard case .second(true, let drag?) = $0 else { return }
-          let new = min(max(Int(drag.location.y / 26), 0), jobs.count - 1)
-          if new != at { Feel.play(.tick, .relay) }
-          at = new
-        }
-        .onEnded { _ in at = nil })
+  }
+  private func row(_ y: Double, _ high: Double) -> Int {
+    min(max(Int(y / max(high, 1) * Double(jobs.count)), 0), jobs.count - 1)
   }
 
   private func words(_ job: RunJob) -> String {

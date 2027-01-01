@@ -72,7 +72,7 @@ struct LockPage: View {
       case .looks: approach.faceLooks()
       case .knew: Task { await goes() }
       case .failed:
-        approach.wrong()
+        approach.isWrong()
         typing.says = "Not recognised."
         AccessibilityNotification.Announcement("Not recognised.").post()
       case .no: break
@@ -85,11 +85,11 @@ struct LockPage: View {
     case .right: await goes()
     case .wrong:
       misses += 1
-      approach.wrong()
+      approach.isWrong()
       typing.fail()
     case .rests:
       misses = 5
-      approach.wrong()
+      approach.isWrong()
       typing.fail("")
       typing.rests = lock.rests
     }
@@ -104,7 +104,7 @@ struct LockPage: View {
   private func goes() async {
     guard !isOpening else { return }
     isOpening = true
-    await approach.right()
+    await approach.isRight()
     opens()
     withAnimation(.easeOut(duration: calm ? 0.2 : 0.5)) { away = true }
     try? await Task.sleep(for: .milliseconds(calm ? 200 : 500))
