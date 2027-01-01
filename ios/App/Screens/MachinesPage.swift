@@ -5,7 +5,7 @@ extension Machine {
   var stands: (Lamp, String) {
     Self.stands(state, rests: rests, held: held, number: 1)
   }
-  var what: String { Self.what(system, mac, on) }
+  var place: String { Self.what(system, mac, on) }
   static func what(_ system: String, _ mac: Bool?, _ on: String?) -> String {
     let name = system == "macos" ? "Mac" : "Linux"
     if mac == true { return "Your Mac" }
@@ -188,7 +188,7 @@ private struct MachineRow: View {
   var body: some View {
     let it = machine
     Row(
-      it.repo, [[it.what, it.branch].compactMap { $0 }.joined(separator: " · "), line],
+      it.repo, [[it.place, it.branch].compactMap { $0 }.joined(separator: " · "), line],
       go: {
         it.page == false ? desk.safari(it.url) : desk.go(.machine(it.repo, it.run, command: nil))
       },

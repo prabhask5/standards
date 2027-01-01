@@ -143,4 +143,11 @@ import Testing
     let run = try JSONDecoder().decode(Run.self, from: Data(text.utf8))
     #expect(run.ended.map { Int($0.timeIntervalSince(run.started)) } == 336)
   }
+  @Test func theNumbersHaveTheirRuns() async throws {
+    let numbers = try #require(
+      Contents.all.split(separator: "\n").first { $0.hasPrefix("metrics?days=30\t") })
+    let text = numbers.split(separator: "\t", maxSplits: 1)[1]
+    let it = try JSONDecoder().decode(Numbers.self, from: Data(text.utf8))
+    #expect(it.runs.count > 50)
+  }
 }

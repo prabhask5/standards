@@ -198,9 +198,11 @@ struct RailwayPicture<Plate: View>: View {
       for (i, view) in subviews.enumerated() {
         let size = view.sizeThatFits(.init(width: bounds.width - 16, height: nil))
         let p = RailLines.plate(i, of: n, t, bounds.width, bounds.height)
+        // (none stands under the clock: what has no room there is in the list below)
         let x = max(8, min(bounds.width - 8 - size.width, p.x - size.width / 2 + 6))
         view.place(
-          at: CGPoint(x: bounds.minX + x, y: bounds.minY + max(0, p.y - 28)), anchor: .topLeading,
+          at: CGPoint(x: bounds.minX + x, y: p.y < 82 ? -1000 : bounds.minY + p.y - 28),
+          anchor: .topLeading,
           proposal: ProposedViewSize(size))
       }
     }

@@ -339,7 +339,8 @@ struct Linked: View {
   var body: some View { Text(Self.made(words)).tint(Paint.link) }
   static func made(_ words: String) -> AttributedString {
     (try? AttributedString(
-      markdown: words, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+      markdown: words.replacing(" · ", with: " ·  "),
+      options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
       ?? AttributedString(words)
   }
 }

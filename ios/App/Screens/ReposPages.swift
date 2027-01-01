@@ -316,6 +316,9 @@ private struct AppSections: View {
   @State private var kind = "minor"
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 0) { parts }
+  }
+  @ViewBuilder private var parts: some View {
     Part("On your iPhones") {
       Box {
         VStack(alignment: .leading, spacing: 14) {
